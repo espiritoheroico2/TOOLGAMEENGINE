@@ -120,6 +120,11 @@ int main() {
   view::ShapeList w;
   canvas_widgets::drawWindow(w, {0, 0}, {300, 200}, col, 4.f, 15.f, "Titulo");
   check(countKind(w, view::ShapeKind::Text) == 1, "Window: o titulo");
+  check(countKind(w, view::ShapeKind::RoundRectTop) == 1 && countKind(w, view::ShapeKind::RoundRect) == 0,
+        "Window: faixa de titulo usa RoundRectTop (acompanha cantos superiores)");
+  bool topRadiusOk = false;
+  for (const auto& s : w.shapes()) if (s.kind == view::ShapeKind::RoundRectTop) topRadiusOk = s.radius > 0.f;
+  check(topRadiusOk, "Window: RoundRectTop com raio > 0");
   view::ShapeList mn;
   canvas_widgets::drawMenu(mn, {0, 0}, {100, 120}, col, 0.f, 15.f, 1.f, ent, 3);
   check(countKind(mn, view::ShapeKind::Text) == 3, "Menu: um rotulo por botao");

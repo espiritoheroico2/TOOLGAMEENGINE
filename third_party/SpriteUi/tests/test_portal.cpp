@@ -77,6 +77,15 @@ void TestPopoverPlacement() {
     CHECK(Same(ComputeSmartPopoverRect({{std::numeric_limits<float>::quiet_NaN(), 0}, {1, 1}}, {1, 1}, view), 0, 0, 0, 0));
 }
 
+void TestSubmenuPlacement() {
+    const Rect view{{0.0f, 0.0f}, {200.0f, 100.0f}};
+    CHECK(Same(ComputeSubmenuRect({{20, 10}, {80, 20}}, {60, 30}, view), 100, 10, 60, 30));    // direita normal
+    CHECK(Same(ComputeSubmenuRect({{110, 10}, {80, 20}}, {60, 30}, view), 50, 10, 60, 30));    // estoura direita: vira esquerda
+    CHECK(Same(ComputeSubmenuRect({{20, 80}, {80, 20}}, {60, 40}, view), 100, 56, 60, 40));    // clamp vertical com margem 4
+    CHECK(Same(ComputeSubmenuRect({{20, -10}, {80, 20}}, {60, 40}, view), 100, 4, 60, 40));    // clamp topo com margem 4
+    CHECK(Same(ComputeSubmenuRect({{std::numeric_limits<float>::quiet_NaN(), 0}, {1, 1}}, {1, 1}, view), 0, 0, 0, 0));
+}
+
 } // namespace
 
 int main() {
@@ -84,6 +93,7 @@ int main() {
     TestLayerOrder();
     TestReopenReplacesAndMovesToTop();
     TestPopoverPlacement();
+    TestSubmenuPlacement();
     std::printf("portal: %d checks, %d failed\n", run, failed);
     return failed == 0 ? 0 : 1;
 }

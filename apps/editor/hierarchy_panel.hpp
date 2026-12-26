@@ -66,7 +66,7 @@ namespace wf = editor::window_frame;
 // Acoes que o painel pede ao Editor. Algumas usam id (o objeto), outras parent (novo pai), kind (menu Create) ou text.
 // Com id de linha de elemento de UI (hm::IsElemId), Select/Rename/Duplicate/Delete/MoveUp/MoveDown valem para o elemento.
 // AddElem: id = canvas alvo (NoId = o canvas selecionado), kind = tipo do elemento (indice em hm::kElemKindNames).
-enum class Act : std::uint8_t { Select, Activate, Reparent, Detach, ToggleHidden, ToggleLocked, Rename, Duplicate, Delete, Create,
+enum class Act : std::uint8_t { Select, Activate, Reparent, Detach, Reorder, ToggleHidden, ToggleLocked, Rename, Duplicate, Delete, Create,
                                 MoveUp, MoveDown, AddElem, EditIndividual,   // EditIndividual: isola o objeto na janela Node
                                 SavePins,                                    // SavePins: grava os objetos presos (pins) da cena
                                 // Camadas da cena. SetLayer: id = objeto, parent = camada. ShowLayer: parent = aba aberta.
@@ -151,7 +151,7 @@ struct Metrics {
 // Cores da lista: da paleta em uso (theme_colors.hpp), refeitas a cada quadro em draw(). Ficam fixos: dropOn (verde de
 // alvo de soltar), lockOn (ambar do cadeado) e as cores de icone por tipo (identidade do tipo, lida em qualquer tema).
 struct Colors {
-    SU::Vec4 rowSel, rowHover, btn, toggleOn, toggleOff, scroll, menu, field, caret;
+    SU::Vec4 rowSel, rowHover, btn, toggleOn, toggleOff, scroll, menu, field, caret, accent;
     SU::Vec4 pinned;   // amarelo do objeto preso, com contraste garantido sobre o painel do tema
     SU::Vec4 dropOn = sui::Srgb(0.20f, 0.45f, 0.30f);
     SU::Vec4 lockOn = sui::Srgb(0.95f, 0.70f, 0.30f);
@@ -177,7 +177,8 @@ inline constexpr const char* kLockPath = "assets/icons/lock.png";
 inline constexpr std::uint32_t kAllTab = editor::hierarchy_filter::kAllLayers;
 static_assert(kAllTab == editor::scene_layers::kAll);
 inline constexpr std::uint32_t kPlusTab = kAllTab - 1u;          // o "+" do fim da barra
-inline constexpr std::uint32_t kTabHandle = 1u << 20;            // alvos de soltar das abas (as linhas usam 1 + linha)
+inline constexpr std::uint32_t kZoneBase = 1u << 16;             // alvos de drop por linha (3 zonas: 0=Before, 1=Into, 2=After)
+inline constexpr std::uint32_t kTabHandle = 1u << 20;            // alvos de soltar das abas (acima de kZoneBase)
 [[nodiscard]] inline float tabLength(float textW) { return std::clamp(textW + 16.f, 36.f, 120.f); }
 // Deita os itens [from, fim): gira -90 graus em volta de pivot, e o texto passa a ser lido de baixo para cima.
 inline void rotateTabText(std::vector<SR::UIRenderItem>& items, std::size_t from, SU::Vec2 pivot) {

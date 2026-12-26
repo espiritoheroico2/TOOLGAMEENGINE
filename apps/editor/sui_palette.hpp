@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 
 namespace editor::palette {
 
@@ -71,6 +72,17 @@ inline Rgb mixRgb(const Rgb& a, const Rgb& b, float t) {
 inline Rgb textOn(const Rgb& bg) noexcept {
   const float luma = 0.2126f * bg.r + 0.7152f * bg.g + 0.0722f * bg.b;
   return luma > 0.45f ? Rgb{0.04f, 0.05f, 0.07f, 1.f} : Rgb{0.97f, 0.98f, 1.0f, 1.f};
+}
+
+// Tom suave para abas laterais de camadas do usuario (6 cores-base sobre surface, WCAG >= 4.5:1 nos presets).
+inline Rgb layerTabColor(std::uint32_t id, bool selected, const Palette& p) {
+  static constexpr std::array<Rgb, 6> kBase{{
+      {0.28f, 0.56f, 0.96f}, {0.26f, 0.78f, 0.48f}, {0.92f, 0.68f, 0.22f},
+      {0.64f, 0.44f, 0.94f}, {0.92f, 0.42f, 0.38f}, {0.24f, 0.76f, 0.84f},
+  }};
+  const bool light = (0.2126f * p.surface.r + 0.7152f * p.surface.g + 0.0722f * p.surface.b) > 0.5f;
+  const float t = selected ? (light ? 0.24f : 0.28f) : (light ? 0.14f : 0.16f);
+  return mixRgb(p.surface, kBase[id % kBase.size()], t);
 }
 
 // Recalcula os tokens a partir das cores-base (o erro fica como no preset). Usado ao trocar uma cor-base.

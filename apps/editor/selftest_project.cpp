@@ -30,6 +30,8 @@
 
 namespace editor {
 
+static void runAssetRenameRegression(SelfTestContext& t);
+
 void selfTestProject(SelfTestContext& t) {
   const SelfTestCheck& check = t.check;
   Editor& ed = t.ed;
@@ -872,6 +874,37 @@ void selfTestProject(SelfTestContext& t) {
     const float ot = (0.f - oray.o.z) / oray.d.z;
     check(std::fabs(oray.o.x + oray.d.x * ot - 5.f) < 1e-3f && std::fabs(oray.o.y + oray.d.y * ot - 2.5f) < 1e-3f,
           "ortho ray: pixel maps to the visible plane, not to the eye"); }
+  // ---- BUG-300 / BUG-301 / BUG-303: rename de material e textura entre cenas + duplicar extensao composta
+  runAssetRenameRegression(t);
+}
+
+// Regressao BUG-300, BUG-301 e BUG-303: renomear material/textura atualiza cena aberta, cena em disco e Inspector.
+static void runAssetRenameRegression(SelfTestContext& t) {
+  Editor& ed = t.ed;
+  const SelfTestCheck& check = t.check;
+  const fs::path& tmp = t.tmp;
+  std::string err;
+  check(writeTransparentPng((tmp / "Assets" / "mat_tex.png").string(), 4, 4, &err), "bug300: test texture written");
+  material_asset::MaterialAsset m;
+  m.name = "Ouro"; m.texture = "Assets/mat_tex.png";
+  check(material_asset::save(tmp.string(), m, err), "bug301: material Ouro saved");
+  ed.openScene("Main", false);
+  const tool::Entity obj = ed.makeMesh("GoldBox", 0, 0.f, 0.f, 0.f);
+  ed.scene.world().get<MeshRenderer>(obj)->setMaterialName("Ouro");
+  MeshSlotsComp ms; ms.materials = {"Ouro"}; ms.faceSlot = {0};
+  ed.scene.world().add<MeshSlotsComp>(obj, ms);
+  writeTextFile(tmp / "Scenes" / "Outra.scene.json", R"({"entities":[{"name":"E2","mesh":{"material":"Ouro"},"meshSlots":{"materials":["Ouro"]}}]})");
+  ed.selectedMaterialPath = ed.selectedMaterialLoadedPath = "Materials/Ouro.json";
+  ed.selectedMaterialAsset = m;
+  check(renameAsset(ed, "Assets/mat_tex.png", "mat_tex2.png").empty(), "bug300: rename texture used in material");
+  check(ed.selectedMaterialAsset.texture == "Assets/mat_tex2.png", "bug300: open material in Inspector tracks renamed texture");
+  check(renameAsset(ed, "Materials/Ouro.json", "OuroVelho.json").empty(), "bug301: rename material");
+  check(std::string(ed.scene.world().get<MeshRenderer>(obj)->materialName()) == "OuroVelho", "bug301: MeshRenderer tracks renamed material");
+  check(ed.scene.world().get<MeshSlotsComp>(obj)->materials[0] == "OuroVelho", "bug301: MeshSlotsComp tracks renamed material");
+  check(ed.selectedMaterialPath == "Materials/OuroVelho.json" && ed.selectedMaterialAsset.name == "OuroVelho", "bug301: Inspector tracks renamed material");
+  std::string other;
+  check(readTextFile(tmp / "Scenes" / "Outra.scene.json", other) && other.find("\"OuroVelho\"") != std::string::npos, "bug301: disk scene tracks renamed material");
+  ed.destroy(obj);
 }
 
 } // namespace editor

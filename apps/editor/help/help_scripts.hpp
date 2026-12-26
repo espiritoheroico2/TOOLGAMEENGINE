@@ -4,9 +4,88 @@
 
 namespace editor {
 
+static const char* const kHelpScriptsUiCppEn = R"H(# 1. Show or hide a Canvas
+Each Canvas is a scene object. Toggle it by name with `tool::Object(ctx, "CanvasName").active`:
+```
+#include "tool/core/script.hpp"
+
+struct MenuToggle { bool open = false; };
+
+extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) {
+  tool::Object self(ctx);
+  auto& st = tool::state<MenuToggle>(ctx);
+  if (self.input.pressed("jump")) {
+    st.open = !st.open;
+    tool::Object(ctx, "MenuCanvas").active = st.open;
+  }
+}
+```
+# 2. Update text and Bar in real time
+In the Canvas, set a Text to `HP: {vida}` and a Bar with Action `vida` and Max `100`. Your script updates `self.game.set("vida", ...)`:
+```
+#include "tool/core/script.hpp"
+
+struct PlayerHud { float vida = 100.0f; int moedas = 0; };
+
+extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {
+  tool::Object self(ctx);
+  auto& st = tool::state<PlayerHud>(ctx);
+  st.vida = st.vida > 0.0f ? st.vida - 2.0f * dt : 100.0f;
+  self.game.set("vida", st.vida);
+  if (self.input.pressed("jump")) {
+    ++st.moedas;
+    self.game.set("moedas", static_cast<float>(st.moedas));
+  }
+}
+```
+# 3. Notes (ABI 9)
+- Use `tool::state<T>(ctx)` for per-object variables and push them to the HUD via `self.game.set` / `self.game.add` / `self.game.get`.
+- Individual `UiElem` creation/positioning is authored in the Canvas editor and bound via `{variable}`.)H";
+
+static const char* const kHelpScriptsUiCppPt = R"H(# 1. Mostrar ou esconder um Canvas
+Cada Canvas é um objeto da cena. Ligue ou desligue pelo nome com `tool::Object(ctx, "NomeDoCanvas").active`:
+```
+#include "tool/core/script.hpp"
+
+struct MenuToggle { bool open = false; };
+
+extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) {
+  tool::Object self(ctx);
+  auto& st = tool::state<MenuToggle>(ctx);
+  if (self.input.pressed("jump")) {
+    st.open = !st.open;
+    tool::Object(ctx, "MenuCanvas").active = st.open;
+  }
+}
+```
+# 2. Atualizar texto e Bar em tempo real
+No Canvas, coloque `HP: {vida}` num Text e `Action = "vida"` (Max `100`) numa Bar. O script atualiza com `self.game.set("vida", ...)`:
+```
+#include "tool/core/script.hpp"
+
+struct PlayerHud { float vida = 100.0f; int moedas = 0; };
+
+extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {
+  tool::Object self(ctx);
+  auto& st = tool::state<PlayerHud>(ctx);
+  st.vida = st.vida > 0.0f ? st.vida - 2.0f * dt : 100.0f;
+  self.game.set("vida", st.vida);
+  if (self.input.pressed("jump")) {
+    ++st.moedas;
+    self.game.set("moedas", static_cast<float>(st.moedas));
+  }
+}
+```
+# 3. Notas (ABI 9)
+- Use `tool::state<T>(ctx)` para variáveis por objeto e envie para o HUD com `self.game.set` / `self.game.add` / `self.game.get`.
+- Os elementos `UiElem` são montados no editor de Canvas e ligados ao código por `{variavel}`.)H";
+
+inline HelpTopic helpScriptsUiCppTopic() {
+  return {"scripts_ui_cpp", "Scripts", "UI & Canvas in C++", "UI e Canvas em C++", kHelpScriptsUiCppEn, kHelpScriptsUiCppPt};
+}
+
 inline std::vector<HelpTopic> helpScriptTopics() {
-  return {
-  {"script_examples", "Scripts", "Scripts: examples (C++)", "Scripts: exemplos (C++)",
+  return {{"script_examples", "Scripts", "Scripts: examples (C++)", "Scripts: exemplos (C++)",
 joinHelp({R"H(# Before you start
 Scripts are optional: an object has no script until you press "Add Script" in the Inspector. You need Visual Studio with C++ installed.
 To try an example:
@@ -736,8 +815,7 @@ Aperte Tocar, ande até a porta e aperte E. A porta sobe 3 m. Se estiver longe, 
 # Avançado
 Os scripts movem os objetos sem física, então o jogador atravessa a porta fechada. Para bloquear a passagem, dê à porta um corpo físico Cinemático e mova o jogador com "Tool: Move" num corpo Dinâmico, no lugar do script de andar.
 - Duas portas: copie o objeto e renomeie. O script usa a posição do próprio objeto, então cada porta funciona sozinha.
-- Porta trancada: confira uma chave no seu script antes de colocar open como verdadeiro.)H"})},
-  };
+- Porta trancada: confira uma chave no seu script antes de colocar open como verdadeiro.)H"}), helpScriptsUiCppTopic()};
 }
 
 }  // namespace editor

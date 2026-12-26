@@ -308,6 +308,20 @@ void TestBeginnerTopics() {
   }
 }
 
+void TestUiCppHelp() {
+  current = "TestUiCppHelp";
+  for (const char* id : {"canvas", "scripts_ui_cpp"}) {
+    const editor::HelpTopic* t = Find(id);
+    Check(t != nullptr, id);
+    if (!t) continue;
+    for (const std::string& body : Bodies(*t)) {
+      Check(body.find("self.game.set") != std::string::npos, "usa self.game.set (ABI 9)");
+      Check(body.find("tool::Object") != std::string::npos, "usa tool::Object (ABI 9)");
+      Check(body.find("tool::state") != std::string::npos, "usa tool::state (ABI 9)");
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -332,6 +346,7 @@ int main() {
   TestTextsAreUtf8TheFontCanDraw();
   TestScriptExamplesUseKnownKeys();
   TestBeginnerTopics();
+  TestUiCppHelp();
   std::printf("Editor.HelpModel: %d checks, %d failed\n", run, failed);
   return failed == 0 ? 0 : 1;
 }

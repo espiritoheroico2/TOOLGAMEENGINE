@@ -14,6 +14,7 @@ option(SPRITEUI_WITH_TEXT_STB "Build the optional stb_truetype glyph atlas (Spri
 add_library(SpriteUI
     src/Input/InputRouter.cpp
     src/Input/MultiPointerRouter.cpp
+    src/Input/PanelInputSession.cpp
     src/Input/SpatialNavigation.cpp
     src/Animation/ToonMotion.cpp
     src/Animation/Spring.cpp
@@ -21,6 +22,7 @@ add_library(SpriteUI
     src/Layout/LayoutPatterns.cpp
     src/Rendering/DrawList.cpp
     src/Rendering/NineSlice.cpp
+    src/Rendering/ShapeDrawBuilder.cpp
     src/Layout/Layout.cpp
     src/Layout/LayoutTree.cpp
     src/Layout/LayoutBridge.cpp
@@ -63,6 +65,7 @@ add_library(SpriteUI
     src/Widgets/Modal.cpp
     src/Widgets/ColorPicker.cpp
     src/Widgets/Toolbar.cpp
+    src/Widgets/ToolLayoutShell.cpp
     src/Widgets/ProgressBar.cpp
     src/Widgets/TextArea.cpp
     src/Widgets/DragDrop.cpp
@@ -286,6 +289,11 @@ if(SPRITEUI_BUILD_TESTS)
     target_link_libraries(spriteui_layers_input_tests PRIVATE SpriteUi::SpriteUI)
     add_test(NAME SpriteUI.LayersAndInput COMMAND spriteui_layers_input_tests)
 
+    # Sessao de roteamento entre paineis, popups, modais e captura por PointerId (PanelInputSession.hpp).
+    add_executable(spriteui_panel_input_session_tests tests/test_panel_input_session.cpp)
+    target_link_libraries(spriteui_panel_input_session_tests PRIVATE SpriteUi::SpriteUI)
+    add_test(NAME SpriteUI.PanelInputSession COMMAND spriteui_panel_input_session_tests)
+
     # Camada L4 (campo de texto): edicao, selecao, UTF-8, desfazer e persistencia do texto.
     add_executable(spriteui_text_edit_tests tests/test_text_edit.cpp)
     target_link_libraries(spriteui_text_edit_tests PRIVATE SpriteUi::SpriteUI)
@@ -446,6 +454,26 @@ if(SPRITEUI_BUILD_TESTS)
     add_executable(spriteui_window_frame_tests tests/test_window_frame.cpp)
     target_link_libraries(spriteui_window_frame_tests PRIVATE SpriteUi::SpriteUI)
     add_test(NAME SpriteUI.WindowFrame COMMAND spriteui_window_frame_tests)
+
+    # Moldura estendida e host agnostico (WindowChromeHost.hpp): ajuda, resize por bordas, FitTitle e dock/float.
+    add_executable(spriteui_window_chrome_host_tests tests/test_window_chrome_host.cpp)
+    target_link_libraries(spriteui_window_chrome_host_tests PRIVATE SpriteUi::SpriteUI)
+    add_test(NAME SpriteUI.WindowChromeHost COMMAND spriteui_window_chrome_host_tests)
+
+    # Paletas, fade suave, contraste WCAG AA e escala composta (ThemePalette.hpp, UIScale.hpp).
+    add_executable(spriteui_theme_palette_tests tests/test_theme_palette.cpp)
+    target_link_libraries(spriteui_theme_palette_tests PRIVATE SpriteUi::SpriteUI)
+    add_test(NAME SpriteUI.ThemePalette COMMAND spriteui_theme_palette_tests)
+
+    # Casca 4-zonas (ToolLayoutShell.hpp) e linha de botoes (ToolbarRowLayout).
+    add_executable(spriteui_tool_layout_shell_tests tests/test_tool_layout_shell.cpp)
+    target_link_libraries(spriteui_tool_layout_shell_tests PRIVATE SpriteUi::SpriteUI)
+    add_test(NAME SpriteUI.ToolLayoutShell COMMAND spriteui_tool_layout_shell_tests)
+
+    # ShapeList, ShapeDrawBuilder (fontScale) e TextLayoutCache (invalidacao e LRU).
+    add_executable(spriteui_shape_draw_and_cache_tests tests/test_shape_draw_and_cache.cpp)
+    target_link_libraries(spriteui_shape_draw_and_cache_tests PRIVATE SpriteUi::SpriteUI)
+    add_test(NAME SpriteUI.ShapeDrawAndCache COMMAND spriteui_shape_draw_and_cache_tests)
 
     # Barra de menus (MenuBar.hpp): cascata, Escape por nivel, Alt, atraso de submenu, atalhos e rolagem.
     add_executable(spriteui_menu_bar_tests tests/test_menu_bar.cpp)

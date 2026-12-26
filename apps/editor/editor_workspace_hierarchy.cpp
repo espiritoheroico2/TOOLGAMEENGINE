@@ -51,6 +51,22 @@ tool::Entity canvasOfRow(Editor& ed, editor::hierarchy_model::Id rowId) {
   return found;
 }
 
+int hierOrderOf(const tool::World& w, tool::Entity e) {
+  const auto* ho = w.get<ed_::HierOrder>(e);
+  return ho ? ho->order : static_cast<int>(e.index);
+}
+
+std::vector<tool::Entity> sortedEntities(tool::World& w) {
+  std::vector<tool::Entity> out;
+  out.reserve(std::as_const(w).liveCount());
+  w.eachEntity([&](tool::Entity e) { out.push_back(e); });
+  std::stable_sort(out.begin(), out.end(), [&](tool::Entity a, tool::Entity b) {
+    const int oa = hierOrderOf(std::as_const(w), a), ob = hierOrderOf(std::as_const(w), b);
+    return oa != ob ? oa < ob : a.index < b.index;
+  });
+  return out;
+}
+
 }  // namespace
 
 void syncUiElemSelection(Editor& ed) {
@@ -77,9 +93,10 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
     for (int i = 0; i < c.count && i < ed_::kMaxUi; ++i) {
       mix(static_cast<std::uint64_t>(c.items[i].kind));
       for (const char* p = c.items[i].name; *p; ++p) mix(static_cast<unsigned char>(*p));
+      for (const char* p = c.items[i].parentId; *p; ++p) mix(static_cast<unsigned char>(*p));
     }
   });
-  const std::array<std::uint64_t, 17> key{
+  const std::array<std::uint64_t, 18> key{
       w.structuralEpoch(), w.epochOf<ed_::Parent>(), w.epochOf<ed_::Name>(), w.epochOf<ed_::Inactive>(),
       w.epochOf<ed_::Locked>(), canvasHash,
       static_cast<std::uint64_t>(std::as_const(w).count<ed_::CameraComp>()), static_cast<std::uint64_t>(std::as_const(w).count<ed_::GlobalLight>()),
@@ -87,8 +104,8 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
       static_cast<std::uint64_t>(std::as_const(w).count<ed_::ParticleFxComp>()), static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(T("(unnamed)"))),
       static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&w)),   // cena trocada (outro World)
       static_cast<std::uint64_t>(std::as_const(w).count<ed_::MeshRenderer>()), static_cast<std::uint64_t>(std::as_const(w).count<ed_::ScriptComp>()),   // filtro "mesh" e "script"
-      w.epochOf<ed_::SceneLayers>(), w.epochOf<ed_::SceneLayerComp>()};   // barra de camadas
-  static std::array<std::uint64_t, 17> lastKey{};
+      w.epochOf<ed_::SceneLayers>(), w.epochOf<ed_::SceneLayerComp>(), w.epochOf<ed_::HierOrder>()};
+  static std::array<std::uint64_t, 18> lastKey{};
   static bool haveKey = false;
   static std::uint64_t lastLargeRebuildMs = 0;
   static editor::hierarchy_model::Id lastSelected = editor::hierarchy_model::NoId;
@@ -115,7 +132,7 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
   lastKey = key; haveKey = true; lastLargeRebuildMs = nowMs; lastSelected = src.selected;
   if (layers) src.layers = layers->items;
   src.items.reserve(std::as_const(w).liveCount());
-  w.eachEntity([&](tool::Entity e) {
+  for (tool::Entity e : sortedEntities(w)) {
     editor::hierarchy_model::Item item;
     item.id = hierarchyKey(e);
     const tool::Entity par = ed.parentOf(e);
@@ -135,7 +152,7 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
     const std::uint32_t own = item.layer;
     src.items.push_back(std::move(item));
     if (const auto* cv = std::as_const(w).get<ed_::CanvasComp>(e)) appendElemRows(src.items, hierarchyKey(e), *cv, own);
-  });
+  }
   return src;
 }
 
@@ -202,6 +219,12 @@ void applyUiElemRequest(Editor& ed, const editor::hierarchy_panel::Action& a) {
     case A::MoveUp: (void)ce::Move(*cv, i, -1, sel); break;
     case A::MoveDown: (void)ce::Move(*cv, i, 1, sel); break;
     case A::Delete: (void)ce::Delete(*cv, i, sel); break;
+    case A::Reparent:
+      if (editor::hierarchy_model::IsElemId(a.parent) && canvasOfRow(ed, a.parent) == canvas) {
+        (void)ce::SetParent(*cv, i, ce::IndexOfRow(a.parent));
+      }
+      break;
+    case A::Detach: (void)ce::SetParent(*cv, i, ce::kNone); break;
     default: break;
   }
   ed.undoTick(false);
@@ -209,18 +232,39 @@ void applyUiElemRequest(Editor& ed, const editor::hierarchy_panel::Action& a) {
   ed.selectedUiElem = sel >= 0 ? ed_::UiElemSel{canvas, sel} : ed_::UiElemSel{};
 }
 
-// "Add element" (menu do Canvas ou Create): cria o elemento do tipo pedido, com os valores iniciais do tipo, e o seleciona.
-// id vazio = o canvas selecionado.
+// Resolve o Canvas alvo para criar um elemento de UI sem selecao previa: selecionado -> primeiro Canvas livre -> novo Canvas.
+tool::Entity resolveOrCreateCanvas(Editor& ed, bool& created) {
+  created = false;
+  tool::World& w = ed.scene.world();
+  if (w.alive(ed.selected) && w.get<ed_::CanvasComp>(ed.selected) && !editor::isLocked(w, ed.selected)) return ed.selected;
+  tool::Entity found{};
+  w.each<ed_::CanvasComp>([&](tool::Entity e, ed_::CanvasComp&) {
+    if (!w.alive(found) && w.alive(e) && !editor::isLocked(w, e)) found = e;
+  });
+  if (w.alive(found)) return found;
+  created = true;
+  return ed.makeCanvas();
+}
+
+// "Add element" (menu do Canvas, Window ou Create): cria o elemento do tipo pedido e o seleciona.
 void addUiElemFromHierarchy(Editor& ed, editor::hierarchy_model::Id id, int kind) {
   tool::World& w = ed.scene.world();
-  const tool::Entity canvas = id != editor::hierarchy_model::NoId ? hierarchyEntity(id) : ed.selected;
-  ed_::CanvasComp* cv = w.alive(canvas) ? w.get<ed_::CanvasComp>(canvas) : nullptr;
-  if (!cv) { ed.statusLine = T("Select a Canvas first."); return; }
-  if (editor::isLocked(w, canvas)) { ed.statusLine = T("Canvas is locked: unlock it before editing its elements."); return; }
+  const bool fromElem = editor::hierarchy_model::IsElemId(id);
+  const int parentIdx = fromElem ? editor::canvas_elems::IndexOfRow(id) : editor::canvas_elems::kNone;
+  const tool::Entity explicitCanvas = fromElem ? canvasOfRow(ed, id) : (id != editor::hierarchy_model::NoId ? hierarchyEntity(id) : tool::Entity{});
+  if (id != editor::hierarchy_model::NoId && editor::isLocked(w, explicitCanvas)) {
+    ed.statusLine = T("Canvas is locked: unlock it before editing its elements.");
+    return;
+  }
   int sel = ed_::UiElemSel{}.index;
   ed.undoTick(true);
-  const int index = editor::canvas_elems::Add(*cv, kind, sel);
+  bool created = false;
+  const tool::Entity canvas = id != editor::hierarchy_model::NoId ? explicitCanvas : resolveOrCreateCanvas(ed, created);
+  (void)created;
+  ed_::CanvasComp* cv = w.alive(canvas) ? w.get<ed_::CanvasComp>(canvas) : nullptr;
+  const int index = cv ? editor::canvas_elems::Add(*cv, kind, sel, parentIdx) : editor::canvas_elems::kNone;
   ed.undoTick(false);
+  if (!cv) { ed.statusLine = T("Select a Canvas first."); return; }
   if (index < 0) { ed.statusLine = T("Canvas is full."); return; }
   ed.selected = canvas;
   ed.selectedUiElem = ed_::UiElemSel{canvas, index};
@@ -263,6 +307,34 @@ bool applyLayerRequest(Editor& ed, const editor::hierarchy_panel::Action& a) {
   return true;
 }
 
+void applyReorder(Editor& ed, const editor::hierarchy_panel::Action& a) {
+  tool::World& w = ed.scene.world();
+  const tool::Entity child = hierarchyEntity(a.id), target = hierarchyEntity(a.parent);
+  if (!w.alive(child) || !w.alive(target) || child == target) return;
+  const bool firstChild = a.kind == 3;
+  const tool::Entity newParent = firstChild ? target : ed.parentOf(target);
+  if (editor::isLocked(w, child) || (w.alive(newParent) && editor::isLocked(w, newParent))) {
+    ed.statusLine = T("Object is locked: unlock it (padlock) before moving it in the tree.");
+    return;
+  }
+  for (tool::Entity up = newParent; w.alive(up); up = ed.parentOf(up)) if (up == child) return;
+  ed.undoTick(true);
+  if (!(ed.parentOf(child) == newParent)) ed.setParent(child, newParent, true);
+  std::vector<tool::Entity> sibs;
+  for (tool::Entity e : sortedEntities(w)) {
+    if (e != child && ed.parentOf(e) == newParent) sibs.push_back(e);
+  }
+  auto pos = sibs.end();
+  if (firstChild) pos = sibs.begin();
+  else if (auto it = std::find(sibs.begin(), sibs.end(), target); it != sibs.end()) pos = a.kind == 2 ? it + 1 : it;
+  sibs.insert(pos, child);
+  for (int idx = 0; idx < static_cast<int>(sibs.size()); ++idx) {
+    if (auto* ho = w.get<ed_::HierOrder>(sibs[static_cast<std::size_t>(idx)])) ho->order = idx;
+    else w.add<ed_::HierOrder>(sibs[static_cast<std::size_t>(idx)], ed_::HierOrder{idx});
+  }
+  ed.undoTick(false);
+}
+
 }  // namespace
 
 void applyHierarchyRequests(Editor& ed, const editor::hierarchy_panel::Requests& reqs) {
@@ -291,6 +363,7 @@ void applyHierarchyRequests(Editor& ed, const editor::hierarchy_panel::Requests&
         if (locked) ed.statusLine = T("Object is locked: unlock it (padlock) before moving it in the tree.");
         else ed.setParent(e, tool::Entity{}, true);
         break;
+      case A::Reorder: applyReorder(ed, a); break;
       case A::ToggleHidden:
         if (!alive) break;
         ed.setHiddenTree(e, !w.has<ed_::Inactive>(e));

@@ -9,23 +9,23 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Medida | Valor |
 |---|---:|
 | **Bugs identificados** | **355** |
-| **Bugs corrigidos** | **303** (85,4%) |
+| **Bugs corrigidos** | **313** (88,2%) |
 | Corrigidos em parte | 8 |
-| Abertos | 32 |
+| Abertos | 22 |
 | Antigos, a reconferir | 12 |
 | Suspeitas sem prova (fora da conta) | 12 |
 | **Taxa de ocorrência por dia de trabalho** | **8,5** (42 dias com commit) |
-| **Taxa de ocorrência a cada 100 commits** | **109,9** (323 commits) |
+| **Taxa de ocorrência a cada 100 commits** | **109,6** (324 commits) |
 
 ### Por área
 
 | Área | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
-| Editor e UI | 96 | 92 | 1 | 2 | 1 | 95,8% |
+| Editor e UI | 96 | 93 | 1 | 1 | 1 | 96,9% |
 | Render | 70 | 57 | 2 | 5 | 6 | 81,4% |
-| Física | 40 | 36 | 1 | 3 | 0 | 90,0% |
-| Scripts e Narrative | 34 | 23 | 0 | 11 | 0 | 67,6% |
-| Cena e arquivos | 34 | 29 | 1 | 4 | 0 | 85,3% |
+| Física | 40 | 39 | 1 | 0 | 0 | 97,5% |
+| Scripts e Narrative | 34 | 27 | 0 | 7 | 0 | 79,4% |
+| Cena e arquivos | 34 | 31 | 1 | 2 | 0 | 91,2% |
 | Testes e build | 29 | 23 | 1 | 3 | 2 | 79,3% |
 | Light Prism e RT | 23 | 17 | 2 | 2 | 2 | 73,9% |
 | Partículas | 7 | 6 | 0 | 0 | 1 | 85,7% |
@@ -45,7 +45,7 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Período | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
 | Versões 0.4 a 1.0 | 98 | 82 | 5 | 0 | 11 | 83,7% |
-| 2026-12 | 257 | 221 | 3 | 32 | 1 | 86,0% |
+| 2026-12 | 257 | 231 | 3 | 22 | 1 | 89,9% |
 
 <!-- numeros: fim -->
 
@@ -80,10 +80,10 @@ python tools/docs/bugcout.py
 | BUG-288 | 2026-12-24 | Scripts e Narrative | Fora do MCP, a janela de script do objeto e o Play com script novo travam o editor por alguns segundos enquanto compilam. | Aberto | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
 | BUG-298 | 2026-12-24 | Cena e arquivos | Ao fechar o editor, se salvar a cena falhar, o aviso só aparece no log e o editor fecha. | Corrigido | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
 | BUG-299 | 2026-12-24 | Editor e UI | Falha ao gravar as configurações do editor não avisa ninguém. | Corrigido | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
-| BUG-300 | 2026-12-24 | Cena e arquivos | Renomear um arquivo perde as ligações de normal map, script, Animator, Rig, Canvas e das texturas dentro dos materiais. | Aberto | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
-| BUG-301 | 2026-12-24 | Cena e arquivos | Renomear um material solta os objetos que o usavam. | Aberto | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
+| BUG-300 | 2026-12-24 | Cena e arquivos | Renomear um arquivo perde as ligações de normal map, script, Animator, Rig, Canvas e das texturas dentro dos materiais. | Corrigido | [Processo 056](../processos/056_BUGCOUT_ASSETS_RENAME_DUPLICATE.md) |
+| BUG-301 | 2026-12-24 | Cena e arquivos | Renomear um material solta os objetos que o usavam. | Corrigido | [Processo 056](../processos/056_BUGCOUT_ASSETS_RENAME_DUPLICATE.md) |
 | BUG-302 | 2026-12-24 | Editor e UI | O botão "Assign" da janela Assets só põe o arquivo na lista da cena; a dica diz que ele vai para o objeto selecionado. | Corrigido | [Processo 041](../processos/041_PAINTER_SCENES_E_ASSETS_ASSIGN.md) |
-| BUG-303 | 2026-12-24 | Editor e UI | Duplicar `Hero.tool.cpp` ou `Main.scene.json` na janela Assets estraga a extensão, e a cópia deixa de ser script ou cena. | Aberto | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
+| BUG-303 | 2026-12-24 | Editor e UI | Duplicar `Hero.tool.cpp` ou `Main.scene.json` na janela Assets estraga a extensão, e a cópia deixa de ser script ou cena. | Corrigido | [Processo 056](../processos/056_BUGCOUT_ASSETS_RENAME_DUPLICATE.md) |
 | BUG-304 | 2026-12-24 | Scripts e Narrative | `obj.create` sem posição põe câmera e luz na origem, e não onde o menu Criar põe. | Corrigido | [Processo 042](../processos/042_FLOW_OBJETOS_SCRIPTS_E_COPIAS.md) |
 | BUG-305 | 2026-12-24 | Editor e UI | A ajuda diz que dá para arrastar arquivo para os campos do Inspector, mas os campos não aceitam. | Corrigido | [Processo 043](../processos/043_PAINTER_INSPECTOR_DROP_E_MESH_EDITOR.md) |
 | BUG-306 | 2026-12-24 | Física | Objeto desativado durante o Play continua com o corpo físico: some da tela e ainda bate nos outros. | Corrigido | [Processo 009](../processos/009_EDITOR_PLAY.md) |
@@ -122,10 +122,10 @@ python tools/docs/bugcout.py
 | BUG-025 | 2026-12-24 | Scripts e Narrative | O exemplo da Help faz objetos com índices distantes 256 dividirem o mesmo estado. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
 | BUG-026 | 2026-12-24 | Scripts e Narrative | A cópia de um modelo desativado nasce desativada, o que impede usar um molde escondido. | Corrigido | [Processo 042](../processos/042_FLOW_OBJETOS_SCRIPTS_E_COPIAS.md) |
 | BUG-027 | 2026-12-24 | Scripts e Narrative | Cada cópia criada durante o jogo grava e apaga um arquivo de script no disco. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
-| BUG-028 | 2026-12-24 | Scripts e Narrative | O Play recusa blocos que o editor oferece, e 16 das 30 amostras do Narrative são rejeitadas. | Aberto | [Flow 003](../flow/003_NARRATIVE_BLOCOS_QUE_NAO_RODAM.md) |
-| BUG-029 | 2026-12-24 | Scripts e Narrative | As outras 14 amostras do Narrative rodam sem executar nenhuma ação. | Aberto | [Flow 003](../flow/003_NARRATIVE_BLOCOS_QUE_NAO_RODAM.md) |
-| BUG-030 | 2026-12-24 | Scripts e Narrative | O C++ gerado ao salvar o grafo do Narrative não compila em 12 das 30 amostras. | Aberto | [Flow 003](../flow/003_NARRATIVE_BLOCOS_QUE_NAO_RODAM.md) |
-| BUG-031 | 2026-12-24 | Scripts e Narrative | Vários blocos, no C++ gerado, só escrevem uma linha de log em vez de agir. | Aberto | [Flow 003](../flow/003_NARRATIVE_BLOCOS_QUE_NAO_RODAM.md) |
+| BUG-028 | 2026-12-24 | Scripts e Narrative | O Play recusa blocos que o editor oferece, e 16 das 30 amostras do Narrative são rejeitadas. | Corrigido | [Processo 057](../processos/057_BUGCOUT_NARRATIVE_BLOCOS.md) |
+| BUG-029 | 2026-12-24 | Scripts e Narrative | As outras 14 amostras do Narrative rodam sem executar nenhuma ação. | Corrigido | [Processo 057](../processos/057_BUGCOUT_NARRATIVE_BLOCOS.md) |
+| BUG-030 | 2026-12-24 | Scripts e Narrative | O C++ gerado ao salvar o grafo do Narrative não compila em 12 das 30 amostras. | Corrigido | [Processo 057](../processos/057_BUGCOUT_NARRATIVE_BLOCOS.md) |
+| BUG-031 | 2026-12-24 | Scripts e Narrative | Vários blocos, no C++ gerado, só escrevem uma linha de log em vez de agir. | Corrigido | [Processo 057](../processos/057_BUGCOUT_NARRATIVE_BLOCOS.md) |
 | BUG-032 | 2026-12-24 | Scripts e Narrative | O clique de um botão do Canvas não chega ao script. | Corrigido | [Processo 040](../processos/040_FLOW_CANVAS_E_NARRATIVE_SCRIPTS.md) |
 | BUG-033 | 2026-12-24 | Scripts e Narrative | O evento emitido por um bloco do Narrative não chega ao script. | Corrigido | [Processo 040](../processos/040_FLOW_CANVAS_E_NARRATIVE_SCRIPTS.md) |
 | BUG-034 | 2026-12-23 | Editor e UI | No painel Cenas, os botões "Apagar", "Recarregar" e "Guardar" apareciam cortados na largura padrão. | Corrigido | [Processo 041](../processos/041_PAINTER_SCENES_E_ASSETS_ASSIGN.md) |
@@ -135,9 +135,9 @@ python tools/docs/bugcout.py
 | BUG-038 | 2026-12-23 | Editor e UI | No Mesh Editor, o arrasto ficava lento em malhas acima de 40 mil triângulos. | Aberto | [CHANGELOG](CHANGELOG.md) |
 | BUG-039 | 2026-12-23 | Cena e arquivos | Uma textura que falhou ao carregar ficava ausente até reabrir o projeto (o vigia de arquivos ainda não a recarrega sozinho). | Parcial | [CHANGELOG](CHANGELOG.md) |
 | BUG-040 | 2026-12-23 | Light Prism e RT | Com ray tracing por hardware, a luz rebatida sai errada e diferente do modo por software, porque a direção da superfície é inventada (GI e reflexos). | Aberto | [Plano 08](../planos/08_PLANO_GI_LIGHTPRISM_V2.md) |
-| BUG-041 | 2026-12-23 | Física | Mudar a escala de um objeto por script não muda o colisor. | Aberto | [Plano 04](../planos/04_PLANO_ECS_FISICA_E_ESCALA.md) |
-| BUG-042 | 2026-12-23 | Física | Objeto criado por cópia durante o jogo não tem corpo físico. | Aberto | [Plano 04](../planos/04_PLANO_ECS_FISICA_E_ESCALA.md) |
-| BUG-043 | 2026-12-23 | Física | Os blocos de voxel não acompanham o movimento feito por script. | Aberto | [Plano 04](../planos/04_PLANO_ECS_FISICA_E_ESCALA.md) |
+| BUG-041 | 2026-12-23 | Física | Mudar a escala de um objeto por script não muda o colisor. | Corrigido | [Processo 060](../processos/060_BUGCOUT_FISICA_PLAY.md) |
+| BUG-042 | 2026-12-23 | Física | Objeto criado por cópia durante o jogo não tem corpo físico. | Corrigido | [Processo 060](../processos/060_BUGCOUT_FISICA_PLAY.md) |
+| BUG-043 | 2026-12-23 | Física | Os blocos de voxel não acompanham o movimento feito por script. | Corrigido | [Processo 060](../processos/060_BUGCOUT_FISICA_PLAY.md) |
 | BUG-044 | 2026-12-23 | Editor e UI | Desfazer o Apply Transform devolve a malha, mas não a posição, rotação e escala do objeto. | Corrigido | [Processo 043](../processos/043_PAINTER_INSPECTOR_DROP_E_MESH_EDITOR.md) |
 | BUG-045 | 2026-12-23 | Editor e UI | Se outro programa mudar a imagem enquanto há pintura guardada, salvar apaga essa mudança sem aviso. | Corrigido | [Plano 09](../planos/09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) |
 | BUG-046 | 2026-12-23 | Cena e arquivos | Animação: o pivô gravado em cada recorte é ignorado no Play e o personagem treme. | Aberto | [Plano 10](../planos/10_PLANO_ANIMACAO.md) |

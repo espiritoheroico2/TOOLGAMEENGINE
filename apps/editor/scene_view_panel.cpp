@@ -126,8 +126,10 @@ bool ScenePanel::draw(SDL_Renderer* renderer, const Values& v, Requests& out) {
 
   // Moldura por tras (zOrder -2), depois o corpo, a imagem, as sobreposicoes e a barra.
   const SU::Rect frame = frame_.rect();
+  std::vector<SR::ClipRectGPU> clips{{frame.position.x, frame.position.y, frame.position.x + frame.size.x, frame.position.y + frame.size.y}, {img.x, img.y, img.x + img.w, img.y + img.h}};
   view::PaintList list;
   list.owner = sui::handleFor(0);
+  list.clips = &clips;
   Wd::WindowFrameState st;
   st.active = true;
   st.dragging = frame_.dragging();
@@ -143,8 +145,6 @@ bool ScenePanel::draw(SDL_Renderer* renderer, const Values& v, Requests& out) {
   }
   painter_.append(chrome, 0u, list);
 
-  const std::vector<SR::ClipRectGPU> clips{{frame.position.x, frame.position.y, frame.position.x + frame.size.x, frame.position.y + frame.size.y},
-                                           {img.x, img.y, img.x + img.w, img.y + img.h}};
   sdl_.setView(kSceneSlot, v.texture);
   return view::drawPaintList(renderer, sdl_, extractor_, packet_, frameId_, clips, list);
 }

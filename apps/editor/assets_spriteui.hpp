@@ -13,6 +13,9 @@
 // Limites desta primeira versao: o editor de texto so digita no fim do arquivo (sem mover o caret); os menus de
 // contexto sao botoes na barra de acoes.
 #include "window_palette.hpp"
+#include "assets_icons.hpp"
+#include "assets_keys.hpp"
+#include "assets_layout.hpp"
 #include "assets_model.hpp"
 #include "i18n.hpp"
 #include "spriteui_host.hpp"
@@ -143,6 +146,8 @@ class View {
   }
   // Enter: confirma criar/renomear/apagar ou, no texto aberto, quebra a linha.
   void EnterKey();
+  // Atalhos de teclado com o mouse sobre a janela (quando nao esta digitando em campo).
+  void KeyAction(editor::assets_keys::Key k, std::vector<Action>& actions);
   // Roda do mouse: move a lista (linhas) ou o texto (linhas).
   void Scroll(int rows) { state_.scroll -= rows; }
 
@@ -205,8 +210,8 @@ class View {
 
  private:
   static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
-  static constexpr int kMaxRows = AM::kListRows;   // linhas montadas (a grade usa as 4 primeiras)
-  static constexpr int kMaxCols = AM::kIconCols;
+  static constexpr int kMaxRows = editor::assets_layout::kMaxRows;
+  static constexpr int kMaxCols = editor::assets_layout::kMaxCols;
 
   // Ponto dentro do retangulo (borda direita/inferior exclusiva).
   static bool inside(SU::Rect r, SU::Vec2 p) {
@@ -270,11 +275,13 @@ class View {
   // Celula: fracao da linha; com `hidden`, some (largura zero).
   static SU::FlexItem cellStyle(float fraction, bool hidden);
 
-  // Lista (1 coluna de linhas de altura fixa) ou grade de icones (linhas altas com 6 celulas).
+  // Lista (1 coluna de linhas de altura fixa) ou grade de icones (linhas altas com N celulas).
   void applyGridStyles();
+  void applyLayoutMetrics();
+  void applyCompactGeometry(const SU::Rect& content);
 
-  // Ajusta a largura do painel (a altura e fixa, ver Theme::kPanelHeight).
-  void setPanelWidth(float width);
+  // Ajusta a largura do painel.
+  void setPanelWidth(float width, float height);
 
   // ---------- Texto ----------
   Shaped shape(const std::string& utf8, float size) const;
@@ -294,6 +301,8 @@ class View {
 
   // Clique em um elemento: migalha, botao de acao, celula da grade (selecionar/duplo clique), foco dos campos etc.; vira Action para o host.
   void handleClick(const SU::Input::UIEvent& event, std::vector<Action>& actions);
+  bool clickCell(SU::UIHandle target, std::vector<Action>& actions);
+  void clickToolbar(SU::UIHandle target, std::vector<Action>& actions);
 
   // Confirmar: apagar vai ao host; criar ou renomear so se o nome passa nas regras.
   void tryConfirm(std::vector<Action>& actions);
@@ -313,34 +322,40 @@ class View {
 
   // Gera os itens de desenho do conteudo: botoes, filtro, grade de itens, campo de nome e status.
   void addContent(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint);
+  void emitSolid(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, SU::UIHandle owner, SU::Rect r, SU::Vec4 color, float z);
+  void emitText(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, SU::UIHandle owner, const Shaped& shaped, SU::Vec2 origin, SU::Vec4 color, float z);
+  void emitButtonLabel(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, SU::UIHandle h, const std::string& label);
+  void addBars(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint);
+  void addNameRow(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint);
+  void addStatus(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint);
+
+  template <typename SolidFn, typename TextFn>
+  void drawTextGrid(SolidFn& solid, TextFn& text, const SU::Rect& grid) {
+    std::vector<std::string> lines;
+    std::size_t start = 0;
+    for (;;) {
+      const std::size_t nl = state_.text.find('\n', start);
+      lines.push_back(state_.text.substr(start, nl == std::string::npos ? std::string::npos : nl - start));
+      if (nl == std::string::npos) break;
+      start = nl + 1;
+    }
+    const std::size_t first = static_cast<std::size_t>(std::max(0, state_.scroll));
+    for (std::size_t i = 0; i < static_cast<std::size_t>(metrics_.textLines) && first + i < lines.size(); ++i) {
+      const Shaped s = fitShape(lines[first + i], Theme::kFontSize, grid.size.x - 2.f * Theme::kFieldInset);
+      const float y = grid.position.y + 4.f + static_cast<float>(i) * Theme::kTextLineHeight;
+      text(grid_, s, {grid.position.x + Theme::kFieldInset, y}, colors_.text, 0.5f);
+      if (first + i + 1 == lines.size()) {
+        const float cx = grid.position.x + Theme::kFieldInset + s.layout.size.x + 1.f;
+        solid(grid_, {{cx, y}, {1.5f, Theme::kTextLineHeight - 4.f}}, colors_.caret, 0.6f);
+      }
+    }
+  }
 
   // Desenha o conteudo da grade: texto aberto, ou itens (icones ou lista), ou "pasta vazia".
-  // Desenha a area principal: texto aberto (com linhas e cursor), mensagem de vazio ou os itens em lista/grade de icones.
   template <typename SolidFn, typename TextFn, typename ThumbFn>
   void drawGrid(SolidFn& solid, TextFn& text, ThumbFn& thumb) {
     const SU::Rect grid = nodeRect(grid_);
-    if (state_.textOpen) {
-      // Linhas do texto a partir da rolagem; caret no fim.
-      std::vector<std::string> lines;
-      std::size_t start = 0;
-      for (;;) {
-        const std::size_t nl = state_.text.find('\n', start);
-        lines.push_back(state_.text.substr(start, nl == std::string::npos ? std::string::npos : nl - start));
-        if (nl == std::string::npos) break;
-        start = nl + 1;
-      }
-      const std::size_t first = static_cast<std::size_t>(std::max(0, state_.scroll));
-      for (std::size_t i = 0; i < static_cast<std::size_t>(Theme::kTextLines) && first + i < lines.size(); ++i) {
-        const Shaped s = fitShape(lines[first + i], Theme::kFontSize, grid.size.x - 2.f * Theme::kFieldInset);
-        const float y = grid.position.y + 4.f + static_cast<float>(i) * Theme::kTextLineHeight;
-        text(grid_, s, {grid.position.x + Theme::kFieldInset, y}, colors_.text, 0.5f);
-        if (first + i + 1 == lines.size()) {   // caret logo depois da ultima linha (o texto so cresce no fim)
-          const float cx = grid.position.x + Theme::kFieldInset + s.layout.size.x + 1.f;
-          solid(grid_, {{cx, y}, {1.5f, Theme::kTextLineHeight - 4.f}}, colors_.caret, 0.6f);
-        }
-      }
-      return;
-    }
+    if (state_.textOpen) { drawTextGrid(solid, text, grid); return; }
 
     if (visible_.empty() && state_.filter.empty()) {
       const Shaped s = shape(T("This folder is empty."), Theme::kLabelSize);
@@ -353,109 +368,50 @@ class View {
       return;
     }
 
-    for (int r = 0; r < kMaxRows; ++r) {
-      for (int c = 0; c < kMaxCols; ++c) {
+    const palette::Palette& pal = palette::active();
+    const SU::Vec4 accentCol = Srgb(pal.accent.r, pal.accent.g, pal.accent.b);
+    auto makeIconShape = [&](const char* tag) { return shape(tag, Theme::kLabelSize); };
+
+    for (int r = 0; r < metrics_.rows; ++r) {
+      for (int c = 0; c < (state_.iconView ? metrics_.cols : 1); ++c) {
         const std::size_t v = cellVisible(r, c);
         if (v == kNone) continue;
         const AM::Item& it = state_.items[visible_[v]];
         const SU::UIHandle cell = cell_[r][c];
         const SU::Rect cr = nodeRect(cell);
+        const bool selected = (it.rel == state_.selected);
+        if (selected) {
+          const float b = 2.f;
+          solid(cell, {cr.position, {cr.size.x, b}}, accentCol, 0.55f);
+          solid(cell, {{cr.position.x, cr.position.y + cr.size.y - b}, {cr.size.x, b}}, accentCol, 0.55f);
+          solid(cell, {cr.position, {b, cr.size.y}}, accentCol, 0.55f);
+          solid(cell, {{cr.position.x + cr.size.x - b, cr.position.y}, {b, cr.size.y}}, accentCol, 0.55f);
+        }
         if (state_.iconView) {
-          // Icone centralizado; nome embaixo, cortado.
-          const float ix = cr.position.x + (cr.size.x - Theme::kIconSize) * 0.5f;
+          const float ix = cr.position.x + (cr.size.x - metrics_.iconSize) * 0.5f;
           const float iy = cr.position.y + 6.f;
-          drawItemIcon(solid, text, thumb, cell, {{ix, iy}, {Theme::kIconSize, Theme::kIconSize}}, it, true);
-          const Shaped name = fitShape(it.name, Theme::kLabelSize, cr.size.x - 8.f);
-          text(cell, name, {cr.position.x + (cr.size.x - name.layout.size.x) * 0.5f, iy + Theme::kIconSize + 4.f},
+          editor::assets_icons::DrawItem(solid, text, thumb, makeIconShape, cell,
+                                         {{ix, iy}, {metrics_.iconSize, metrics_.iconSize}}, it, true, thumb_);
+          const Shaped name = fitShape(AM::CutMiddle(it.name, 22), Theme::kLabelSize, std::max(16.f, cr.size.x - 8.f));
+          text(cell, name, {cr.position.x + (cr.size.x - name.layout.size.x) * 0.5f, iy + metrics_.iconSize + 4.f},
                colors_.text, 0.5f);
         } else {
-          // Lista: icone pequeno, nome, tipo e tamanho alinhados.
-          drawItemIcon(solid, text, thumb, cell, {{cr.position.x + 8.f, cr.position.y + 5.f}, {16.f, 16.f}}, it, false);
-          const Shaped name = fitShape(it.name, Theme::kLabelSize + 1.f, cr.size.x * 0.55f - 40.f);
+          editor::assets_icons::DrawItem(solid, text, thumb, makeIconShape, cell,
+                                         {{cr.position.x + 8.f, cr.position.y + 5.f}, {16.f, 16.f}}, it, false, thumb_);
+          const Shaped name = fitShape(AM::CutMiddle(it.name, 42), Theme::kLabelSize + 1.f, std::max(24.f, cr.size.x * 0.55f - 40.f));
           const float cy = cr.position.y + (cr.size.y - name.layout.lineHeight) * 0.5f;
           text(cell, name, {cr.position.x + 32.f, cy}, colors_.text, 0.5f);
+          const SU::Vec4 dimCol = selected ? colors_.text : colors_.textDim;
           const Shaped kind = shape(T(kindLabel(it.kind)), Theme::kLabelSize);
-          text(cell, kind, {cr.position.x + cr.size.x * 0.6f, cy}, colors_.textDim, 0.5f);
+          text(cell, kind, {cr.position.x + cr.size.x * 0.6f, cy}, dimCol, 0.5f);
           if (!it.dir) {
             char buf[32];
             std::snprintf(buf, sizeof buf, "%.1f KB", static_cast<double>(it.size) / 1024.0);
             const Shaped size = shape(buf, Theme::kLabelSize);
-            text(cell, size, {cr.position.x + cr.size.x * 0.85f, cy}, colors_.textDim, 0.5f);
+            text(cell, size, {cr.position.x + cr.size.x * 0.85f, cy}, dimCol, 0.5f);
           }
         }
       }
-    }
-  }
-
-  // Icone de um item: miniatura do material se o provedor tem uma; senao o icone generico do tipo.
-  template <typename SolidFn, typename TextFn, typename ThumbFn>
-  void drawItemIcon(SolidFn& solid, TextFn& text, ThumbFn& thumb, SU::UIHandle owner, SU::Rect r, const AM::Item& it, bool withTag) {
-    float uv[4];
-    if (!it.dir && thumb_ && thumb_(it, uv)) {
-      thumb(owner, r, uv, 0.45f);
-      return;
-    }
-    // Icone proprio por tipo (nota musical p/ som, figura correndo p/ animacao): so na grade (icone grande),
-    // na lista de 16px fica o bloco simples como antes. Animacao vem da extensao porque o AssetKind nao a distingue.
-    if (!it.dir && r.size.x >= 40.f) {
-      if (it.kind == AssetKind::Audio) { drawAudioIcon(solid, owner, r); return; }
-      if (it.kind == AssetKind::Sprite || isAnimExt(it.rel)) { drawAnimIcon(solid, owner, r); return; }
-    }
-    drawIcon(solid, text, owner, r, it.kind, it.dir, withTag);
-  }
-
-  // .toolanim pela extensao (o AssetKind cai em Text/generico, por isso detectamos pelo nome).
-  static bool isAnimExt(const std::string& rel) {
-    return rel.size() > 9 && rel.compare(rel.size() - 9, 9, ".toolanim") == 0;
-  }
-
-  // Nota musical (colcheia) feita so de retangulos: cabeca, haste e bandeira. Cor = verde do audio.
-  template <typename SolidFn>
-  void drawAudioIcon(SolidFn& solid, SU::UIHandle owner, SU::Rect r) {
-    solid(owner, r, Srgb(0.431f, 0.784f, 0.510f), 0.45f);
-    const float x = r.position.x, y = r.position.y, w = r.size.x, h = r.size.y;
-    solid(owner, {{x + 0.30f * w, y + 0.58f * h}, {0.22f * w, 0.20f * h}}, colors_.ink, 0.46f);  // cabeca
-    solid(owner, {{x + 0.48f * w, y + 0.26f * h}, {0.06f * w, 0.44f * h}}, colors_.ink, 0.46f);  // haste
-    solid(owner, {{x + 0.48f * w, y + 0.26f * h}, {0.20f * w, 0.08f * h}}, colors_.ink, 0.46f);  // bandeira
-  }
-
-  // Figura correndo (boneco) so de retangulos: cabeca, tronco, pernas abertas e braco. Cor = laranja da animacao.
-  template <typename SolidFn>
-  void drawAnimIcon(SolidFn& solid, SU::UIHandle owner, SU::Rect r) {
-    solid(owner, r, Srgb(0.902f, 0.584f, 0.235f), 0.45f);
-    const float x = r.position.x, y = r.position.y, w = r.size.x, h = r.size.y;
-    solid(owner, {{x + 0.42f * w, y + 0.12f * h}, {0.16f * w, 0.15f * h}}, colors_.ink, 0.46f);  // cabeca
-    solid(owner, {{x + 0.45f * w, y + 0.27f * h}, {0.10f * w, 0.28f * h}}, colors_.ink, 0.46f);  // tronco
-    solid(owner, {{x + 0.30f * w, y + 0.52f * h}, {0.17f * w, 0.07f * h}}, colors_.ink, 0.46f);  // perna de tras (recuada)
-    solid(owner, {{x + 0.53f * w, y + 0.52f * h}, {0.07f * w, 0.28f * h}}, colors_.ink, 0.46f);  // perna da frente
-    solid(owner, {{x + 0.55f * w, y + 0.30f * h}, {0.16f * w, 0.06f * h}}, colors_.ink, 0.46f);  // braco adiantado
-  }
-
-  // Icone do tipo: pasta (aba + corpo) ou bloco colorido com a sigla do tipo (3D, SND, SCN, IMG, TXT).
-  // Desenha o icone de um item: pasta amarela ou ficha do tipo de arquivo (com a etiqueta do tipo se withTag).
-  template <typename SolidFn, typename TextFn>
-  void drawIcon(SolidFn& solid, TextFn& text, SU::UIHandle owner, SU::Rect r, AssetKind kind, bool dir, bool withTag) {
-    if (dir || kind == AssetKind::Folder) {
-      const SU::Vec4 fill = Srgb(0.871f, 0.667f, 0.235f);
-      solid(owner, {r.position, {r.size.x * 0.4f, r.size.y * 0.22f}}, fill, 0.45f);
-      solid(owner, {{r.position.x, r.position.y + r.size.y * 0.18f}, {r.size.x, r.size.y * 0.82f}}, fill, 0.45f);
-      return;
-    }
-    SU::Vec4 fill = Srgb(0.430f, 0.430f, 0.470f);
-    const char* tag = "";
-    switch (kind) {
-      case AssetKind::Model: fill = Srgb(0.353f, 0.588f, 0.902f); tag = "3D"; break;
-      case AssetKind::Audio: fill = Srgb(0.431f, 0.784f, 0.510f); tag = "SND"; break;
-      case AssetKind::Scene: fill = Srgb(0.745f, 0.431f, 0.863f); tag = "SCN"; break;
-      case AssetKind::Image: fill = Srgb(0.902f, 0.471f, 0.471f); tag = "IMG"; break;
-      case AssetKind::Text: fill = Srgb(0.667f, 0.667f, 0.706f); tag = "TXT"; break;
-      default: break;
-    }
-    solid(owner, r, fill, 0.45f);
-    if (withTag && tag[0] != '\0') {
-      const Shaped s = shape(tag, Theme::kLabelSize);
-      text(owner, s, {r.position.x + (r.size.x - s.layout.size.x) * 0.5f, r.position.y + (r.size.y - s.layout.lineHeight) * 0.5f},
-           colors_.ink, 0.46f);
     }
   }
 
@@ -473,7 +429,9 @@ class View {
   SU::Input::UIEventRouter router_;
   SR::RenderExtractor extractor_;
 
-  SU::UIHandle panelHandle_{}, up_{}, crumb_[Theme::kMaxCrumbs]{}, import_{}, newFolder_{}, newFile_{}, newMaterial_{}, list_{}, icons_{};
+  editor::assets_layout::Metrics metrics_{};
+  SU::UIHandle panelHandle_{}, crumbRow_{}, toolRow_{}, actionRow_{}, nameRow_{};
+  SU::UIHandle up_{}, crumb_[Theme::kMaxCrumbs]{}, import_{}, newFolder_{}, newFile_{}, newMaterial_{}, list_{}, icons_{};
   ui_scrollbar::Scrollbar bar_;
   SU::UIHandle filter_{}, grid_{}, row_[kMaxRows]{}, cell_[kMaxRows][kMaxCols]{};
   SU::UIHandle open_{}, add_{}, assign_{}, rename_{}, delete_{}, nameField_{}, confirm_{}, cancel_{}, status_{};
@@ -493,6 +451,9 @@ class View {
   float lastX_ = 0.f, lastY_ = 0.f;
 
   // Menu de contexto (botao direito em um arquivo/pasta): Open, Rename, Duplicate, Copy path, Delete.
+  bool handleContextMenu(const FrameInput& in, std::vector<Action>& actions);
+  bool updateScrollbar(const FrameInput& in);
+  SR::FramePacket buildFramePacket(const FrameInput& in, SU::LayoutScene& scene);
   SU::Rect contextMenuRect() const;
   void addContextMenu(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, float mx, float my);
 

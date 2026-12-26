@@ -38,6 +38,94 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_OnEvent(ToolScriptCtx* ctx, const 
 }
 ```)H";
 
+static const char* const kHelp2dCanvasEn = R"H(# The basics
+A Canvas is a sheet of glass over the game: score, lives, buttons. It does not move with the level.
+1. Press "+ Create" > Canvas.
+2. In the Hierarchy, right-click the Canvas > "Add element" > Text.
+3. Select the element. In the Inspector type the text, then move "Position X (anchor)" and "Position Y (anchor)".
+4. Press Play: the text stays on the screen.
+# Position and size
+Position is the top left corner of the element, as a fraction of the canvas: 0 is left or top, 1 is right or bottom. "Width" and "Height" are fractions too. "Order Z" decides who is in front.
+The Canvas itself has "Anchor X/Y", "Offset X/Y", "Canvas width" and "Canvas height". "Resize" = "Scale with camera" makes it grow with the screen.
+# Showing variables
+Write the name of a variable between braces: {moedas}. The variables are the ones of the Narrative Controller. A Bar has "Variable" and "Full at" instead.
+A name that does not exist shows 0 and warns once in the Console (TOOL-W171). Check the spelling.
+# Buttons
+1. Add a Button and fill "Event name (on click)", for example abrir.
+2. In the Narrative Controller, add a "trigger" node with event abrir and link what should happen.
+3. Press Play and click the button.
+Names starting with add_, sub_ or reset_ change a variable without any graph: add_moedas adds 1 to moedas.
+If the name is an action of the Input Map (jump, moveX-, moveX+), the button also presses that action while it is held. That is how you make buttons for a phone; several fingers work at once.
+The click goes to the Narrative Controller, not straight to your script. To reach a script, use an "action" node with name send and argument Object|event.
+# Controlling Canvas from C++ (ABI 9)
+In C++, a Canvas is a scene object. Show or hide it with `active`, and update `{variable}` texts or `Bar` values with `self.game.set(...)`:
+```
+#include "tool/core/script.hpp"
+
+struct HudState { float hp = 100.0f; bool open = true; };
+
+extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {
+  tool::Object self(ctx);
+  auto& st = tool::state<HudState>(ctx);
+  if (self.input.pressed("jump")) {
+    st.open = !st.open;
+    tool::Object(ctx, "HudCanvas").active = st.open;   // show or hide whole Canvas
+  }
+  st.hp = st.hp > 0.0f ? st.hp - 5.0f * dt : 100.0f;
+  self.game.set("vida", st.hp);   // updates {vida} in Text and Bar with Action = "vida"
+}
+```
+# Advanced
+- Hide a whole screen at the start: turn off "Visible in game". The "action" node ui_show (argument: the Canvas name) shows it, ui_hide hides it.
+- Other kinds: Panel, Image, Window (can hold child elements), Menu, List, Inventory and List container.
+- Text in its box: "Text horizontal" and "Text vertical" choose left, center or right and top, middle or bottom; "Text margin" keeps it away from the edge. To line text up with an icon, give both the same "Position Y" and "Height" and set "Text vertical" to Middle.)H";
+
+static const char* const kHelp2dCanvasPt = R"H(# O básico
+O Canvas é um vidro na frente do jogo: placar, vidas, botões. Ele não anda junto com a fase.
+1. Aperte "+ Criar" > Canvas.
+2. Na Hierarchy, botão direito no Canvas > "Adicionar elemento" > Texto.
+3. Selecione o elemento. No Inspector escreva o texto e mexa em "Posição X (âncora)" e "Posição Y (âncora)".
+4. Aperte Play: o texto fica na tela.
+# Posição e tamanho
+A posição é o canto de cima à esquerda do elemento, em fração do canvas: 0 é esquerda ou topo, 1 é direita ou base. "Largura" e "Altura" também são frações. "Ordem Z" decide quem fica na frente.
+O próprio Canvas tem "Âncora X/Y", "Offset X/Y", "Largura do canvas" e a altura. "Redimensionar" = "Escalar com a câmera" faz ele crescer com a tela.
+# Mostrar variáveis
+Escreva o nome da variável entre chaves: {moedas}. As variáveis são as do Controlador Narrativo. O elemento Barra usa "Variável" e "Cheio em".
+Um nome que não existe mostra 0 e avisa uma vez no Console (TOOL-W171). Confira a grafia.
+# Botões
+1. Adicione um elemento "Botão" e preencha "Nome do evento (ao clicar)", por exemplo abrir.
+2. No Controlador Narrativo, crie um nó "trigger" com o evento abrir e ligue o que deve acontecer.
+3. Aperte Play e clique no botão.
+Nomes que começam com add_, sub_ ou reset_ mudam uma variável sem grafo nenhum: add_moedas soma 1 em moedas.
+Se o nome é uma ação do Mapa de botões (jump, moveX-, moveX+), o botão também aperta essa ação enquanto está segurado. É assim que se faz botão para celular; vários dedos valem ao mesmo tempo.
+O clique vai para o Controlador Narrativo, não direto para o seu script. Para chegar num script, use um nó "action" com nome send e argumento Objeto|evento.
+# Controlando o Canvas em C++ (ABI 9)
+Em C++, um Canvas é um objeto da cena. Mostre ou esconda com `active`, e atualize textos `{variavel}` ou barras `Bar` com `self.game.set(...)`:
+```
+#include "tool/core/script.hpp"
+
+struct HudState { float hp = 100.0f; bool open = true; };
+
+extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {
+  tool::Object self(ctx);
+  auto& st = tool::state<HudState>(ctx);
+  if (self.input.pressed("jump")) {
+    st.open = !st.open;
+    tool::Object(ctx, "HudCanvas").active = st.open;   // mostra ou esconde o Canvas inteiro
+  }
+  st.hp = st.hp > 0.0f ? st.hp - 5.0f * dt : 100.0f;
+  self.game.set("vida", st.hp);   // atualiza {vida} em Text e Bar com Action = "vida"
+}
+```
+# Avançado
+- Tela escondida no começo: desligue "Visível no jogo". O nó "action" ui_show (argumento: o nome do Canvas) mostra, ui_hide esconde.
+- Outros tipos: Painel, Imagem, Janela (aceita elementos filhos), Menu, Lista, Inventory e List container.
+- Texto na caixa: "Texto na horizontal" e "Texto na vertical" escolhem esquerda, centro ou direita e topo, meio ou base; "Margem do texto" afasta da borda. Para alinhar com um ícone, dê aos dois a mesma "Posição Y" e "Altura" e deixe "Texto na vertical" em Meio.)H";
+
+inline HelpTopic help2dCanvasTopic() {
+  return {"canvas", "Windows", "Canvas (screen UI)", "Canvas (interface na tela)", kHelp2dCanvasEn, kHelp2dCanvasPt};
+}
+
 inline std::vector<HelpTopic> help2dTopics() {
   return {
   {"game_2d", "Basics", "Making a 2D game", "Como montar um jogo 2D",
@@ -134,53 +222,7 @@ Um botão com o nome de uma ação aperta essa ação, e continua mandando o eve
 - Placar: self.game.add("moedas", 1). O Canvas mostra com {moedas}. Antes, crie a variável no Controlador Narrativo.
 - Sem código: a ferramenta "On Collision" também funciona com corpos 2D.)H"},
 
-  {"canvas", "Windows", "Canvas (screen UI)", "Canvas (interface na tela)",
-R"H(# The basics
-A Canvas is a sheet of glass over the game: score, lives, buttons. It does not move with the level.
-1. Press "+ Create" > Canvas.
-2. In the Hierarchy, right-click the Canvas > "Add element" > Text.
-3. Select the element. In the Inspector type the text, then move "Position X (anchor)" and "Position Y (anchor)".
-4. Press Play: the text stays on the screen.
-# Position and size
-Position is the top left corner of the element, as a fraction of the canvas: 0 is left or top, 1 is right or bottom. "Width" and "Height" are fractions too. "Order Z" decides who is in front.
-The Canvas itself has "Anchor X/Y", "Offset X/Y", "Canvas width" and "Canvas height". "Resize" = "Scale with camera" makes it grow with the screen.
-# Showing variables
-Write the name of a variable between braces: {moedas}. The variables are the ones of the Narrative Controller. A Bar has "Variable" and "Full at" instead.
-A name that does not exist shows 0 and warns once in the Console (TOOL-W171). Check the spelling.
-# Buttons
-1. Add a Button and fill "Event name (on click)", for example abrir.
-2. In the Narrative Controller, add a "trigger" node with event abrir and link what should happen.
-3. Press Play and click the button.
-Names starting with add_, sub_ or reset_ change a variable without any graph: add_moedas adds 1 to moedas.
-If the name is an action of the Input Map (jump, moveX-, moveX+), the button also presses that action while it is held. That is how you make buttons for a phone; several fingers work at once.
-The click goes to the Narrative Controller, not straight to your script. To reach a script, use an "action" node with name send and argument Object|event.
-# Advanced
-- Hide a whole screen at the start: turn off "Visible in game". The "action" node ui_show (argument: the Canvas name) shows it, ui_hide hides it.
-- Other kinds: Panel, Image, Window, Menu, List, Inventory and List container.
-- Text in its box: "Text horizontal" and "Text vertical" choose left, center or right and top, middle or bottom; "Text margin" keeps it away from the edge. To line text up with an icon, give both the same "Position Y" and "Height" and set "Text vertical" to Middle.)H",
-R"H(# O básico
-O Canvas é um vidro na frente do jogo: placar, vidas, botões. Ele não anda junto com a fase.
-1. Aperte "+ Criar" > Canvas.
-2. Na Hierarchy, botão direito no Canvas > "Adicionar elemento" > Texto.
-3. Selecione o elemento. No Inspector escreva o texto e mexa em "Posição X (âncora)" e "Posição Y (âncora)".
-4. Aperte Play: o texto fica na tela.
-# Posição e tamanho
-A posição é o canto de cima à esquerda do elemento, em fração do canvas: 0 é esquerda ou topo, 1 é direita ou base. "Largura" e "Altura" também são frações. "Ordem Z" decide quem fica na frente.
-O próprio Canvas tem "Âncora X/Y", "Offset X/Y", "Largura do canvas" e a altura. "Redimensionar" = "Escalar com a câmera" faz ele crescer com a tela.
-# Mostrar variáveis
-Escreva o nome da variável entre chaves: {moedas}. As variáveis são as do Controlador Narrativo. O elemento Barra usa "Variável" e "Cheio em".
-Um nome que não existe mostra 0 e avisa uma vez no Console (TOOL-W171). Confira a grafia.
-# Botões
-1. Adicione um elemento "Botão" e preencha "Nome do evento (ao clicar)", por exemplo abrir.
-2. No Controlador Narrativo, crie um nó "trigger" com o evento abrir e ligue o que deve acontecer.
-3. Aperte Play e clique no botão.
-Nomes que começam com add_, sub_ ou reset_ mudam uma variável sem grafo nenhum: add_moedas soma 1 em moedas.
-Se o nome é uma ação do Mapa de botões (jump, moveX-, moveX+), o botão também aperta essa ação enquanto está segurado. É assim que se faz botão para celular; vários dedos valem ao mesmo tempo.
-O clique vai para o Controlador Narrativo, não direto para o seu script. Para chegar num script, use um nó "action" com nome send e argumento Objeto|evento.
-# Avançado
-- Tela escondida no começo: desligue "Visível no jogo". O nó "action" ui_show (argumento: o nome do Canvas) mostra, ui_hide esconde.
-- Outros tipos: Painel, Imagem, Janela, Menu, Lista, Inventory e List container.
-- Texto na caixa: "Texto na horizontal" e "Texto na vertical" escolhem esquerda, centro ou direita e topo, meio ou base; "Margem do texto" afasta da borda. Para alinhar com um ícone, dê aos dois a mesma "Posição Y" e "Altura" e deixe "Texto na vertical" em Meio.)H"},
+  help2dCanvasTopic(),
 
   {"sprite_editor", "Windows", "Sprite Editor", "Editor de Sprite",
 R"H(# The basics

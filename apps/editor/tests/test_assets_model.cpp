@@ -1,6 +1,8 @@
 // Modelo da janela Assets (assets_model.hpp): migalhas e subir, ordem e filtro, acoes por tipo (duplo clique e menu),
 // nome de cena, validacao, e a selecao depois de renomear ou apagar. Sem janela. Roda como Editor.AssetsModel.
 #include "test_summary.hpp"
+#include "assets_keys.hpp"
+#include "assets_layout.hpp"
 #include "assets_model.hpp"
 #include "test_summary.hpp"
 
@@ -14,6 +16,29 @@ int gFailures = 0;
 void Check(bool ok, const char* what) {
   std::printf("%s: %s\n", ok ? "ok" : "FALHOU", what);
   if (!ok) ++gFailures;
+}
+
+void TestPlan002Model() {
+  namespace AM = editor::assets_model;
+  const auto compactM = editor::assets_layout::Compute(973.f, 214.f, true);
+  Check(compactM.compact && compactM.rows >= 1 && compactM.cols >= 1, "layout compacto com altura baixa");
+  const auto tallList = editor::assets_layout::Compute(728.f, 644.f, false);
+  Check(!tallList.compact && static_cast<float>(tallList.rows) * tallList.rowHeight <= tallList.gridHeight,
+        "lista na janela alta nao passa da grade");
+  Check(AM::MaxScroll(30, compactM.cols, compactM.rows) >= 0 && AM::MaxScroll(1000, compactM.cols, compactM.rows) > 10,
+        "rolagem elastica alcanca o fim");
+  AM::State st;
+  st.textOpen = true; st.text = "abc"; st.textSaved = "abc";
+  Check(!AM::TextDirty(st), "texto igual ao salvo nao e sujo");
+  st.text = "abcd";
+  Check(AM::TextDirty(st), "texto alterado e sujo");
+  const std::string cut = AM::CutMiddle("very_long_asset_filename_with_extension.png", 20);
+  Check(cut.size() <= 20 && cut.find("...") != std::string::npos && cut.rfind(".png") == cut.size() - 4,
+        "corte no meio mantem a extensao");
+  using K = editor::assets_keys::Key;
+  Check(editor::assets_keys::Step(0, 10, 4, K::Right) == 1 && editor::assets_keys::Step(1, 10, 4, K::Below) == 5 &&
+        editor::assets_keys::Step(5, 10, 4, K::Above) == 1 && editor::assets_keys::Step(1, 10, 4, K::Left) == 0,
+        "teclado navega na grade");
 }
 
 }  // namespace
@@ -84,5 +109,6 @@ int main() {
   Check(AM::ClampIconSize(10.f) == 48.f && AM::ClampIconSize(500.f) == 140.f, "tamanho do icone entre 48 e 140");
   Check(AM::Columns(400.f, 84.f, 8.f) == 4 && AM::Columns(10.f, 84.f, 8.f) == 1, "colunas do grid (pelo menos 1)");
 
+  TestPlan002Model();
   return editor::tests::finish(gFailures);
 }

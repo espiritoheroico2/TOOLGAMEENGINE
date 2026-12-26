@@ -30,6 +30,7 @@ constexpr int kUiEntryLen = 32;
 // Elemento de UI dentro de um canvas: posicao e tamanho em fracao do canvas, cor, texto e acao do botao.
 struct UiElem {
   char id[32] = "";   // id unico do elemento no jogo inteiro, gerado na criacao (ver ui_ids.hpp): "e" + base36
+  char parentId[32] = "";   // id da Window pai no mesmo Canvas (vazio = raiz do Canvas)
   int region = 0;     // regiao do canvas onde o elemento esta (calculada pelo editor, ver canvas_regions.hpp)
   int z = 0;          // ordem Z: o de valor maior fica por cima dos outros
   int kind = 0; char text[64] = "Text"; float x = 0.05f, y = 0.05f, w = 0.2f, h = 0.08f; float color[4] = {1.f, 1.f, 1.f, 1.f};
@@ -119,6 +120,7 @@ inline tool::Json itemsJson(const CanvasComp& c) {
     tool::Json q = tool::Json::object();
     q.set("kind", it.kind); q.set("text", std::string(it.text)); q.set("action", std::string(it.action));
     q.set("id", std::string(it.id)); q.set("region", static_cast<double>(it.region)); q.set("z", static_cast<double>(it.z));
+    if (it.parentId[0] != 0) q.set("parentId", std::string(it.parentId));
     q.set("rect", ser::vec(&it.x, 4)); q.set("color", ser::vec(it.color, 4));
     q.set("max", static_cast<double>(it.maxValue)); q.set("font", static_cast<double>(it.fontScale)); q.set("scale", static_cast<double>(it.scale));
     q.set("radius", static_cast<double>(it.radius));
@@ -191,6 +193,7 @@ inline void readItems(const tool::Json& arr, CanvasComp& c) {
     it.kind = std::clamp(static_cast<int>(q["kind"].asNumber(0)), 0, static_cast<int>(UiKind::Count) - 1);
     ser::copyStr(it.text, sizeof it.text, q["text"].asString()); ser::copyStr(it.action, sizeof it.action, q["action"].asString());
     ser::copyStr(it.id, sizeof it.id, q["id"].asString());
+    ser::copyStr(it.parentId, sizeof it.parentId, q["parentId"].asString());
     if (ui_ids::parse(it.id) == 0) ser::copyStr(it.id, sizeof it.id, ui_ids::next());   // sem id valido: gera um novo
     else ui_ids::observe(it.id);                                                       // novos ids nao repetem este
     it.z = static_cast<int>(q["z"].asNumber(static_cast<double>(c.count - 1)));

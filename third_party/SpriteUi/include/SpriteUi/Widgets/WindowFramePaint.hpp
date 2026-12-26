@@ -27,6 +27,7 @@ struct WindowFrameColors {
     Vec4 headerInactive{0.12f, 0.13f, 0.16f, 1.0f};
     Vec4 headerDragging{0.22f, 0.25f, 0.34f, 1.0f};
     Vec4 glyph{0.9f, 0.92f, 0.95f, 1.0f};
+    Vec4 helpBubble{0.20f, 0.22f, 0.28f, 1.0f};
 };
 
 // Espessura e tamanho dos tracos dos botoes (linha de minimizar e X de fechar).

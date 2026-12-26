@@ -28,8 +28,29 @@ inline constexpr float kDefaultUIScale = 1.25f; // 125 por cento
 inline constexpr float kMinUIScale = 0.5f;
 inline constexpr float kMaxUIScale = 4.0f;
 
+// Grade tipografica base em pixels logicos (multiplos de 4 px antes da escala do usuario).
+struct UITypographyMetrics {
+    float caption = 11.0f;
+    float body = 12.0f;
+    float title = 14.0f;
+    float rowHeight = 28.0f;
+    float controlHeight = 24.0f;
+    float barHeight = 32.0f;
+    float gapInner = 4.0f;
+    float gapOuter = 12.0f;
+    float boldOffset = 0.7f;
+};
+
 // Escala valida no intervalo [kMinUIScale, kMaxUIScale]. Valor nao finito ou nao positivo volta ao padrao.
 [[nodiscard]] float SanitizeUIScale(float uiScale) noexcept;
+
+// Compoe escala de texto do usuario com fator da interface, clampando no intervalo valido.
+[[nodiscard]] float ComposedUIScale(float textSetting, float interfaceFactor) noexcept;
+
+// Escala a grade tipografica pelo fator composto (valores nao finitos voltam a 1.0).
+[[nodiscard]] UITypographyMetrics ScaleTypography(
+    float composedScale,
+    const UITypographyMetrics& base = {}) noexcept;
 
 // Tamanho do em de rasterizacao (bucket) para um texto logico nesta escala.
 [[nodiscard]] std::uint32_t BitmapRasterSizeFor(float logicalFontSize, float uiScale,

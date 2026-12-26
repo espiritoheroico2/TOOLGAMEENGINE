@@ -69,7 +69,10 @@ inline std::string materialOf(const std::string& rel) {
 
 // Nome da copia: "Hero.tool.cpp" -> "Hero_copy.tool.cpp". A extensao dupla e o que faz o arquivo ser script, cena etc.
 inline std::string copyName(const std::string& file, int n, bool folder) {
-  static constexpr std::string_view kDouble[] = {".tool.cpp", ".scene.json", ".narr.json", ".sprite.json", ".shadernodes.json", ".shadergraph.json"};
+  static constexpr std::string_view kDouble[] = {
+      ".tool.cpp", ".tool.js", ".scene.json", ".narr.json", ".narrative.json",
+      ".sprite.json", ".anim.json", ".rig.json", ".canvas.json",
+      ".shadernodes.json", ".shadergraph.json"};
   std::size_t cut = folder ? file.size() : file.rfind('.');
   if (cut == std::string::npos || cut == 0) cut = file.size();
   if (!folder)

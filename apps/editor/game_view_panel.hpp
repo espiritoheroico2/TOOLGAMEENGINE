@@ -216,6 +216,7 @@ public:
     }
     view::PaintList list;
     list.owner = sui::handleFor(0);
+    list.clips = &clips;
     if (framed) {
       ToolEngine::SpriteUi::Widgets::WindowFrameState st;
       st.active = true;

@@ -115,7 +115,7 @@ void Editor::deliverUiEvents(const std::vector<std::string>& evs) {
   }
 }
 
-// Acoes disponiveis nos blocos "action" do grafo.
+// Acoes disponiveis nos blocos do grafo (action, spawn, destroy, move, particle, ui, audio, material, camera, dialogue, quest, damage).
 void Editor::narrativeAction(const std::string& name, const std::string& arg) {
   auto& w = scene.world();
   if (name == "log") tool::logInfo("[narrative] " + arg);
@@ -131,6 +131,25 @@ void Editor::narrativeAction(const std::string& name, const std::string& arg) {
   }
   else if (name == "ui_show" || name == "ui_hide") { const tool::Entity t = findByName(arg); if (auto* u = w.alive(t) ? w.get<CanvasComp>(t) : nullptr) u->visible = name == "ui_show"; }
   else if (name == "particles_on" || name == "particles_off") { const tool::Entity t = findByName(arg); if (auto* p = w.alive(t) ? w.get<ParticleFxComp>(t) : nullptr) p->playing = name == "particles_on"; }
+  else if (name == "move") {
+    const size_t bar = arg.find('|');
+    const tool::Entity t = findByName(arg.substr(0, bar));
+    if (auto* tr = w.alive(t) ? w.get<Transform>(t) : nullptr; tr && bar != std::string::npos) {
+      float dx = 0.f, dy = 0.f, dz = 0.f;
+      if (std::sscanf(arg.substr(bar + 1).c_str(), "%f,%f,%f", &dx, &dy, &dz) == 3) { tr->pos[0] += dx; tr->pos[1] += dy; tr->pos[2] += dz; }
+    }
+  } else if (name == "ui") {
+    const size_t bar = arg.find('|');
+    const tool::Entity t = findByName(arg.substr(0, bar));
+    if (auto* u = w.alive(t) ? w.get<CanvasComp>(t) : nullptr) u->visible = true;
+    tool::logInfo("[narrative:ui] " + arg);
+  } else if (name == "particle") {
+    const tool::Entity t = findByName(arg);
+    if (auto* p = w.alive(t) ? w.get<ParticleFxComp>(t) : nullptr) p->playing = true;
+    tool::logInfo("[narrative:particle] " + arg);
+  } else if (name == "audio" || name == "material" || name == "camera" || name == "dialogue" || name == "quest" || name == "damage") {
+    tool::logInfo("[narrative:" + name + "] " + arg);
+  }
   else tool::logWarn("[narrative] unknown action '" + name + "'");
 }
 

@@ -37,7 +37,7 @@ inline Color rgbaF(float r, float g, float b, float a) {
   return Rgba(q(r), q(g), q(b), q(a));
 }
 
-enum class ShapeKind : std::uint8_t { Line, RoundRect, CircleFilled, Ring, Triangle, Text, Panel, Image };
+enum class ShapeKind : std::uint8_t { Line, RoundRect, RoundRectTop, CircleFilled, Ring, Triangle, Text, Panel, Image, PushClip, PopClip };
 
 // Uma forma. Campos sem uso no tipo ficam zerados: a/b = pontos, c = terceiro ponto (triangulo), r = raio, espessura
 // ou largura maxima do texto, radius = cantos (retangulo e painel), size = fonte (texto), centered = texto centrado
@@ -77,6 +77,13 @@ public:
   void rectFilled(Pixel a, Pixel b, Color col, float radius = 0.f) {
     add({ShapeKind::RoundRect, a, b, {}, 0.f, 0.f, radius, 0.f, false, col, {}});
   }
+  // Retangulo cheio com apenas os dois cantos superiores arredondados (cabecalho de Window).
+  void rectFilledTop(Pixel a, Pixel b, Color col, float radius = 0.f) {
+    add({ShapeKind::RoundRectTop, a, b, {}, 0.f, 0.f, radius, 0.f, false, col, {}});
+  }
+  // Empilha um recorte (intersecao com o recorte atual) para conter elementos filhos; parear com popClip().
+  void pushClip(Pixel a, Pixel b) { add({ShapeKind::PushClip, a, b, {}}); }
+  void popClip() { add({ShapeKind::PopClip, {}, {}, {}}); }
   // Fundo de painel com borda (Elements::Panel da SpriteUI). Os textos gravados antes dele ficam embaixo dele.
   // thickness: espessura da borda em pixels (1 por padrao, como o painel da SpriteUi).
   void panel(Pixel a, Pixel b, float radius, Color fill, Color edge, float thickness = 1.f) {

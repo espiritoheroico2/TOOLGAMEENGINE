@@ -63,6 +63,14 @@ int main() {
     Check(Contrast(p.text, p.panel) >= 4.5 && Contrast(p.text, p.surface) >= 4.5, label.c_str());
     const std::string dim = std::string("contraste do rotulo >= 3 em ") + p.name;
     Check(Contrast(p.textDim, p.panel) >= 3.0 && Contrast(p.textDim, p.surface) >= 3.0, dim.c_str());
+    // 4. Abas coloridas de layers (6 tons) mantendo WCAG AA (>= 4.5:1) normal e selecionada.
+    for (std::uint32_t id = 1; id <= 6; ++id) {
+      for (const bool sel : {false, true}) {
+        const P::Rgb bg = P::layerTabColor(id, sel, p);
+        Check(InRange(bg) && Contrast(p.text, bg) >= 4.5, "aba colorida de layer >= 4.5:1");
+        Check(Contrast(P::textOn(bg), bg) >= 4.5, "textOn em aba colorida >= 4.5:1");
+      }
+    }
   }
 
   return editor::tests::finish(gFailures);

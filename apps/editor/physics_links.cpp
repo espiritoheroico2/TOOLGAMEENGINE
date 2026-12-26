@@ -137,7 +137,8 @@ void joinPhysics(Editor& ed, const std::vector<tool::Entity>& born) {
     ed.pushRuntimeBody(e);
   }
   if (play.ents.empty()) return;
-  if (!play.built) { play.world.Rebuild(play.tf, play.rb, play.col); play.built = true; }
+  play.world.Rebuild(play.tf, play.rb, play.col);   // novos corpos (copias/ativados) entram na BVH4 na mesma hora
+  play.built = true;
   for (size_t i = doll0; i < dolls.size(); ++i) buildRagdoll(ed, dolls[i]);
   for (size_t i = car0; i < cars.size();) {
     if (buildVehicle(ed, cars[i])) ++i;

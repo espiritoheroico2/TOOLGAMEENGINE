@@ -34,7 +34,8 @@ inline void drawWindow(view::ShapeList& out, view::Pixel a, view::Pixel b, const
                        const std::string& title) {
   canvas_paint::drawBox(out, a, b, canvas_paint::shapeColor(color), view::Rgba(255, 255, 255, 140), radius, true);
   const float th = std::min(fs * 2.f, (b.y - a.y) * 0.5f);   // faixa de titulo, no maximo metade da janela
-  out.rectFilled({a.x + 1.f, a.y + 1.f}, {b.x - 1.f, a.y + th}, shade(color, 0.45f), 0.f);
+  const float ir = std::max(0.f, canvas_paint::clampRadius(radius, b.x - a.x, b.y - a.y) - 1.f);
+  out.rectFilledTop({a.x + 1.f, a.y + 1.f}, {b.x - 1.f, a.y + th}, shade(color, 0.45f), ir);
   out.line({a.x + 1.f, a.y + th}, {b.x - 1.f, a.y + th}, 1.f, view::Rgba(255, 255, 255, 110));
   if (!title.empty()) out.text({a.x + fs * 0.6f, a.y + (th - fs) * 0.5f}, title, fs, view::Rgba(255, 255, 255), false, b.x - a.x - fs);
 }

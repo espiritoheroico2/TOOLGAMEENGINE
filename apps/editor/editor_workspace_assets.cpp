@@ -214,18 +214,19 @@ const editor::assets_model::Item* assetItemOf(const editor::assets_model::State&
 void openAssetText(Editor& ed, editor::assets_model::State& s, const editor::assets_model::Item& it) {
   namespace AM = editor::assets_model;
   if (!AM::TextEditable(it.size)) {
-    s.status = "File too large to edit here (60 KB limit)";
+    s.status = T("File too large to edit here (60 KB limit)");
     return;
   }
   std::string text;
   if (!ed_::readTextFile(ed.project.resolve(it.rel), text, 60000)) {
-    s.status = "Could not read the file.";
+    s.status = T("Could not read the file.");
     return;
   }
   AM::Finish(s);
   s.textOpen = true;
   s.textPath = it.rel;
   s.text = std::move(text);
+  s.textSaved = s.text;
   s.status.clear();
   s.scroll = 0;
 }
@@ -237,6 +238,8 @@ void openAssetItem(Editor& ed, editor::assets_model::State& s, const editor::ass
     case AM::Open::EnterFolder:
       s.folder = it.rel;
       s.selected.clear();
+      s.filter.clear();
+      s.filterFocus = false;
       s.scroll = 0;
       break;
     case AM::Open::Instantiate: ed_::instantiateAsset(ed, it.rel); break;
@@ -270,11 +273,11 @@ void confirmAsset(Editor& ed, editor::assets_model::State& s) {
     AM::Finish(s);
   } else if (s.mode == AM::State::Mode::NewFile) {
     if (std::filesystem::exists(base / s.name, ec)) {
-      s.status = "A file with that name already exists.";
+      s.status = T("A file with that name already exists.");
       return;
     }
     if (!ed_::writeTextFile(base / s.name, "")) {
-      s.status = "Failed to create the file.";
+      s.status = T("Failed to create the file.");
       return;
     }
     ed_::touchAssets();
@@ -310,6 +313,64 @@ void deleteSelectedAsset(Editor& ed, editor::assets_model::State& s) {
   AM::Finish(s);
 }
 
+// Cria novo material em Materials/ e seleciona no editor.
+void createNewMaterialAsset(Editor& ed, editor::assets_model::State& s) {
+  std::string err;
+  const std::string rel = editor::material_asset::createNew(ed.project.root.string(), ed.selectedMaterialAsset, err);
+  if (rel.empty()) { s.status = err; return; }
+  ed_::touchAssets();
+  s.folder = "Materials";
+  s.selected = rel;
+  s.scroll = 0;
+  ed.selectedMaterialPath = ed.selectedMaterialLoadedPath = rel;
+  ed.selected = tool::Entity{};
+  s.status = std::string(T("Created material: ")) + rel;
+  ed.requestFrame();
+}
+
+// Abre popup de confirmacao de exclusao ou apaga direto em modo headless.
+void requestDeleteAsset(Editor& ed, editor::assetsui::Panel& panel, editor::assets_model::State& s) {
+  editor::assets_model::Finish(s);   // garante que nenhum botao da barra fique bloqueado em modo inline
+  if (gModal && !s.selected.empty()) {
+    const std::string targetRel = s.selected;
+    gModal->openConfirm(T("Delete file?"), T("This cannot be undone: ") + targetRel, T("Delete"), T("Cancel"),
+      [&ed, &panel, targetRel] {
+        auto& st = panel.model();
+        st.selected = targetRel;
+        deleteSelectedAsset(ed, st);
+        ed.requestFrame();
+      }, true);
+    ed.requestFrame();   // exibe o popup no quadro imediato sem esperar novo movimento do mouse
+  } else {
+    deleteSelectedAsset(ed, s);
+  }
+}
+
+// Fecha o editor de texto (e opcionalmente a janela), perguntando se ha alteracoes nao salvas.
+void requestCloseText(Editor& ed, editor::assetsui::Panel& panel, bool closeWindow) {
+  auto& s = panel.model();
+  auto closeNow = [&ed, &panel, closeWindow] {
+    auto& st = panel.model();
+    st.textOpen = false;
+    st.text.clear();
+    st.textSaved.clear();
+    st.textPath.clear();
+    st.status.clear();
+    if (closeWindow) {
+      ed.showAssets = false;
+      editor::assets_model::Finish(st);
+    }
+    ed.requestFrame();
+  };
+  if (editor::assets_model::TextDirty(s) && gModal) {
+    gModal->openConfirm(T("Discard changes?"), std::string(T("The text was not saved:")) + " " + s.textPath,
+                        T("Discard"), T("Cancel"), closeNow, true);
+    ed.requestFrame();
+    return;
+  }
+  closeNow();
+}
+
 }  // namespace
 
 void applyAssetsActions(Editor& ed, editor::assetsui::Panel& panel, const std::vector<editor::assetsui::View::Action>& acts) {
@@ -322,14 +383,12 @@ void applyAssetsActions(Editor& ed, editor::assetsui::Panel& panel, const std::v
       case A::Up:
         if (AM::CanGoUp(s.folder)) {
           s.folder = AM::Parent(s.folder);
-          s.selected.clear();
-          s.scroll = 0;
+          s.selected.clear(); s.filter.clear(); s.filterFocus = false; s.scroll = 0;
         }
         break;
       case A::Crumb:
         s.folder = view.pickedCrumb();
-        s.selected.clear();
-        s.scroll = 0;
+        s.selected.clear(); s.filter.clear(); s.filterFocus = false; s.scroll = 0;
         break;
       case A::Import:
         SDL_ShowOpenFileDialog([](void*, const char* const* files, int) { if (files) for (; *files; ++files) ed_::queueImport(*files); },
@@ -352,27 +411,12 @@ void applyAssetsActions(Editor& ed, editor::assetsui::Panel& panel, const std::v
         if (const AM::Item* it = assetItemOf(s, s.selected)) {
           if (it->kind == ed_::AssetKind::Model || it->kind == ed_::AssetKind::Audio) {
             ed.assignAsset(it->rel);
-            s.status = "Assigned to scene: " + it->rel;
+            s.status = std::string(T("Assigned to scene: ")) + it->rel;
           }
         }
         break;
       case A::Confirm: confirmAsset(ed, s); break;
-      case A::Delete:
-        AM::Finish(s);   // garante que nenhum botao da barra fique bloqueado em modo inline
-        if (gModal && !s.selected.empty()) {
-          const std::string targetRel = s.selected;
-          gModal->openConfirm(T("Delete file?"), T("This cannot be undone: ") + targetRel, T("Delete"), T("Cancel"),
-            [&ed, &panel, targetRel] {
-              auto& st = panel.model();
-              st.selected = targetRel;
-              deleteSelectedAsset(ed, st);
-              ed.requestFrame();
-            }, true);
-          ed.requestFrame();   // exibe o popup no quadro imediato sem esperar novo movimento do mouse
-        } else {
-          deleteSelectedAsset(ed, s);
-        }
-        break;
+      case A::Delete: requestDeleteAsset(ed, panel, s); break;
       case A::Duplicate: {
         if (s.selected.empty()) break;
         std::string copy;
@@ -382,44 +426,20 @@ void applyAssetsActions(Editor& ed, editor::assetsui::Panel& panel, const std::v
         break;
       }
       case A::CopyPath:
-        if (!s.selected.empty()) {
-          SDL_SetClipboardText(s.selected.c_str());
-          s.status = std::string(T("Path copied: ")) + s.selected;
-        }
+        if (!s.selected.empty()) { SDL_SetClipboardText(s.selected.c_str()); s.status = std::string(T("Path copied: ")) + s.selected; }
         break;
       case A::SaveText: {
         const bool ok = ed_::writeTextFile(ed.project.resolve(s.textPath), s.text);
-        s.status = ok ? "Saved." : "Failed to save.";
+        if (ok) s.textSaved = s.text;
+        s.status = T(ok ? "Saved." : "Failed to save.");
         ed_::touchAssets();
         ed.lib.clear();
         break;
       }
-      case A::CloseText:
-        s.textOpen = false;
-        s.text.clear();
-        s.textPath.clear();
-        s.status.clear();
-        break;
+      case A::CloseText: requestCloseText(ed, panel, false); break;
       case A::Help: editor::openHelp("assets"); break;
-      case A::Close:
-        ed.showAssets = false;
-        s.textOpen = false;
-        AM::Finish(s);
-        break;
-      case A::NewMaterial: {   // sempre em Materials/: e onde os objetos procuram o material pelo nome
-        std::string err;
-        const std::string rel = editor::material_asset::createNew(ed.project.root.string(), ed.selectedMaterialAsset, err);
-        if (rel.empty()) { s.status = err; break; }
-        ed_::touchAssets();
-        s.folder = "Materials";
-        s.selected = rel;
-        s.scroll = 0;
-        ed.selectedMaterialPath = ed.selectedMaterialLoadedPath = rel;
-        ed.selected = tool::Entity{};
-        s.status = std::string(T("Created material: ")) + rel;
-        ed.requestFrame();
-        break;
-      }
+      case A::Close: requestCloseText(ed, panel, true); break;
+      case A::NewMaterial: createNewMaterialAsset(ed, s); break;
       default: break;
     }
   }

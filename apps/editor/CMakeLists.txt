@@ -7,7 +7,7 @@ target_link_libraries(tool_editor_engine INTERFACE tool::scene tool::canvas tool
 # Editor muda com TOOL_EDITOR_GPU, entao quem liga esta biblioteca tem de compilar igual a ela.
 add_library(tool_editor_state STATIC editor_scene_file.cpp editor_hier.cpp object_factory.cpp em_sync.cpp editor_play.cpp play_body_sync.cpp play_body_active.cpp play_animation.cpp physics_links.cpp physics_vehicle.cpp physics_ragdoll.cpp scene_logic.cpp sprite_play.cpp editor_scripts.cpp ecs_test.cpp gi_sync.cpp
   console_scene_cmds.cpp console_host_cmds.cpp console_host_mcp.cpp console_script_cmds.cpp console_diag_cmds.cpp console_prop_cmds.cpp console_asset_cmds.cpp   # ecs_test.cpp usa o ConsoleHost
-  editor_state_api.cpp editor_state_view.cpp editor_state_light.cpp editor_state_rt.cpp editor_state_sss.cpp fx_particles.cpp
+  editor_state_api.cpp editor_state_view.cpp editor_state_light.cpp editor_state_rt.cpp editor_state_sss.cpp editor_rt_sync.cpp editor_play_lifecycle.cpp editor_api_init.cpp editor_scene_helpers.cpp editor_render_helpers.cpp fx_particles.cpp
   image_io.cpp)   # editor_state.hpp chama loadImageFile. Sem estes a biblioteca nao liga sozinha
 target_include_directories(tool_editor_state PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
 target_link_libraries(tool_editor_state PUBLIC tool_editor_engine SDL3::SDL3-static)
@@ -43,7 +43,7 @@ endif()
 target_include_directories(tool_editor PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
 target_link_libraries(tool_editor PRIVATE tool_editor_state)
 # Implementacao dos paineis que saiu dos cabecalhos (plano 12, etapa 4). Direto no alvo: mesmos defines do main.cpp.
-target_sources(tool_editor PRIVATE hierarchy_panel.cpp hierarchy_panel_search.cpp hierarchy_layers_bar.cpp hierarchy_icons.cpp scene_view_panel.cpp assets_spriteui.cpp
+target_sources(tool_editor PRIVATE hierarchy_panel.cpp hierarchy_panel_search.cpp hierarchy_layers_bar.cpp hierarchy_icons.cpp scene_view_panel.cpp assets_spriteui.cpp assets_spriteui_menu.cpp
   editor_settings_controller.cpp editor_settings_rows.cpp editor_settings_requests.cpp
   editor_workspace_panels.cpp editor_workspace_hierarchy.cpp editor_workspace_assets.cpp asset_refs.cpp editor_workspace_inspector.cpp
   editor_view_panels.cpp editor_view_scene.cpp editor_view_mesh.cpp editor_view_sprite.cpp)
@@ -179,7 +179,7 @@ if(TOOL_WITH_SPRITEUI)
   add_executable(editor_narrative_capture tools/narrative_capture.cpp)
   target_include_directories(editor_narrative_capture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_narrative_capture PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
-  add_executable(editor_assets_capture tools/assets_capture.cpp assets_spriteui.cpp)
+  add_executable(editor_assets_capture tools/assets_capture.cpp assets_spriteui.cpp assets_spriteui_menu.cpp)
   target_include_directories(editor_assets_capture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_assets_capture PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
 
@@ -377,7 +377,7 @@ if(TOOL_WITH_SPRITEUI)
   add_test(NAME Editor.ScenesColors COMMAND editor_scenes_colors_tests)
 
   # Janela Assets em SpriteUI (assets_spriteui.hpp): cliques, duplo clique, renomear, apagar, filtro, texto, rolagem.
-  add_executable(editor_assets_view_tests tests/test_assets_view.cpp assets_spriteui.cpp)
+  add_executable(editor_assets_view_tests tests/test_assets_view.cpp assets_spriteui.cpp assets_spriteui_menu.cpp)
   target_include_directories(editor_assets_view_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_compile_definitions(editor_assets_view_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
   target_link_libraries(editor_assets_view_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)

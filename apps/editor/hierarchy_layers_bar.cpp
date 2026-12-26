@@ -164,6 +164,20 @@ void HierarchyPanel::appendBar(std::vector<SR::UIRenderItem>& out, std::uint64_t
     appendTabText(out, paint, owner);
 }
 
+namespace {
+
+bool isUserLayerTab(std::uint32_t id) {
+    return id != kAllTab && id != 0u && id != kPlusTab;
+}
+
+SU::Vec4 layerTabBg(std::uint32_t id, bool selected, bool drop, const HierarchyPanel::Colors& colors) {
+    if (drop) return colors.dropOn;
+    if (isUserLayerTab(id)) return sui::PaletteColor(editor::palette::layerTabColor(id, selected, editor::palette::active()));
+    return selected ? colors.rowSel : colors.btn;
+}
+
+}  // namespace
+
 void HierarchyPanel::buildBar() {
     tabText_.setFontScale(editor::ui_style::textScale());
     bar_back_.clear();
@@ -179,7 +193,7 @@ void HierarchyPanel::buildBar() {
     for (std::size_t i = 0; i < list.size(); ++i) {
         const Tab& t = list[i];
         const bool drop = drag_.Phase() == Dd::DragPhase::Dragging && drag_.HoveredTarget() && drag_.HoveredTarget()->index == kTabHandle + i;
-        bar_back_.addSolid(2.f, t.y, Metrics::kBarW - 4.f, t.h, drop ? colors_.dropOn : t.id == tab_ ? colors_.rowSel : colors_.btn, 0.2f, 4.f);
+        bar_back_.addSolid(2.f, t.y, Metrics::kBarW - 4.f, t.h, layerTabBg(t.id, t.id == tab_, drop, colors_), 0.2f, 4.f);
         // Selecionado na Scene numa camada que a aba esconde: a aba dele fica sublinhada.
         if (picked && tab_ != kAllTab && t.id == picked->layer && t.id != tab_)
             bar_back_.addSolid(Metrics::kBarW - 4.f, t.y + 4.f, 2.f, t.h - 8.f, colors_.toggleOn, 0.22f);
@@ -189,11 +203,16 @@ void HierarchyPanel::buildBar() {
 }
 
 void HierarchyPanel::appendTabText(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, SU::UIHandle owner) {
+    const editor::palette::Palette pal = editor::palette::active();
+    const bool customPal = editor::palette::activeIndex() == editor::palette::kCustomIndex;
     for (const Tab& t : tabs()) {
         tabText_.clear();
         const float room = t.h - 6.f, width = tabText_.fitted(t.label, Metrics::kSmallFont, room).width;
         const float cx = Metrics::kBarW * 0.5f, cy = t.y + t.h * 0.5f;
-        tabText_.addText(cx - width * 0.5f, cy - tabText_.lineHeight(Metrics::kSmallFont) * 0.5f, t.label, Metrics::kSmallFont, theme_.text, room);
+        const SU::Vec4 fg = (customPal && isUserLayerTab(t.id))
+                                ? sui::PaletteColor(editor::palette::textOn(editor::palette::layerTabColor(t.id, t.id == tab_, pal)))
+                                : theme_.text;
+        tabText_.addText(cx - width * 0.5f, cy - tabText_.lineHeight(Metrics::kSmallFont) * 0.5f, t.label, Metrics::kSmallFont, fg, room);
         const std::size_t from = out.size();
         tabText_.appendItems(out, rect_.x, rect_.y, 0.f, -1e9f, 1e9f, owner, 3u, paint);
         rotateTabText(out, from, {std::round(rect_.x + cx), std::round(rect_.y + cy)});

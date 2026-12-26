@@ -23,8 +23,13 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace ToolEngine::SpriteUi::Widgets {
+
+// Verdadeiro se `accepted` (lista separada por espaco ou virgula) aceita `type`.
+// `accepted` vazio aceita qualquer carga; `type` vazio e rejeitado quando `accepted` nao e vazio.
+[[nodiscard]] bool AcceptsTypeList(std::string_view accepted, std::string_view type) noexcept;
 
 struct DragPayload {
     std::string type; // Tipo da carga. Os alvos filtram por ele.

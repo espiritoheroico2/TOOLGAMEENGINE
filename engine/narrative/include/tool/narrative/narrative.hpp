@@ -49,6 +49,7 @@ struct Entry {
   bool onVar = false;
   std::string event;            // gatilho por evento
   i32 var = -1; Cmp cmp = Cmp::Lt; double threshold = 0, hysteresis = 0; // gatilho por variavel
+  double timerSec = 0;          // periodo em segundos para no "timer" (0 = nao periodico)
   Mode mode = Mode::OneShot;
   i32 group = 0;                // exclusao mutua por tick (0 = nenhum)
   i32 pc = -1;                  // onde comeca o fluxo (-1 = sem acoes)
@@ -97,10 +98,14 @@ public:
       Entry e;
       e.id = n["id"].asString();
       const std::string m = n["mode"].asString();
-      e.mode = m == "reactivable" ? Mode::Reactivable : m == "session" ? Mode::Session : Mode::OneShot;
+      const bool defReact = (type == "update" || type == "input" || type == "collision" || type == "timer");
+      e.mode = m == "reactivable" ? Mode::Reactivable : m == "session" ? Mode::Session : m == "oneshot" ? Mode::OneShot : (defReact ? Mode::Reactivable : Mode::OneShot);
       if (type == "update") e.mode = Mode::Reactivable; // roda todo quadro
       e.group = static_cast<i32>(n["group"].asNumber());
-      if (type == "trigger") e.event = n["event"].asString();
+      if (type == "trigger" || type == "collision") e.event = n["event"].asString();
+      else if (type == "input") { const std::string k = n["key"].asString(); e.event = "Input:" + (k.empty() ? std::string("E") : k); }
+      else if (type == "timer") { e.timerSec = n["seconds"].asNumber() > 0 ? n["seconds"].asNumber() : 1.0; if (e.timerSec < 0.05) e.timerSec = 0.05; e.event = "Timer:" + e.id; }
+      else if (type == "cleanup") e.event = "Cleanup";
       else if (type == "start") e.event = "Start";                                   // ao iniciar o jogo (Play)
       else if (type == "update") e.event = "Update";                                  // todo quadro
       else if (type == "create") e.event = n["object"].asString().empty() ? "Create" : "Create:" + n["object"].asString(); // quando um objeto (com esse nome) e criado
@@ -125,8 +130,11 @@ public:
 private:
   // Grava o erro (codigo + mensagem) em *err_ e devolve false.
   bool fail(const char* c, const std::string& m) { *err_ = std::string(c) + " " + m; return false; }
-  // Verdade se o tipo do no e um gatilho (trigger, onvar, start, update, create).
-  static bool isEntry(const std::string& t) { return t == "trigger" || t == "onvar" || t == "start" || t == "update" || t == "create"; }
+  // Verdade se o tipo do no e um gatilho de entrada no grafo.
+  static bool isEntry(const std::string& t) {
+    return t == "trigger" || t == "onvar" || t == "start" || t == "update" || t == "create" ||
+           t == "input" || t == "collision" || t == "timer" || t == "cleanup";
+  }
   // Verdade se o tipo do no e um no de condicao (compare, and, or, not).
   static bool isCondition(const std::string& t) { return t == "compare" || t == "and" || t == "or" || t == "not"; }
   // Resolve o nome de variavel para indice; falha se nao foi declarada.
@@ -185,25 +193,53 @@ private:
       }
     } else {
       i32 next = children(id, "", reached);
-      if (err_->empty()) {
-        pc = static_cast<i32>(p_->code.size());
-        if (type == "set" || type == "add") {
-          i32 v; if (lookupVar(n["var"].asString(), v)) p_->code.push_back({type == "set" ? Op::SetVar : Op::AddVar, v, 0, n["value"].isBool() ? (n["value"].asBool() ? 1.0 : 0.0) : n["value"].asNumber()});
-        } else if (type == "emit") p_->code.push_back({Op::Emit, str(n["event"].asString())});
-        else if (type == "action") p_->code.push_back({Op::Action, str(n["name"].asString()), str(n["arg"].asString())});
-        else if (type == "savepoint" || type == "loadpoint") {
-          const std::string slot = n["slot"].asString().empty() ? "slot1" : n["slot"].asString();
-          for (char c : slot) if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-')) { fail(code::kBadSave, "nome de slot invalido em " + id); break; }
-          p_->code.push_back({type == "savepoint" ? Op::SavePoint : Op::LoadPoint, str(slot)});
-        }
-        else if (type == "delay") p_->code.push_back({Op::Delay, 0, 0, n["seconds"].asNumber()});
-        else fail(code::kBadGraph, "tipo de no desconhecido: '" + type + "' (" + id + ")");
-        p_->code.push_back({Op::Call, next});
-        p_->code.push_back({Op::Ret});
-      }
+      if (err_->empty()) pc = compileNodeBody(n, id, type, next);
     }
     stack_.pop_back();
     pcOf_[id] = pc;
+    return pc;
+  }
+
+  // Emite as instrucoes de um no nao-branch e encadeia com `next`.
+  i32 compileNodeBody(const Json& n, const std::string& id, const std::string& type, i32 next) {
+    const i32 pc = static_cast<i32>(p_->code.size());
+    if (type == "set" || type == "add") {
+      i32 v; if (lookupVar(n["var"].asString(), v)) p_->code.push_back({type == "set" ? Op::SetVar : Op::AddVar, v, 0, n["value"].isBool() ? (n["value"].asBool() ? 1.0 : 0.0) : n["value"].asNumber()});
+    } else if (type == "damage") {
+      const double amt = n["amount"].asNumber() != 0.0 ? n["amount"].asNumber() : 10.0;
+      const std::string vn = n["var"].asString().empty() ? std::string("hp") : n["var"].asString();
+      if (auto it = varIdx_.find(vn); it != varIdx_.end()) p_->code.push_back({Op::AddVar, it->second, 0, -amt});
+      else p_->code.push_back({Op::Action, str("damage"), str(vn + "|" + std::to_string(amt))});
+    } else if (type == "emit") p_->code.push_back({Op::Emit, str(n["event"].asString())});
+    else if (type == "action") p_->code.push_back({Op::Action, str(n["name"].asString()), str(n["arg"].asString())});
+    else if (type == "spawn") p_->code.push_back({Op::Action, str("spawn"), str(n["object"].asString())});
+    else if (type == "destroy") p_->code.push_back({Op::Action, str("destroy"), str(n["object"].asString())});
+    else if (type == "move") {
+      const std::string pos = std::to_string(n["dx"].asNumber()) + "," + std::to_string(n["dy"].asNumber()) + "," + std::to_string(n["dz"].asNumber());
+      p_->code.push_back({Op::Action, str("move"), str(n["object"].asString() + "|" + pos)});
+    } else if (type == "audio") p_->code.push_back({Op::Action, str("audio"), str(n["clip"].asString())});
+    else if (type == "material") p_->code.push_back({Op::Action, str("material"), str(n["object"].asString() + "|" + n["material"].asString())});
+    else if (type == "particle") p_->code.push_back({Op::Action, str("particle"), str(n["preset"].asString())});
+    else if (type == "ui") p_->code.push_back({Op::Action, str("ui"), str(n["element"].asString() + "|" + n["text"].asString())});
+    else if (type == "camera") p_->code.push_back({Op::Action, str("camera"), str(n["target"].asString())});
+    else if (type == "dialogue") p_->code.push_back({Op::Action, str("dialogue"), str(n["speaker"].asString() + "|" + n["text"].asString())});
+    else if (type == "quest") p_->code.push_back({Op::Action, str("quest"), str(n["quest"].asString() + "|" + n["state"].asString())});
+    else if (type == "savepoint" || type == "loadpoint") {
+      std::string slot = n["slot"].isNumber() ? ("slot" + std::to_string(static_cast<int>(n["slot"].asNumber()))) : n["slot"].asString();
+      if (slot.empty()) slot = "slot1";
+      for (char c : slot) if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-')) { fail(code::kBadSave, "nome de slot invalido em " + id); break; }
+      p_->code.push_back({type == "savepoint" ? Op::SavePoint : Op::LoadPoint, str(slot)});
+    } else if (type == "delay") p_->code.push_back({Op::Delay, 0, 0, n["seconds"].asNumber()});
+    else if (type == "loop") {
+      int cnt = static_cast<int>(n["count"].asNumber() > 0 ? n["count"].asNumber() : 1);
+      if (cnt < 1) cnt = 1;
+      if (cnt > 1000) cnt = 1000;
+      for (int i = 0; i < cnt; ++i) p_->code.push_back({Op::Call, next});
+      p_->code.push_back({Op::Ret});
+      return pc;
+    } else fail(code::kBadGraph, "tipo de no desconhecido: '" + type + "' (" + id + ")");
+    p_->code.push_back({Op::Call, next});
+    p_->code.push_back({Op::Ret});
     return pc;
   }
 
@@ -255,7 +291,7 @@ public:
   using SaveFn = std::function<void(const std::string& slot)>;   // SavePoint: quem hospeda grava o slot (o runtime so guarda nomes validos)
 
   // Cria a execucao do programa p. p precisa ficar vivo enquanto o runtime existir.
-  explicit Runtime(const Program& p) : p_(p), vars_(p.varInit), armed_(p.entries.size(), true) {}
+  explicit Runtime(const Program& p) : p_(p), vars_(p.varInit), armed_(p.entries.size(), true), timerAcc_(p.entries.size(), 0.0) {}
 
   // Define quem executa as acoes (Action) do grafo.
   void setActionHandler(ActionFn f) { action_ = std::move(f); }
@@ -299,6 +335,14 @@ public:
   // run() pode empilhar fluxos novos em threads_ (push_back), entao nao guarda referencia para o item: roda uma copia
   // e devolve pelo indice (falha 2 do doc 01).
   void update(double dt) {
+    for (size_t i = 0; i < p_.entries.size(); ++i) {
+      if (p_.entries[i].timerSec <= 0) continue;
+      timerAcc_[i] += dt;
+      if (timerAcc_[i] >= p_.entries[i].timerSec) {
+        timerAcc_[i] -= p_.entries[i].timerSec;
+        tryStart(i);
+      }
+    }
     for (size_t i = 0; i < threads_.size();) {
       if (threads_[i].wait > 0) {
         threads_[i].wait -= dt;
@@ -486,6 +530,7 @@ private:
   const Program& p_;
   std::vector<double> vars_;
   std::vector<bool> armed_;
+  std::vector<double> timerAcc_;
   std::set<std::string> fired_;
   std::set<i32> busy_;
   std::vector<Thread> threads_;

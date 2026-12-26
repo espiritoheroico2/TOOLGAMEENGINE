@@ -21,6 +21,7 @@ Colors::Colors() {
     menu = sui::PaletteColor(t.surface);
     field = sui::PaletteColor(t.field);
     caret = sui::PaletteColor(t.caret);
+    accent = sui::PaletteColor(editor::palette::active().accent);
     pinned = sui::PaletteColor(editor::theme_colors::EnsureContrast({1.f, 0.80f, 0.16f, 1.f}, t.panel, t.text, 4.5f));   // tema claro: escurece
 }
 
@@ -493,14 +494,15 @@ bool HierarchyPanel::onRightDown(float x, float y) {
 
 void HierarchyPanel::buildContextItems() {
     contextItems_.clear();
+    const hm::Item* item = model_.Find(contextTarget_);
     if (hm::IsElemId(contextTarget_)) {
         contextItems_ = {{"Rename", kCtxRename}, {"Duplicate", kCtxDuplicate}, {"Move up", kCtxMoveUp},
                          {"Move down", kCtxMoveDown}, {"Delete", kCtxDelete}};
+        if (item && item->isWindow) contextItems_.push_back({"Add element", kCtxAddElem});
         return;
     }
     contextItems_ = {{"Focus", kCtxFocus}, {"Edit individual", kCtxEditIndividual}, {"Rename", kCtxRename}, {"Duplicate", kCtxDuplicate},
                      {"Delete", kCtxDelete}, {"Hide / Show", kCtxHide}, {"Lock / Unlock", kCtxLock}};
-    const hm::Item* item = model_.Find(contextTarget_);
     if (item && item->kind == hm::Kind::Canvas) contextItems_.push_back({"Add element", kCtxAddElem});
     addBarMenuItem();
 }
@@ -568,18 +570,38 @@ bool HierarchyPanel::onUp(float x, float y) {
 
 void HierarchyPanel::dropOn(const Dd::DropResult& result) {
     const hm::Id child = std::stoull(result.payload.data);
-    if (result.target.index == 0) {
-        pending_.push_back(Action{Act::Detach, child});
-        return;
-    }
+    if (result.target.index == 0) { pending_.push_back(Action{Act::Detach, child}); return; }
     if (result.target.index >= kTabHandle) {   // soltou numa aba: muda o objeto e os filhos de camada
         const std::vector<Tab> list = tabs();
         const std::size_t tab = result.target.index - kTabHandle;
         if (tab < list.size()) pending_.push_back(Action{Act::SetLayer, child, list[tab].id});
         return;
     }
-    const hm::Id parent = model_.IdOfRow(result.target.index - 1);
-    if (model_.CanReparent(child, parent)) pending_.push_back(Action{Act::Reparent, child, parent});
+    if (result.target.index < kZoneBase) return;
+    const std::size_t idx = result.target.index - kZoneBase;
+    const std::size_t row = idx / 3u;
+    const int zone = static_cast<int>(idx % 3u);
+    const hm::Id target = model_.IdOfRow(row);
+    if (hm::IsElemId(child)) {   // preserva Element -> Window / Element -> Canvas do Processo 044
+        if (zone != 1) return;
+        const hm::Item* p = model_.Find(target);
+        if (p && p->kind == hm::Kind::Canvas && (target & 0x0000FFFFFFFFFFFFull) == (child & 0x0000FFFFFFFFFFFFull)) {
+            pending_.push_back(Action{Act::Detach, child});
+            return;
+        }
+        if (model_.CanReparent(child, target)) pending_.push_back(Action{Act::Reparent, child, target});
+        return;
+    }
+    if (zone == 1) {
+        if (model_.CanReparent(child, target)) pending_.push_back(Action{Act::Reparent, child, target});
+        return;
+    }
+    if (child == target) return;
+    const bool firstChild = zone == 2 && model_.RowHasChildren(row) && model_.RowExpanded(row);
+    const hm::Item* ti = model_.Find(target);
+    const hm::Id newParent = firstChild ? target : (ti ? ti->parent : hm::NoId);
+    if (newParent != hm::NoId && !model_.CanReparent(child, newParent)) return;
+    pending_.push_back(Action{Act::Reorder, child, target, firstChild ? 3 : zone});
 }
 
 std::vector<Dd::DropTarget> HierarchyPanel::buildTargets() const {
@@ -588,7 +610,18 @@ std::vector<Dd::DropTarget> HierarchyPanel::buildTargets() const {
     targets.push_back({sui::handleFor(0), {{0.f, Metrics::kHeadH}, {list.w, list.h}}, "hier-entity"});
     const auto range = visibleRange();
     for (std::size_t row = range.first; row < range.first + range.count; ++row) {
-        targets.push_back({sui::handleFor(static_cast<std::uint32_t>(row + 1)), {{0.f, rowTop(row)}, {list.w, rowH()}}, "hier-entity"});
+        const hm::Item* item = model_.Find(model_.IdOfRow(row));
+        if (!item) continue;
+        const float y = rowTop(row), h = rowH();
+        const std::uint32_t base = kZoneBase + static_cast<std::uint32_t>(row) * 3u;
+        if (item->kind == hm::Kind::Element) {
+            if (item->isWindow) targets.push_back({sui::handleFor(base + 1u), {{0.f, y}, {list.w, h}}, "hier-entity"});
+            continue;
+        }
+        const float top = h * 0.25f, mid = h * 0.50f;
+        targets.push_back({sui::handleFor(base + 0u), {{0.f, y}, {list.w, top}}, "hier-entity"});
+        targets.push_back({sui::handleFor(base + 1u), {{0.f, y + top}, {list.w, mid}}, "hier-entity"});
+        targets.push_back({sui::handleFor(base + 2u), {{0.f, y + top + mid}, {list.w, h - top - mid}}, "hier-entity"});
     }
     tabTargets(targets);
     return targets;
@@ -871,8 +904,21 @@ void HierarchyPanel::addRow(std::size_t row, const sui::Box& list) {
     if (hov > 0.005f) list_.addSolid(0.f, y, list.w, rowH(), colors_.rowHover * hov, 0.15f);
     if (drawSel > 0.005f) list_.addSolid(0.f, y, list.w, rowH(), colors_.rowSel * drawSel, 0.15f);
     if (id == pinHiding_ && !selected) list_.addSolid(0.f, y, list.w, rowH(), colors_.rowSel * 0.38f, 0.15f);   // o selecionado esta aqui dentro
-    if (drag_.Phase() == Dd::DragPhase::Dragging && drag_.HoveredTarget() && drag_.HoveredTarget()->index == row + 1) {
-        list_.addSolid(0.f, y, list.w, rowH(), colors_.dropOn, 0.16f);
+    if (drag_.Phase() == Dd::DragPhase::Dragging && drag_.HoveredTarget()) {
+        const std::uint32_t tidx = drag_.HoveredTarget()->index;
+        if (tidx >= kZoneBase && tidx < kTabHandle && ((tidx - kZoneBase) / 3u) == row) {
+            const int zone = static_cast<int>((tidx - kZoneBase) % 3u);
+            const hm::Id dragged = drag_.ActivePayload() ? std::stoull(drag_.ActivePayload()->data) : hm::NoId;
+            if (zone == 1) {
+                list_.addSolid(0.f, y, list.w, rowH(), colors_.dropOn, 0.16f);
+            } else if (!hm::IsElemId(dragged)) {
+                const bool firstChild = zone == 2 && model_.RowHasChildren(row) && model_.RowExpanded(row);
+                const float lineY = zone == 0 ? y : (y + rowH() - 2.f);
+                const float indentX = rowX + (firstChild ? Metrics::kIndent : 0.f) + Metrics::kPad;
+                list_.addSolid(indentX, lineY, std::max(4.f, list.w - indentX - 4.f), 2.f, colors_.accent, 0.95f);
+                list_.addSolid(indentX - 2.f, lineY - 2.f, 6.f, 6.f, colors_.accent, 0.95f, 3.f);
+            }
+        }
     }
     const float textY = y + (rowH() - list_.lineHeight(listFont())) * 0.5f;
     const float expanderX = rowX + Metrics::kPad;

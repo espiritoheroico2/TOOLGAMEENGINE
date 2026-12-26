@@ -37,14 +37,22 @@ class Panel {
         if (e.button.button == SDL_BUTTON_RIGHT) {
           x_ = e.button.x;
           y_ = e.button.y;
-          if (!inside(x_, y_) && !view_.contextMenuOpen()) return false;
+          if (!inside(x_, y_) && !view_.contextMenuOpen()) {
+            state_.filterFocus = false;
+            state_.nameFocus = false;
+            return false;
+          }
           rightPressed_ = true;
           return true;
         }
         if (e.button.button != SDL_BUTTON_LEFT) return false;
         x_ = e.button.x;
         y_ = e.button.y;
-        if (!inside(x_, y_) && !view_.contextMenuOpen()) return false;
+        if (!inside(x_, y_) && !view_.contextMenuOpen()) {
+          state_.filterFocus = false;
+          state_.nameFocus = false;
+          return false;
+        }
         pressed_ = true;
         down_ = true;
         owned_ = true;
@@ -72,16 +80,17 @@ class Panel {
         texts_.emplace_back(e.text.text);
         return true;
       case SDL_EVENT_KEY_DOWN:
-        if (!typing()) return false;
-        if (e.key.key == SDLK_BACKSPACE) {
-          ++backspaces_;
+        if (e.key.key == SDLK_ESCAPE && (typing() || state_.mode != AM::State::Mode::None || view_.contextMenuOpen())) {
+          keys_.push_back(editor::assets_keys::Key::Escape);
           return true;
         }
-        if (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) {
-          ++enters_;
-          return true;
+        if (typing()) {
+          if (e.key.key == SDLK_BACKSPACE) { ++backspaces_; return true; }
+          if (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) { ++enters_; return true; }
+          return false;
         }
-        return false;
+        if (!inside(x_, y_)) return false;
+        return queueNavKey(e.key.key);
       default:
         return false;
     }
@@ -112,13 +121,32 @@ class Panel {
     released_ = false;
     rightPressed_ = false;
 
+    std::vector<View::Action> keyActs;
+    for (editor::assets_keys::Key k : keys_) view_.KeyAction(k, keyActs);
+    keys_.clear();
+
     view_.setViewportSize(windowW, windowH);
     const auto packet = view_.Frame(windowW, windowH, in, actions);
+    actions.insert(actions.end(), keyActs.begin(), keyActs.end());
     if (!ToolEngine::SpriteUi::Rendering::IsFramePacketValid(packet)) return true;
     return sdl_.draw(renderer, packet);
   }
 
  private:
+  bool queueNavKey(SDL_Keycode key) {
+    using K = editor::assets_keys::Key;
+    switch (key) {
+      case SDLK_RETURN: case SDLK_KP_ENTER: keys_.push_back(K::Open); return true;
+      case SDLK_F2: keys_.push_back(K::Rename); return true;
+      case SDLK_DELETE: keys_.push_back(K::Delete); return true;
+      case SDLK_BACKSPACE: keys_.push_back(K::Up); return true;
+      case SDLK_LEFT: keys_.push_back(K::Left); return true;
+      case SDLK_RIGHT: keys_.push_back(K::Right); return true;
+      case SDLK_UP: keys_.push_back(K::Above); return true;
+      case SDLK_DOWN: keys_.push_back(K::Below); return true;
+      default: return false;
+    }
+  }
   // A digitacao vai para o editor de texto, o filtro ou o campo de nome; so nesses casos a janela consome o teclado.
   bool typing() const { return state_.textOpen || state_.filterFocus || state_.nameFocus; }
 
@@ -136,6 +164,7 @@ class Panel {
   int enters_ = 0;
   int wheelRows_ = 0;
   std::vector<std::string> texts_;
+  std::vector<editor::assets_keys::Key> keys_;
   std::uint64_t frame_ = 0;
 };
 

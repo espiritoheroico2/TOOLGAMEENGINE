@@ -7,6 +7,48 @@
 
 namespace editor::assetsui {
 
+bool View::updateScrollbar(const FrameInput& in) {
+  bool barUse = bar_.dragging();
+  float rows = static_cast<float>(state_.scroll);
+  if (in.pointerPressed && bar_.pointerDown(in.pointerX, in.pointerY, rows)) barUse = true;
+  if (bar_.dragging() && !in.pointerDown && !in.pointerPressed) bar_.pointerUp();
+  else bar_.pointerMove(in.pointerX, in.pointerY, rows);
+  state_.scroll = static_cast<int>(std::lround(rows));
+  return barUse;
+}
+
+SR::FramePacket View::buildFramePacket(const FrameInput& in, SU::LayoutScene& scene) {
+  for (auto& item : scene.renderItems) {
+    if (const auto* visual = bridge_.GetVisual(item.handle)) {
+      item.tintPremultipliedLinear = visual->tintPremultipliedLinear;
+      item.zOrder = visual->zOrder;
+      item.flags = visual->flags;
+      item.cornerRadius = visual->cornerRadius;
+    }
+  }
+  if (!scene.clipHierarchy.valid) return {};
+  std::vector<SR::UIRenderItem> extra;
+  std::vector<SR::ClipRectGPU> clips = scene.clipHierarchy.effectiveRects;
+  const SU::Rect framed = frame_.rect();
+  clips.push_back({framed.position.x, framed.position.y, framed.position.x + framed.size.x, framed.position.y + framed.size.y});
+  const auto frameClip = static_cast<std::uint32_t>(clips.size() - 1);
+  for (auto& item : scene.renderItems) {
+    if (item.clipIndex == SR::NoClipIndex) item.clipIndex = frameClip;
+  }
+  std::uint64_t paint = 1000;
+  addFrame(extra, paint);
+  const std::size_t contentStart = extra.size();
+  addContent(extra, paint);
+  addScrollbar(extra, paint);
+  for (std::size_t i = contentStart; i < extra.size(); ++i) {
+    if (extra[i].clipIndex == SR::NoClipIndex) extra[i].clipIndex = frameClip;
+  }
+  if (ctxOpen_) addContextMenu(extra, paint, in.pointerX, in.pointerY);
+  scene.renderItems.insert(scene.renderItems.end(), extra.begin(), extra.end());
+  collectTips();
+  return extractor_.Build(in.frameId, scene.renderItems, nullptr, clips);
+}
+
 SR::FramePacket View::Frame(float windowWidth, float windowHeight, const FrameInput& in, std::vector<Action>& actions) {
   actions.clear();
   tips_.clear();   // as dicas sao refeitas a cada quadro (retangulos mudam com rolagem e layout)
@@ -14,11 +56,11 @@ SR::FramePacket View::Frame(float windowWidth, float windowHeight, const FrameIn
   if (windowWidth <= 0.f || windowHeight <= 0.f) return {};
 
   const float panelWidth = dock_ ? dock_->size.x : std::min(Theme::kPanelWidth, windowWidth - 32.f);
-  const float frameHeight = Theme::kPanelHeight + frame_.metrics().headerHeight + 2.f * frame_.metrics().borderWidth;
-  frame_.placeIn(windowWidth, windowHeight, dock_, panelWidth, frameHeight);   // posicao, dock e minimizar: moldura padrao
+  const float chromeH = frame_.metrics().headerHeight + 2.f * frame_.metrics().borderWidth;
+  const float frameHeight = dock_ ? dock_->size.y : std::min(Theme::kPanelHeight + chromeH, windowHeight);
+  frame_.placeIn(windowWidth, windowHeight, dock_, panelWidth, frameHeight);
   handleFrameInput(in, actions);
 
-  // Minimizada: so a moldura (cabecalho). O conteudo nao aparece nem recebe cliques.
   if (frame_.minimized()) {
     std::vector<SR::UIRenderItem> items;
     std::uint64_t paint = 1000;
@@ -26,59 +68,24 @@ SR::FramePacket View::Frame(float windowWidth, float windowHeight, const FrameIn
     return extractor_.Build(in.frameId, items, nullptr, {});
   }
 
-  // Barra de rolagem unica (ui_scrollbar.hpp), em linhas. Usa o trilho do quadro anterior; o clique nela nao chega aos
-  // itens de baixo e o arraste segue com o mouse fora da janela (o painel guarda a captura).
-  bool barUse = bar_.dragging();
-  {
-    float rows = static_cast<float>(state_.scroll);
-    if (in.pointerPressed && bar_.pointerDown(in.pointerX, in.pointerY, rows)) barUse = true;
-    if (bar_.dragging() && !in.pointerDown && !in.pointerPressed) bar_.pointerUp();
-    else bar_.pointerMove(in.pointerX, in.pointerY, rows);
-    state_.scroll = static_cast<int>(std::lround(rows));
-  }
-  prepareLists();
-  applyGridStyles();
+  const bool barUse = updateScrollbar(in);
   const SU::Rect content = frame_.content();
-  setPanelWidth(content.size.x);
-  tree_.Layout({content.position, {content.size.x, Theme::kPanelHeight}});
+  metrics_ = editor::assets_layout::Compute(content.size.x, content.size.y, state_.iconView);
+  state_.cols = state_.iconView ? metrics_.cols : 1;
+  state_.viewRows = metrics_.rows;
+  prepareLists();
+  applyLayoutMetrics();
+  applyGridStyles();
+  setPanelWidth(content.size.x, content.size.y);
+  tree_.Layout({content.position, {content.size.x, content.size.y}});
+  if (metrics_.compact) applyCompactGeometry(content);
   applyVisuals();
 
   auto scene = bridge_.Extract(tree_);
-  bool ctxConsumed = false;
-  if (in.rightPressed && !state_.textOpen) {
-    ctxOpen_ = false;
-    for (int r = 0; r < kMaxRows && !ctxOpen_; ++r) {
-      for (int c = 0; c < kMaxCols && !ctxOpen_; ++c) {
-        const SU::Rect cr = nodeRect(cell_[r][c]);
-        if (in.pointerX >= cr.position.x && in.pointerX <= cr.position.x + cr.size.x &&
-            in.pointerY >= cr.position.y && in.pointerY <= cr.position.y + cr.size.y) {
-          const std::size_t v = cellVisible(r, c);
-          if (v != kNone && visible_[v] < state_.items.size()) {
-            pickedItem_ = visible_[v];
-            state_.selected = state_.items[pickedItem_].rel;
-            ctxOpen_ = true;
-            ctxPos_ = {in.pointerX, in.pointerY};
-          }
-        }
-      }
-    }
-    ctxConsumed = true;
-  } else if (ctxOpen_ && in.pointerPressed) {
-    const SU::Rect mr = contextMenuRect();
-    if (in.pointerX >= mr.position.x && in.pointerX <= mr.position.x + mr.size.x &&
-        in.pointerY >= mr.position.y && in.pointerY <= mr.position.y + mr.size.y) {
-      const int row = static_cast<int>((in.pointerY - mr.position.y - 4.f) / 24.f);
-      switch (row) {
-        case 0: actions.push_back(Action::Open); break;
-        case 1: AM::Begin(state_, AM::State::Mode::Rename); break;
-        case 2: actions.push_back(Action::Duplicate); break;
-        case 3: actions.push_back(Action::CopyPath); break;
-        case 4: actions.push_back(Action::Delete); break;   // abre o popup modal direto sem travar a barra em Mode::Delete
-        default: break;
-      }
-      ctxConsumed = true;
-    }
-    ctxOpen_ = false;
+  const bool ctxConsumed = handleContextMenu(in, actions);
+  if (in.pointerPressed && !ctxConsumed && !inside(frame_.rect(), {in.pointerX, in.pointerY})) {
+    state_.filterFocus = false;
+    state_.nameFocus = false;
   }
   SU::Input::UIInputSnapshot input;
   input.pointerPositionLogical = {in.pointerX, in.pointerY};
@@ -91,43 +98,42 @@ SR::FramePacket View::Frame(float windowWidth, float windowHeight, const FrameIn
   lastX_ = in.pointerX;
   lastY_ = in.pointerY;
 
-  const auto events = router_.Process(input, scene.hitTargets);
-  for (const auto& event : events) {
+  for (const auto& event : router_.Process(input, scene.hitTargets)) {
     if (event.type == SU::Input::UIEventType::Click) handleClick(event, actions);
   }
-  if (pendingConfirm_) {   // Enter no campo de nome
-    pendingConfirm_ = false;
-    tryConfirm(actions);
-  }
+  if (pendingConfirm_) { pendingConfirm_ = false; tryConfirm(actions); }
   hovered_ = router_.GetState().hoveredEntity;
+  return buildFramePacket(in, scene);
+}
 
-  for (auto& item : scene.renderItems) {
-    if (const auto* visual = bridge_.GetVisual(item.handle)) {
-      item.tintPremultipliedLinear = visual->tintPremultipliedLinear;
-      item.zOrder = visual->zOrder;
-      item.flags = visual->flags;
-      item.cornerRadius = visual->cornerRadius;
-    }
+void View::KeyAction(editor::assets_keys::Key k, std::vector<Action>& actions) {
+  using K = editor::assets_keys::Key;
+  if (k == K::Escape) {
+    if (ctxOpen_) { ctxOpen_ = false; return; }
+    if (state_.mode != AM::State::Mode::None) { AM::Finish(state_); return; }
+    state_.filterFocus = false;
+    state_.nameFocus = false;
+    return;
   }
-
-  if (!scene.clipHierarchy.valid) return {};
-  std::vector<SR::UIRenderItem> extra;
-  std::vector<SR::ClipRectGPU> clips = scene.clipHierarchy.effectiveRects;
-  // Recorte pela moldura: conteudo mais largo que a janela (acoplada em folha estreita) nao vaza para fora dela.
-  const SU::Rect framed = frame_.rect();
-  clips.push_back({framed.position.x, framed.position.y, framed.position.x + framed.size.x, framed.position.y + framed.size.y});
-  const auto frameClip = static_cast<std::uint32_t>(clips.size() - 1);
-  for (auto& item : scene.renderItems) {
-    if (item.clipIndex == SR::NoClipIndex) item.clipIndex = frameClip;
+  if (state_.textOpen || state_.filterFocus || state_.nameFocus) return;
+  if (k == K::Open) { if (!state_.selected.empty()) actions.push_back(Action::Open); return; }
+  if (k == K::Rename) {
+    if (!state_.selected.empty()) AM::Begin(state_, AM::State::Mode::Rename, AM::BaseName(state_.selected));
+    return;
   }
-  std::uint64_t paint = 1000;
-  addFrame(extra, paint);
-  addContent(extra, paint);
-  addScrollbar(extra, paint);
-  if (ctxOpen_) addContextMenu(extra, paint, in.pointerX, in.pointerY);
-  scene.renderItems.insert(scene.renderItems.end(), extra.begin(), extra.end());
-  collectTips();   // depois do layout e da barra de rolagem: todos os retangulos ja estao prontos
-  return extractor_.Build(in.frameId, scene.renderItems, nullptr, clips);
+  if (k == K::Delete) { if (!state_.selected.empty()) actions.push_back(Action::Delete); return; }
+  if (k == K::Up) { if (AM::CanGoUp(state_.folder)) actions.push_back(Action::Up); return; }
+  if (visible_.empty()) return;
+  std::size_t cur = 0;
+  for (std::size_t i = 0; i < visible_.size(); ++i) {
+    if (state_.items[visible_[i]].rel == state_.selected) { cur = i; break; }
+  }
+  const std::size_t next = editor::assets_keys::Step(cur, visible_.size(), state_.cols, k);
+  state_.selected = state_.items[visible_[next]].rel;
+  const int cols = std::max(1, state_.cols);
+  const int row = static_cast<int>(next / static_cast<std::size_t>(cols));
+  if (row < state_.scroll) state_.scroll = row;
+  else if (row >= state_.scroll + state_.viewRows) state_.scroll = row - state_.viewRows + 1;
 }
 
 void View::EnterKey() {
@@ -210,11 +216,22 @@ void View::collectTips() {
   addTip(nodeRect(icons_), "viewIcons");
   addTip(nodeRect(filter_), "search");
   // Itens da grade (cada celula com item); com o texto aberto nenhuma celula age.
-  for (int r = 0; r < kMaxRows; ++r) {
-    for (int c = 0; c < kMaxCols; ++c) {
+  for (int r = 0; r < metrics_.rows; ++r) {
+    for (int c = 0; c < (state_.iconView ? metrics_.cols : 1); ++c) {
       const std::size_t v = cellVisible(r, c);
       if (v == kNone) continue;
-      addTip(nodeRect(cell_[r][c]), itemTipId(state_.items[visible_[v]]));
+      const AM::Item& it = state_.items[visible_[v]];
+      const SU::Rect cr = nodeRect(cell_[r][c]);
+      if (cr.size.x <= 0.f || cr.size.y <= 0.f) continue;
+      const char* english = editor::assets_tips::Lookup(itemTipId(it));
+      std::string msg = it.name;
+      if (!it.dir) {
+        char buf[32];
+        std::snprintf(buf, sizeof buf, " (%.1f KB)", static_cast<double>(it.size) / 1024.0);
+        msg += buf;
+      }
+      if (english) { msg += "\n"; msg += editor::T(english); }
+      tips_.push_back({cr.position.x, cr.position.y, cr.size.x, cr.size.y, std::move(msg)});
     }
   }
   if (bar_.visible()) {
@@ -238,29 +255,24 @@ void View::collectTips() {
 void View::prepareLists() {
   visible_ = AM::Visible(state_);
   crumbs_ = AM::Crumbs(state_.folder);
-  crumbFirst_ = crumbs_.size() > Theme::kMaxCrumbs ? crumbs_.size() - Theme::kMaxCrumbs : 0;
+  const std::size_t maxCrumbs = metrics_.compact ? 2u : Theme::kMaxCrumbs;
+  crumbFirst_ = crumbs_.size() > maxCrumbs ? crumbs_.size() - maxCrumbs : 0;
   if (state_.textOpen) {
     const int lines = AM::TextLines(state_.text);
-    const int maxScroll = std::max(0, lines - Theme::kTextLines);
+    const int maxScroll = std::max(0, lines - metrics_.textLines);
     if (follow_) state_.scroll = maxScroll;
     state_.scroll = std::clamp(state_.scroll, 0, maxScroll);
   } else {
-    state_.scroll = std::clamp(state_.scroll, 0, AM::MaxScroll(visible_.size(), state_.iconView));
+    state_.scroll = std::clamp(state_.scroll, 0, AM::MaxScroll(visible_.size(), state_.cols, state_.viewRows));
   }
   follow_ = false;
 }
 
 std::size_t View::cellVisible(int row, int col) const {
   if (state_.textOpen) return kNone;
-  const int cols = AM::Cols(state_.iconView);
-  std::size_t v = kNone;
-  if (state_.iconView) {
-    if (row >= AM::kIconRows) return kNone;
-    v = static_cast<std::size_t>((state_.scroll + row) * cols + col);
-  } else {
-    if (col != 0 || row >= AM::kListRows) return kNone;
-    v = static_cast<std::size_t>(state_.scroll + row);
-  }
+  const int cols = state_.iconView ? metrics_.cols : 1;
+  if (row < 0 || row >= metrics_.rows || col < 0 || col >= cols) return kNone;
+  const std::size_t v = static_cast<std::size_t>((state_.scroll + row) * cols + col);
   return v < visible_.size() ? v : kNone;
 }
 
@@ -284,18 +296,18 @@ void View::buildTree() {
   panelHandle_ = tree_.Create({}, panel);
 
   // Barra de migalhas: "<", as ultimas pastas do caminho.
-  const auto crumbRow = tree_.Create(panelHandle_, rowStyle(Theme::kRowHeight));
-  up_ = tree_.Create(crumbRow, buttonStyle(Theme::kUpWidth));
-  for (std::size_t i = 0; i < Theme::kMaxCrumbs; ++i) crumb_[i] = tree_.Create(crumbRow, buttonStyle(Theme::kCrumbWidth));
+  crumbRow_ = tree_.Create(panelHandle_, rowStyle(Theme::kRowHeight));
+  up_ = tree_.Create(crumbRow_, buttonStyle(Theme::kUpWidth));
+  for (std::size_t i = 0; i < Theme::kMaxCrumbs; ++i) crumb_[i] = tree_.Create(crumbRow_, buttonStyle(Theme::kCrumbWidth));
 
   // Ferramentas: importar, pastas e textos novos, lista ou icones.
-  const auto toolRow = tree_.Create(panelHandle_, rowStyle(Theme::kRowHeight));
-  import_ = tree_.Create(toolRow, buttonStyle(Theme::kToolWidth));
-  newFolder_ = tree_.Create(toolRow, buttonStyle(Theme::kToolWidth));
-  newFile_ = tree_.Create(toolRow, buttonStyle(Theme::kToolWidth));
-  newMaterial_ = tree_.Create(toolRow, buttonStyle(Theme::kToolWidth));
-  list_ = tree_.Create(toolRow, buttonStyle(Theme::kViewIconWidth));
-  icons_ = tree_.Create(toolRow, buttonStyle(Theme::kViewIconWidth));
+  toolRow_ = tree_.Create(panelHandle_, rowStyle(Theme::kRowHeight));
+  import_ = tree_.Create(toolRow_, buttonStyle(Theme::kToolWidth));
+  newFolder_ = tree_.Create(toolRow_, buttonStyle(Theme::kToolWidth));
+  newFile_ = tree_.Create(toolRow_, buttonStyle(Theme::kToolWidth));
+  newMaterial_ = tree_.Create(toolRow_, buttonStyle(Theme::kToolWidth));
+  list_ = tree_.Create(toolRow_, buttonStyle(Theme::kViewIconWidth));
+  icons_ = tree_.Create(toolRow_, buttonStyle(Theme::kViewIconWidth));
 
   filter_ = tree_.Create(panelHandle_, fieldStyle(Theme::kFieldHeight));
 
@@ -306,26 +318,25 @@ void View::buildTree() {
     for (int c = 0; c < kMaxCols; ++c) cell_[r][c] = tree_.Create(row_[r], cellStyle(1.f / kMaxCols, false));
   }
 
-  const auto actionRow = tree_.Create(panelHandle_, rowStyle(Theme::kRowHeight));
-  open_ = tree_.Create(actionRow, buttonStyle(Theme::kButtonWidth));
-  add_ = tree_.Create(actionRow, buttonStyle(Theme::kButtonWidth));
-  assign_ = tree_.Create(actionRow, buttonStyle(Theme::kButtonWidth));
-  rename_ = tree_.Create(actionRow, buttonStyle(Theme::kButtonWidth));
-  delete_ = tree_.Create(actionRow, buttonStyle(Theme::kButtonWidth));
+  actionRow_ = tree_.Create(panelHandle_, rowStyle(Theme::kRowHeight));
+  open_ = tree_.Create(actionRow_, buttonStyle(Theme::kButtonWidth));
+  add_ = tree_.Create(actionRow_, buttonStyle(Theme::kButtonWidth));
+  assign_ = tree_.Create(actionRow_, buttonStyle(Theme::kButtonWidth));
+  rename_ = tree_.Create(actionRow_, buttonStyle(Theme::kButtonWidth));
+  delete_ = tree_.Create(actionRow_, buttonStyle(Theme::kButtonWidth));
 
-  const auto nameRow = tree_.Create(panelHandle_, rowStyle(Theme::kFieldHeight));
-  nameField_ = tree_.Create(nameRow, fieldWidthStyle(500.f));
-  confirm_ = tree_.Create(nameRow, buttonStyle(110.f));
-  cancel_ = tree_.Create(nameRow, buttonStyle(110.f));
+  nameRow_ = tree_.Create(panelHandle_, rowStyle(Theme::kFieldHeight));
+  nameField_ = tree_.Create(nameRow_, fieldWidthStyle(500.f));
+  confirm_ = tree_.Create(nameRow_, buttonStyle(110.f));
+  cancel_ = tree_.Create(nameRow_, buttonStyle(110.f));
 
   status_ = tree_.Create(panelHandle_, labelStyle(Theme::kStatusHeight));
 
-  // Containers e rotulos sem acao: visual transparente e nao interativo. Sem visual, o roteador os trata como alvos
-  // bloqueantes, e a linha da barra de acoes roubava o clique do campo de nome.
-  makePassive(crumbRow);
-  makePassive(toolRow);
-  makePassive(actionRow);
-  makePassive(nameRow);
+  // Containers e rotulos sem acao: visual transparente e nao interativo.
+  makePassive(crumbRow_);
+  makePassive(toolRow_);
+  makePassive(actionRow_);
+  makePassive(nameRow_);
   makePassive(status_);
   for (int r = 0; r < kMaxRows; ++r) makePassive(row_[r]);
 
@@ -412,29 +423,95 @@ SU::FlexItem View::cellStyle(float fraction, bool hidden) {
 
 void View::applyGridStyles() {
   const bool icon = state_.iconView;
+  const int cols = icon ? metrics_.cols : 1;
+  const float frac = 1.f / static_cast<float>(std::max(1, cols));
   for (int r = 0; r < kMaxRows; ++r) {
-    float height = 0.f;
-    if (icon) {
-      height = r < AM::kIconRows ? Theme::kIconRowHeight : 0.f;
-    } else {
-      height = r < AM::kListRows ? Theme::kListRowHeight : 0.f;
-    }
+    const float height = r < metrics_.rows ? metrics_.rowHeight : 0.f;
     tree_.SetStyle(row_[r], rowStyle(height));
     for (int c = 0; c < kMaxCols; ++c) {
-      if (icon) {
-        tree_.SetStyle(cell_[r][c], cellStyle(1.f / kMaxCols, false));
-      } else {
-        tree_.SetStyle(cell_[r][c], cellStyle(1.f, c != 0));
-      }
+      tree_.SetStyle(cell_[r][c], cellStyle(frac, c >= cols || r >= metrics_.rows));
     }
   }
 }
 
-void View::setPanelWidth(float width) {
+void View::applyLayoutMetrics() {
+  const bool c = metrics_.compact;
+  tree_.SetStyle(toolRow_, rowStyle(c ? 0.f : Theme::kRowHeight));
+  tree_.SetStyle(filter_, fieldStyle(c ? 0.f : Theme::kFieldHeight));
+  tree_.SetStyle(nameRow_, rowStyle(c ? 0.f : Theme::kFieldHeight));
+  tree_.SetStyle(status_, labelStyle(c ? 0.f : Theme::kStatusHeight));
+  auto gs = gridStyle();
+  gs.height = {SU::SizeMode::Fixed, metrics_.gridHeight};
+  tree_.SetStyle(grid_, gs);
+
+  for (std::size_t i = 0; i < Theme::kMaxCrumbs; ++i) tree_.SetStyle(crumb_[i], buttonStyle(metrics_.crumbWidth));
+  for (auto h : {import_, newFolder_, newFile_, newMaterial_}) tree_.SetStyle(h, buttonStyle(metrics_.toolWidth));
+  for (auto h : {open_, add_, assign_, rename_, delete_}) tree_.SetStyle(h, buttonStyle(metrics_.buttonWidth));
+
+  const float availW = std::max(120.f, frame_.content().size.x - 2.f * metrics_.padding);
+  const float confirmW = std::min(110.f, std::max(48.f, availW * 0.22f));
+  tree_.SetStyle(nameField_, fieldWidthStyle(std::max(40.f, availW - 2.f * confirmW - 16.f)));
+  tree_.SetStyle(confirm_, buttonStyle(confirmW));
+  tree_.SetStyle(cancel_, buttonStyle(confirmW));
+}
+
+void View::applyCompactGeometry(const SU::Rect& content) {
+  auto place = [&](SU::UIHandle h, float x, float y, float w, float hh) {
+    if (auto* el = tree_.Get(h)) el->node.rect = {{x, y}, {std::max(0.f, w), std::max(0.f, hh)}};
+  };
+  const float pad = metrics_.padding;
+  const float topY = content.position.y + pad;
+  const float rightX = content.position.x + content.size.x - pad;
+  float x = content.position.x + pad;
+  place(up_, x, topY, 32.f, Theme::kRowHeight);
+  x += 36.f;
+  for (std::size_t i = 0; i < Theme::kMaxCrumbs; ++i) {
+    if (i < 2 && crumbFirst_ + i < crumbs_.size()) {
+      place(crumb_[i], x, topY, metrics_.crumbWidth, Theme::kRowHeight);
+      x += metrics_.crumbWidth + 4.f;
+    } else {
+      place(crumb_[i], x, topY, 0.f, 0.f);
+    }
+  }
+  const float iconsW = 2.f * Theme::kViewIconWidth + 4.f;
+  place(list_, rightX - iconsW, topY, Theme::kViewIconWidth, Theme::kRowHeight);
+  place(icons_, rightX - Theme::kViewIconWidth, topY, Theme::kViewIconWidth, Theme::kRowHeight);
+  place(filter_, x, topY, std::max(48.f, rightX - iconsW - 4.f - x), Theme::kRowHeight);
+
+  const float botY = content.position.y + content.size.y - pad - Theme::kRowHeight;
+  const bool editMode = state_.mode != AM::State::Mode::None;
+  const SU::UIHandle tools[4] = {import_, newFolder_, newFile_, newMaterial_};
+  const SU::UIHandle acts[5] = {open_, add_, assign_, rename_, delete_};
+  if (!editMode) {
+    float bx = content.position.x + pad;
+    for (auto h : tools) { place(h, bx, botY, metrics_.buttonWidth, Theme::kRowHeight); bx += metrics_.buttonWidth; }
+    bx += 8.f;
+    for (auto h : acts) { place(h, bx, botY, metrics_.buttonWidth, Theme::kRowHeight); bx += metrics_.buttonWidth; }
+    place(nameField_, bx, botY, 0.f, 0.f);
+    place(confirm_, bx, botY, 0.f, 0.f);
+    place(cancel_, bx, botY, 0.f, 0.f);
+  } else {
+    for (auto h : tools) place(h, 0.f, 0.f, 0.f, 0.f);
+    for (auto h : acts) place(h, 0.f, 0.f, 0.f, 0.f);
+    const float cw = std::min(100.f, std::max(48.f, (content.size.x - 2.f * pad) * 0.2f));
+    const float fx = content.position.x + pad;
+    place(nameField_, fx, botY, std::max(40.f, content.size.x - 2.f * pad - 2.f * cw - 8.f), Theme::kRowHeight);
+    place(confirm_, rightX - 2.f * cw - 4.f, botY, cw, Theme::kRowHeight);
+    place(cancel_, rightX - cw, botY, cw, Theme::kRowHeight);
+  }
+  const SU::Rect gr = nodeRect(grid_);
+  if (!state_.status.empty()) place(status_, gr.position.x, gr.position.y + gr.size.y - 20.f, gr.size.x, 20.f);
+  else place(status_, 0.f, 0.f, 0.f, 0.f);
+}
+
+void View::setPanelWidth(float width, float height) {
   auto* el = tree_.Get(panelHandle_);
   if (!el) return;
   SU::FlexItem style = el->node.style;
   style.width.value = width;
+  style.height.value = height;
+  style.padding = {metrics_.padding, metrics_.padding, metrics_.padding, metrics_.padding};
+  style.gap = metrics_.gap;
   tree_.SetStyle(panelHandle_, style);
 }
 
@@ -571,95 +648,65 @@ void View::handleClick(const SU::Input::UIEvent& event, std::vector<Action>& act
   state_.nameFocus = false;    // qualquer outro clique tira o foco dos campos
   state_.filterFocus = false;
 
+  if (clickCell(event.target, actions)) return;
+  if (!isEnabled(event.target)) return;
+  clickToolbar(event.target, actions);
+}
+
+bool View::clickCell(SU::UIHandle target, std::vector<Action>& actions) {
   for (int r = 0; r < kMaxRows; ++r) {
     for (int c = 0; c < kMaxCols; ++c) {
-      if (event.target != cell_[r][c]) continue;
+      if (target != cell_[r][c]) continue;
       const std::size_t v = cellVisible(r, c);
-      if (v == kNone) return;
+      if (v == kNone) return true;
       const std::size_t idx = visible_[v];
       pickedItem_ = idx;
       state_.selected = state_.items[idx].rel;
-      if (event.target == lastCell_ && now_ - lastClickTime_ < Theme::kDoubleClickSeconds) {
+      if (target == lastCell_ && now_ - lastClickTime_ < Theme::kDoubleClickSeconds) {
         activatedItem_ = idx;   // duplo clique: o host decide (entra na pasta, abre, edita, instancia)
         actions.push_back(Action::Activate);
         lastCell_ = {};
       } else {
-        lastCell_ = event.target;
+        lastCell_ = target;
         lastClickTime_ = now_;
       }
-      return;
+      return true;
     }
   }
+  return false;
+}
 
-  if (!isEnabled(event.target)) return;
-  if (event.target == up_) {
+void View::clickToolbar(SU::UIHandle target, std::vector<Action>& actions) {
+  if (target == up_) {
     actions.push_back(state_.textOpen ? Action::CloseText : Action::Up);
     return;
   }
   for (std::size_t i = 0; i < Theme::kMaxCrumbs; ++i) {
-    if (event.target != crumb_[i]) continue;
+    if (target != crumb_[i]) continue;
     pickedCrumb_ = crumbs_[crumbFirst_ + i].folder;
     actions.push_back(Action::Crumb);
     return;
   }
-  if (event.target == import_) {
-    actions.push_back(Action::Import);
+  if (target == import_) { actions.push_back(Action::Import); return; }
+  if (target == newFolder_) { AM::Begin(state_, AM::State::Mode::NewFolder, std::string(AM::kDefaultFolderName)); return; }
+  if (target == newFile_) { AM::Begin(state_, AM::State::Mode::NewFile, std::string(AM::kDefaultFileName)); return; }
+  if (target == newMaterial_) { actions.push_back(Action::NewMaterial); return; }
+  if (target == list_) { state_.iconView = false; state_.scroll = 0; return; }
+  if (target == icons_) { state_.iconView = true; state_.scroll = 0; return; }
+  if (target == open_) { actions.push_back(state_.textOpen ? Action::SaveText : Action::Open); return; }
+  if (target == add_) { actions.push_back(Action::Instantiate); return; }
+  if (target == assign_) { actions.push_back(Action::Assign); return; }
+  if (target == rename_) {
+    if (state_.textOpen) actions.push_back(Action::CloseText);
+    else AM::Begin(state_, AM::State::Mode::Rename, AM::BaseName(state_.selected));
     return;
   }
-  if (event.target == newFolder_) {
-    AM::Begin(state_, AM::State::Mode::NewFolder, std::string(AM::kDefaultFolderName));
-    return;
-  }
-  if (event.target == newFile_) {
-    AM::Begin(state_, AM::State::Mode::NewFile, std::string(AM::kDefaultFileName));
-    return;
-  }
-  if (event.target == newMaterial_) {
-    actions.push_back(Action::NewMaterial);
-    return;
-  }
-  if (event.target == list_) {
-    state_.iconView = false;
-    state_.scroll = 0;
-    return;
-  }
-  if (event.target == icons_) {
-    state_.iconView = true;
-    state_.scroll = 0;
-    return;
-  }
-  if (event.target == open_) {
-    actions.push_back(state_.textOpen ? Action::SaveText : Action::Open);
-    return;
-  }
-  if (event.target == add_) {
-    actions.push_back(Action::Instantiate);
-    return;
-  }
-  if (event.target == assign_) {
-    actions.push_back(Action::Assign);
-    return;
-  }
-  if (event.target == rename_) {
-    if (state_.textOpen) {
-      actions.push_back(Action::CloseText);
-    } else {
-      AM::Begin(state_, AM::State::Mode::Rename, AM::BaseName(state_.selected));
-    }
-    return;
-  }
-  if (event.target == delete_) {   // abre o popup modal de confirmacao diretamente (evita dupla confirmacao e botoes travados)
+  if (target == delete_) {   // abre o popup modal de confirmacao diretamente (evita dupla confirmacao e botoes travados)
     if (!state_.selected.empty()) actions.push_back(Action::Delete);
     return;
   }
-  if (event.target == confirm_) {
-    tryConfirm(actions);
-    return;
-  }
-  if (event.target == cancel_) {
-    AM::Finish(state_);
-    return;
-  }
+  if (target == confirm_) { tryConfirm(actions); return; }
+  if (target == cancel_) { AM::Finish(state_); return; }
 }
 
 void View::tryConfirm(std::vector<Action>& actions) {
@@ -670,7 +717,7 @@ void View::tryConfirm(std::vector<Action>& actions) {
   }
   const std::string problem = AM::NameProblemFor(state_, state_.name);
   if (!problem.empty()) {
-    state_.status = problem;
+    state_.status = T(problem);
     return;
   }
   state_.status.clear();
@@ -741,11 +788,11 @@ void View::addScrollbar(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint
   float totalRows = 0.f, viewRows = 0.f;
   if (state_.textOpen) {
     totalRows = static_cast<float>(AM::TextLines(state_.text));
-    viewRows = static_cast<float>(Theme::kTextLines);
+    viewRows = static_cast<float>(metrics_.textLines);
   } else {
-    const int cols = AM::Cols(state_.iconView);
+    const int cols = std::max(1, state_.cols);
     totalRows = static_cast<float>((visible_.size() + static_cast<std::size_t>(cols) - 1) / static_cast<std::size_t>(cols));
-    viewRows = static_cast<float>(state_.iconView ? AM::kIconRows : AM::kListRows);
+    viewRows = static_cast<float>(std::max(1, state_.viewRows));
   }
   bar_.layout({grid.position.x + grid.size.x - ui_scrollbar::kWidth, grid.position.y, ui_scrollbar::kWidth, grid.size.y}, totalRows, viewRows);
   for (const ui_scrollbar::Quad& q : bar_.quads(palette::active(), static_cast<float>(state_.scroll))) {
@@ -763,91 +810,135 @@ void View::addScrollbar(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint
   }
 }
 
-void View::addContent(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint) {
-  auto solid = [&](SU::UIHandle owner, SU::Rect r, SU::Vec4 color, float z) {
-    SR::UIRenderItem item;
-    item.handle = owner;
-    item.layout.resolvedPosition = r.position;
-    item.layout.resolvedSize = r.size;
-    item.tintPremultipliedLinear = color;
-    item.textureSlice = SR::WhiteTextureSlice;
-    item.clipIndex = SR::NoClipIndex;
-    item.zOrder = z;
-    item.paintOrder = paint++;
-    out.push_back(item);
-  };
-  auto text = [&](SU::UIHandle owner, const Shaped& shaped, SU::Vec2 origin, SU::Vec4 color, float z) {
-    if (shaped.utf8.empty()) return;
-    SU::UILayoutRect box;
-    box.resolvedPosition = origin;
-    box.resolvedSize = {shaped.layout.size.x, shaped.layout.size.y};
-    auto items = ST::GenerateTextRenderItems(shaped.layout, box, color, shaped.slice, SR::NoClipIndex, z, paint, owner, 0u);
-    paint += items.size() + 1;
-    out.insert(out.end(), items.begin(), items.end());
-  };
-  // Texto centralizado no botao; apagado quando o botao esta desabilitado.
-  auto button = [&](SU::UIHandle h, const std::string& label) {
-    const Shaped s = shape(label, Theme::kFontSize);
-    const SU::Rect r = nodeRect(h);
-    text(h, s, {r.position.x + (r.size.x - s.layout.size.x) * 0.5f, r.position.y + (r.size.y - s.layout.lineHeight) * 0.5f},
-         isEnabled(h) ? colors_.text : colors_.textDim, 0.9f);
-  };
-  // Texto alinhado a esquerda na celula, centrado na altura.
-  auto line = [&](SU::UIHandle h, const std::string& label, SU::Vec4 color, float size = Theme::kLabelSize) {
-    const Shaped s = shape(label, size);
-    const SU::Rect r = nodeRect(h);
-    text(h, s, {r.position.x + Theme::kFieldInset, r.position.y + (r.size.y - s.layout.lineHeight) * 0.5f}, color, 0.9f);
-  };
+void View::emitSolid(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, SU::UIHandle owner, SU::Rect r, SU::Vec4 color, float z) {
+  SR::UIRenderItem item;
+  item.handle = owner;
+  item.layout.resolvedPosition = r.position;
+  item.layout.resolvedSize = r.size;
+  item.tintPremultipliedLinear = color;
+  item.textureSlice = SR::WhiteTextureSlice;
+  item.clipIndex = SR::NoClipIndex;
+  item.zOrder = z;
+  item.paintOrder = paint++;
+  out.push_back(item);
+}
 
-  // Migalhas e barra de ferramentas.
-  button(up_, "<");
-  for (std::size_t i = 0; i < Theme::kMaxCrumbs; ++i) {
+void View::emitText(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, SU::UIHandle owner, const Shaped& shaped, SU::Vec2 origin, SU::Vec4 color, float z) {
+  if (shaped.utf8.empty()) return;
+  SU::UILayoutRect box;
+  box.resolvedPosition = origin;
+  box.resolvedSize = {shaped.layout.size.x, shaped.layout.size.y};
+  auto items = ST::GenerateTextRenderItems(shaped.layout, box, color, shaped.slice, SR::NoClipIndex, z, paint, owner, 0u);
+  paint += items.size() + 1;
+  out.insert(out.end(), items.begin(), items.end());
+}
+
+void View::emitButtonLabel(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, SU::UIHandle h, const std::string& label) {
+  const SU::Rect r = nodeRect(h);
+  if (r.size.x <= 4.f || r.size.y <= 4.f) return;
+  const Shaped s = fitShape(label, Theme::kFontSize, std::max(8.f, r.size.x - 8.f));
+  emitText(out, paint, h, s, {r.position.x + (r.size.x - s.layout.size.x) * 0.5f, r.position.y + (r.size.y - s.layout.lineHeight) * 0.5f},
+           isEnabled(h) ? colors_.text : colors_.textDim, 0.9f);
+}
+
+void View::addBars(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint) {
+  emitButtonLabel(out, paint, up_, "<");
+  const std::size_t maxCrumbs = metrics_.compact ? 2u : Theme::kMaxCrumbs;
+  for (std::size_t i = 0; i < maxCrumbs; ++i) {
     if (crumbFirst_ + i >= crumbs_.size()) break;
-    button(crumb_[i], crumbs_[crumbFirst_ + i].label);
+    emitButtonLabel(out, paint, crumb_[i], crumbs_[crumbFirst_ + i].label);
   }
-  button(import_, T("Import..."));
-  button(newFolder_, T("New folder"));
-  button(newFile_, T("New text file"));
-  button(newMaterial_, T("New material"));
-  // Icones de modo de exibicao: quadrado com 3 linhas (lista) e quadrado com uma pasta (icones).
-  {
-    const SU::Vec4 ink = colors_.text;
-    const SU::Rect lr = nodeRect(list_);
-    const SU::Rect ir = nodeRect(icons_);
-    auto frameOf = [](const SU::Rect& r) { return SU::Rect{{r.position.x + 6.f, r.position.y + 6.f}, {18.f, 18.f}}; };
-    const SU::Rect lf = frameOf(lr);
-    const float t = 1.5f;
-    solid(list_, {lf.position, {lf.size.x, t}}, ink, 0.6f);
-    solid(list_, {{lf.position.x, lf.position.y + lf.size.y - t}, {lf.size.x, t}}, ink, 0.6f);
-    solid(list_, {lf.position, {t, lf.size.y}}, ink, 0.6f);
-    solid(list_, {{lf.position.x + lf.size.x - t, lf.position.y}, {t, lf.size.y}}, ink, 0.6f);
-    for (int i = 0; i < 3; ++i) {
-      solid(list_, {{lf.position.x + 4.5f, lf.position.y + 4.5f + 4.5f * static_cast<float>(i)}, {lf.size.x - 9.f, t}}, ink, 0.6f);
-    }
-    const SU::Rect gf = frameOf(ir);
-    solid(icons_, {gf.position, {gf.size.x, t}}, ink, 0.6f);
-    solid(icons_, {{gf.position.x, gf.position.y + gf.size.y - t}, {gf.size.x, t}}, ink, 0.6f);
-    solid(icons_, {gf.position, {t, gf.size.y}}, ink, 0.6f);
-    solid(icons_, {{gf.position.x + gf.size.x - t, gf.position.y}, {t, gf.size.y}}, ink, 0.6f);
-    solid(icons_, {{gf.position.x + 3.f, gf.position.y + 4.f}, {7.f, 3.f}}, ink, 0.6f);   // aba da pasta
-    solid(icons_, {{gf.position.x + 3.f, gf.position.y + 6.f}, {12.f, 8.f}}, ink, 0.6f);  // corpo da pasta
-  }
+  emitButtonLabel(out, paint, import_, T("Import..."));
+  emitButtonLabel(out, paint, newFolder_, T(metrics_.compact ? "+Folder" : "New folder"));
+  emitButtonLabel(out, paint, newFile_, T(metrics_.compact ? "+Text" : "New text file"));
+  emitButtonLabel(out, paint, newMaterial_, T(metrics_.compact ? "+Material" : "New material"));
 
-  // Filtro: placeholder quando vazio.
-  {
-    const SU::Rect fr = nodeRect(filter_);
-    const bool placeholder = state_.filter.empty();
-    const std::string shown = placeholder ? T("Search") : state_.filter;
+  const SU::Vec4 ink = colors_.text;
+  const SU::Rect lr = nodeRect(list_), ir = nodeRect(icons_);
+  auto frameOf = [](const SU::Rect& r) { return SU::Rect{{r.position.x + 6.f, r.position.y + 6.f}, {18.f, 18.f}}; };
+  const SU::Rect lf = frameOf(lr);
+  const float t = 1.5f;
+  emitSolid(out, paint, list_, {lf.position, {lf.size.x, t}}, ink, 0.6f);
+  emitSolid(out, paint, list_, {{lf.position.x, lf.position.y + lf.size.y - t}, {lf.size.x, t}}, ink, 0.6f);
+  emitSolid(out, paint, list_, {lf.position, {t, lf.size.y}}, ink, 0.6f);
+  emitSolid(out, paint, list_, {{lf.position.x + lf.size.x - t, lf.position.y}, {t, lf.size.y}}, ink, 0.6f);
+  for (int i = 0; i < 3; ++i) {
+    emitSolid(out, paint, list_, {{lf.position.x + 4.5f, lf.position.y + 4.5f + 4.5f * static_cast<float>(i)}, {lf.size.x - 9.f, t}}, ink, 0.6f);
+  }
+  const SU::Rect gf = frameOf(ir);
+  emitSolid(out, paint, icons_, {gf.position, {gf.size.x, t}}, ink, 0.6f);
+  emitSolid(out, paint, icons_, {{gf.position.x, gf.position.y + gf.size.y - t}, {gf.size.x, t}}, ink, 0.6f);
+  emitSolid(out, paint, icons_, {gf.position, {t, gf.size.y}}, ink, 0.6f);
+  emitSolid(out, paint, icons_, {{gf.position.x + gf.size.x - t, gf.position.y}, {t, gf.size.y}}, ink, 0.6f);
+  emitSolid(out, paint, icons_, {{gf.position.x + 3.f, gf.position.y + 4.f}, {7.f, 3.f}}, ink, 0.6f);   // aba da pasta
+  emitSolid(out, paint, icons_, {{gf.position.x + 3.f, gf.position.y + 6.f}, {12.f, 8.f}}, ink, 0.6f);  // corpo da pasta
+
+  const SU::Rect fr = nodeRect(filter_);
+  const bool placeholder = state_.filter.empty();
+  const Shaped fs = shape(placeholder ? T("Search") : state_.filter, Theme::kFontSize);
+  const SU::Vec2 origin{fr.position.x + Theme::kFieldInset, fr.position.y + (fr.size.y - fs.layout.lineHeight) * 0.5f};
+  if (state_.filterFocus) {
+    const std::uint32_t offset = placeholder ? 0u : static_cast<std::uint32_t>(state_.filter.size());
+    const SU::Rect caret = ST::GetCaretRect(fs.layout, offset);
+    emitSolid(out, paint, filter_, {{origin.x + caret.position.x, origin.y}, {1.5f, fs.layout.lineHeight}}, colors_.caret, 0.6f);
+  }
+  emitText(out, paint, filter_, fs, origin, placeholder ? colors_.textDim : colors_.text, 0.9f);
+}
+
+void View::addNameRow(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint) {
+  const SU::Rect fr = nodeRect(nameField_);
+  if (fr.size.x <= 4.f || fr.size.y <= 4.f) return;
+  const AM::State::Mode mode = state_.mode;
+  if (mode == AM::State::Mode::Delete) {
+    const Shaped q = fitShape(T("Delete '") + state_.selected + T("'? This cannot be undone."), Theme::kFontSize, fr.size.x - 16.f);
+    emitText(out, paint, nameField_, q, {fr.position.x + Theme::kFieldInset, fr.position.y + (fr.size.y - q.layout.lineHeight) * 0.5f},
+             colors_.warning, 0.9f);
+  } else if (state_.textOpen) {
+    const Shaped q = fitShape(T("Typing adds text at the end of the file. Save writes it to disk."), Theme::kFontSize, fr.size.x - 16.f);
+    emitText(out, paint, nameField_, q, {fr.position.x + Theme::kFieldInset, fr.position.y + (fr.size.y - q.layout.lineHeight) * 0.5f},
+             colors_.textDim, 0.9f);
+  } else {
+    const bool placeholder = state_.name.empty();
+    std::string shown = state_.name;
+    if (placeholder) {
+      shown = mode == AM::State::Mode::NewFolder ? T("Folder name") : mode == AM::State::Mode::NewFile ? T("File name")
+            : mode == AM::State::Mode::Rename    ? T("New name")  : T("Select a file or folder, or create one.");
+    }
     const Shaped fs = shape(shown, Theme::kFontSize);
     const SU::Vec2 origin{fr.position.x + Theme::kFieldInset, fr.position.y + (fr.size.y - fs.layout.lineHeight) * 0.5f};
-    if (state_.filterFocus) {
-      const std::uint32_t offset = placeholder ? 0u : static_cast<std::uint32_t>(state_.filter.size());
+    if (state_.nameFocus) {
+      const std::uint32_t offset = placeholder ? 0u : static_cast<std::uint32_t>(state_.name.size());
       const SU::Rect caret = ST::GetCaretRect(fs.layout, offset);
-      solid(filter_, {{origin.x + caret.position.x, origin.y}, {1.5f, fs.layout.lineHeight}}, colors_.caret, 0.6f);
+      emitSolid(out, paint, nameField_, {{origin.x + caret.position.x, origin.y}, {1.5f, fs.layout.lineHeight}}, colors_.caret, 0.6f);
     }
-    text(filter_, fs, origin, placeholder ? colors_.textDim : colors_.text, 0.9f);
+    emitText(out, paint, nameField_, fs, origin, placeholder ? colors_.textDim : colors_.text, 0.9f);
   }
+  if (AM::NeedsName(mode) || mode == AM::State::Mode::Delete) {
+    emitButtonLabel(out, paint, confirm_, mode == AM::State::Mode::NewFolder ? T("Create folder")
+                                        : mode == AM::State::Mode::NewFile ? T("Create file")
+                                        : mode == AM::State::Mode::Rename  ? T("Rename")
+                                                                           : T("Delete"));
+    emitButtonLabel(out, paint, cancel_, T("Cancel"));
+  }
+}
 
+void View::addStatus(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint) {
+  const std::string hint = (state_.textOpen || metrics_.compact) ? std::string{} : T("Drop files from your computer onto the editor window to import them.");
+  const std::string& msg = !state_.status.empty() ? state_.status : hint;
+  const SU::Rect r = nodeRect(status_);
+  if (msg.empty() || r.size.x <= 4.f || r.size.y <= 4.f) return;
+  const SU::Vec4 col = !state_.status.empty() ? colors_.warning : colors_.textDim;
+  if (metrics_.compact && !state_.status.empty()) emitSolid(out, paint, status_, r, panelColor_, 0.85f);
+  const Shaped s = fitShape(msg, Theme::kLabelSize, std::max(16.f, r.size.x - 2.f * Theme::kFieldInset));
+  emitText(out, paint, status_, s, {r.position.x + Theme::kFieldInset, r.position.y + (r.size.y - s.layout.lineHeight) * 0.5f}, col, 0.9f);
+}
+
+void View::addContent(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint) {
+  addBars(out, paint);
+  auto solid = [&](SU::UIHandle owner, SU::Rect r, SU::Vec4 color, float z) { emitSolid(out, paint, owner, r, color, z); };
+  auto text = [&](SU::UIHandle owner, const Shaped& shaped, SU::Vec2 origin, SU::Vec4 color, float z) {
+    emitText(out, paint, owner, shaped, origin, color, z);
+  };
   // Miniatura de material: quadrado texturizado (atlas kMaterialSlice) no lugar do icone; uv vem do provedor.
   auto thumb = [&](SU::UIHandle owner, SU::Rect r, const float* uv, float z) {
     SR::UIRenderItem item;
@@ -864,62 +955,19 @@ void View::addContent(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint) 
   };
   drawGrid(solid, text, thumb);
 
-  // Barra de acoes. Com o texto aberto, "Save" e "Close" tomam o lugar de Open e Rename.
   if (state_.textOpen) {
-    button(open_, T("Save"));
-    button(rename_, T("Close"));
+    emitButtonLabel(out, paint, open_, T("Save"));
+    emitButtonLabel(out, paint, rename_, T("Close"));
   } else {
-    button(open_, T("Open"));
-    button(rename_, T("Rename..."));
+    emitButtonLabel(out, paint, open_, T("Open"));
+    emitButtonLabel(out, paint, rename_, T("Rename..."));
   }
-  button(add_, T("Add to scene"));
-  button(assign_, T("Assign to scene"));
-  button(delete_, T("Delete"));
+  emitButtonLabel(out, paint, add_, T("Add to scene"));
+  emitButtonLabel(out, paint, assign_, T("Assign to scene"));
+  emitButtonLabel(out, paint, delete_, T("Delete"));
 
-  // Campo de nome: ou a pergunta de apagar, ou o nome em edicao, ou a dica.
-  const SU::Rect fr = nodeRect(nameField_);
-  const AM::State::Mode mode = state_.mode;
-  if (mode == AM::State::Mode::Delete) {
-    const Shaped q = fitShape(T("Delete '") + state_.selected + T("'? This cannot be undone."), Theme::kFontSize, fr.size.x - 16.f);
-    text(nameField_, q, {fr.position.x + Theme::kFieldInset, fr.position.y + (fr.size.y - q.layout.lineHeight) * 0.5f},
-         colors_.warning, 0.9f);
-  } else if (state_.textOpen) {
-    const Shaped q = fitShape(T("Typing adds text at the end of the file. Save writes it to disk."), Theme::kFontSize, fr.size.x - 16.f);
-    text(nameField_, q, {fr.position.x + Theme::kFieldInset, fr.position.y + (fr.size.y - q.layout.lineHeight) * 0.5f},
-         colors_.textDim, 0.9f);
-  } else {
-    const bool placeholder = state_.name.empty();
-    std::string shown;
-    if (placeholder) {
-      shown = mode == AM::State::Mode::NewFolder ? T("Folder name") : mode == AM::State::Mode::NewFile ? T("File name")
-            : mode == AM::State::Mode::Rename    ? T("New name")  : T("Select a file or folder, or create one.");
-    } else {
-      shown = state_.name;
-    }
-    const Shaped fs = shape(shown, Theme::kFontSize);
-    const SU::Vec2 origin{fr.position.x + Theme::kFieldInset, fr.position.y + (fr.size.y - fs.layout.lineHeight) * 0.5f};
-    if (state_.nameFocus) {
-      const std::uint32_t offset = placeholder ? 0u : static_cast<std::uint32_t>(state_.name.size());
-      const SU::Rect caret = ST::GetCaretRect(fs.layout, offset);
-      solid(nameField_, {{origin.x + caret.position.x, origin.y}, {1.5f, fs.layout.lineHeight}}, colors_.caret, 0.6f);
-    }
-    text(nameField_, fs, origin, placeholder ? colors_.textDim : colors_.text, 0.9f);
-  }
-  if (AM::NeedsName(mode) || mode == AM::State::Mode::Delete) {
-    button(confirm_, mode == AM::State::Mode::NewFolder ? T("Create folder")
-                     : mode == AM::State::Mode::NewFile ? T("Create file")
-                     : mode == AM::State::Mode::Rename  ? T("Rename")
-                                                        : T("Delete"));
-    button(cancel_, T("Cancel"));
-  }
-
-  // Status: aviso ou dica de uso.
-  const std::string hint = state_.textOpen ? std::string{} : T("Drop files from your computer onto the editor window to import them.");
-  if (!state_.status.empty()) {
-    line(status_, state_.status, colors_.warning);
-  } else if (!hint.empty()) {
-    line(status_, hint, colors_.textDim);
-  }
+  addNameRow(out, paint);
+  addStatus(out, paint);
 }
 
 const char* View::kindLabel(AssetKind k) {
@@ -932,46 +980,6 @@ const char* View::kindLabel(AssetKind k) {
     case AssetKind::Sprite: return "Sprite";
     case AssetKind::Text: return "Text";
     default: return "File";
-  }
-}
-
-SU::Rect View::contextMenuRect() const {
-  constexpr float kW = 152.f, kH = 5.f * 24.f + 8.f;
-  const float maxX = std::max(4.f, winW_ - kW - 4.f);
-  const float maxY = std::max(4.f, winH_ - kH - 4.f);
-  const float rawY = (ctxPos_.y + kH > winH_ - 4.f) ? (ctxPos_.y - kH) : ctxPos_.y;
-  const float x = std::clamp(ctxPos_.x, 4.f, maxX);
-  const float y = std::clamp(rawY, 4.f, maxY);
-  return {{x, y}, {kW, kH}};
-}
-
-void View::addContextMenu(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, float mx, float my) {
-  const SU::Rect mr = contextMenuRect();
-  const auto solid = [&](SU::Rect r, const SU::Vec4& col, float z, float rad) {
-    SR::UIRenderItem it;
-    it.handle = panelHandle_;
-    it.layout.resolvedPosition = r.position; it.layout.resolvedSize = r.size;
-    it.tintPremultipliedLinear = col; it.zOrder = z; it.cornerRadius = rad;
-    if (rad > 0.f) it.flags |= SR::FlagRoundedPanel;
-    it.textureSlice = SR::WhiteTextureSlice;
-    it.clipIndex = SR::NoClipIndex; it.paintOrder = paint++;
-    out.push_back(it);
-  };
-  solid(mr, panelColor_, 200.f, 5.f);
-  const char* labels[5] = {"Open", "Rename", "Duplicate", "Copy path", "Delete"};
-  for (int i = 0; i < 5; ++i) {
-    const SU::Rect rr{{mr.position.x + 4.f, mr.position.y + 4.f + static_cast<float>(i) * 24.f}, {mr.size.x - 8.f, 22.f}};
-    const bool hot = mx >= rr.position.x && mx <= rr.position.x + rr.size.x && my >= rr.position.y && my <= rr.position.y + rr.size.y;
-    if (hot) solid(rr, i == 4 ? colors_.buttonDanger : colors_.buttonHover, 201.f, 3.f);
-    const Shaped sh = fitShape(T(labels[i]), Theme::kFontSize, rr.size.x - 12.f);
-    if (!sh.utf8.empty()) {
-      SU::UILayoutRect box;
-      box.resolvedPosition = {rr.position.x + 8.f, rr.position.y + (rr.size.y - sh.layout.lineHeight) * 0.5f};
-      box.resolvedSize = {sh.layout.size.x, sh.layout.size.y};
-      auto items = ST::GenerateTextRenderItems(sh.layout, box, i == 4 ? Srgb(1.f, 0.65f, 0.65f) : colors_.text, sh.slice, SR::NoClipIndex, 202.f, paint, panelHandle_, 0u);
-      paint += items.size() + 1;
-      out.insert(out.end(), items.begin(), items.end());
-    }
   }
 }
 

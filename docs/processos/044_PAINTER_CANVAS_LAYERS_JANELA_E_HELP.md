@@ -21,9 +21,10 @@
 
 ### Lei 13 e Lei 34 (verificado via `python tools/leis/function_lines.py`)
 - **Nenhum arquivo > 1.200L sera editado** (todos os arquivos alvo tem entre 115L e 993L; `main.cpp` e `editor_state.hpp` ficam intactos).
-- **Funcoes > 80L existentes — INTACTAS (nao serao tocadas):**
+- **Funcoes > 80L existentes — NAO CRESCER (Lei 34):**
   - `apps/editor/hierarchy_panel.cpp:336`: `HierarchyPanel::onDown` (121L) — **nao sera tocada**.
   - `apps/editor/view_overlays.hpp`: `buildParticles` (115L), `buildSceneIcons` (83L), `buildPhysics` (113L) — **nao serao tocadas**.
+  - `apps/editor/help/help_2d.hpp:41`: `help2dTopics` (361L) e `apps/editor/help/help_scripts.hpp:7`: `helpScriptTopics` (735L) — **nao podem crescer**: o conteudo de UI em C++ do Item 5 deve ser extraido para helpers dedicados `<= 80L` (`help2dCanvasTopic(...)` em `help_2d.hpp` e `helpScriptsUiCppTopic(...)` em `help_scripts.hpp`), reduzindo ou mantendo o tamanho das funcoes originais.
 - **Funcoes editadas/criadas (todas `<= 80L`):**
   1. `editor_workspace_hierarchy.cpp`: `resolveOrCreateCanvas` (`<= 20L`), `addUiElemFromHierarchy` (`<= 25L`), `applyUiElemRequest` (`<= 35L`).
   2. `hierarchy_layers_bar.cpp`: `layerTabColor` (`<= 20L`), `buildBar` (`23L -> ~26L`), `appendTabText` (`<= 15L`).
@@ -75,7 +76,7 @@
   - Existem hoje: `self.game.set/get/add`, `{variavel}` em `Text`/`Button`/`Window`/`Menu`/`List`/`Inventory`, `Action = "var"` em `Bar`, `tool::Object(ctx, "Canvas").active = true/false`, `self.input.pressed("acao")` e `tool::state<T>(ctx)`.
   - **Nao existem hoje na ABI 9:** funcoes para criar `UiElem` ou alterar texto/posicao/visibilidade individual em runtime (`uiCreate`, `uiSetText`, `uiSetPos`, `uiSetVisible`).
 - **Especificacao:**
-  - Atualizar `apps/editor/help/help_2d.hpp` (topico `"canvas"`) e `apps/editor/help/help_scripts.hpp` (EN e PT-BR) com exemplos C++ 100% reais da ABI 9 cobrindo:
+  - Extrair em `apps/editor/help/help_2d.hpp` o helper `help2dCanvasTopic(...)` (`<= 80L`) para o topico `"canvas"` e em `apps/editor/help/help_scripts.hpp` o helper `helpScriptsUiCppTopic(...)` (`<= 80L`), chamados por `help2dTopics` e `helpScriptTopics` sem aumentar nenhuma das duas funcoes (Lei 34), com exemplos C++ 100% reais da ABI 9 em EN e PT-BR cobrindo:
     1. Mostrar/esconder tela (`tool::Object(ctx, "MeuCanvas").active = ...`);
     2. Atualizar texto e barra em tempo real (`self.game.set("vida", ...)` + `{vida}` e `Bar`);
     3. Passar estado do objeto (`tool::state<T>(ctx)`) para o Canvas (`self.game.set`).

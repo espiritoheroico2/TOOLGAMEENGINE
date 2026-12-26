@@ -37,14 +37,18 @@
    - `struct HierOrder { int order = 0; };` salvo como `"hierOrder"` em `saveEntity` e lido em `loadEntity` (cenas antigas sem `"hierOrder"` usam `static_cast<int>(e.index)`).
    - Preservado automaticamente em `saveScene`/`loadScene`, `Undo`/`Redo` e `Stop Play`.
    - `buildHierarchySource` (`editor_workspace_hierarchy.cpp:100`) inclui `HierOrder` no `key` do cache para invalidar na hora ao reordenar.
-2. **3 Zonas de Drop (`hierarchy_panel.cpp:585,568`):**
-   - Cada linha visivel `row` (exceto `hm::Kind::Element`) gera 3 `DropTarget`:
-     - `0%..25%`: `InsertBefore` (mesmo pai do alvo, antes do alvo).
-     - `25%..75%`: `ReparentInto` (vira filho do alvo).
-     - `75%..100%`: `InsertAfter` (se o alvo esta expandido e tem filhos, vira primeiro filho do alvo; senao, mesmo pai do alvo, logo apos o alvo).
+2. **3 Zonas de Drop (`hierarchy_panel.cpp:585,568`) — compatibilidade com Processo `044` (`Element -> Window` e `Element -> Canvas`):**
+   - `buildTargets()`:
+     - Linhas `hm::Kind::Element` com `isWindow == true` continuam emitindo `DropTarget` de `ReparentInto` (para preservar drag-and-drop `Element -> Window` do `044`).
+     - Linhas `hm::Kind::Element` não-`Window` não emitem alvo.
+     - Entidades (`!Element`) geram 3 `DropTarget` (com `kZoneBase` explicitamente `< kTabHandle` (`1u << 20`) e `!= 0`):
+       - `0%..25%`: `InsertBefore` (mesmo pai do alvo, antes do alvo).
+       - `25%..75%`: `ReparentInto` (vira filho do alvo).
+       - `75%..100%`: `InsertAfter` (se o alvo esta expandido e tem filhos, vira primeiro filho do alvo; senao, mesmo pai do alvo, logo apos o alvo).
+   - `dropOn()`: manter o ramo `if (hm::IsElemId(child))` do `044` (`Act::Detach` ao soltar no `Canvas` pai e `Act::Reparent` ao soltar em `Window` do mesmo `Canvas`) ANTES da lógica de `Act::Reorder`, ignorando zonas `InsertBefore`/`InsertAfter` quando `child` for `Element`.
    - Guarda anti-ciclo (`model_.CanReparent(child, newParent)`) e respeito a `editor::isLocked` em `child` e `newParent`.
 3. **Linha Brilhante (`hierarchy_panel.cpp:874`):**
-   - Linha de `2 px` em `colors_.accent` + marcador `6 x 6 px` na ponta esquerda, alinhada a indentacao do nivel destino.
+   - `drawRow()` destaca `colors_.dropOn` quando `HoveredTarget()` for `ReparentInto` (incluindo `Window`), e desenha a linha brilhante de `2 px` em `colors_.accent` + marcador `6 x 6 px` na ponta esquerda, alinhada a indentacao do nivel destino, **apenas** quando a zona for `InsertBefore`/`InsertAfter` e `!hm::IsElemId(dragged)`.
    - Contraste WCAG 2.2 AA (`accent / panel`): Dark blue `5,55:1`, Graphite `5,62:1`, Light `3,89:1`, Night `6,39:1` (todos `>= 3,0:1`). Zero custo fora de drag.
 
 ---

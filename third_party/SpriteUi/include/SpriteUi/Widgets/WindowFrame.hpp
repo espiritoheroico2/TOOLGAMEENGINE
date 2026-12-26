@@ -38,12 +38,35 @@ struct WindowFrameMetrics {
     float buttonGap = 4.0f;       // espaco entre os dois botoes
     float buttonInset = 6.0f;     // recuo dos botoes da borda direita do cabecalho
     float tabWidth = 140.0f;      // largura da aba quando encaixada
+    bool showHelpButton = false;  // botao opcional "?" a esquerda do titulo (false preserva geometria legada)
+    float helpButtonSize = 18.0f; // lado do botao de ajuda quando ativo
+    float helpGap = 4.0f;         // espaco entre o botao de ajuda e o titulo
+    float resizeBand = 6.0f;      // faixa (px) em volta da moldura para redimensionamento
 };
 
-enum class WindowFrameButton : std::uint8_t { Minimize, Close };
+enum class WindowFrameButton : std::uint8_t { Minimize, Close, Help };
 
 // Parte da moldura sob o ponto. Outside quando o ponto esta fora da caixa.
-enum class WindowFramePart : std::uint8_t { Outside, Header, Minimize, Close, Content, Border };
+enum class WindowFramePart : std::uint8_t { Outside, Header, Minimize, Close, Content, Border, Help };
+
+// Mascara de bordas para redimensionamento por arraste.
+enum class WindowResizeEdge : std::uint8_t {
+    None   = 0,
+    Left   = 1u << 0,
+    Right  = 1u << 1,
+    Top    = 1u << 2,
+    Bottom = 1u << 3
+};
+
+[[nodiscard]] constexpr WindowResizeEdge operator|(WindowResizeEdge a, WindowResizeEdge b) noexcept {
+    return static_cast<WindowResizeEdge>(
+        static_cast<std::uint8_t>(a) | static_cast<std::uint8_t>(b));
+}
+
+[[nodiscard]] constexpr WindowResizeEdge operator&(WindowResizeEdge a, WindowResizeEdge b) noexcept {
+    return static_cast<WindowResizeEdge>(
+        static_cast<std::uint8_t>(a) & static_cast<std::uint8_t>(b));
+}
 
 // Cabecalho da moldura: barra (flutuante) ou aba (encaixada), no topo da caixa.
 [[nodiscard]] Rect WindowFrameHeader(Rect frame, const WindowFrameMetrics& metrics, bool docked) noexcept;
@@ -68,5 +91,17 @@ enum class WindowFramePart : std::uint8_t { Outside, Header, Minimize, Close, Co
 
 // Rolagem do conteudo: o deslocamento fica entre zero e o que sobra do conteudo na area visivel.
 [[nodiscard]] float WindowFrameClampScroll(float offset, float contentExtent, float viewExtent) noexcept;
+
+// Retangulo do botao opcional de ajuda ("?") no cabecalho. Tamanho zero quando showHelpButton e false.
+[[nodiscard]] Rect WindowFrameHelpRect(Rect frame, const WindowFrameMetrics& metrics, bool docked,
+                                       float leftInset = 8.0f) noexcept;
+
+// Bordas de redimensionamento sob `point` na faixa `metrics.resizeBand`.
+[[nodiscard]] WindowResizeEdge WindowFrameResizeEdgeAt(Rect frame, const WindowFrameMetrics& metrics,
+                                                       Vec2 point) noexcept;
+
+// Largura de aba encaixada necessaria para caber o titulo e o botao de fechar sem cortar.
+[[nodiscard]] float WindowFrameFitTitleTabWidth(float baseTabWidth, float titleStartOffset, float titleWidth,
+                                                const WindowFrameMetrics& metrics) noexcept;
 
 } // namespace ToolEngine::SpriteUi::Widgets

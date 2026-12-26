@@ -17,6 +17,7 @@
 
 #include "canvas_text_place.hpp"
 #include "canvas_edit.hpp"
+#include "canvas_elems_model.hpp"
 #include "canvas_paint.hpp"
 #include "canvas_widgets.hpp"
 #include "ui_element_scale.hpp"
@@ -241,6 +242,32 @@ inline void drawCanvasButton(const UiElem& it, vm::Pixel a, vm::Pixel b, float k
   }
 }
 
+// Caixa em pixels do elemento i no Canvas r; se tiver Window pai, devolve tambem a area cliente do pai para recorte.
+inline bool elemBox(const CanvasComp& cv, int i, tool::canvas::Rect r, vm::Pixel& a, vm::Pixel& b,
+                    vm::Pixel* clipA = nullptr, vm::Pixel* clipB = nullptr) {
+  const UiElem& it = cv.items[i];
+  const float sc = editor::ui_element_scale::clampScale(it.scale);
+  const auto eb = editor::ui_element_scale::scaledBox(it.x, it.y, it.w, it.h, sc);
+  const int p = canvas_elems::ParentIndex(cv, i);
+  if (p < 0) {
+    a = {r.x + eb.x * r.w, r.y + eb.y * r.h};
+    b = {a.x + eb.w * r.w, a.y + eb.h * r.h};
+    return false;
+  }
+  vm::Pixel pa{}, pb{};
+  (void)elemBox(cv, p, r, pa, pb);
+  const float winSc = editor::ui_element_scale::clampScale(cv.items[p].scale);
+  const float winFs = kUiFont * cv.items[p].fontScale * std::max(0.5f, r.h / 600.f) * winSc;
+  const float th = std::min(winFs * 2.f, (pb.y - pa.y) * 0.5f);
+  const vm::Pixel ca{pa.x + 2.f, pa.y + th + 2.f};
+  const vm::Pixel cb{std::max(ca.x + 1.f, pb.x - 2.f), std::max(ca.y + 1.f, pb.y - 2.f)};
+  a = {ca.x + eb.x * (cb.x - ca.x), ca.y + eb.y * (cb.y - ca.y)};
+  b = {a.x + eb.w * (cb.x - ca.x), a.y + eb.h * (cb.y - ca.y)};
+  if (clipA) *clipA = ca;
+  if (clipB) *clipB = cb;
+  return true;
+}
+
 // Um canvas no retangulo r (pixels de janela): fundo, borda e elementos (fracoes do canvas). Os botoes viram acertos
 // em cell.hits quando interactive; a previa da Scene desenha sem acertos.
 inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool interactive, int hoverIdx, std::span<const int> pressed,
@@ -255,11 +282,10 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
   std::stable_sort(order.begin(), order.end(), [&cv](int p, int q) { return cv.items[p].z < cv.items[q].z; });
   for (int i : order) {
     UiElem& it = cv.items[i];
-    // Escala do elemento: a caixa cresce a partir do centro; texto e quebra de linha acompanham o mesmo fator.
     const float sc = editor::ui_element_scale::clampScale(it.scale);
-    const auto eb = editor::ui_element_scale::scaledBox(it.x, it.y, it.w, it.h, sc);
-    const vm::Pixel a{r.x + eb.x * r.w, r.y + eb.y * r.h};
-    const vm::Pixel b{a.x + eb.w * r.w, a.y + eb.h * r.h};
+    vm::Pixel a{}, b{}, clipA{}, clipB{};
+    const bool clipped = elemBox(cv, i, r, a, b, &clipA, &clipB);
+    if (clipped) out.pushClip(clipA, clipB);
     const std::string txt = uiFormat(ed, it.text);
     const float fs = kUiFont * it.fontScale * std::max(0.5f, r.h / 600.f) * sc;
     const view::Color col = canvas_paint::shapeColor(it.color);
@@ -312,6 +338,7 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
         break;
       default: break;
     }
+    if (clipped) out.popClip();
   }
 }
 

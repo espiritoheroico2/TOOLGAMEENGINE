@@ -50,6 +50,7 @@ struct Item {
     std::uint32_t layer = 0;   // camada da cena (scene_layers.hpp); 0 = Default
     std::string editText;   // texto inicial do campo de renomear (vazio = usa label)
     bool startCollapsed = false;   // nasce recolhido ate o usuario abrir (grupos do World Builder, R72)
+    bool isWindow = false;         // elemento de UI do tipo Window (pode conter elementos filhos)
 };
 
 // id -> posicao na lista de itens.

@@ -1,7 +1,11 @@
 #include "test.hpp"
 #include "tool/narrative/narrative.hpp"
+#include "../../apps/editor/narrative_codegen.hpp"
 
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 
 using namespace tool;
 using namespace tool::narr;
@@ -188,4 +192,85 @@ TEST(narrative_start_update_create_and_savepoint) {
   // slot invalido (caminho) e recusado na compilacao
   std::string err; build(R"({"nodes":[{"id":"s","type":"start"},{"id":"x","type":"savepoint","slot":"../x"}],"links":[{"from":"s","to":"x"}]})", &err);
   CHECK(!err.empty());
+}
+
+namespace {
+std::filesystem::path findSamplesDir() {
+  for (const char* cand : {"assets/samples/narrative_flows", "../assets/samples/narrative_flows", "../../assets/samples/narrative_flows"}) {
+    std::error_code ec;
+    if (std::filesystem::exists(cand, ec)) return cand;
+  }
+  return {};
+}
+
+bool loadSampleJson(const std::filesystem::path& p, Json& out) {
+  std::ifstream f(p, std::ios::binary);
+  if (!f) return false;
+  std::ostringstream ss;
+  ss << f.rdbuf();
+  auto j = Json::parse(ss.str());
+  if (!j) return false;
+  out = *j;
+  return true;
+}
+} // namespace
+
+TEST(narr_30_samples_compile_and_codegen) {
+  Quiet q;
+  const std::filesystem::path dir = findSamplesDir();
+  CHECK(!dir.empty());
+  int count = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+    if (entry.path().extension() != ".json") continue;
+    Json g;
+    CHECK(loadSampleJson(entry.path(), g));
+    Program p; std::string err;
+    CHECK(Compiler().compile(g, p, err));
+    CHECK(!p.entries.empty());
+    CHECK(!p.code.empty());
+    const auto tr = editor::narrative_code::transpile(g, entry.path().stem().string());
+    CHECK(tr.ok);
+    CHECK(tr.cppSource.find("ctx->destroyObject(ctx->host, \"") == std::string::npos ||
+          tr.cppSource.find("0.000f);") != std::string::npos);
+    ++count;
+  }
+  CHECK(count == 30);
+}
+
+TEST(narr_30_samples_runtime_effects) {
+  Quiet q;
+  const std::filesystem::path dir = findSamplesDir();
+  CHECK(!dir.empty());
+  {
+    Json g; CHECK(loadSampleJson(dir / "flow_01_porta_cartao.json", g));
+    Program p; std::string err; CHECK(Compiler().compile(g, p, err));
+    Runtime rt(p); Log log; rt.setActionHandler([&](auto& n, auto& a) { log(n, a); });
+    CHECK(rt.fire("Input:E") == 1);
+    CHECK(!log.v.empty() && log.v.back().find("Precisa do cartao!") != std::string::npos);
+    rt.setVar("hasKeycard", 1);
+    CHECK(rt.fire("Input:E") == 1);
+    CHECK(log.v.back().find("Porta aberta!") != std::string::npos);
+  }
+  {
+    Json g; CHECK(loadSampleJson(dir / "flow_02_vida_dano_respawn.json", g));
+    Program p; std::string err; CHECK(Compiler().compile(g, p, err));
+    Runtime rt(p); std::string emitted; rt.setEmitHandler([&](auto& ev) { emitted = ev; });
+    for (int i = 0; i < 4; ++i) rt.fire("OnDamage");
+    CHECK(rt.var("deaths") == 1 && rt.var("hp") == 100 && emitted == "OnRespawn");
+  }
+  {
+    Json g; CHECK(loadSampleJson(dir / "flow_03_coleta_moedas_hud.json", g));
+    Program p; std::string err; CHECK(Compiler().compile(g, p, err));
+    Runtime rt(p); Log log; rt.setActionHandler([&](auto& n, auto& a) { log(n, a); });
+    rt.fire("OnCoinPickup"); rt.fire("OnCoinPickup");
+    CHECK(rt.var("coins") == 2 && log.v.size() >= 6);
+  }
+  {
+    Json g; CHECK(loadSampleJson(dir / "flow_21_horda_spawner_loop.json", g));
+    Program p; std::string err; CHECK(Compiler().compile(g, p, err));
+    Runtime rt(p); int spawns = 0;
+    rt.setActionHandler([&](auto& n, auto& a) { if (n == "spawn" && a == "EnemyGrunt") ++spawns; });
+    rt.fire("OnNextWave");
+    CHECK(spawns == 5 && rt.var("wave") == 2);
+  }
 }

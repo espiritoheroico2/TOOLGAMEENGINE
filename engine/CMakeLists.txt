@@ -101,10 +101,12 @@ target_link_libraries(tool_fidelityfx_probe PRIVATE tool_fidelityfx)
 tool_module(render DEPS tool_math tool_rhi tool_sprite tool_particles tool_particles_ecs LightPrism::LightPrism) # iluminacao: Light Prism (CPU; a ponte GPU fica em rhi_diligent)
 # Passes ja separados do gpu_renderer.hpp (plano 03): em .cpp, para mudar um passe sem recompilar quem inclui o renderer.
 add_library(tool_render_passes STATIC render/src/ao_pass.cpp render/src/bloom_pass.cpp render/src/ddgi_pass.cpp render/src/emission_pass.cpp
-  render/src/frame_graph.cpp render/src/fxaa_pass.cpp render/src/particle_pass.cpp render/src/postfx_pass.cpp
+  render/src/frame_graph.cpp render/src/fxaa_pass.cpp render/src/gpu_renderer_init.cpp
+  render/src/gpu_renderer_passes_aux.cpp render/src/gpu_renderer_resources.cpp render/src/gpu_renderer_rt_accel.cpp
+  render/src/particle_pass.cpp render/src/postfx_pass.cpp
   render/src/ssr_pass.cpp render/src/sss_pass.cpp render/src/volumetric_pass.cpp)
 target_include_directories(tool_render_passes PUBLIC render/include)
-target_link_libraries(tool_render_passes PUBLIC tool_rhi tool_math LightPrism::LightPrism PRIVATE tool_warnings)
+target_link_libraries(tool_render_passes PUBLIC tool_core tool_rhi tool_math tool_sprite tool_particles_ecs LightPrism::LightPrism PRIVATE tool_warnings)
 target_link_libraries(tool_render INTERFACE tool_render_passes)
 tool_module(narrative DEPS tool_debug)
 tool_module(mod DEPS tool_debug)

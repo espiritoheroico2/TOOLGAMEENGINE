@@ -317,4 +317,41 @@ std::vector<Rendering::UIRenderItem> BuildToolbarItems(const ToolbarControl& too
     return out;
 }
 
+ToolbarRowLayout::ToolbarRowLayout(Vec2 origin, ToolbarRowMetrics metrics, MeasureTextFn measureText) noexcept
+    : origin_(origin), cursorX_(origin.x), metrics_(metrics), measureText_(std::move(measureText)) {}
+
+void ToolbarRowLayout::Reset(Vec2 origin) noexcept {
+    origin_ = origin;
+    cursorX_ = origin.x;
+}
+
+ToolbarRowPlacement ToolbarRowLayout::NextButton(std::string_view label, bool hasIcon) {
+    const float h = std::max(0.0f, metrics_.buttonHeight);
+    const float textW = measureText_
+        ? std::max(0.0f, measureText_(label, metrics_.fontSize))
+        : static_cast<float>(label.size()) * metrics_.fontSize * 0.55f;
+    const float iconSlot = hasIcon ? h : 0.0f;
+    const float w = iconSlot + textW + std::max(0.0f, metrics_.textPadding);
+
+    ToolbarRowPlacement out;
+    out.buttonRect = {{cursorX_, origin_.y}, {w, h}};
+    if (hasIcon) {
+        const float inset = std::max(0.0f, metrics_.iconInset);
+        const float iconSide = std::max(0.0f, h - 2.0f * inset);
+        out.iconRect = {{cursorX_ + inset, origin_.y + inset * 0.5f}, {iconSide, iconSide}};
+    }
+    const float textOffsetX = hasIcon ? (h + 2.0f) : (metrics_.textPadding * 0.5f);
+    out.textPosition = {cursorX_ + textOffsetX, origin_.y + (h - metrics_.fontSize) * 0.5f};
+    cursorX_ += w + std::max(0.0f, metrics_.gap);
+    return out;
+}
+
+Rect ToolbarRowLayout::NextSeparator() noexcept {
+    cursorX_ += std::max(0.0f, metrics_.separatorLead);
+    const float h = std::max(0.0f, metrics_.buttonHeight - 4.0f);
+    const Rect sep{{cursorX_, origin_.y + 2.0f}, {1.0f, h}};
+    cursorX_ += std::max(0.0f, metrics_.separatorTrail);
+    return sep;
+}
+
 } // namespace ToolEngine::SpriteUi::Widgets

@@ -373,7 +373,9 @@ void stepPlayTools(Editor& ed, const std::vector<tool::Entity>& cams, float dt) 
     if (std::memcmp(nt.pos, ct0->pos, sizeof nt.pos) != 0 ||
         std::memcmp(nt.rot, ct0->rot, sizeof nt.rot) != 0 ||
         std::memcmp(nt.scale, ct0->scale, sizeof nt.scale) != 0) {
+      const bool sized = std::memcmp(nt.scale, ct0->scale, sizeof nt.scale) != 0;
       if (Transform* t = w.get<Transform>(e)) *t = nt;
+      if (sized) resizeBody(ed, e);
     }
   });
 }

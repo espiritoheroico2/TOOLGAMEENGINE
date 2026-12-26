@@ -146,6 +146,37 @@ void TestInvalidInputIsIgnored() {
     CHECK(result.has_value() && result->target == kFolder);
 }
 
+void TestMultiTypeAccepts() {
+    // Lista separada por espaco e por virgula; prefixo/sufixo parcial nao pode casar.
+    CHECK(AcceptsTypeList("", "file"));
+    CHECK(AcceptsTypeList("", ""));
+    CHECK(!AcceptsTypeList("image", ""));
+    CHECK(!AcceptsTypeList("asset-image hier-entity", ""));
+    CHECK(AcceptsTypeList("asset-image hier-entity", "asset-image"));
+    CHECK(AcceptsTypeList("asset-image hier-entity", "hier-entity"));
+    CHECK(AcceptsTypeList("asset-image, hier-entity", "hier-entity"));
+    CHECK(AcceptsTypeList("asset-image,hier-entity", "asset-image"));
+    CHECK(!AcceptsTypeList("asset-image hier-entity", "asset"));
+    CHECK(!AcceptsTypeList("asset-image hier-entity", "entity"));
+
+    const std::vector<DropTarget> multiTargets{
+        DropTarget{kImageSlot, Rect{{10.0f, 10.0f}, {80.0f, 40.0f}}, "asset-image hier-entity"},
+    };
+
+    DragDropControl drag;
+    CHECK(drag.PointerDown(kSource, {0.0f, 0.0f}, Payload("hier-entity", "Player")));
+    CHECK(drag.PointerMove({30.0f, 20.0f}, multiTargets));
+    CHECK(drag.HoveredTarget().has_value() && *drag.HoveredTarget() == kImageSlot);
+    const auto ok = drag.PointerUp({30.0f, 20.0f}, multiTargets);
+    CHECK(ok.has_value() && ok->target == kImageSlot);
+
+    DragDropControl rejectEmpty;
+    CHECK(rejectEmpty.PointerDown(kSource, {0.0f, 0.0f}, Payload("", "empty")));
+    CHECK(rejectEmpty.PointerMove({30.0f, 20.0f}, multiTargets));
+    CHECK(!rejectEmpty.HoveredTarget().has_value());
+    CHECK(!rejectEmpty.PointerUp({30.0f, 20.0f}, multiTargets).has_value());
+}
+
 } // namespace
 
 int main() {
@@ -159,6 +190,7 @@ int main() {
     TestCancelWorksBeforeThreshold();
     TestSecondPressWhileBusyIsRefused();
     TestInvalidInputIsIgnored();
+    TestMultiTypeAccepts();
 
     std::printf("DragDrop: %d checks, %d failed\n", run, failed);
     return failed == 0 ? 0 : 1;

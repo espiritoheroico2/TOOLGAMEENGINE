@@ -110,8 +110,75 @@ void CheckAssignTip() {
   }
 }
 
-int FinishAssetsViewTests() {
+bool InsideRect(const SU::Rect& outer, const SU::Rect& inner) {
+  return inner.size.x > 0.f && inner.size.y > 0.f &&
+         inner.position.x >= outer.position.x - 0.5f && inner.position.y >= outer.position.y - 0.5f &&
+         inner.position.x + inner.size.x <= outer.position.x + outer.size.x + 0.5f &&
+         inner.position.y + inner.size.y <= outer.position.y + outer.size.y + 0.5f;
+}
+
+void TestElasticAndCompact(const editor::sui::TextAtlasSet& text) {
+  AM::State s;
+  s.folder = "Assets";
+  for (int i = 0; i < 30; ++i) s.items.push_back(Make("Assets", ("f" + std::to_string(i) + ".png").c_str(), false, editor::AssetKind::Image));
+  View view(s, text);
+  view.setViewportSize(973.f, 900.f);
+  view.setDock(SU::Rect{{0.f, 654.f}, {973.f, 246.f}});
+  std::uint64_t id = 0;
+  std::vector<Action> acts;
+  FrameInput in; in.frameId = ++id;
+  view.Frame(973.f, 900.f, in, acts);
+  const SU::Rect fr = view.frameRect();
+  Check(InsideRect(fr, view.openHandle() ? view.rectOf(view.openHandle()) : SU::Rect{}), "assets_actions_inside_frame: Open dentro em 973x246");
+  Check(InsideRect(fr, view.rectOf(view.deleteHandle())), "assets_actions_inside_frame: Delete dentro em 973x246");
+  view.Scroll(-AM::MaxScroll(s.items.size(), s.cols, s.viewRows));
+  in.frameId = ++id;
+  view.Frame(973.f, 900.f, in, acts);
+  const SU::Rect lastCell = view.rectOf(view.cellHandle(0, (29 % std::max(1, s.cols))));
+  Check(InsideRect(fr, lastCell), "assets_last_item_reachable: ultimo item de 30 visivel em 973x246");
+
+  // Janela estreita e baixa flutuante (400x300): botoes continuam dentro da moldura.
+  view.setDock(std::nullopt);
+  in.frameId = ++id;
+  view.Frame(400.f, 300.f, in, acts);
+  Check(InsideRect(view.frameRect(), view.rectOf(view.deleteHandle())), "assets_actions_inside_frame: Delete dentro em 400x300");
+}
+
+void TestSecurityTipsAndKeys(const editor::sui::TextAtlasSet& text) {
+  AM::State s = Sample();
+  s.items.push_back(Make("Assets", "very_long_asset_filename_with_extension.png", false, editor::AssetKind::Image));
+  View view(s, text);
+  std::uint64_t id = 0;
+  Settle(view, id);
+  ClickOn(view, view.filterHandle(), id, 0.0);
+  Check(s.filterFocus, "filtro recebe foco ao clicar");
+  Run(view, 2.f, 2.f, true, true, false, ++id, 0.0);   // clique fora da moldura
+  Check(!s.filterFocus, "assets_outside_click_drops_focus: clique fora solta o foco");
+
+  // Dica do item longo tem o nome completo.
+  bool foundFull = false;
+  for (const auto& tip : view.tips()) {
+    if (tip.text.find("very_long_asset_filename_with_extension.png") != std::string::npos) { foundFull = true; break; }
+  }
+  Check(foundFull, "assets_tip_has_full_name: dica traz o nome inteiro");
+
+  // Teclado: setas, F2 e Delete.
+  std::vector<Action> acts;
+  s.selected = s.items[0].rel;
+  view.KeyAction(editor::assets_keys::Key::Right, acts);
+  Check(s.selected == s.items[1].rel, "assets_keys_navigation: seta direita avanca");
+  view.KeyAction(editor::assets_keys::Key::Rename, acts);
+  Check(s.mode == Mode::Rename && s.name == "Models", "assets_keys_navigation: F2 abre Rename preenchido");
+  view.KeyAction(editor::assets_keys::Key::Escape, acts);
+  Check(s.mode == Mode::None, "assets_keys_navigation: Esc cancela Rename");
+  view.KeyAction(editor::assets_keys::Key::Delete, acts);
+  Check(Contains(acts, Action::Delete), "assets_keys_navigation: Delete pede confirmacao");
+}
+
+int FinishAssetsViewTests(const editor::sui::TextAtlasSet& text) {
   CheckAssignTip();
+  TestElasticAndCompact(text);
+  TestSecurityTipsAndKeys(text);
   if (gFailures == 0) std::printf("OK: janela Assets (SpriteUI)\n");
   return gFailures == 0 ? 0 : 1;
 }
@@ -286,5 +353,5 @@ int main() {
           "clique no item Open do menu de contexto entrega Action::Open e fecha o menu");
   }
 
-  return FinishAssetsViewTests();
+  return FinishAssetsViewTests(text);
 }

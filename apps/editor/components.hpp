@@ -157,6 +157,8 @@ struct MeshImportFix {
 };
 // Pai na hierarquia (so existe se o objeto tem pai).
 struct Parent { tool::Entity e; };
+// Ordem do objeto entre os irmaos na Hierarchy (persistida na cena).
+struct HierOrder { int order = 0; };
 // Luz da cena; syncRot acompanha a rotacao do objeto e target e o nome do objeto mirado.
 // colorAlpha: alfa da cor da luz (color picker padrao). So e armazenado; o render ainda nao usa o alfa da luz.
 struct LightComp { tool::Light light; bool syncRot = false; char target[40] = ""; float colorAlpha = 1.f; };
@@ -662,6 +664,7 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
   scene_io::saveVoxels(w, e, j);
   saveCanvasJson(w, e, j);
   scene_io::saveParticles(w, e, j);
+  if (const auto* ho = w.get<HierOrder>(e)) j.set("hierOrder", static_cast<double>(ho->order));
   return j;
 }
 
@@ -702,6 +705,8 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
   scene_layers::load(w, e, j);
   scene_io::loadLegacyParticles(w, e, j);
   scene_io::loadParticles(w, e, j);
+  const int defOrder = static_cast<int>(e.index);
+  w.add<HierOrder>(e, HierOrder{j.has("hierOrder") ? static_cast<int>(j["hierOrder"].asNumber(defOrder)) : defOrder});
   return e;
 }
 

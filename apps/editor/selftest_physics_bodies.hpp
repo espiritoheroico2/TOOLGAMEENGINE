@@ -69,6 +69,28 @@ inline void checkBodyCopies(PhysicsLinkScene s, const SelfTestCheck& check) {
   ed.stopPlay();
 }
 
+// Regressao BUG-041/042/043: copia no Play nasce com corpo na mesma hora e voxel redimensionado/clonado atualiza a BVH4.
+inline void checkVoxelScaleAndImmediateClone(PhysicsLinkScene s, const SelfTestCheck& check) {
+  Editor& ed = s.ed;
+  const tool::Entity mold = s.solid("VCloneMold", 1, 0.f, 40.f, 0.f);
+  ed.scene.world().add<Inactive>(mold, Inactive{});
+  const tool::Entity vox = ed.make("VScaleVox");
+  { VoxelChunk c; c.blocks[VoxelChunk::index(0, 0, 0)] = 1; ed.scene.world().add<VoxelChunk>(vox, c); }
+  ed.scene.world().get<Transform>(vox)->pos[1] = 20.f;
+  ed.startPlay();
+  const float at[3] = {50.f, 6.f, 0.f};
+  const tool::Entity copy = ed.spawnCopy("VCloneMold", "VCloneNow", at);
+  check(ed.play.resolveBody(copy) >= 0 && ed.play.world.Raycast({50.f, 10.f, 0.f}, {0.f, -1.f, 0.f}, 10.f).hit,
+        "BUG-042: spawnCopy during Play creates the physics body immediately");
+  Transform* vt = ed.scene.world().get<Transform>(vox);
+  vt->scale[0] = vt->scale[1] = vt->scale[2] = 4.f;
+  resizeBody(ed, vox);
+  const float cell = VoxelChunk{}.cell;
+  check(ed.play.world.Raycast({3.5f * cell, 30.f, 0.5f * cell}, {0.f, -1.f, 0.f}, 20.f).hit,
+        "BUG-041: resized VoxelChunk updates the physics BVH immediately");
+  ed.stopPlay();
+}
+
 inline void checkBodySizeAndVoxels(PhysicsLinkScene s, const SelfTestCheck& check) {
   Editor& ed = s.ed;
   (void)s.solid("SFloor", 0, 0.f, 0.f, 0.f, 40.f, 1.f, 40.f);
@@ -92,6 +114,7 @@ inline void checkBodySizeAndVoxels(PhysicsLinkScene s, const SelfTestCheck& chec
   s.run(2);
   check(hit(100.f) && !hit(0.f), "voxel blocks follow the movement given by a script");
   ed.stopPlay();
+  checkVoxelScaleAndImmediateClone(s, check);
 }
 
 // Animator + Rig em objeto Inactive ativado/desativado (BUG-307), limpeza de vars no Stop (BUG-309) e TOOL-W173 unico (BUG-310).

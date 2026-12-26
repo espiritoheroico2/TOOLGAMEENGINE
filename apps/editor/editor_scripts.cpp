@@ -287,7 +287,10 @@ tool::Entity Editor::spawnCopy(const std::string& name, const std::string& newNa
   if (!newName.empty()) if (Name* nm = w.get<Name>(c)) ser::copyStr(nm->text, sizeof nm->text, newName);
   if (const Name* nm = std::as_const(w).get<Name>(c)) scriptHost.found[nm->text] = {c.index, c.generation};   // comandos seguintes: a copia, nao um xara antigo
   if (pos) if (Transform* tr = w.get<Transform>(c)) std::memcpy(tr->pos, pos, sizeof tr->pos);
-  if (playing) joinAnimation(c);
+  if (playing) {
+    joinAnimation(c);
+    syncPlayBodies(*this);   // copia nasce com corpo fisico pronto no mesmo quadro
+  }
   onCreated(c, templateName);
   if (scriptHost.isOpen() && w.get<ScriptComp>(c)) {
     ScriptHost::Entry en = scriptEntryFor(c);

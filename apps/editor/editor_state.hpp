@@ -101,6 +101,10 @@
 #include <string>
 #include <vector>
 
+#include "editor_rt_types.hpp"
+#include "editor_world_cache.hpp"
+#include "editor_jobs.hpp"
+
 namespace editor {
 
 // Tamanho interno de uma vista pela quantidade de vistas na tela (Q-190): ~2,07 MP com uma, ~0,92 MP cada com duas ou mais.
@@ -131,76 +135,14 @@ struct ViewTex {
     return g && gpu != 0 && gen == g->generation();
   }
   // Zero-Copy Viewport (Escopo 02): liga uma textura RHI diretamente na UI GPU sem copiar pixels pela CPU.
-  void attachGpu(tool::rhi::TextureId t, int nw, int nh) {
-    sui::UiGpuSink* g = sui::ActiveUiGpu();
-    if (!g || t.isNull() || nw <= 0 || nh <= 0) return;
-    if (tex) { SDL_DestroyTexture(tex); tex = nullptr; }
-    const std::uint64_t packed = static_cast<std::uint64_t>(t.index) | (static_cast<std::uint64_t>(t.generation) << 32);
-    const bool alive = gpu != 0 && gen == g->generation();
-    if (!alive || !external) {
-      if (alive) g->destroyDynamic(gpu);
-      gpu = g->attachExternalTexture(packed, nw, nh);
-      gen = g->generation();
-      external = true;
-    } else {
-      g->updateExternalTexture(gpu, packed, nw, nh);
-    }
-    w = nw; h = nh;
-  }
+  void attachGpu(tool::rhi::TextureId t, int nw, int nh);
   // upload() que nao reenvia o mesmo quadro: a leitura assincrona pode nao ter trazido nada novo (Q-002). Falso = ja estava la.
-  bool uploadIfNew(SDL_Renderer* r, const tool::u8* pixels, int nw, int nh, std::uint64_t frame) {
-    if (frame != 0 && frame == serial && valid() && !external && w == nw && h == nh) return false;
-    upload(r, pixels, nw, nh);
-    serial = frame;
-    return true;
-  }
+  bool uploadIfNew(SDL_Renderer* r, const tool::u8* pixels, int nw, int nh, std::uint64_t frame);
   // Garante a textura no tamanho pedido e sobe os pixels (RGBA8, nw*nh*4 bytes).
-  void upload(SDL_Renderer* r, const tool::u8* pixels, int nw, int nh) {
-    if (sui::UiGpuSink* g = sui::ActiveUiGpu()) {   // UI no Diligent: textura dinamica do backend
-      if (tex) { SDL_DestroyTexture(tex); tex = nullptr; }
-      const bool alive = gpu != 0 && gen == g->generation();
-      if (!alive || external || w != nw || h != nh) {
-        if (alive) g->destroyDynamic(gpu);
-        gpu = g->createDynamic(nw, nh, pixels);
-        gen = g->generation();
-        external = false;
-        w = nw; h = nh;
-        return;   // createDynamic ja subiu os pixels
-      }
-      g->updateDynamic(gpu, pixels);
-      return;
-    }
-    if (!tex || w != nw || h != nh) {
-      if (tex) SDL_DestroyTexture(tex);
-      tex = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, nw, nh);
-      if (tex) SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR); // o modo e reaplicado todo quadro (opcao "pixel filter")
-      w = nw; h = nh;
-    }
-    external = false;
-    if (tex) SDL_UpdateTexture(tex, nullptr, pixels, nw * 4);
-  }
+  void upload(SDL_Renderer* r, const tool::u8* pixels, int nw, int nh);
   // Handle para o painel desenhar. `nearest` = filtro de pixel (vizinho mais proximo); no SDL aplica no SDL_Texture.
-  sui::ViewImage image(bool nearest) const {
-    sui::ViewImage v;
-    if (tex) {
-      SDL_SetTextureScaleMode(tex, nearest ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
-      v.sdl = tex;
-    } else if (valid()) {
-      v.gpu = gpu;
-    }
-    v.linear = !nearest;
-    return v;
-  }
-  void destroy() {
-    if (tex) SDL_DestroyTexture(tex);
-    tex = nullptr;
-    if (sui::UiGpuSink* g = sui::ActiveUiGpu(); g && gpu != 0 && gen == g->generation()) g->destroyDynamic(gpu);
-    gpu = 0;
-    external = false;
-    serial = 0;
-    viewSerial = 0;
-    w = h = 0;
-  }
+  sui::ViewImage image(bool nearest) const;
+  void destroy();
 };
 
 // Elemento de UI selecionado (linha de acesso na Hierarchy): o canvas e o indice na lista dele. index -1 = nenhum.
@@ -336,15 +278,7 @@ struct Editor {
   // So afeta a vista; a cena salva nao muda.
   tool::Entity isolatedRoot{};
   // true se o isolamento esta ativo e `e` fica fora da subarvore isolada (a Scene nao o desenha nem o seleciona).
-  bool hiddenByIsolation(tool::Entity e) {
-    if (!scene.world().alive(isolatedRoot)) return false;
-    return !node_model::InSubtree(isolatedRoot, e, [&](tool::Entity c) {
-      std::optional<tool::Entity> r;
-      const tool::Entity p = parentOf(c);
-      if (scene.world().alive(p)) r = p;
-      return r;
-    });
-  }
+  bool hiddenByIsolation(tool::Entity e);
   bool showEditorInfo = false, showExport = false;   // File > Editor info / Export game
   bool resetLayout = false;
   unsigned sceneLoads = 0;          // conta aberturas de cena: os avisos de desempenho esperam o carregamento acabar
@@ -393,21 +327,7 @@ struct Editor {
   uint64_t chunkUseTick_ = 0;    // relogio monotonico por acesso (refina um "ultimo quadro usado")
   // Chamada depois de marcar a entrada em uso: a mais recente nunca e removida (alvo >= 1), entao a
   // referencia devolvida por chunkMeshesOf continua valida.
-  void evictChunkCache() {
-    const size_t n = chunkcache::evictionCount(chunkCache_.size(), std::max<size_t>(chunkCacheMax, 1));
-    if (n == 0) return;
-    std::vector<std::pair<uint64_t, uint64_t>> entries;
-    entries.reserve(chunkCache_.size());
-    for (const auto& [key, entry] : chunkCache_) entries.push_back({key, entry.lastUsed});
-    for (uint64_t key : chunkcache::leastRecent(std::move(entries), n)) {
-      if (emStore_) {
-        auto it = chunkCache_.find(key);
-        if (it != chunkCache_.end() && it->second.mesh)
-          for (const auto& m : it->second.mesh->byType) emStore_->forgetMeshSource(m);
-      }
-      chunkCache_.erase(key);
-    }
-  }
+  void evictChunkCache();
   // A malha e refeita quando o proprio chunk OU um vizinho muda (o carimbo junta as revisoes de todos).
   ChunkMeshes& chunkMeshesOf(tool::Entity e, const VoxelChunk& c, const ChunkNeighbors& nb = ChunkNeighbors{}) {
     const uint64_t key = (static_cast<uint64_t>(e.generation) << 32) | e.index;
@@ -422,27 +342,10 @@ struct Editor {
     return p;
   }
   // Cria um chunk de blocos. `terrain` = preenche com o terreno de teste. A origem fica na quina (0,0,0) do chunk.
-  tool::Entity makeVoxel(const char* name, int cx, int cz, bool terrain) {
-    tool::Entity e = make(name);
-    VoxelChunk vc; if (terrain) fillTerrain(vc, cx, cz);
-    const float span = vc.cell * kChunkSize;
-    Transform* t = scene.world().get<Transform>(e); t->pos[0] = static_cast<float>(cx) * span; t->pos[2] = static_cast<float>(cz) * span;
-    scene.world().add<VoxelChunk>(e, vc);
-    return e;
-  }
+  tool::Entity makeVoxel(const char* name, int cx, int cz, bool terrain);
   // Mapa de teste: side x side chunks de terreno (16x16x16 blocos cada), centrado na origem. Substitui os chunks que
   // ja existem. Cada chunk e uma entidade: o custo cresce com side^2. Use a Draw distance para ver so o que esta perto.
-  int generateChunkMap(int side) {
-    side = std::clamp(side, 1, 256);
-    std::vector<tool::Entity> old;
-    scene.world().each<VoxelChunk>([&](tool::Entity e, VoxelChunk&) { old.push_back(e); });
-    for (tool::Entity e : old) { scriptHost.remove(e.index, e.generation); scene.world().destroy(e); }
-    selected = {};
-    const int half = side / 2;
-    for (int z = 0; z < side; ++z)
-      for (int x = 0; x < side; ++x) makeVoxel("Chunk", x - half, z - half, true);
-    return side * side;
-  }
+  int generateChunkMap(int side);
   static constexpr float kSphereFarDistance = 25.f;   // metros; alem disso a esfera usa a malha simples
 
   tool::Mesh cylinder = tool::Mesh::cylinder(0.5f, 1.f), cone = tool::Mesh::cone(0.5f, 1.f), capsule = tool::Mesh::capsule(0.35f, 1.f),
@@ -507,12 +410,11 @@ struct Editor {
   void flushProgressiveTests();
   void cancelProgressiveTests();
   void sendEvent(const std::string& target, const std::string& ev); void setActiveByName(const std::string& n, bool on);
-  struct Bounds { tool::Vec3 center{}; float radius = 0.f; tool::Vec3 lo{}, hi{}; };
-  struct BoundsEntry { size_t n = 0; const void* data = nullptr; tool::u32 revision = 0; Bounds b; };
+  using Bounds = editor::Bounds;
+  using BoundsEntry = editor::BoundsEntry;
   std::unordered_map<const tool::Mesh*, BoundsEntry> boundsCache_;   // esfera de cada malha (para o frustum culling)
   // Cache de matrizes mundiais por quadro de preparacao: vetor plano indexado por e.index (sem alocar no por objeto).
-  // Uma entrada vale se `stamp` == renderWorldMatStamp_ e a geracao confere; limpar o cache = ++stamp (O(1)).
-  struct WorldMatSlot { tool::Mat4 m; std::uint32_t gen = 0; std::uint32_t stamp = 0; };
+  using WorldMatSlot = editor::WorldMatSlot;
   std::vector<WorldMatSlot> renderWorldMatCache_;
   std::uint32_t renderWorldMatStamp_ = 0;
   bool renderWorldMatCacheActive_ = false;
@@ -522,25 +424,11 @@ struct Editor {
   // VERSOES vistas na ultima construcao do cache (World::epochOf / structuralEpoch): sem mudanca = cache valido, custo O(1).
   std::uint64_t worldTxEpoch_ = 0, worldParEpoch_ = 0, worldStructEpoch_ = 0; bool worldMatBuilt_ = false;
   // Cache dos pedacos de multimaterial por objeto (chave = indice da entidade). So e usado na thread de desenho.
-  struct SlotCacheEntry {
-    const tool::Mesh* src = nullptr;
-    std::uint32_t srcRevision = 0;
-    std::size_t slots = 0;
-    std::vector<std::uint16_t> faces;
-    std::vector<mesh_slots::SlotPart> parts;
-  };
+  using SlotCacheEntry = editor::SlotCacheEntry;
   std::map<std::uint32_t, SlotCacheEntry> slotCache_;
   std::uint32_t slotRevision_ = 0x40000000u;   // base das revisoes dos pedacos (longe das revisoes das malhas comuns)
   // Pedacos de um objeto com varios slots; refaz so quando a malha, a revisao ou as faces mudam.
-  const std::vector<mesh_slots::SlotPart>& slotPartsOf(tool::Entity e, const tool::Mesh& base, const MeshSlotsComp& ms) {
-    SlotCacheEntry& en = slotCache_[e.index];
-    if (en.src != &base || en.srcRevision != base.revision || en.slots != ms.materials.size() || en.faces != ms.faceSlot) {
-      en.src = &base; en.srcRevision = base.revision; en.slots = ms.materials.size(); en.faces = ms.faceSlot;
-      en.parts = mesh_slots::split(base, ms.faceSlot, ms.materials.size(), slotRevision_);
-      slotRevision_ += static_cast<std::uint32_t>(ms.materials.size()) + 1u;
-    }
-    return en.parts;
-  }
+  const std::vector<mesh_slots::SlotPart>& slotPartsOf(tool::Entity e, const tool::Mesh& base, const MeshSlotsComp& ms);
   std::atomic<unsigned> worldMatMisses_{0};   // falhas de cache em worldMat() desde o ultimo zerar (o bench imprime por quadro)
   unsigned long long worldMatRebuilds_ = 0;   // quantas vezes o cache foi atualizado (completo ou incremental; versao mudou)
   unsigned long long worldMatMissTotal_ = 0;  // soma das falhas de cache (antes de zerar a cada vista)
@@ -565,9 +453,10 @@ struct Editor {
   void wmMarkDirty(std::uint32_t i);
   std::uint64_t casterSignatureEpoch();   // assinatura dos casters por VERSAO, O(1) + O(voxel chunks) (ver casterHash)
   // Verificador por VALOR (nao e o mecanismo): somas dos vetores densos para pegar escrita sem passar pela versao.
-  struct ValueSums { std::uint64_t tf = 0, par = 0, mr = 0, inactive = 0; bool operator==(const ValueSums&) const = default; };
+  using ValueSums = editor::ValueSums;
   ValueSums valueSumsNow();
-  struct VersionSample { std::uint64_t tf = 0, par = 0, mr = 0, inact = 0, st = 0; ValueSums v; bool valid = false; } versionSample_;
+  using VersionSample = editor::VersionSample;
+  VersionSample versionSample_;
   // true = coerente: se nenhuma versao mudou desde a amostra anterior, as somas por valor tambem nao mudaram.
   bool verifyVersionsByValue();
   std::uint64_t casterHashFrame_ = 0; bool casterHashFrameValid_ = false;
@@ -585,7 +474,7 @@ struct Editor {
   const bool rtProfOn_ = devFlags().rtProf;
   static double rtMsSince(std::chrono::steady_clock::time_point t0) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
   std::uint32_t rtSigFullHashes = 0;                                  // quantas vezes a assinatura varreu a cena inteira (O(N))
-  struct RtSigMesh { const tool::Mesh* m; unsigned revision; std::size_t pos, idx; };
+  using RtSigMesh = editor::RtSigMesh;
   struct { bool valid = false; std::array<std::uint64_t, 17> key{}; std::uint64_t sig = 0, changes = 0; bool meshesValid = false; std::vector<RtSigMesh> meshes; } rtSigCache_;   // ver rtSignature
   std::uint64_t lpGpuSentSig_ = 0;
   std::uint64_t lpEmSentSig_ = 0;
@@ -593,25 +482,10 @@ struct Editor {
   std::vector<LightPrism::Rt::Triangle> rtTris_;                       // buffer reutilizado entre quadros para evitar alocacoes
   // Dados por triangulo do BVH (cor base, normal e emissao) para os efeitos RT: mesma ordem dos triangulos do BVH.
   std::vector<tool::RtTriInfo> rtTriInfo_;
-  struct RtBvhAsyncResult {
-    std::unique_ptr<LightPrism::Rt::Bvh> bvh;
-    LightPrism::Rt::FlatBvh flat;
-    std::vector<tool::RtInstInfo> leafMats;
-    std::vector<LightPrism::Rt::Triangle> tris;
-    std::vector<tool::RtTriInfo> triInfo;
-    std::uint64_t sig = 0, topo = 0;
-    std::size_t builtTris = 0;
-    float baseSah = 0.f;
-    bool hasFlat = false;
-    bool fromSahRefit = false;
-    bool refit = false, rebuilt = false;   // job de Refit (arvore devolvida) e se o SAH degradado forcou Build dentro dele
-    std::vector<float> verts4;             // vertices ja no formato da GPU (xyz0): o upload na thread principal so copia
-  };
+  using RtBvhAsyncResult = editor::RtBvhAsyncResult;
   std::vector<float> rtLastVerts4_;
-  // Coleta incremental da BVH de RT: triangulos locais e faixa de cada entidade da ultima coleta completa, mais as matrizes
-  // marcadas desde entao pelo cache (wmMarkDirty). rtMovedAll_ = algo fora da lista mudou: proxima coleta e completa.
-  struct RtLocalTri { tool::Vec3 a, b, c; };
-  struct RtRec { std::uint32_t gen, first, count; };
+  using RtLocalTri = editor::RtLocalTri;
+  using RtRec = editor::RtRec;
   std::vector<RtLocalTri> rtLocalTris_;
   std::vector<RtRec> rtRecs_;
   std::vector<std::int32_t> rtRecOf_;
@@ -635,8 +509,8 @@ struct Editor {
   // TOOL_RT_FLAT=1 volta a BVH achatada de antes (rtFlat_ pode ser trocado em teste). A CPU (SoftRenderer) segue na BVH achatada.
   bool rtFlat_ = devFlags().rtFlat;
   // hash = amostra do conteudo da malha: um Mesh novo no mesmo endereco, com mesma revision e tamanhos, nao reaproveita a BLAS velha.
-  struct Rt2Blas { bool built = false; unsigned revision = 0; std::size_t pos = 0, idx = 0; std::uint64_t hash = 0; std::uint32_t id = LightPrism::Rt::BlasArena::kNone; std::uint64_t seen = 0; };
-  struct Rt2Inst { Rt2Blas* blas = nullptr; float o2w[12]{}; LightPrism::Rt::TlInst rec{}; };   // rec: w2o, material e flags (offsets da BLAS entram ao empacotar)
+  using Rt2Blas = editor::Rt2Blas;
+  using Rt2Inst = editor::Rt2Inst;
   LightPrism::Rt::BlasArena rt2Arena_;
   LightPrism::Rt::Tlas rt2Tlas_;
   std::unordered_map<const tool::Mesh*, Rt2Blas> rt2BlasOf_;
@@ -650,8 +524,23 @@ struct Editor {
   bool rt2Valid_ = false, rt2RecsValid_ = false, rt2EmDirty_ = true, rt2BudgetWarned_ = false;
   // Build assincrono de BLAS grande (dois niveis): a thread principal nao trava no join do Prepare da malha enorme (ex.: Bistro).
   // Malhas acima de rt2AsyncTris_ constroem o BVH fora da thread principal; ficam fora do RT por 1-3 quadros ate o Commit, como o caminho flat.
-  struct Rt2Pending { const tool::Mesh* mesh = nullptr; unsigned revision = 0; std::size_t pos = 0, idx = 0; std::uint64_t hash = 0; std::future<LightPrism::Rt::BlasArena::Built> fut; };
+  using Rt2Pending = editor::Rt2Pending;
   std::vector<Rt2Pending> rt2Pending_;
+  void pickupRtBvhAsync();
+  void collectRtBvhIncremental(std::uint64_t& topo);
+  void collectRtBvhFull(std::uint64_t rtMask, std::uint64_t& topo, const RtPieceEmitter& emitPieces);
+  void launchRtBvhAsyncBuild(std::vector<LightPrism::Rt::Triangle> trisSnap, std::vector<tool::RtTriInfo> infoSnap,
+                             std::uint64_t sig, std::uint64_t topo, LightPrism::Rt::BvhBuild mode,
+                             bool wantFlat, bool fromSahRefit);
+  void finishRtBvhUpdate(std::uint64_t sig, std::uint64_t topo, bool wantFlat);
+  void syncRtBvh(std::uint64_t sig, bool wantFlat, const RtPieceEmitter& emitPieces);
+  void pickupRt2Pending();
+  void repackRt2Gpu();
+  void syncRt2Incremental(std::uint64_t sig);
+  void collectRt2Full(const RtPieceEmitter& emitPieces, std::vector<const tool::Mesh*>& todo);
+  void buildRt2BlasBatch(const std::vector<const tool::Mesh*>& todo, bool& needFilter);
+  void finalizeRt2Tlas(std::uint64_t sig, bool needFilter);
+  void syncRtTwoLevel(std::uint64_t sig, const RtPieceEmitter& emitPieces);
   std::size_t rt2AsyncTris_ = 80000;   // acima disto a BLAS vai para segundo plano (testes baixam o valor para exercitar o caminho)
   std::uint32_t blasBuilds = 0, tlasBuilds = 0, tlasRefits = 0;   // contadores do caminho de dois niveis (diagnostico e testes)
   std::uint32_t tlasBuildSah = 0, tlasBuildStruct = 0;            // motivo do rebuild de TLAS: SAH degradado (dinamico) vs mudanca estrutural (auditoria P0)
@@ -662,21 +551,7 @@ struct Editor {
   ScriptNameIndex<Name, tool::Entity> nameIndex;   // findByName
   // Particulas (biblioteca tool::particles, componente ParticleFxComp): sistema CPU por entidade + quads do ultimo quadro.
   // updateFx avanca a simulacao; submitFx entrega os quads ao GpuRenderer (ver fx_particles.hpp).
-  struct FxRuntime {
-    std::unique_ptr<tool::particles::ParticleSystem> sys;
-    // Fluido (ParticleFxComp::fluid): simulacao SPH da entidade; quando existe, substitui o sistema de efeito.
-    std::unique_ptr<fluid::Sim> fluidSim;
-    tool::particles_ecs::EmitterHandle ecsHandle{};   // handle no ParticleWorld quando ParticleFxComp::useEcs = true
-    bool usingEcs = false;
-    tool::u32 cap = 0;                         // capacidade do pool com que o sistema foi criado
-    uint32_t gen = 0;                          // geracao da entidade dona deste slot
-    uint32_t touched = 0;                      // ultimo fxFrame em que a entidade existia (limpeza)
-    bool effectSynced = false;                 // evita copiar std::vector<Module/Burst> todo quadro quando nada mudou
-    tool::Mat4 lastWm{};
-    tool::particles::QuadBatch batch;          // quads do ultimo desenho (billboards da camera da vista)
-    std::vector<tool::particles::QuadInstance> sorted;   // copia ordenada de tras para frente (alfa)
-    tool::particles::QuadSortScratch scratch;
-  };
+  using FxRuntime = editor::FxRuntime;
   std::vector<tool::particles::ParticleSystem*> fxUpdateBatch_;
   std::unordered_map<uint32_t, FxRuntime> fxRt;          // por indice de entidade
   uint32_t fxFrame = 0;
@@ -685,7 +560,7 @@ struct Editor {
   void updateFx(float dt);
   void submitFx(const tool::Camera& cam);
   // Narrative Controller em execucao (so durante o Play) + codigo da cena
-  struct NarrRun { tool::narr::Program prog; std::unique_ptr<tool::narr::Runtime> rt; };
+  using NarrRun = editor::NarrRun;
   std::unique_ptr<NarrRun> narrRun;
   bool ensureSceneCode(); void openSceneNarrative(); tool::Entity findByName(const std::string& n);
   void startNarrative(); void syncNarrativeVars(); void tickNarrative(float dt, const std::vector<std::string>& events);
@@ -703,14 +578,13 @@ struct Editor {
   float sunRuntime = 0.f;   // horas do jogo decorridas desde o Play (o relogio do sol faz o loop em dayHours)
   // Sondas de reflexo (plano 43, escopo 2): uma entrada por LightProbeComp, com o atlas RGBA8 (3 x 2 faces) e o progresso.
   // sh = luz indireta da sonda (SH9 de irradiancia, E/pi) calculada do atlas quando a captura termina.
-  struct ProbeBake { tool::Entity e{}; tool::u32 nextFace = 0; bool complete = false; std::vector<tool::u8> atlas; LightPrism::Ibl::Sh9 sh{};
-  };
+  using ProbeBake = editor::ProbeBake;
   std::vector<ProbeBake> probeBakes_;
   bool probeBaking_ = false;               // true durante a captura: renderScene nao escolhe sonda nem captura outra
   bool probeStepDone_ = false;             // uma face por quadro: reseta em beginRenderStatsFrame
   tool::AudioSystem audio;
   tool::VoiceId previewVoice{};
-  struct PlayingSource { tool::Entity e; tool::VoiceId voice; };
+  using PlayingSource = editor::PlayingSource;
   std::vector<PlayingSource> playingSources;   // sons do Play: acha os que ficaram sem dono (objeto apagado, componente tirado)
 
   // API grafica: 0 = Software (CPU); 1 = Vulkan; 2 = OpenGL; 3 = D3D12 (so Windows)
@@ -755,10 +629,10 @@ struct Editor {
   std::size_t emStreamLoaded_ = 0, emStreamUnloaded_ = 0;
   void updateRegionStreaming(const tool::Vec3& focusPos);
   // Por entidade (indexado por e.index): proxy, assinatura do MeshRenderer, geracao e destino (0 = nada, 1 = proxy do EM, 2 = lista da CPU, 3 = inativo).
-  struct EmEntry { tool::render::ProxyHandle h = tool::kNullHandle; std::uint64_t sigMr = 0; std::uint32_t gen = ~0u, seen = 0, cand = 0; std::uint8_t state = 0, casts = 0, sel = 0, candMr = 0; };   // cand = carimbo de "ja candidato" (sincronizacao incremental)
+  using EmEntry = editor::EmEntry;
   std::vector<EmEntry> emEntry_;
   std::unordered_map<std::uint32_t, std::vector<tool::render::ProxyHandle>> emMultiParts_;   // submeshes extras (parte 1..N-1) de modelos multi-material no EM GPU
-  struct EmStaticBatch { std::unique_ptr<tool::Mesh> mesh; tool::render::EmMeshId meshId = tool::render::kEmNone; tool::render::ProxyHandle h = tool::kNullHandle; };
+  using EmStaticBatch = editor::EmStaticBatch;
   std::vector<EmStaticBatch> emStaticBatches_;       // lotes espaciais 16m de nos estaticos (shape=3, node>=0) com count==1
   std::vector<std::uint32_t> emStaticMembers_;       // entidades absorvidas pelos lotes atuais (state == 4)
   bool emStaticDirty_ = true;
@@ -768,80 +642,35 @@ struct Editor {
   std::vector<tool::Entity> emShadowList_;         // donos de proxy que projetam sombra: a CPU manda so a sombra (EM3 move isso para a GPU)
   // Por entidade VoxelChunk: ate kBlockTypes-1 proxies no EntityManager (um por tipo de bloco nao vazio),
   // entrando no Mega-Buffer, Hi-Z Occlusion, CSM GPU e geracao automatica de LOD0/LOD1/LOD2.
-  struct EmChunkEntry {
-    tool::render::ProxyHandle h[kBlockTypes] = {};
-    std::uint64_t sig = 0;
-    std::uint32_t gen = ~0u, seen = 0, layer = 0;
-    tool::render::Mat34 world{};
-    bool hasWorld = false;
-  };
+  using EmChunkEntry = editor::EmChunkEntry;
   std::unordered_map<std::uint32_t, EmChunkEntry> emChunks_;
   std::vector<tool::render::ProxyHandle> emCrowd_;   // Tier::CrowdMass (proxies 100% GPU no EntityManager, custo 0 de ECS/CPU)
   std::vector<tool::render::ProxyHandle> emGrass_;   // Tier::CrowdMass de grama (test terrain2: losango 4 pontas 100% GPU)
-  struct GrassBladeInstance { float x, y, z, yaw, scale, r, g, b; };
+  using GrassBladeInstance = editor::GrassBladeInstance;
   std::vector<GrassBladeInstance> grassData_;        // fonte persistente da grama: sobrevive a rebuild do emStore_ (assetsChanged/troca de API)
   std::uint64_t emGrassStoreUid_ = 0;                // uid do emStore_ onde emGrass_ foi registrado
   tool::Mesh grassBladeMesh_;                        // malha estatica da grama (4 vertices, 2 tris, dupla face)
-  struct TerrainJob {
-    bool active = false;
-    int cols = 0, rows = 0, sub = 1;
-    std::size_t total = 0, next = 0, perFrame = 1;
-    std::size_t actualTris = 0, actualVerts = 0, grassSpawned = 0;
-    long long grassPerTile = 0;
-    float tileSize = 24.f, gridOriginX = 0.f, gridOriginZ = 0.f;
-    std::uint32_t seed = 0, grassSeed = 0;
-    double startedAt = 0.0;
-    tool::render::EmMeshId grassMeshId = tool::render::kEmNone;
-    tool::render::EmMaterialId grassMatId = tool::render::kEmNone;
-  } terrainJob_;
-  struct CloudsJob {
-    bool active = false;
-    long long total = 0, spawned = 0, perFrame = 1;
-    std::size_t totalBudget = 0;
-    float skySpan = 60.f;
-    std::uint32_t seed = 0;
-    double startedAt = 0.0;
-    tool::particles::Effect baseFx{};
-  } cloudsJob_;
-  struct ChunkJob {
-    bool active = false;
-    long long targetBlocks = 0, spawnedBlocks = 0;
-    int maxChunks = 256, maxCy = 0, chunksCreated = 0, maxPeakSeen = 0;
-    std::size_t nextCoord = 0, perFrame = 4;
-    std::vector<std::pair<int, int>> coords;
-    MountainParams mp{};
-    double startedAt = 0.0;
-  } chunkJob_;
-  struct CrowdJob {
-    bool active = false;
-    std::size_t total = 0, spawned = 0, perFrame = 2048;
-    float span = 30.f;
-    std::uint32_t seed = 0x51C0FFEEu;
-    double startedAt = 0.0;
-    tool::render::EmMeshId meshId = tool::render::kEmNone;
-    tool::render::EmMaterialId matId = tool::render::kEmNone;
-  } crowdJob_;
+  using TerrainJob = editor::TerrainJob;
+  TerrainJob terrainJob_;
+  using CloudsJob = editor::CloudsJob;
+  CloudsJob cloudsJob_;
+  using ChunkJob = editor::ChunkJob;
+  ChunkJob chunkJob_;
+  using CrowdJob = editor::CrowdJob;
+  CrowdJob crowdJob_;
   std::uint32_t emChunkSeenStamp_ = 0;
   std::array<std::uint64_t, 13> emKey_{}; bool emKeyValid_ = false;   // versoes da ultima sincronizacao: igual = nada a fazer (O(1))
   std::uint32_t emSeenStamp_ = 0;
   std::uint64_t emChangeMark_ = 0;                 // cursor do World::changeMark da ultima sincronizacao do EM (so o que mudou depois dele)
   std::uint32_t emCandStamp_ = 0;                  // carimbo de candidatos da sincronizacao incremental atual
   std::vector<std::uint32_t> emCandScratch_;       // candidatos (indices de entidade) reusados entre quadros
-  struct EmSyncWork { std::uint32_t idx = 0; std::uint8_t kind = 0; tool::render::Mat34 m{}; };
-  struct EmGridKeyHash {
-    std::size_t operator()(const std::array<int, 3>& k) const noexcept {
-      std::uint64_t h = static_cast<std::uint32_t>(k[0]);
-      h = (h * 0x9E3779B97F4A7C15ull) ^ static_cast<std::uint32_t>(k[1]);
-      h = (h * 0x9E3779B97F4A7C15ull) ^ static_cast<std::uint32_t>(k[2]);
-      return static_cast<std::size_t>(h ^ (h >> 29));
-    }
-  };
-  struct EmSyncScratch {
-    std::vector<EmSyncWork> work;
-    std::unordered_map<std::array<int, 3>, const VoxelChunk*, EmGridKeyHash> grid;
-  } emScratch_;
+  using EmSyncWork = editor::EmSyncWork;
+  using EmGridKeyHash = editor::EmGridKeyHash;
+  using EmSyncScratch = editor::EmSyncScratch;
+  EmSyncScratch emScratch_;
   tool::Entity emPrevSelected_{};
-  struct EmSyncStats { std::uint64_t syncs = 0, added = 0, removed = 0, moved = 0, refreshed = 0; std::uint64_t mrDirtySyncs = 0, cleanSyncs = 0; double cleanScanMs = 0.0, cleanApplyMs = 0.0; double lastMs = 0.0, totalMs = 0.0, scanMs = 0.0, applyMs = 0.0; std::uint64_t incSyncs = 0, fullSyncs = 0, candidates = 0; } emSync_;   // scanMs = passada paralela, applyMs = passada serial
+  using EmSyncStats = editor::EmSyncStats;
+  EmSyncStats emSync_;   // scanMs = passada paralela, applyMs = passada serial
   void emReset();                                  // descarta o Entity Manager (nova cena / nova GPU): o proximo emSyncScene recria tudo
   void emSyncScene();                              // registra/remove/atualiza proxies das entidades que mudaram (em_sync.hpp)
   // Tabela por objeto de SSS/SSP (slot 0 = mundo/desligado, 1..63 = perfis locais deduplicados para GPU & EntityManager).
@@ -854,68 +683,13 @@ struct Editor {
   bool sssBuildKeyValid_ = false;
   std::vector<tool::u8> sssSlotByEntity_;
   std::vector<tool::Entity> physicalSssEntities_;
-  std::uint64_t sssCurveHash() const {
-    std::uint64_t h = sssCurve.enabled ? 0xA0761D6478BD642Full : 0x517CC1B727220A95ull;
-    auto mixF = [&](float f) {
-      std::uint32_t u = 0;
-      std::memcpy(&u, &f, sizeof u);
-      h = (h ^ u) * 0x9E3779B97F4A7C15ull;
-    };
-    mixF(sssCurve.shadow.x); mixF(sssCurve.shadow.y); mixF(sssCurve.shadow.z);
-    mixF(sssCurve.neutral.x); mixF(sssCurve.neutral.y); mixF(sssCurve.neutral.z);
-    mixF(sssCurve.highlight.x); mixF(sssCurve.highlight.y); mixF(sssCurve.highlight.z);
-    mixF(sssCurve.wrap); mixF(sssCurve.strength);
-    return h;
-  }
-  bool fillLocalSss(tool::Entity e, const MeshRenderer& mr, tool::Material::LocalSss& out) const {
-    out = tool::Material::LocalSss{};
-    if (!mr.sspEnabled) return false;
-    const SssLocalComp* sl = std::as_const(scene.world()).get<SssLocalComp>(e);
-    const int slMode = sl ? ((sl->curve.mode != 0) ? std::clamp(sl->curve.mode, 0, 2) : (sl->curve.enabled ? 2 : 0)) : 0;
-    if (sl && slMode != 0) {
-      out.enabled = true;
-      out.mode = slMode;
-      out.preset = std::clamp(sl->curve.preset, 0, 4);
-      out.scatterColor = {sl->curve.scatterColor[0], sl->curve.scatterColor[1], sl->curve.scatterColor[2]};
-      out.radius = sl->curve.radius;
-      out.transmission = sl->curve.transmission;
-      out.thickness = sl->curve.thickness;
-      out.distortion = sl->curve.distortion;
-      out.power = sl->curve.power;
-      out.shadow = {sl->curve.shadow.x, sl->curve.shadow.y, sl->curve.shadow.z};
-      out.neutral = {sl->curve.neutral.x, sl->curve.neutral.y, sl->curve.neutral.z};
-      out.highlight = {sl->curve.highlight.x, sl->curve.highlight.y, sl->curve.highlight.z};
-      out.wrap = sl->curve.wrap;
-      out.strength = sl->curve.strength;
-      return true;
-    }
-    if (!sssCurve.enabled || sssCurve.strength <= 0.001f) {
-      out.enabled = true;
-      out.mode = 2;
-      out.shadow = {sssCurve.shadow.x, sssCurve.shadow.y, sssCurve.shadow.z};
-      out.neutral = {sssCurve.neutral.x, sssCurve.neutral.y, sssCurve.neutral.z};
-      out.highlight = {sssCurve.highlight.x, sssCurve.highlight.y, sssCurve.highlight.z};
-      out.wrap = sssCurve.wrap;
-      out.strength = (sssCurve.strength > 0.001f) ? sssCurve.strength : 1.f;
-      return true;
-    }
-    return false;
-  }
-  void applyLocalSssToMaterial(tool::Entity e, const MeshRenderer& mr, tool::Material& m) const {
-    if (fillLocalSss(e, mr, m.localSss)) {
-      m.localSss.profileIdx = (e.index < sssSlotByEntity_.size()) ? sssSlotByEntity_[e.index] : 0u;
-    } else {
-      m.localSss = tool::Material::LocalSss{};
-    }
-  }
+  std::uint64_t sssCurveHash() const;
+  bool fillLocalSss(tool::Entity e, const MeshRenderer& mr, tool::Material::LocalSss& out) const;
+  void applyLocalSssToMaterial(tool::Entity e, const MeshRenderer& mr, tool::Material& m) const;
   void rebuildSssProfileTable();
   // GI por sondas (gi_sync.cpp).
-  struct GiState {
-    std::unordered_map<std::uint64_t, tool::Vec3> texMean;
-    std::chrono::steady_clock::time_point seen[2]{};   // ultima vez que cada vista foi desenhada
-    tool::Vec3 ddgiFocus{};
-    bool ddgiFocusSet = false;
-  } gi_;
+  using GiState = editor::GiState;
+  GiState gi_;
   void giSync(const tool::Camera& cam, int vi, const tool::Light* sun, const tool::Vec3& ambient);
   void drawGiDebugProbes(const tool::Camera& cam, const tool::Frustum& frustum);
   tool::Vec3 giTextureMean(const tool::Texture* t);
@@ -939,68 +713,25 @@ struct Editor {
   // O FSR 1 (EASU + RCAS na GPU) vale para esta vista: ligado via FSR 1 ou como fallback real do FSR 4 enquanto motion vectors nao entram.
   bool fsr1Usable() const { return (sceneInfo.render.fsr1 || (sceneInfo.render.fsr4 && fsr4Supported())) && apiActive != 0 && gpuDev && gpu.fsr1Available(); }
   // FSR 4: Vulkan (consulta real do driver FidelityFX) ou D3D12 (paridade via GPU EASU+RCAS enquanto motion vectors/initDx12 entram).
-  bool fsr4Supported() const {
-#if defined(TOOL_EDITOR_GPU)
-    if (apiActive == 0 || !gpuDev) return false;
-    if (gpuDev->backend() == tool::rhi::Backend::D3D12) return gpu.fsr1Available();
-    return fsrSupport.fsr4Ready();
-#else
-    return false;
-#endif
-  }
+  bool fsr4Supported() const;
   // Frame generation (FSR 3.1): ainda nao consultado/integrado, entao sempre false.
-  bool frameGenSupported() const {
-#if defined(TOOL_EDITOR_GPU)
-    return fsrSupport.frameGenReady();
-#else
-    return false;
-#endif
-  }
+  bool frameGenSupported() const;
   // Algum FSR esta controlando a escala de render somente quando ha upscaler GPU ativo (nunca reduz resolucao sem upscale!).
   bool fsrControlsScale() const { return fsr1Usable(); }
   // Escala de render efetiva: o UNICO lugar que decide entre o slider e o FSR (usa effectiveRenderScale de project.hpp).
-  float renderScaleNow() const {
-    RenderSettings r = sceneInfo.render;
-    r.fsr1 = fsr1Usable();
-    r.fsr4 = false;
-    const float base = effectiveRenderScale(r, renderScale);
-    return (drsOn && apiActive != 0) ? std::min(base, drs.scale()) : base;
-  }
+  float renderScaleNow() const;
   bool fsr4NoteShown = false;   // o aviso "FSR 4 ainda nao e aplicado" sai uma unica vez no console
   // Consulta o suporte ao FSR 4 uma vez por dispositivo Vulkan (initVulkan cria o contexto e consulta o driver).
   FsrSupport fsrSupport;   // estado do FSR 4 (consulta do driver, contexto, status)
-  void probeFsr4() {
-    if (!gpuDev) return;
-    fsrSupport.probe(*gpuDev);
-#if defined(TOOL_EDITOR_GPU)
-    gpu.setFsr4Backend(fsrSupport.backend(*gpuDev));   // vazio sem FSR 4 nativo (D3D12, GPU sem suporte): o renderer fica com o FSR 1
-#endif
-  }
+  void probeFsr4();
   // FSR 4 de verdade (FFX temporal com velocidade e jitter): so no Vulkan com o contexto pronto. Em D3D12 o toggle vale como FSR 1.
-  bool fsr4Native() const {
-#if defined(TOOL_EDITOR_GPU)
-    return apiActive != 0 && gpuDev && gpuDev->backend() == tool::rhi::Backend::Vulkan && fsrSupport.fsr4Ready();
-#else
-    return false;
-#endif
-  }
+  bool fsr4Native() const;
   // Em todas as APIs de GPU (Vulkan, D3D12, D3D11 e OpenGL) o FXAA roda 100% na GPU (sem fallback de CPU).
   bool gpuFxaaActive() const { return apiActive != 0 && aaMode == 1; }
   // Em modo GPU, escala/AA/FSR rodam na GPU (zero-copy + FSR/FXAA GPU); software scaling so no modo Software (CPU).
   bool softScaling() const { return apiActive == 0 && (upscaleMode != 0 || aaMode != 0); }
   // Converte a imagem renderizada (rw x rh) para a janela (w x h): upscaling + AA (AA na CPU so no modo Software apiActive == 0).
-  const tool::u8* finishView(std::vector<tool::u8>& dst, const tool::u8* src, int rw, int rh, int w, int h) {
-    const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
-    dst.resize(n);
-    if (rw == w && rh == h) std::memcpy(dst.data(), src, n);
-    else {
-      static const tool::UpscaleFilter filters[4] = {tool::UpscaleFilter::Bilinear, tool::UpscaleFilter::Bilinear, tool::UpscaleFilter::Bicubic, tool::UpscaleFilter::Lanczos2};
-      ZoneTimer zt(prof, Zone::PostFx);
-      tool::upscaleRgba(src, rw, rh, dst.data(), w, h, filters[std::clamp(upscaleMode, 0, 3)]);
-    }
-    if (aaMode == 1 && apiActive == 0) { ZoneTimer zt(prof, Zone::PostFx); tool::fxaaRgba(dst.data(), w, h, aaScratch); }
-    return dst.data();
-  }
+  const tool::u8* finishView(std::vector<tool::u8>& dst, const tool::u8* src, int rw, int rh, int w, int h);
   bool pixelFilter = false; // ampliar a imagem com pixels nitidos (nearest) em vez de suave (linear)
   bool vsync = false;       // VSync isolado do limite de FPS (padrao: desligado)
   int fpsMode = 4;          // 1 = 30; 2 = 60; 3 = 120; 4 = sem limite (padrao)
@@ -1031,35 +762,9 @@ struct Editor {
 #endif
   std::unique_ptr<tool::particles_ecs::ParticleWorld> fxEcsWorld;   // declarado apos fxEcsGpu (solta buffers antes do backend)
 
-  void fxEcsReleaseGpu() {
-#if defined(TOOL_EDITOR_GPU)
-    if (fxEcsWorld) fxEcsWorld->setBackend(&tool::particles_ecs::cpuBackend());
-    fxEcsGpu.reset();
-#endif
-  }
-
-  void fxEcsSyncBackend() {
-    if (!fxEcsWorld) fxEcsWorld = std::make_unique<tool::particles_ecs::ParticleWorld>(kFxEcsWorldBudget);
-#if defined(TOOL_EDITOR_GPU)
-    if (apiActive != 0 && gpuDev && gpuDev->supportsCompute()) {
-      if (!fxEcsGpu) fxEcsGpu = std::make_unique<tool::particles_ecs::GpuBackend>(*gpuDev);
-      if (fxEcsGpu && fxEcsGpu->ready()) {
-        fxEcsWorld->setBackend(fxEcsGpu.get());
-        return;
-      }
-    }
-    fxEcsWorld->setBackend(&tool::particles_ecs::cpuBackend());
-#endif
-  }
-
-  std::size_t fxRuntimeAlive(const FxRuntime& rt) const {
-    if (rt.usingEcs && fxEcsWorld) {
-      if (const auto* ec = fxEcsWorld->get(rt.ecsHandle)) return ec->pool.alive();
-      return 0;
-    }
-    if (rt.fluidSim) return rt.fluidSim->alive();   // fluido: as particulas vivas da simulacao SPH
-    return rt.sys ? rt.sys->alive() : 0;
-  }
+  void fxEcsReleaseGpu();
+  void fxEcsSyncBackend();
+  std::size_t fxRuntimeAlive(const FxRuntime& rt) const;
   SDL_Window* gpuWin = nullptr;
   // ---- Interface desenhada pelo Diligent (docs/planos/38, etapa 3): o dispositivo da GPU usa a janela principal e
   // apresenta a UI; o SDL_Renderer sai. O main liga uiHook para criar/destruir o backend junto com o dispositivo.
@@ -1086,21 +791,7 @@ struct Editor {
   tool::rhi::TextureId viewCopy_[4]{};         // copia por vista: 0 = Scene, 1 e 2 = Game, 3 = Mesh Editor
   bool viewCopyFailed_ = false;
   // Liga a imagem recem-desenhada (lastGpuViewTex) na textura da vista, sem passar pela CPU.
-  void attachView(ViewTex& t, int slot) {
-    tool::rhi::TextureId img = lastGpuViewTex;
-    const bool copy = severalViews();
-    if (copy) {
-      img = gpuDev->copyTexture(lastGpuViewTex, viewCopy_[slot]);
-      if (img.isNull()) { viewCopyFailed_ = true; viewCopyRetryFrame_ = prof.frameIndex + 60; return; }   // a vista mantem a imagem anterior; o proximo quadro usa a leitura
-      viewCopyFailed_ = false;
-      viewCopy_[slot] = img;
-    } else {
-      gpuOutOwner = &t;
-    }
-    t.attachGpu(img, viewOutW, viewOutH);
-    t.ownImage = copy;
-    t.viewSerial = viewsDirtySerial_;
-  }
+  void attachView(ViewTex& t, int slot);
   // Pos-processamento de imagem (exposicao, vinheta...) na GPU: renderView guarda o fx do pedido; renderScene o entrega ao GpuRenderer
   // antes de end(); gpuPostDone_ diz que a imagem devolvida ja saiu com ele aplicado (a CPU, applyPostFx, so roda sem isso).
   const tool::PostFx* pendingFx_ = nullptr;
@@ -1117,20 +808,7 @@ struct Editor {
   bool gpuPostPossible() const { return apiActive != 0 && gpu.postFxReady() && !devFlags().postFxCpu; }
   // Por que a vista NAO usa o zero-copy (nullptr = usa). O texto vai para o log quando muda (ver renderScene): o "GPU readback"
   // de ~15 ms na Scene so some se a causa for conhecida.
-  const char* zeroCopyBlocker(int vi) const {
-    if (!uiGpuActive) return "UI is not on the GPU device";
-    if (apiActive == 0) return "Software (CPU) renderer";
-    if (softScaling()) return "software upscaling/AA";
-    if (renderViewHasCpuPost_) return "post-processing runs on the CPU (GPU post-fx unavailable or TOOL post-fx CPU flag)";
-    if (needViewPixels) return "bench needs CPU pixels";
-    // gpu.out_ e um so para todas as vistas: com 2 ou mais NA TELA, attachView copia a imagem na GPU para uma textura da vista.
-    // Sem a contagem do quadro (selftest) ou se a copia falhou (tenta de novo apos 60 quadros), volta a leitura + upload.
-    if (severalViews() && active3dViews < 0) return "several views and no on-screen view count";
-    if (severalViews() && viewCopyFailed_ && prof.frameIndex < viewCopyRetryFrame_) return "GPU copy of the view failed (retrying)";
-    if (skyActive() && !skyOnGpu_[vi]) return "skybox images are drawn by the CPU";
-    if (devFlags().dump) return "dump flag";
-    return nullptr;
-  }
+  const char* zeroCopyBlocker(int vi) const;
   bool canZeroCopyView(int vi) const { return zeroCopyBlocker(vi) == nullptr; }
   std::uint64_t viewCopyRetryFrame_ = 0;
   const char* zcWhyLogged_[2] = {nullptr, nullptr};   // ultimo motivo logado por vista (evita repetir a cada quadro)
@@ -1161,67 +839,13 @@ struct Editor {
   }
   ~Editor() { waitRtBvhAsync(); }
 
-  void waitRtBvhAsync() {
-    if (rtBvhFuture_.valid()) rtBvhFuture_.wait();
-    rtBvhInFlight_ = false;
-    rtBvhInFlightSig_ = 0;
-  }
+  void waitRtBvhAsync();
 
   // ---------------------------------------------------------------- API grafica
-  void shutdownGpu() {
-    waitRtBvhAsync();
-    if (uiHook && uiGpuActive) { uiHook(UiPhase::DetachGpu); uiGpuActive = false; }   // o backend de UI usa o dispositivo: sai antes
-    lastGpuViewTex = {};
-    for (auto& c : viewCopy_) c = {};   // morrem com o dispositivo
-    viewCopyFailed_ = false;
-    gpuOutOwner = nullptr;
-    if (glCtx && gpuWin) SDL_GL_MakeCurrent(gpuWin, glCtx); // o OpenGL precisa do contexto ativo para liberar recursos
-    gpu.setEntityManager(nullptr);
-    emFailed_ = false;
-    gpuMotionKeyValid_ = false; gpuMotionBuildFailed_ = false;
-    gpu.shutdown();  // libera recursos antes do dispositivo
-    lpGpuSentSig_ = 0;
-    lpEmSentSig_ = 0;
-    lpEmSentValid_ = false;
-    rt2SentSig_ = 0; rt2EmDirty_ = true;   // dispositivo novo: a BVH de dois niveis e os emissores sobem de novo (a copia na CPU segue valendo)
-    rtLastFlat_ = LightPrism::Rt::FlatBvh{};
-    rtLastLeafMats_.clear();
-    rtLastFlatValid_ = false;
-    lightRig.releaseGpu();   // solta os buffers Diligent do LightingSystem antes de destruir o dispositivo (evita vazar VkDevice)
-    fsrSupport.release();   // o contexto FFX usa o VkDevice: cai antes do dispositivo
-    fxEcsReleaseGpu();      // baixa estado e solta buffers de compute de particulas ECS antes de destruir o dispositivo
-    gpuDev.reset();
-    if (glCtx) { SDL_GL_DestroyContext(glCtx); glCtx = nullptr; }
-    if (gpuWin) { SDL_DestroyWindow(gpuWin); gpuWin = nullptr; }
-    apiActive = 0;
-    for (int i = 0; i < 2; ++i) {
-      gpuPixels[i].clear();
-      gpuPixW[i] = gpuPixH[i] = 0;
-    }
-    sigGpuValid = false;
-    gpuBadFrames = 0;
-  }
+  void shutdownGpu();
   std::string fallbackReason_;
-  void fallbackToCpu(const std::string& reason) {
-    if (gpuDev && gpuDev->isLost()) return;   // nao e falha do renderizador: applyPendingApi recria o dispositivo
-    gpuBadFrames = 0;
-    if (uiGpuActive) {
-      // Com UI no Diligent ativa, evita destruir uiGpu no meio da gravacao do quadro; aplica no inicio do proximo quadro.
-      fallbackReason_ = reason;
-      apiRequested = 0;
-      apiPending = 0;
-      apiPendingFrames = 1;
-      apiStatus = reason;
-      return;
-    }
-    applyApi(0);
-    apiStatus = reason;
-  }
-  void beginRenderStatsFrame() {
-    probeStepDone_ = false;   // libera um passo de captura de sonda neste quadro
-    renderFrameStats.beginFrame();
-    if (gpuDev) gpuDev->beginFrame();
-  }
+  void fallbackToCpu(const std::string& reason);
+  void beginRenderStatsFrame();
   void endRenderStatsFrame() {
     if (gpuDev) gpuDev->endFrame();
   }
@@ -1230,51 +854,19 @@ struct Editor {
   }
   // Pedido de troca: responde na hora (o radio ja mostra a escolha) e deixa a troca pesada para o inicio do proximo
   // quadro, depois que a interface desenhou o aviso. Pedidos seguidos valem so o ultimo.
-  void requestApi(int choice) {
-    apiRequested = choice;
-    if (choice == apiChoice && apiPending < 0) return;   // ja e essa a API: nada a fazer
-    apiPending = choice;
-    apiPendingFrames = 0;
-    apiStatus = std::string("Switching to ") + apiName(choice) + "...";
-  }
+  void requestApi(int choice);
   // Dispositivo perdido: joga fora tudo que vive nele e cria outro (applyApi). Devolve true se havia perda.
   std::chrono::steady_clock::time_point lastDeviceLoss_{};
-  bool recoverLostDevice() {
-    if (!gpuDev || !gpuDev->isLost()) return false;
-    const auto now = std::chrono::steady_clock::now();
-    const double since = lastDeviceLoss_.time_since_epoch().count() == 0 ? -1.0 : std::chrono::duration<double>(now - lastDeviceLoss_).count();
-    lastDeviceLoss_ = now;
-    const int requested = fallbackReason_.empty() ? apiPending : -1;   // fallbackReason_ preenchido = troca automatica, nao do usuario
-    const int target = editor::apiAfterDeviceLoss(apiActive, requested, since);
-    apiPending = -1; apiPendingFrames = 0;
-    if (target == 0 && requested != 0) fallbackReason_ = "Software (CPU) - the graphics driver reset twice in a row (see Console)";
-    tool::logWarn(std::string("Graphics device lost: recreating on ") + apiName(target));
-    applyApi(target);
-    return true;
-  }
+  bool recoverLostDevice();
   // Chamado no comeco de cada quadro: aplica a troca pendente depois de um quadro com o aviso.
-  void applyPendingApi() {
-    if (recoverLostDevice()) return;
-    if (apiPending < 0) return;
-    if (apiPendingFrames++ < 1) return;
-    const int c = apiPending;
-    apiPending = -1;
-    apiPendingFrames = 0;
-    applyApi(c);
-  }
+  void applyPendingApi();
   // Troca a API grafica em execucao; se falhar, volta para o renderizador em CPU e mostra o motivo.
   void applyApi(int choice);
 
   // ---------------------------------------------------------------- objetos
   tool::Entity make(const char* name, bool withTransform = true) { return ObjectFactory::make(scene, name, withTransform); }
   // Camada de renderizacao do objeto (0 = Default se nao existir ou se a camada foi apagada).
-  std::uint32_t entityRenderLayer(tool::Entity e) const {
-    const auto& cw = std::as_const(scene.world());
-    if (!cw.alive(e)) return kDefaultRenderLayerId;
-    const RenderLayerComp* rl = cw.get<RenderLayerComp>(e);
-    const std::uint32_t id = rl ? rl->layerId : kDefaultRenderLayerId;
-    return projSettings.renderLayers.findById(id) ? id : kDefaultRenderLayerId;
-  }
+  std::uint32_t entityRenderLayer(tool::Entity e) const;
   std::uint32_t subtreeVisitStamp_ = 0;
   std::vector<std::uint32_t> subtreeVisited_;
   // Coleta subarvore em ordem topologica em O(K) quando wmFirstChild_/wmNextSib_ estao sincronizados (ou 1 passada O(N_parent + K) caso contrario),
@@ -1301,52 +893,12 @@ struct Editor {
   void assignAsset(const std::string& rel) { if (std::find(sceneInfo.assets.begin(), sceneInfo.assets.end(), rel) == sceneInfo.assets.end()) sceneInfo.assets.push_back(rel); }
   // --- Entity Manager (M8): objeto unico por cena, sem apagar nem duplicar; script em <projeto>/Scripts ---
   bool isEntityManager(tool::Entity e) { return scene.world().alive(e) && scene.world().has<EntityManagerTag>(e); }
-  tool::Entity entityManager() {
-    tool::Entity found{};
-    scene.world().eachRead<EntityManagerTag>([&](tool::Entity e, const EntityManagerTag&) { if (!scene.world().alive(found)) found = e; });
-    return found;
-  }
+  tool::Entity entityManager();
   // Garante UM Entity Manager na cena (cria se faltar; marcas repetidas viram objetos comuns) ligado ao EntityManagerScript.
-  tool::Entity ensureEntityManager() {
-    tool::World& w = scene.world();
-    tool::Entity em = entityManager();
-    if (!w.alive(em)) {
-      em = make("Entity Manager");
-      w.add<EntityManagerTag>(em, EntityManagerTag{});
-    }
-    std::vector<tool::Entity> extra;   // copias da marca (cena editada a mao): so o primeiro vale
-    w.eachRead<EntityManagerTag>([&](tool::Entity e, const EntityManagerTag&) { if (e != em) extra.push_back(e); });
-    for (tool::Entity e : extra) w.remove<EntityManagerTag>(e);
-    linkEntityManagerScript(project, w, em);
-    return em;
-  }
-  // [visible] (M9): relÃª o script do objeto e atualiza as variaveis do Inspector (so reanalisa se o arquivo mudou).
+  tool::Entity ensureEntityManager();
+  // [visible] (M9): rele o script do objeto e atualiza as variaveis do Inspector (so reanalisa se o arquivo mudou).
   // Devolve o componente (nullptr se o objeto nao tem script ou o script nao declara variaveis).
-  ScriptVars* refreshScriptVars(tool::Entity e) {
-    tool::World& w = scene.world();
-    const ScriptComp* sc = w.get<ScriptComp>(e);
-    if (!sc || !sc->path[0]) return w.get<ScriptVars>(e);
-    const std::string path = sc->path;
-    const std::uint64_t key = (static_cast<std::uint64_t>(e.generation) << 32) | e.index;
-    ScriptVarsStamp& st = scriptVarsStamp_[key];
-    // Q-210b: o stat do arquivo (last_write_time) era por quadro; agora so a cada 0,5 s por objeto. Script novo ou
-    // trocado confere na hora (st nao vale ainda).
-    const double nowSec = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    if (st.path == path && st.valid && !scriptStatGate_.due(key, nowSec, 0.5)) return w.get<ScriptVars>(e);
-    std::error_code ec;
-    const fs::path p = project.resolve(sc->path);
-    const auto mt = p.empty() ? fs::file_time_type{} : fs::last_write_time(p, ec);
-    if (st.path == path && st.valid && st.time == mt && !ec) return w.get<ScriptVars>(e);
-    std::string text;
-    if (!readScript(project, path, text)) return w.get<ScriptVars>(e);
-    st.path = path; st.time = mt; st.valid = !ec;
-    const std::vector<VisibleDecl> decls = parseVisibleVars(text);
-    ScriptVars* sv = w.get<ScriptVars>(e);
-    if (decls.empty()) { if (sv) w.remove<ScriptVars>(e); return nullptr; }
-    if (!sv) { w.add<ScriptVars>(e, ScriptVars{}); sv = w.get<ScriptVars>(e); }
-    syncScriptVars(*sv, decls);
-    return sv;
-  }
+  ScriptVars* refreshScriptVars(tool::Entity e);
   struct ScriptVarsStamp { std::string path; fs::file_time_type time{}; bool valid = false; };
   inspector_cache::IntervalGate scriptStatGate_;   // Q-210b: intervalo do stat de script
   std::unordered_map<std::uint64_t, ScriptVarsStamp> scriptVarsStamp_;   // ultima leitura do script por objeto
@@ -1374,65 +926,13 @@ struct Editor {
   // Cena nova padrao: chao, sol, camera Principal e um cubo.
   // Conteudo inicial de uma cena 2D: camera ortografica no plano XY e a UI de exemplo. Sem chao 3D, sem luz global,
   // sem skybox e sem particulas 3D (essas partes so pesam numa cena 3D).
-  void createDefaultContent2D() {
-    makeCamera(true);   // camera Principal (criada antes do perfil, que a deixa ortografica)
-    applyScene2DProfile();
-    // Exemplo minimo: um chao escuro (corpo rigido 2D estatico, massa 0) e um jogador quadrado (dinamico) que cai sobre ele.
-    // Serve de ponto de partida: Play mostra a queda; o usuario troca ou apaga os dois.
-    for (const auto& sp : defaults2d::initialSprites()) {
-      const tool::Entity e = makeSprite(sp.name.c_str(), sp.x, sp.y, 0.f);
-      scene.world().get<Transform>(e)->scale[0] = sp.sx;
-      scene.world().get<Transform>(e)->scale[1] = sp.sy;
-      if (auto* sr = scene.world().get<SpriteRenderer>(e)) { for (int i = 0; i < 4; ++i) sr->color[i] = sp.color[i]; syncSpriteMesh(scene.world(), e); }
-      if (sp.name == "Floor") { RigidBody2DComp gb; gb.mass = 0.f; scene.world().add<RigidBody2DComp>(e, gb); }
-      if (sp.name == "Player") { RigidBody2DComp pb; pb.mass = 1.f; scene.world().add<RigidBody2DComp>(e, pb); }
-    }
-    selected = {};
-    ensureEntityManager();
-  }
+  void createDefaultContent2D();
   // Perfil de cena 2D: liga a vista 2D do editor e desliga os recursos 3D pesados (sombra, SSAO, oclusao, bloom, nevoa, skybox).
   // Cameras viram ortograficas. Valores ficam em sceneInfo (gravados no salvar), como o perfil 2D do projeto.
-  void applyScene2DProfile() {
-    view.sceneView2D = true;
-    sceneInfo.render.lighting.shadows = false;
-    sceneInfo.render.lighting.ssao = false;
-    sceneInfo.render.occlusionCull = false;
-    sceneInfo.render.occlusionMode = "off";
-    sceneInfo.render.lighting.bloom = false;
-    sceneInfo.render.aerialFog.enabled = false;
-    sceneInfo.sky.enabled = false;
-    scene.world().each<CameraComp>([](tool::Entity, CameraComp& c) { c.ortho2D = true; });
-  }
+  void applyScene2DProfile();
   // Troca o tipo da cena aberta (botao 2D/3D da barra). Ao ligar 2D aplica o perfil leve; ao desligar so volta a vista 3D.
-  void setSceneType2D(bool on) {
-    sceneInfo.twoD = on;
-    if (on) applyScene2DProfile();
-    else view.sceneView2D = false;
-    statusLine = on ? "Scene type: 2D (saved with the scene)" : "Scene type: 3D (saved with the scene)";
-  }
-  void createDefaultContent() {
-    if (sceneInfo.twoD) { createDefaultContent2D(); return; }   // cena 2D: so camera ortografica e UI (ver createDefaultContent2D)
-    sceneInfo.sky.enabled = true;   // cena nova: skybox de montanhas e mar (cenas antigas continuam como estavam)
-    tool::Entity g = makeMesh("Ground", 2, 0, 0, 0);
-    scene.world().get<Transform>(g)->scale[0] = scene.world().get<Transform>(g)->scale[2] = 14.f;
-    { PhysicsComp pc; pc.body = 0; scene.world().add<PhysicsComp>(g, pc); } // o chao e estatico
-    auto* gm = scene.world().get<MeshRenderer>(g); gm->color[0] = gm->color[1] = gm->color[2] = 0.55f;
-    makeGlobalLight();
-    makeCamera(true);
-    { tool::Entity cubeE = makeMesh("Cube", 0, 0, 0.5f, 0); scene.world().add<PhysicsComp>(cubeE, PhysicsComp{}); } // cai e colide ao apertar Play
-    { tool::Entity fx = make("Particles"); scene.world().get<Transform>(fx)->pos[0] = 3.f; scene.world().get<Transform>(fx)->pos[1] = 0.2f;
-      ParticleFxComp& pf = scene.world().add<ParticleFxComp>(fx);   // exemplo: fogo (preset embutido; o arquivo Effects/fire.json nasce ao aplicar o preset no Inspector)
-      if (auto fire = tool::particles::effectFromText(tool::particles::kPresetFire)) pf.fx = std::move(*fire);
-      ser::copyStr(pf.file, sizeof pf.file, "Effects/fire.json"); }
-    { tool::Entity ui = make("UI"); CanvasComp u = FullCanvas(); // exemplo de UI: texto com variavel, barra e botao (canvas sobre a camera Principal)
-      UiElem& t = u.items[u.count++]; ser::copyStr(t.text, sizeof t.text, "Score: {score}"); t.x = 0.03f; t.y = 0.03f; t.fontScale = 1.4f;
-      UiElem& b = u.items[u.count++]; b.kind = 3; b.x = 0.03f; b.y = 0.1f; b.w = 0.25f; b.h = 0.03f; ser::copyStr(b.action, sizeof b.action, "score"); b.maxValue = 10.f; b.color[0] = 0.9f; b.color[1] = 0.2f; b.color[2] = 0.2f;
-      UiElem& k = u.items[u.count++]; k.kind = 2; k.x = 0.03f; k.y = 0.16f; k.w = 0.16f; k.h = 0.06f; ser::copyStr(k.text, sizeof k.text, "Add score"); ser::copyStr(k.action, sizeof k.action, "add_score"); k.color[0] = 0.9f; k.color[1] = 0.8f; k.color[2] = 0.3f;
-      stampNew(t, u); stampNew(b, u); stampNew(k, u);   // ids unicos e ordem Z (texto embaixo, botao em cima)
-      scene.world().add<CanvasComp>(ui, u); }
-    ensureEntityManager();   // M8: toda cena nova nasce com o Entity Manager (e o EntityManagerScript.js do projeto)
-    selected = {};
-  }
+  void setSceneType2D(bool on);
+  void createDefaultContent();
 
   // ---------------------------------------------------------------- cenas
   void refreshScenes() { sceneList = project.listScenes(); }
@@ -1447,54 +947,18 @@ struct Editor {
   // Define a config personalizada de uma cena (janela Scenes, engrenagem). `path` vazio = padrao do jogo.
   // Cena aberta: grava em sceneInfo e salva a cena (nao ha flag de "modificada": o save e o jeito de persistir).
   // Outra cena: altera so a chave "presetPath" no arquivo dela, sem abri-la. true se gravou.
-  bool setScenePreset(const std::string& name, const std::string& rawPath) {
-    // Dentro de <projeto>/Configs grava relativo ao projeto; fora, absoluto (config_preset::toStored).
-    const std::string path = config_preset::toStored(project.root.string(), rawPath);
-    if (name == sceneInfo.name) { sceneInfo.presetPath = path; return saveScene(); }
-    auto j = readSceneJson(project.scenePath(name), &statusLine);
-    if (!j) return false;
-    j->set("presetPath", path);
-    const bool ok = writeSceneText(project.scenePath(name), j->dump());
-    statusLine = ok ? "Scene config set: " + name : "Failed to save scene";
-    return ok;
-  }
+  bool setScenePreset(const std::string& name, const std::string& rawPath);
   // ---------------------------------------------------------------- cameras
   // --- tags com significado para a engine ("Principal", "player", "enemy") e seus apelidos (Settings > Tags) ---
   // Ids de TODAS as tags que a engine deve tratar como `builtin`: ela mesma + as ligadas a ela. So consulta: nao cria tags.
-  std::vector<tool::TagId> tagIdsFor(const std::string& builtin) {
-    std::vector<tool::TagId> ids;
-    for (auto& n : projSettings.namesFor(builtin)) { const tool::TagId id = scene.tags().find(n); if (id != tool::kInvalidIndex) ids.push_back(id); }
-    return ids;
-  }
+  std::vector<tool::TagId> tagIdsFor(const std::string& builtin);
   // O objeto tem a tag pre-definida OU algum apelido ligado a ela? (ex.: hasTagLinked(e, "player") vale para "jogador")
-  bool hasTagLinked(tool::Entity e, const std::string& builtin) {
-    const tool::TagMask m = scene.world().tagMask(e);
-    for (auto id : tagIdsFor(builtin)) if (m.test(id)) return true;
-    return false;
-  }
+  bool hasTagLinked(tool::Entity e, const std::string& builtin);
   // Renomeia uma tag em todos os objetos (a cena aberta) e nos arquivos das outras cenas; atualiza as ligacoes.
   // Tags pre-definidas ("Principal", "player", "enemy") nao podem ser renomeadas.
-  bool renameTag(tool::TagId id, const std::string& to) {
-    const std::string from(scene.tags().name(id));
-    if (from.empty() || ed_isBuiltin(from)) return false;
-    if (!scene.tags().rename(id, to)) return false;
-    projSettings.renameAlias(from, to);
-    const int n = renameTagInSceneFiles(project, sceneInfo.name, from, to);
-    projSettings.save(project);
-    statusLine = "Tag renamed: " + from + " -> " + to + (n ? " (" + std::to_string(n) + " other scene file(s) updated)" : "");
-    return true;
-  }
+  bool renameTag(tool::TagId id, const std::string& to);
   static bool ed_isBuiltin(const std::string& n) { return isBuiltinTag(n); }
-  std::vector<tool::Entity> principalCameras() {
-    std::vector<tool::Entity> out;
-    const auto ids = tagIdsFor("Principal");
-    scene.world().eachRead<CameraComp, Transform>([&](tool::Entity e, const CameraComp&, const Transform&) {
-      const tool::TagMask m = scene.world().tagMask(e);
-      for (auto id : ids) if (m.test(id)) { out.push_back(e); return; }
-    });
-    std::sort(out.begin(), out.end(), [](tool::Entity a, tool::Entity b) { return a.index < b.index; });
-    return out;
-  }
+  std::vector<tool::Entity> principalCameras();
   bool isPrincipal(tool::Entity e) { return hasTagLinked(e, "Principal"); }
   void setPrincipal(tool::Entity e, bool on) {
     if (on) { scene.world().addTag(e, scene.tag("Principal")); return; }
@@ -1511,72 +975,20 @@ struct Editor {
     applyScene2DProfile();
   }
   // Duplo clique na hierarquia: leva a camera do editor ate o objeto (tamanho do objeto define a distancia).
-  void focusOn(tool::Entity e) {
-    auto* t = scene.world().get<Transform>(e); if (!t) return;
-    const tool::Mat4 wm = worldMat(e); float sz = 0.f; for (int c = 0; c < 3; ++c) sz = std::max(sz, std::sqrt(wm.m[c][0] * wm.m[c][0] + wm.m[c][1] * wm.m[c][1] + wm.m[c][2] * wm.m[c][2]));
-    const bool big = scene.world().has<MeshRenderer>(e) && scene.world().get<MeshRenderer>(e)->shape == 2; // plano grande: nao afasta demais
-    const float radius = std::clamp(big ? 3.f : sz * 0.9f, 0.5f, 30.f);
-    view.focusOn(worldPos(e), radius);
-  }
+  void focusOn(tool::Entity e);
 
   // ---------------------------------------------------------------- renderizacao
   // Junta as luzes da cena. A primeira Global Light e o "sol": e a unica que projeta sombras.
   // `sunIdx` = posicao do sol em `lights` (-1 se nao ha sol).
   // Esfera (centro + raio) da malha, em espaco local. Cacheada por malha (refeita se a malha for recarregada).
   // Malha simplificada de `m`, refeita so quando a malha original muda ou a quantidade muda. Custa caro: fica em cache.
-  const tool::Mesh& simplifiedMesh(const tool::Mesh& m) {
-    const float keep = 1.f - ::editor::settings_model::ClampSimplifyAmount(simplifyAmount);
-    if (keep >= 1.f) return m;
-    auto it = simplified_.find(&m);
-    if (it != simplified_.end() && it->second.revision == m.revision && it->second.faces == m.idx.size() && it->second.keep == keep)
-      return *it->second.mesh;
-    SimplifiedEntry& entry = simplified_[&m];
-    entry.mesh = std::make_unique<tool::Mesh>(tool::render::SimplifyMesh(m, keep));
-    entry.mesh->revision = ++simplifiedSeq_;
-    entry.revision = m.revision;
-    entry.faces = m.idx.size();
-    entry.keep = keep;
-    return *entry.mesh;
-  }
+  const tool::Mesh& simplifiedMesh(const tool::Mesh& m);
   // Malha usada para desenhar: a original perto da camera; alem de simplifyDistance, a versao simplificada (desligada quando EM GPU esta ativo).
-  const tool::Mesh& pickMesh(const tool::Mesh& m, tool::Entity e, const tool::Camera& cam) {
-    if (!simplifyFar || emLive_) return m;
-    const tool::Mat4 wm = worldMat(e);
-    const float dx = wm.m[3][0] - cam.eye.x, dy = wm.m[3][1] - cam.eye.y, dz = wm.m[3][2] - cam.eye.z;
-    const float d = ::editor::settings_model::ClampSimplifyDistance(simplifyDistance);
-    if (dx * dx + dy * dy + dz * dz <= d * d) return m;
-    return simplifiedMesh(m);
-  }
+  const tool::Mesh& pickMesh(const tool::Mesh& m, tool::Entity e, const tool::Camera& cam);
 
-  Bounds meshBounds(const tool::Mesh& m) {
-    const size_t n = m.pos.size(); const void* dp = m.pos.data();
-    auto it = boundsCache_.find(&m);
-    if (it != boundsCache_.end() && it->second.n == n && it->second.data == dp && it->second.revision == m.revision)
-      return it->second.b;
-    // Teto de tamanho: o cache indexa pelo endereco da malha; enderecos reaproveitados sao cobertos pela checagem acima.
-    if (boundsCache_.size() > 4096) boundsCache_.clear();
-    Bounds b;
-    if (n) {
-      tool::Vec3 lo = m.pos[0], hi = m.pos[0];
-      for (const tool::Vec3& p : m.pos) { lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)}; hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)}; }
-      b.lo = lo; b.hi = hi;
-      b.center = (lo + hi) * 0.5f; float r2 = 0.f;
-      for (const tool::Vec3& p : m.pos) { const tool::Vec3 d = p - b.center; r2 = std::max(r2, d.x * d.x + d.y * d.y + d.z * d.z); }
-      b.radius = std::sqrt(r2);
-    }
-    boundsCache_[&m] = BoundsEntry{n, dp, m.revision, b};
-    return b;
-  }
+  Bounds meshBounds(const tool::Mesh& m);
   // 6 planos do frustum (normalizados) a partir de view*proj. Usa o plano "near" de GL (-1..1): conservador tambem para D3D (0..1).
-  static std::array<tool::Vec4, 6> framePlanes(const tool::Camera& cam, int w, int h) {
-    const tool::Mat4 vp = tool::Mat4::perspective(cam.fovY, static_cast<float>(w) / static_cast<float>(std::max(1, h)), cam.nearZ, cam.farZ) * tool::Mat4::lookAt(cam.eye, cam.target, cam.up);
-    auto row = [&](int r) { return tool::Vec4{vp.m[0][r], vp.m[1][r], vp.m[2][r], vp.m[3][r]}; };
-    const tool::Vec4 r0 = row(0), r1 = row(1), r2 = row(2), r3 = row(3);
-    auto mk = [](const tool::Vec4& a, const tool::Vec4& b, float s) { return tool::Vec4{a.x + s * b.x, a.y + s * b.y, a.z + s * b.z, a.w + s * b.w}; };
-    std::array<tool::Vec4, 6> pl{mk(r3, r0, 1.f), mk(r3, r0, -1.f), mk(r3, r1, 1.f), mk(r3, r1, -1.f), mk(r3, r2, 1.f), mk(r3, r2, -1.f)};
-    for (tool::Vec4& p : pl) { const float l = std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z); if (l > 1e-8f) { p.x /= l; p.y /= l; p.z /= l; p.w /= l; } }
-    return pl;
-  }
+  static std::array<tool::Vec4, 6> framePlanes(const tool::Camera& cam, int w, int h);
   // Q-217: ligado so durante o render do Mesh Editor. A vista usa o rig de estudio (mesh_studio_rig.hpp) e ignora luzes,
   // ceu, sondas de reflexo e GI da cena. O main liga/desliga em volta de renderView (RAII).
   bool meshStudioView = false;
@@ -1584,51 +996,12 @@ struct Editor {
   void collectLights(std::vector<tool::Light>& lights, tool::Vec3& ambient, int* sunIdx = nullptr);
   // Quad de sprite (shape 10) no plano XY, com o pivo em `pivot` (0..1). Tamanho 1 x 1 como o cubo. Um quad por pivo
   // (chave com 3 casas): std::map mantem os ponteiros validos enquanto o editor vive.
-  const tool::Mesh* spriteMeshOf(int packedPivot) {
-    const int px = (packedPivot >> 8) & 255, py = packedPivot & 255;   // 0..255 (ver syncSpriteMesh)
-    auto [it, fresh] = spriteMeshes_.try_emplace(std::pair<int, int>{px, py});
-    if (fresh) {
-      const float fx = px / 255.f, fy = py / 255.f;
-      const float x0 = -fx, x1 = 1.f - fx, y0 = -fy, y1 = 1.f - fy;
-      tool::Mesh& q = it->second;
-      q.pos = {{x0, y0, 0.f}, {x1, y0, 0.f}, {x1, y1, 0.f}, {x0, y1, 0.f}};
-      q.normal = {{0.f, 0.f, 1.f}, {0.f, 0.f, 1.f}, {0.f, 0.f, 1.f}, {0.f, 0.f, 1.f}};
-      q.uv = {0.f, 1.f, 1.f, 1.f, 1.f, 0.f, 0.f, 0.f};   // origem da imagem no canto superior esquerdo
-      q.idx = {0, 1, 2, 0, 2, 3};
-      q.revision = 1;
-    }
-    return &it->second;
-  }
+  const tool::Mesh* spriteMeshOf(int packedPivot);
 
-  const tool::Mesh* meshOf(const MeshRenderer& mr, tool::Vec3* tint = nullptr) {
-    if (meshPreviewOn && &mr == meshPreviewFor) return &meshDrag.preview;   // P3a: durante o arrasto do gizmo, mostra a previa
-    if (polyLiveOn && &mr == polyLiveFor) return &polyLive;                 // Q-223: malha do anel de undo (ainda nao gravada)
-    if (!rigInsts_.empty()) if (const tool::Mesh* sk = skinnedMeshOf(mr)) return sk;   // Rig no Play (7b): malha deformada
-    if (mr.shape == 3) return mr.node >= 0 ? lib.nodeMesh(mr.modelPath(), mr.node) : lib.mesh(mr.modelPath(), tint);
-    switch (mr.shape) {
-      case 1: return &sphere;
-      case 2: return &plane;
-      case 4: return &cylinder;
-      case 5: return &cone;
-      case 6: return &capsule;
-      case 7: return &wheel;
-      case 8: return &triPrism;
-      case 9: return &hexPrism;
-      case kSpriteShape: return spriteMeshOf(mr.node);
-      case 11: return (mr.node >= 0 && size_t(mr.node) < wbMeshes.size()) ? &wbMeshes[size_t(mr.node)] : &cube;   // 11 = malha do World Builder
-      default: return &cube;
-    }
-  }
+  const tool::Mesh* meshOf(const MeshRenderer& mr, tool::Vec3* tint = nullptr);
 
   // Malha de um MeshRenderer escolhida pela distancia da camera. So a esfera tem nivel de detalhe.
-  const tool::Mesh* lodMeshOf(tool::Entity e, const MeshRenderer& mr, const tool::Camera& cam) {
-    if (mr.shape == 1) {
-      const tool::Mat4 wm = worldMat(e);
-      const float dx = wm.m[3][0] - cam.eye.x, dy = wm.m[3][1] - cam.eye.y, dz = wm.m[3][2] - cam.eye.z;
-      if (dx * dx + dy * dy + dz * dz > kSphereFarDistance * kSphereFarDistance) return &sphereFar;
-    }
-    return meshOf(mr);
-  }
+  const tool::Mesh* lodMeshOf(tool::Entity e, const MeshRenderer& mr, const tool::Camera& cam);
 
   // Assinatura da geometria que o RT enxerga: objetos visiveis, malhas e transformacoes (muda = BVH refeito).
   // Varrer 100 mil instancias (matriz + 16 floats cada) custava ~17 ms POR QUADRO mesmo com a cena parada (doc 74, P2b):
@@ -1640,48 +1013,13 @@ struct Editor {
   // Igual ao quadro anterior = os mapas de sombra sao reaproveitados (ver renderScene).
   // Parte da assinatura SEM camera/tamanho: o cache por cascata do renderizador compara a matriz de cada cascata a parte,
   // entao mover a camera so refaz as cascatas cuja matriz mudou (nunca 0: 0 significa "desconhecida" no renderizador).
-  std::uint64_t shadowContentKey(const tool::Camera& cam, const std::vector<tool::Light>& lights) {
-    std::uint64_t hs = 1469598103934665603ull;
-    auto mixu = [&](std::uint64_t v) { hs ^= v; hs *= 1099511628211ull; };
-    auto mixf = [&](float f) { std::uint32_t b; std::memcpy(&b, &f, 4); mixu(b); };
-    const tool::LightingSettings& st = sceneInfo.render.lighting;
-    mixu(st.csmCascades); mixu(st.shadowMapResolution); mixu(st.pcfTaps); mixu(st.snapToTexels ? 1u : 0u);
-    mixf(st.splitLambda); mixf(st.shadowDistance); mixf(st.blendFraction); mixf(st.casterExtension); mixf(st.depthBias); mixf(st.normalBias);
-    for (const tool::Light& l : lights) if (l.type == tool::LightType::Directional) {
-      mixf(l.direction.x); mixf(l.direction.y); mixf(l.direction.z); mixf(l.intensity); mixu(l.castShadow ? 1u : 0u);
-    }
-    mixu(casterHash(cam));
-    return hs | 1ull;
-  }
+  std::uint64_t shadowContentKey(const tool::Camera& cam, const std::vector<tool::Light>& lights);
 
-  std::uint64_t shadowSignature(const tool::Camera& cam, int w, int h, const std::vector<tool::Light>& lights) {
-    std::uint64_t hs = shadowContentKey(cam, lights);
-    auto mixu = [&](std::uint64_t v) { hs ^= v; hs *= 1099511628211ull; };
-    auto mixf = [&](float f) { std::uint32_t b; std::memcpy(&b, &f, 4); mixu(b); };
-    for (const tool::Vec3* v : {&cam.eye, &cam.target, &cam.up}) { mixf(v->x); mixf(v->y); mixf(v->z); }
-    mixf(cam.fovY); mixf(cam.nearZ); mixf(cam.farZ); mixu(cam.ortho ? 1u : 0u); mixf(cam.orthoHeight);
-    mixu(static_cast<std::uint64_t>(w)); mixu(static_cast<std::uint64_t>(h));
-    return hs;
-  }
+  std::uint64_t shadowSignature(const tool::Camera& cam, int w, int h, const std::vector<tool::Light>& lights);
 
   // Hash de todos os casters. Dentro de renderScene e calculado UMA vez por vista (o sol e as luzes pontuais
   // compartilham o resultado: antes o laco O(N) rodava duas vezes por quadro). Fora do renderScene, sempre recalcula.
-  std::uint64_t casterHash(const tool::Camera& cam) {
-    // O valor em cache so vale para a MESMA camera (o LOD da esfera depende da posicao do olho): se a camera mudou
-    // dentro da mesma vista, recalcula em vez de devolver um hash de outra camera.
-    const bool sameCam = casterHashCamEye_.x == cam.eye.x && casterHashCamEye_.y == cam.eye.y && casterHashCamEye_.z == cam.eye.z;
-    if (renderWorldMatCacheActive_ && casterHashFrameValid_ && sameCam) return casterHashFrame_;
-    std::uint64_t hs = 1469598103934665603ull;
-    if (renderWorldMatCacheActive_) {
-      hs = casterSignatureEpoch();   // por VERSAO dos componentes: sem varrer a cena
-    } else {
-      auto mixu = [&](std::uint64_t v) { hs ^= v; hs *= 1099511628211ull; };
-      auto mixf = [&](float f) { std::uint32_t b; std::memcpy(&b, &f, 4); mixu(b); };
-      hashCasters(cam, mixu, mixf);
-    }
-    if (renderWorldMatCacheActive_) { casterHashFrame_ = hs; casterHashFrameValid_ = true; casterHashCamEye_ = cam.eye; }
-    return hs;
-  }
+  std::uint64_t casterHash(const tool::Camera& cam);
 
   // Quem projeta sombra (objetos ativos com castShadow e chunks), incluindo revisao da malha e transformacao mundial.
   template <class MU, class MF>
@@ -1704,18 +1042,7 @@ struct Editor {
 
   // Assinatura dos mapas de face das luzes pontuais/spot. NAO inclui a camera: so as luzes escolhidas (vp de cada
   // face), a resolucao e os casters. Assim, mover a camera nao refaz essas sombras.
-  std::uint64_t pointShadowSignature(const tool::Camera& cam, const tool::LightFrame& lf) {
-    std::uint64_t hs = 1469598103934665603ull;
-    auto mixu = [&](std::uint64_t v) { hs ^= v; hs *= 1099511628211ull; };
-    auto mixf = [&](float f) { std::uint32_t b; std::memcpy(&b, &f, 4); mixu(b); };
-    mixu(lf.pointShadowResolution); mixu(lf.shadowLights.size());
-    for (const tool::ShadowLight& sl : lf.shadowLights) {
-      mixu(static_cast<std::uint64_t>(sl.type)); mixu(sl.faces); mixf(sl.range); mixf(sl.nearZ);
-      for (tool::u32 f = 0; f < sl.faces; ++f) for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) mixf(sl.vp[f].m[c][r]);
-    }
-    mixu(casterHash(cam));
-    return hs;
-  }
+  std::uint64_t pointShadowSignature(const tool::Camera& cam, const tool::LightFrame& lf);
 
   // Renderiza a cena para um buffer RGBA w*h.
   // `zone` = onde contar o tempo no Profiler; `fx` = pos-processamento a aplicar na imagem pronta (nullptr = nenhum).
@@ -1731,28 +1058,11 @@ struct Editor {
 
   // Pede a captura completa da sonda (6 faces, uma por quadro). O atlas antigo continua valendo ate cada face ser trocada.
   // Liga ou desliga o espelho planar de um objeto com malha (docs/planos/54). Ligar cria o componente com os padroes.
-  void setPlanarMirror(tool::Entity e, bool on) {
-    if (!scene.world().has<MeshRenderer>(e)) return;
-    if (on) { if (!scene.world().has<PlanarMirrorComp>(e)) scene.world().add<PlanarMirrorComp>(e, PlanarMirrorComp{}); }
-    else if (scene.world().has<PlanarMirrorComp>(e)) scene.world().remove<PlanarMirrorComp>(e);
-    requestFrame();
-  }
+  void setPlanarMirror(tool::Entity e, bool on);
   // Liga ou desliga o ajuste de pivo e eixos (MeshImportFix) de um objeto com malha. Ligar cria com os padroes (sem efeito no desenho).
-  void setImportFix(tool::Entity e, bool on) {
-    if (!scene.world().has<MeshRenderer>(e)) return;
-    if (on) { if (!scene.world().has<MeshImportFix>(e)) scene.world().add<MeshImportFix>(e, MeshImportFix{}); }
-    else if (scene.world().has<MeshImportFix>(e)) scene.world().remove<MeshImportFix>(e);
-    requestFrame();
-  }
+  void setImportFix(tool::Entity e, bool on);
 
-  bool bakeLightProbe(tool::Entity e) {
-    namespace probe = tool::render::probe;
-    if (!scene.world().has<LightProbeComp>(e)) return false;
-    for (ProbeBake& pb : probeBakes_) if (pb.e == e) { pb.nextFace = 0; return true; }
-    const std::size_t n = static_cast<std::size_t>(probe::kCols * probe::kFaceSize) * (probe::kRows * probe::kFaceSize) * 4;
-    probeBakes_.push_back(ProbeBake{e, 0, false, std::vector<tool::u8>(n, 0)});
-    return true;
-  }
+  bool bakeLightProbe(tool::Entity e);
 
   // Captura UMA face da primeira sonda pendente (chamado uma vez por quadro). Custo: um renderScene de face_size x face_size.
   void captureProbeFace();
@@ -1767,67 +1077,15 @@ struct Editor {
   // e a oclusao (parede entre a camera e a sonda) nao corta a luz de uma vez: o fator de oclusao vai a 0 em occlusionFade segundos
   // (e volta a 1 do mesmo jeito quando a camera sai da parede), como ao cruzar uma parede. O peso final multiplica a luz indireta e
   // a exposicao interna (insideExposure). Escolhe a sonda com menor distancia relativa ao raio. Fora do raio nada e aplicado.
-  void selectActiveProbe(tool::Vec3 eye) {
-    int best = -1;
-    float bestSdf = 0.f;
-    for (std::size_t i = 0; i < probeBakes_.size(); ++i) {
-      const ProbeBake& pb = probeBakes_[i];
-      if (!pb.complete || !scene.world().has<LightProbeComp>(pb.e)) continue;
-      const tool::Vec3 c = worldPos(pb.e);
-      const float q[3] = {eye.x - c.x, eye.y - c.y, eye.z - c.z};
-      const float sdf = probeSignedDistance(*std::as_const(scene.world()).get<LightProbeComp>(pb.e), q);
-      if (sdf > 0.f) continue;   // so dentro da area da sonda (esfera ou caixa)
-      if (best < 0 || sdf < bestSdf) { best = static_cast<int>(i); bestSdf = sdf; }
-    }
-    // Dt do quadro para a transicao temporal: limitado a 0.1 s para que um quadro longo nao pule a transicao.
-    const auto now = std::chrono::steady_clock::now();
-    float dt = probeOccInit_ ? std::chrono::duration<float>(now - probeOccLast_).count() : 0.f;
-    dt = std::clamp(dt, 0.f, 0.1f);
-    probeOccLast_ = now; probeOccInit_ = true;
-    probeExposureEv_ = 0.f; probeBloomW_ = 0.f;
-    if (best < 0) { probeOccFactor_ = 1.f; gpu.setIndirectProbe(false, LightPrism::Ibl::Sh9{}, 0.f); return; }
-    const ProbeBake& pb = probeBakes_[static_cast<std::size_t>(best)];
-    const LightProbeComp* lp = std::as_const(scene.world()).get<LightProbeComp>(pb.e);
-    const float tr = std::max(lp->transition, 1e-3f);
-    // Peso espacial: 1 a partir de `transition` metros para dentro da borda (esfera ou caixa), 0 na borda.
-    const float spatial = std::clamp(-bestSdf / tr, 0.f, 1.f);
-    // Oclusao com transicao no tempo: o alvo e 0 com parede no caminho, 1 sem parede (ou sem oclusao ligada).
-    const bool blocked = lp->occlusion && spatial > 0.f && probeLineBlocked(eye, worldPos(pb.e), pb.e);
-    const float target = blocked ? 0.f : 1.f;
-    const float fade = std::max(lp->occlusionFade, 1e-3f);
-    const float step = dt / fade;
-    if (probeOccFactor_ < target) probeOccFactor_ = std::min(target, probeOccFactor_ + step);
-    else probeOccFactor_ = std::max(target, probeOccFactor_ - step);
-    const float weight = spatial * probeOccFactor_;
-    if (weight <= 0.f) { gpu.setIndirectProbe(false, LightPrism::Ibl::Sh9{}, 0.f); return; }
-    LightPrism::Ibl::Sh9 sh = pb.sh;   // a intensidade da sonda multiplica a luz indireta
-    for (auto& c : sh.c) { c.x *= lp->intensity; c.y *= lp->intensity; c.z *= lp->intensity; }
-    gpu.setIndirectProbe(true, sh, weight);
-    if (lp->bloom) probeBloomW_ = weight;                       // bloom da sonda: segue o peso (ver renderScene)
-    probeExposureEv_ = lp->insideExposure * weight;               // EV interna: entra e sai junto com o peso
-  }
+  void selectActiveProbe(tool::Vec3 eye);
 
   // Probes "Auto bake" sem entrada nesta cena: entram na fila uma vez (a captura e feita pelo quadro).
-  void bakeAutoProbes() {
-    if (scene.world().storageCount<LightProbeComp>() == 0) return;
-    std::vector<tool::Entity> todo;
-    scene.world().eachRead<LightProbeComp, Transform>([&](tool::Entity e, const LightProbeComp& lp, const Transform&) {
-      if (lp.autoBake && !hasProbeBake(e)) todo.push_back(e);
-    });
-    for (tool::Entity e : todo) bakeLightProbe(e);
-  }
+  void bakeAutoProbes();
 
   // RT so na vista em foco: com Scene e Game visiveis ao mesmo tempo cada uma traca de novo (custo 2x). Vista "visivel" = desenhada
   // nos ultimos 300 ms. A vista sem foco fica sem RT (cai no SSR/AO de tela); o foco segue o ponteiro (main.cpp muda rtFocusView).
   int rtFocusView = 0;   // 0 = Scene, 1 = Game
-  bool rtViewShouldTrace(int vi) {
-    using clk = std::chrono::steady_clock;
-    const auto now = clk::now();
-    rtViewSeen_[vi] = now;
-    const auto other = rtViewSeen_[vi ^ 1];
-    const bool otherVisible = other != clk::time_point{} && now - other < std::chrono::milliseconds(300);
-    return !otherVisible || rtFocusView == vi;
-  }
+  bool rtViewShouldTrace(int vi);
   std::chrono::steady_clock::time_point rtViewSeen_[2]{};
 
   const tool::u8* renderView(const tool::Camera& cam, int w, int h, Zone zone = Zone::SceneRender,
@@ -1839,24 +1097,13 @@ private:
   // Mascara de RenderLayers ativa na vista atual (~0ull = todas; nas cameras de jogo vem de CameraComp::layerMask).
   std::uint64_t renderLayerMask_ = ~0ull;
   // true se o objeto fica fora do isolamento ou fora das RenderLayers visiveis nesta camera.
-  bool hiddenInView(tool::Entity e) {
-    if (renderIsolated_ && hiddenByIsolation(e)) return true;
-    if (renderLayerMask_ != ~0ull) {
-      const std::uint32_t lid = entityRenderLayer(e);
-      if (lid < kMaxRenderLayers && (renderLayerMask_ & (1ull << lid)) == 0) return true;
-    }
-    return false;
-  }
+  bool hiddenInView(tool::Entity e);
 
   // Emissao do objeto: cor x intensidade (linear). Vale para todas as partes de um modelo.
   // Sem "Enable emission" o objeto nao emite: nem cor extra nem brilho (bloom).
   static tool::Vec3 emissionOf(const MeshRenderer& mr) { const float k = mr.emissionOn ? mr.emissiveIntensity : 0.f; return {mr.emissive[0] * k, mr.emissive[1] * k, mr.emissive[2] * k}; }
   // Neblina por objeto: sem "Fog" ligado a quantidade fica 0 e o objeto nao recebe neblina.
-  static void applyFog(tool::Material& m, const MeshRenderer& mr) {
-    m.fogAmount = mr.fogOn ? mr.fogAmount : 0.f;
-    m.fogColor = {mr.fogColor[0], mr.fogColor[1], mr.fogColor[2]};
-    m.fogStart = mr.fogStart; m.fogEnd = mr.fogEnd;
-  }
+  static void applyFog(tool::Material& m, const MeshRenderer& mr);
   // Objetos vizinhos quase sempre usam o mesmo caminho de textura/material: guardamos o ultimo (chave std::string, sem truncar) e o ponteiro resolvido.
   struct AssetMemo { std::string key; bool valid = false; const void* ptr = nullptr; };
   struct MaterialMemo { AssetMemo tex, nm, mat; };
@@ -1866,62 +1113,11 @@ private:
     return memo.ptr;
   }
   // Amostra uma textura do projeto para o bake CPU do Shader Graph (PNG/JPG/etc via AssetLib).
-  shader_graph::V4 sampleProjectTexture(const std::string& rel, float u, float v) {
-    const tool::Texture* t = lib.texture(rel);
-    if (!t || !t->valid()) return {1.f, 1.f, 1.f, 1.f};
-    tool::u8 px[4]{255, 255, 255, 255};
-    t->texel(u, v, px);
-    return {px[0] / 255.f, px[1] / 255.f, px[2] / 255.f, px[3] / 255.f};
-  }
+  shader_graph::V4 sampleProjectTexture(const std::string& rel, float u, float v);
   std::string matRoot_;   // raiz do projeto em string (atualizada em renderScene): evita converter o caminho a cada objeto
   // Material de um MeshRenderer (campos locais + material do projeto + texturas).
   // Fonte unica: o desenho da CPU (renderScene) e o Entity Manager (em_sync.hpp) usam esta funcao, entao os dois desenham igual.
-  tool::Material materialFor(tool::Entity e, const MeshRenderer& mr, MaterialMemo& memo) {
-    tool::Material m{{mr.color[0], mr.color[1], mr.color[2]}, mr.roughness, mr.metallic, mr.castShadow, mr.receiveShadow};
-    m.emissive = emissionOf(mr); m.opacity = mr.opacity; applyFog(m, mr);
-    // Com material atribuido (e encontrado) ele manda em cor, rugosidade, metalico, emissao e opacidade; sem ele, campos locais.
-    const material_asset::MaterialAsset* ma = mr.materialId != 0
-        ? static_cast<const material_asset::MaterialAsset*>(memoLookup(memo.mat, mr.materialName(), [&]() -> const void* { return materials.find(matRoot_, mr.materialName()); }))
-        : nullptr;
-    // Campos avancados locais (normal map, UV, cutoff, dupla face, Blender BSDF); com material encontrado, applyMaterialAsset sobrepoe.
-    m.normalStrength = mr.normalStrength; m.doubleSided = mr.doubleSided;
-    m.uvTiling[0] = mr.uvTiling[0]; m.uvTiling[1] = mr.uvTiling[1]; m.uvOffset[0] = mr.uvOffset[0]; m.uvOffset[1] = mr.uvOffset[1];
-    m.alphaCutoff = mr.alphaCutoff;
-    m.shaderMode = mr.shaderMode;
-    m.sspEnabled = mr.sspEnabled;
-    m.clearcoat = std::clamp(mr.clearcoat, 0.f, 1.f);
-    m.transmission = std::clamp(mr.transmission, 0.f, 1.f);
-    if (mr.blendMode == 1 && m.alphaCutoff <= 0.f) m.alphaCutoff = 0.5f;
-    m.opacity = defaults2d::blendOpacity(mr.blendMode, m.opacity, mr.shape == kSpriteShape);   // sprite mantem o alfa (Q-207e)
-    if (mr.shape == kSpriteShape) { m.alphaBlend = true; m.sortOrder = mr.sortOrder; m.clampToRect = std::abs(mr.uvTiling[0]) <= 1.f && std::abs(mr.uvTiling[1]) <= 1.f; }   // Q-213: passe transparente, alfa da imagem vale
-    if (m.transmission > 0.01f && m.opacity >= 0.999f) m.opacity = 0.96f;
-    if (ma) { applyMaterialAsset(m, *ma); m.shaderMode = material_asset::shaderModeOf(ma->shader); }
-    bool bakedApplied = false;
-    if (ma && !ma->shaderGraph.empty()) {
-      const fs::path gpath = project.resolve(ma->shaderGraph);
-      if (!gpath.empty()) {
-        const auto* baked = shaderBakeCache.get(
-            gpath.string(), ma->bakeRes, time,
-            [this](const std::string& rel) -> const tool::Texture* { return lib.texture(rel); },
-            [this](tool::u64 id) { if (apiActive != 0) gpu.forgetTexture(id); });
-        if (baked) {
-          m.albedoMap = &baked->albedoOpacity;
-          m.albedo = {1.f, 1.f, 1.f};
-          m.normalMap = baked->hasNormal ? &baked->normal : nullptr;
-          m.roughness = baked->avgRoughness;
-          m.metallic = baked->avgMetallic;
-          m.emissive = emissionOf(mr) + baked->avgEmissive;
-          m.opacity = ma->blend == material_asset::Blend::Opaque ? 1.f : baked->avgOpacity;
-          bakedApplied = true;
-        }
-      }
-    }
-    if (!bakedApplied) {
-      if (const char* tex = textureOf(mr, ma); tex[0]) m.albedoMap = static_cast<decltype(m.albedoMap)>(memoLookup(memo.tex, tex, [&]() -> const void* { return lib.textureAsync(tex); }));
-      if (const char* nm = ma ? normalMapOf(ma) : mr.normalMapPath(); nm[0]) m.normalMap = static_cast<decltype(m.normalMap)>(memoLookup(memo.nm, nm, [&]() -> const void* { return lib.textureAsync(nm); }));   // normal map (nullptr se nao carregou)
-    }
-    return m;
-  }
+  tool::Material materialFor(tool::Entity e, const MeshRenderer& mr, MaterialMemo& memo);
 
   const tool::u8* renderScene(const tool::Camera& cam, int w, int h, int vi, std::size_t gameGridSlot) {
     renderIsolated_ = vi == 0;
@@ -2031,515 +1227,6 @@ private:
         return;
       }
       if (const tool::Mesh* m = lodMeshOf(e, mr, cam)) fn(pickMesh(*m, e, cam), material(e, mr));
-    };
-    auto makeLeafMats = [](const LightPrism::Rt::FlatBvh& flat, const std::vector<tool::RtTriInfo>& info) {
-      std::vector<tool::RtInstInfo> leafMats(flat.triIndex.size());
-      for (size_t k = 0; k < flat.triIndex.size(); ++k) {
-        const auto& ti = info[flat.triIndex[k]];
-        leafMats[k].albedoRough[0] = ti.albedo.x; leafMats[k].albedoRough[1] = ti.albedo.y; leafMats[k].albedoRough[2] = ti.albedo.z; leafMats[k].albedoRough[3] = 0.5f;
-        leafMats[k].emissiveMetal[0] = ti.emit.x; leafMats[k].emissiveMetal[1] = ti.emit.y; leafMats[k].emissiveMetal[2] = ti.emit.z; leafMats[k].emissiveMetal[3] = 0.f;
-        leafMats[k].layer[0] = ti.dbl;
-      }
-      return leafMats;
-    };
-    // Vertices xyz -> xyz0 (formato do buffer da GPU); feito no job para o upload da thread principal virar so copia.
-    auto makeVerts4 = [](const LightPrism::Rt::FlatBvh& flat) {
-      std::vector<float> v4(flat.verts.size() / 3 * 4, 0.f);
-      for (size_t i = 0, n = flat.verts.size() / 3; i < n; ++i) for (int c = 0; c < 3; ++c) v4[i * 4 + c] = flat.verts[i * 3 + c];
-      return v4;
-    };
-    // Atualiza ou refaz a BVH de RT compartilhada entre GPU e CPU.
-    // Reusa a arvore com Refit quando a topologia e a mesma (objetos so se moveram), evitando SAH Build a cada quadro.
-    // Cenas grandes (> 8k tris) constroem a BVH + ExportFlat em background via std::async mantendo a arvore anterior viva.
-    auto syncRtBvh = [&](std::uint64_t sig, bool wantFlat) {
-      constexpr std::size_t kMaxRtBvhTris = 300000u;
-      constexpr std::size_t kAsyncRtBvhThreshold = 8000u;
-      if (rtBvhInFlight_ && rtBvhFuture_.valid() && rtBvhFuture_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        RtBvhAsyncResult res = rtBvhFuture_.get();
-        rtBvhInFlight_ = false;
-        rtBvhInFlightSig_ = 0;
-        // Se um Refit mais novo ja atualizou rtSig_ durante um rebuild de SAH, descarta o rebuild atrasado.
-        const bool staleSahRebuild = res.fromSahRefit && res.sig != rtSig_;
-        if (!staleSahRebuild) {
-          rtBvh_ = std::move(res.bvh);
-          rtTris_ = std::move(res.tris);
-          rtTriInfo_ = std::move(res.triInfo);
-          rtHave_ = rtBvh_ && !rtTris_.empty();
-          rtSig_ = res.sig;
-          rtTopoSig_ = res.topo;
-          rtBuiltTris_ = res.builtTris;
-          rtBaseSah_ = res.baseSah;
-          rtRefitCount_ = 0;
-          lpGpuSentSig_ = 0;
-          if (res.refit) { ++rtBvhRefits; if (res.rebuilt) ++rtBvhBuilds; } else ++rtBvhBuilds;
-          if (res.hasFlat) {
-            rtLastFlat_ = std::move(res.flat);
-            rtLastLeafMats_ = std::move(res.leafMats);
-            rtLastVerts4_ = std::move(res.verts4);
-            rtLastFlatSig_ = res.sig;
-            rtLastFlatValid_ = true;
-          } else {
-            rtLastFlatValid_ = false;
-          }
-        }
-      }
-      if (rtBvh_ && sig == rtSig_) return;
-      if (rtBvhInFlight_) return;   // mantem a BVH anterior viva ate o build em segundo plano terminar
-      const auto tGather = std::chrono::steady_clock::now();
-      // Cena grande com algo se movendo: coleta + envio custam ~7 ms (100 mil instancias). Limita a 20 atualizacoes por
-      // segundo; o RT (AO/GI/sombras) atrasa no maximo 50 ms atras do objeto, o raster segue em tempo real.
-      if (rtHave_ && rtBuiltTris_ > kAsyncRtBvhThreshold && tGather - rtLastGather_ < std::chrono::milliseconds(50)) return;
-      rtLastGather_ = tGather;
-      // Triangulo local -> mundo, mais a normal geometrica (usado pela coleta completa e pela incremental).
-      auto xformTri = [](const tool::Mat4& wm, const RtLocalTri& L, LightPrism::Rt::Triangle& out, LightPrism::Vec3& nrm) {
-        const tool::Vec3 a = wm.transformPoint(L.a), b = wm.transformPoint(L.b), c = wm.transformPoint(L.c);
-        out = {{a.x, a.y, a.z}, {b.x, b.y, b.z}, {c.x, c.y, c.z}};
-        const float ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
-        nrm = {uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx};
-        const float nl = std::sqrt(nrm.x * nrm.x + nrm.y * nrm.y + nrm.z * nrm.z);
-        if (nl > 1e-12f) nrm = {nrm.x / nl, nrm.y / nl, nrm.z / nl};
-      };
-      // Coleta INCREMENTAL: desde a ultima coleta completa so mudaram Transform/Parent (mesmos objetos, malhas, materiais e camadas).
-      // Copia os triangulos anteriores e retransforma so as entidades que o cache de matrizes marcou (rtMoved_): com 100 mil
-      // instancias e um objeto andando, troca ~20 ms de coleta (pieces/material de todas) por uma copia de ~1 ms.
-      bool incremental = !rtMovedAll_ && rtRecsValid_ && rtHave_ && rtBvh_ && rtTris_.size() == rtBuiltTris_ && rtLocalTris_.size() == rtTris_.size();
-      if (incremental)
-        for (std::size_t k = 0; k < rtGatherKey_.size(); ++k)
-          if (k != 1 && k != 2 && rtGatherKey_[k] != rtSigCache_.key[k]) { incremental = false; break; }   // 1, 2 = Transform, Parent
-      // Malha editada no lugar (revision++) nao muda componente: os triangulos locais guardados ficaram velhos, coleta completa.
-      if (incremental)
-        for (const RtSigMesh& sm : rtSigCache_.meshes)
-          if (sm.m->revision != sm.revision || sm.m->pos.size() != sm.pos || sm.m->idx.size() != sm.idx) { incremental = false; break; }
-      bool rtBvhTruncated = false;
-      std::uint64_t topo = 1469598103934665603ull;
-      auto mixTopo = [&](std::uint64_t v) { topo ^= v; topo *= 1099511628211ull; };
-      const std::uint64_t rtMask = sceneInfo.render.lighting.rtLayerMask;
-      if (incremental) {
-        // Move em vez de copiar (~21 MB com 100 mil instancias): o Refit devolve os vetores em rtTris_/rtTriInfo_ quando termina.
-        rtScratchTris_ = std::move(rtTris_);
-        rtScratchTriInfo_ = std::move(rtTriInfo_);
-        rtTris_.clear(); rtTriInfo_.clear();
-        for (const std::uint32_t d : rtMoved_) {
-          if (d >= rtRecOf_.size() || rtRecOf_[d] < 0) continue;   // sem triangulos na BVH (escondido, sem malha, fora da camada)
-          const RtRec& r = rtRecs_[static_cast<std::size_t>(rtRecOf_[d])];
-          const tool::Mat4 wm = drawMat(tool::Entity{d, r.gen});
-          for (std::uint32_t t = r.first; t < r.first + r.count; ++t) xformTri(wm, rtLocalTris_[t], rtScratchTris_[t], rtScratchTriInfo_[t].normal);
-        }
-        topo = rtTopoSig_;
-      } else {
-      rtScratchTris_.clear();
-      rtScratchTriInfo_.clear();
-      // Sem realocar no meio da coleta: a contagem da ultima coleta (ou o teto) serve de estimativa.
-      rtScratchTris_.reserve(std::max<std::size_t>(rtBuiltTris_, rtTris_.size()));
-      rtScratchTriInfo_.reserve(rtScratchTris_.capacity());
-      rtLocalTris_.clear();
-      rtLocalTris_.reserve(rtScratchTris_.capacity());
-      rtRecs_.clear();
-      std::fill(rtRecOf_.begin(), rtRecOf_.end(), -1);
-      // Malhas distintas vistas aqui alimentam o conferidor da assinatura por versao (rtSignature): a cena inteira nao e mais varrida so para isso.
-      rtSigCache_.meshes.clear();
-      const tool::Mesh* lastRtMesh = nullptr;
-      std::unordered_set<const tool::Mesh*> seenRtMesh;
-      scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
-        if (rtBvhTruncated) return;   // teto de triangulos atingido: o resto da cena nao entra, nao adianta visitar
-        if (rtScratchTris_.size() >= kMaxRtBvhTris) { rtBvhTruncated = true; return; }
-        if (scene.world().has<Inactive>(e) || hiddenInView(e)) return;
-        const auto* rl = std::as_const(scene.world()).get<RenderLayerComp>(e);
-        const std::uint32_t lid = rl ? std::min<std::uint32_t>(rl->layerId, 63u) : 0u;
-        if ((rtMask & (1ull << lid)) == 0ull) return;
-        if (const tool::Mesh* sm = meshOf(mr); sm && sm != lastRtMesh) {
-          lastRtMesh = sm;
-          if (seenRtMesh.insert(sm).second) rtSigCache_.meshes.push_back({sm, sm->revision, sm->pos.size(), sm->idx.size()});
-        }
-        const tool::Mat4 wm = drawMat(e);   // a BVH precisa dos triangulos ja corrigidos (pivo/eixos)
-        const std::size_t recFirst = rtScratchTris_.size();
-        struct RecOnExit { Editor& ed; tool::Entity e; std::size_t first; ~RecOnExit() {   // registra a faixa de triangulos desta entidade
-          const std::size_t n = ed.rtScratchTris_.size() - first; if (n == 0) return;
-          if (ed.rtRecOf_.size() <= e.index) ed.rtRecOf_.resize(static_cast<std::size_t>(e.index) + 1, -1);
-          ed.rtRecOf_[e.index] = static_cast<std::int32_t>(ed.rtRecs_.size());
-          ed.rtRecs_.push_back({e.generation, static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(n)});
-        } } recOnExit{*this, e, recFirst};
-        pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) {
-          if (rtScratchTris_.size() >= kMaxRtBvhTris) { rtBvhTruncated = true; return; }
-          // Identifica a topologia por peca: Refit exige mesmo numero e mesma ordem de triangulos.
-          mixTopo(e.index);
-          mixTopo(e.generation);
-          mixTopo(reinterpret_cast<std::uintptr_t>(&m));
-          mixTopo(m.revision);
-          mixTopo(m.idx.size());
-          for (size_t i = 0; i + 2 < m.idx.size(); i += 3) {
-            if (rtScratchTris_.size() >= kMaxRtBvhTris) { rtBvhTruncated = true; break; }
-            const tool::u32 i0 = m.idx[i], i1 = m.idx[i + 1], i2 = m.idx[i + 2];
-            if (i0 >= m.pos.size() || i1 >= m.pos.size() || i2 >= m.pos.size()) continue;
-            rtLocalTris_.push_back({m.pos[i0], m.pos[i1], m.pos[i2]});   // guardado para a coleta incremental
-            LightPrism::Rt::Triangle tri; LightPrism::Vec3 nrm;
-            xformTri(wm, rtLocalTris_.back(), tri, nrm);
-            rtScratchTris_.push_back(tri);
-            rtScratchTriInfo_.push_back({{mat.albedo.x, mat.albedo.y, mat.albedo.z}, nrm, {mat.emissive.x, mat.emissive.y, mat.emissive.z}, mat.doubleSided ? 1.f : 0.f});
-          }
-        });
-      });
-      if (rtBvhTruncated && !rtBvhTruncWarned_) {
-        rtBvhTruncWarned_ = true;
-        tool::debug().report("TOOL-W158", tool::Severity::Warning, "RT BVH (Light Prism): a cena passa de 300 mil triangulos; os demais ficaram fora da BVH de CPU");
-      }
-      rtSigCache_.meshesValid = true;
-      rtGatherKey_ = rtSigCache_.key;
-      rtRecsValid_ = true;
-      }
-      // Marcas consumidas (completa ou incremental): o que mudar depois entra na proxima coleta.
-      for (const std::uint32_t d : rtMoved_) if (d < rtMovedFlag_.size()) rtMovedFlag_[d] = 0;
-      rtMoved_.clear(); rtMovedAll_ = false;
-      rt2RecsValid_ = false;   // as marcas de movimento foram consumidas aqui: a coleta incremental de dois niveis nao pode confiar nelas
-      if (rtProfOn_) rtProf_.gather += rtMsSince(tGather);
-      struct RefitLap { Editor& e; std::chrono::steady_clock::time_point t0; ~RefitLap() { if (e.rtProfOn_) e.rtProf_.refit += rtMsSince(t0); } } refitLap{*this, std::chrono::steady_clock::now()};
-      auto launchAsyncBuild = [&](std::vector<LightPrism::Rt::Triangle> trisSnap, std::vector<tool::RtTriInfo> infoSnap,
-                                  LightPrism::Rt::BvhBuild mode, bool fromSahRefit) {
-        rtBvhInFlightSig_ = sig;
-        rtBvhInFlight_ = true;
-        rtBvhFuture_ = std::async(std::launch::async,
-          [tris = std::move(trisSnap), info = std::move(infoSnap), sig, topo, mode, wantFlat, fromSahRefit, makeLeafMats, makeVerts4]() mutable -> RtBvhAsyncResult {
-            RtBvhAsyncResult out;
-            out.bvh = std::make_unique<LightPrism::Rt::Bvh>();
-            out.bvh->Build(tris, mode);
-            out.sig = sig;
-            out.topo = topo;
-            out.builtTris = tris.size();
-            out.baseSah = out.bvh->SahCost();
-            out.fromSahRefit = fromSahRefit;
-            if (wantFlat) {
-              out.flat = LightPrism::Rt::ExportFlat(*out.bvh);
-              out.leafMats = makeLeafMats(out.flat, info);
-              out.verts4 = makeVerts4(out.flat);
-              out.hasFlat = true;
-            }
-            out.tris = std::move(tris);
-            out.triInfo = std::move(info);
-            return out;
-          });
-      };
-      const LightPrism::Rt::BvhBuild bvhMode = rtScratchTris_.size() > 80000u ? LightPrism::Rt::BvhBuild::Lbvh : LightPrism::Rt::BvhBuild::BinnedSah;
-      const bool refitOk = !devFlags().rtBvhRebuild && rtBvh_ && rtHave_ && !rtScratchTris_.empty() && topo == rtTopoSig_ && rtScratchTris_.size() == rtBuiltTris_;
-      if (refitOk && wantFlat && rtScratchTris_.size() > kAsyncRtBvhThreshold) {
-        // GPU + cena grande: Refit, ExportFlat e a conversao de vertices rodam em segundo plano; a thread principal so coleta e copia o resultado.
-        // A arvore vai para o job (rtBvh_ fica nulo ate ele voltar) e a BVH da GPU anterior segue valendo: o RT atrasa 1 a 3 quadros atras do objeto.
-        rtBvhInFlightSig_ = sig;
-        rtBvhInFlight_ = true;
-        rtBvhFuture_ = std::async(std::launch::async,
-          [bvh = std::move(rtBvh_), tris = std::move(rtScratchTris_), info = std::move(rtScratchTriInfo_), sig, topo, bvhMode, baseSah = rtBaseSah_, makeLeafMats, makeVerts4]() mutable -> RtBvhAsyncResult {
-            RtBvhAsyncResult out;
-            out.bvh = std::move(bvh);
-            out.bvh->Refit(tris);
-            out.baseSah = baseSah;
-            if (out.bvh->SahCost() > 1.35f * baseSah) { out.bvh->Build(tris, bvhMode); out.baseSah = out.bvh->SahCost(); out.rebuilt = true; }
-            out.refit = true; out.sig = sig; out.topo = topo; out.builtTris = tris.size();
-            out.flat = LightPrism::Rt::ExportFlat(*out.bvh);
-            out.leafMats = makeLeafMats(out.flat, info);
-            out.verts4 = makeVerts4(out.flat);
-            out.hasFlat = true;
-            out.tris = std::move(tris);
-            out.triInfo = std::move(info);
-            return out;
-          });
-        rtScratchTris_.clear(); rtScratchTriInfo_.clear();   // moved-from: volta a um estado conhecido para a proxima coleta
-      } else if (refitOk) {
-        rtTris_.swap(rtScratchTris_);
-        rtTriInfo_.swap(rtScratchTriInfo_);
-        rtLastFlatValid_ = false;
-        rtBvh_->Refit(rtTris_);
-        ++rtBvhRefits;
-        rtSig_ = sig;
-        // Refits sucessivos esticam caixas quando objetos cruzam entre si; checa SAH periodicamente para reconstruir.
-        if (++rtRefitCount_ >= 8u) {
-          rtRefitCount_ = 0;
-          if (rtBvh_->SahCost() > 1.35f * rtBaseSah_) {
-            if (rtTris_.size() > kAsyncRtBvhThreshold) {
-              launchAsyncBuild(rtTris_, rtTriInfo_, bvhMode, true);
-            } else {
-              rtBvh_->Build(rtTris_, bvhMode);
-              rtBaseSah_ = rtBvh_->SahCost();
-              ++rtBvhBuilds;
-            }
-          }
-        }
-      } else if (rtScratchTris_.empty()) {
-        if (!rtBvh_) rtBvh_ = std::make_unique<LightPrism::Rt::Bvh>();
-        rtTris_.clear();
-        rtTriInfo_.clear();
-        rtHave_ = false;
-        *rtBvh_ = LightPrism::Rt::Bvh{};
-        rtTopoSig_ = 0;
-        rtBuiltTris_ = 0;
-        rtBaseSah_ = 0.f;
-        rtRefitCount_ = 0;
-        rtLastFlatValid_ = false;
-        rtSig_ = sig;
-      } else if (rtScratchTris_.size() > kAsyncRtBvhThreshold) {
-        std::vector<LightPrism::Rt::Triangle> trisSnap;
-        std::vector<tool::RtTriInfo> infoSnap;
-        trisSnap.swap(rtScratchTris_);
-        infoSnap.swap(rtScratchTriInfo_);
-        launchAsyncBuild(std::move(trisSnap), std::move(infoSnap), bvhMode, false);
-      } else {
-        if (!rtBvh_) rtBvh_ = std::make_unique<LightPrism::Rt::Bvh>();
-        rtTris_.swap(rtScratchTris_);
-        rtTriInfo_.swap(rtScratchTriInfo_);
-        rtHave_ = true;
-        rtBvh_->Build(rtTris_, bvhMode);
-        rtTopoSig_ = topo;
-        rtBuiltTris_ = rtTris_.size();
-        rtBaseSah_ = rtBvh_->SahCost();
-        ++rtBvhBuilds;
-        rtRefitCount_ = 0;
-        rtLastFlatValid_ = false;
-        rtSig_ = sig;
-      }
-    };
-    // BVH de dois niveis para o RT da Light Prism na GPU (membros rt2*; doc 74 secao 9). Coleta completa so quando algo alem de
-    // Transform/Parent mudou (objeto novo/removido/escondido, material, malha, camada): reaproveita as BLAS por malha e refaz o TLAS.
-    // Quando so objetos se moveram: recalcula o registro das instancias marcadas (rtMoved_) e faz Refit do TLAS. Nunca toca nas BLAS.
-    auto syncRtTwoLevel = [&](std::uint64_t sig) {
-      namespace LPR = LightPrism::Rt;
-      constexpr std::size_t kMaxRt2Tris = 6000000u;     // teto de triangulos nas BLAS (vivas + mortas): ~64 B cada = ~380 MB
-      constexpr std::size_t kLbvhAbove = 80000u;        // acima disso LBVH (mais rapido de construir), como na BVH achatada
-      // Pickup dos BLAS grandes construidos em segundo plano: Commit na thread principal (so aqui mexe no arena) e recoleta para a malha entrar no TLAS.
-      for (std::size_t k = 0; k < rt2Pending_.size();) {
-        Rt2Pending& p = rt2Pending_[k];
-        if (!p.fut.valid() || p.fut.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++k; continue; }
-        LPR::BlasArena::Built b = p.fut.get();
-        auto it = rt2BlasOf_.find(p.mesh);
-        if (it != rt2BlasOf_.end()) {
-          Rt2Blas& bl = it->second;
-          if (bl.id != LPR::BlasArena::kNone) { rt2Arena_.Remove(bl.id); bl.id = LPR::BlasArena::kNone; }
-          const std::size_t add = b.flat.verts.size() / 9;
-          if (rt2Arena_.TriCount() + add > kMaxRt2Tris) rt2Arena_.Compact();
-          if (rt2Arena_.TriCount() + add <= kMaxRt2Tris) {
-            bl.id = rt2Arena_.Commit(b);
-            if (bl.id != LPR::BlasArena::kNone) { ++blasBuilds; bl.built = true; bl.revision = p.revision; bl.pos = p.pos; bl.idx = p.idx; bl.hash = p.hash; }
-          }
-        }
-        rt2Valid_ = false;   // forca recoleta: a malha pronta entra no TLAS no proximo quadro
-        rt2Pending_.erase(rt2Pending_.begin() + static_cast<std::ptrdiff_t>(k));
-      }
-      if (rt2Valid_ && sig == rt2Sig_) return;
-      const auto tGather = std::chrono::steady_clock::now();
-      // Mat4 (coluna-maior) -> 3 linhas (3x3 | translacao), o formato de TlInvertAffine/TlWorldBox.
-      auto toRows = [](const tool::Mat4& wm, float o2w[12]) {
-        for (int r = 0; r < 3; ++r) { for (int c = 0; c < 3; ++c) o2w[r * 4 + c] = wm.m[c][r]; o2w[r * 4 + 3] = wm.m[3][r]; }
-      };
-      // Calcula w2o/flags da instancia e devolve a caixa de mundo. Matriz singular (escala 0, NaN) = instancia que nao acerta nada
-      // (w2o zerado: direcao nula, determinante 0 em todo triangulo) e caixa de um ponto.
-      auto place = [&](Rt2Inst& in) {
-        bool mirrored = false;
-        std::uint32_t fl = in.rec.flags & LPR::kTlDouble;
-        if (!LPR::TlInvertAffine(in.o2w, in.rec.w2o, mirrored)) {
-          std::fill(in.rec.w2o, in.rec.w2o + 12, 0.f);
-          in.rec.flags = fl;
-          LPR::Aabb pt; pt.lo = pt.hi = LightPrism::Vec3{in.o2w[3], in.o2w[7], in.o2w[11]};
-          return pt;
-        }
-        if (mirrored) fl |= LPR::kTlMirror;
-        in.rec.flags = fl;
-        return LPR::TlWorldBox(in.o2w, rt2Arena_.Get(in.blas->id).bounds);
-      };
-      auto pack = [&](const Rt2Inst& in) {
-        LPR::TlInst t = in.rec;
-        const LPR::BlasArena::Entry& be = rt2Arena_.Get(in.blas->id);
-        t.blasNode = be.nodeOff; t.triOffset = be.triOff;
-        return t;
-      };
-      auto isEmissive = [](const Rt2Inst& in) { return in.rec.emissiveMetal[0] + in.rec.emissiveMetal[1] + in.rec.emissiveMetal[2] > 0.f; };
-      auto repack = [&] {
-        rt2Gpu_.resize(rt2Inst_.size());
-        const std::vector<std::uint32_t>& order = rt2Tlas_.Order();
-        for (std::size_t pos = 0; pos < order.size(); ++pos) rt2Gpu_[pos] = pack(rt2Inst_[order[pos]]);
-      };
-      // Coleta incremental: desde a ultima coleta completa so mudaram Transform/Parent (as outras 15 posicoes da chave iguais) e nenhuma malha foi editada.
-      bool incr = rt2Valid_ && rt2RecsValid_ && !rtMovedAll_;
-      std::uint8_t structReason = !rt2Valid_ ? 203 : (!rt2RecsValid_ ? 202 : (rtMovedAll_ ? 201 : 255));   // por que o portao caiu (diagnostico do stutter)
-      if (incr)
-        for (std::size_t k = 0; k < rt2GatherKey_.size(); ++k)
-          if (k != 1 && k != 2 && rt2GatherKey_[k] != rtSigCache_.key[k]) { incr = false; structReason = static_cast<std::uint8_t>(k); break; }   // 1, 2 = Transform, Parent
-      if (incr)
-        for (const RtSigMesh& sm : rtSigCache_.meshes)
-          if (sm.m->revision != sm.revision || sm.m->pos.size() != sm.pos || sm.m->idx.size() != sm.idx) { incr = false; structReason = 200; break; }   // malha editada
-      if (incr) {
-        bool any = false, emMoved = false;
-        for (const std::uint32_t d : rtMoved_) {
-          if (d >= rt2RecOf_.size() || rt2RecOf_[d] < 0) continue;   // sem instancias (escondido, sem malha, fora da camada)
-          const RtRec& r = rt2Recs_[static_cast<std::size_t>(rt2RecOf_[d])];
-          const tool::Mat4 wm = drawMat(tool::Entity{d, r.gen});
-          for (std::uint32_t ii = r.first; ii < r.first + r.count; ++ii) {
-            Rt2Inst& in = rt2Inst_[ii];
-            toRows(wm, in.o2w);
-            rt2Tlas_.SetBox(ii, place(in));
-            rt2Gpu_[rt2Tlas_.PosOf()[ii]] = pack(in);
-            any = true;
-            if (isEmissive(in)) emMoved = true;
-          }
-        }
-        for (const std::uint32_t d : rtMoved_) if (d < rtMovedFlag_.size()) rtMovedFlag_[d] = 0;
-        rtMoved_.clear(); rtMovedAll_ = false;
-        if (any) {
-          // Rebuild por movimento (cena dinamica): LBVH e O(N) e barato vs BinnedSah. So vale quando este caminho incremental roda; com
-          // vetores de movimento (gpuMotion) ligados, rtMovedAll_ forca a coleta completa todo quadro e isto nao e tomado (medido, Q-243).
-          if (rt2Tlas_.Refit()) { rt2Tlas_.Rebuild(LPR::BvhBuild::Lbvh); repack(); ++tlasBuilds; ++tlasBuildSah; }   // Refit repetido esticou as caixas: reconstroi
-          else ++tlasRefits;
-          if (emMoved) rt2EmDirty_ = true;
-        }
-        rt2Sig_ = sig;
-        if (rtProfOn_) rtProf_.refit += rtMsSince(tGather);
-        return;
-      }
-
-      // Coleta completa.
-      ++rtStructCollects_; rtStructReasonLast_ = structReason;   // diagnostico: o portao incremental caiu; structReason diz por que (qual chave churnou todo quadro)
-      ++rt2Epoch_;
-      rt2Inst_.clear(); rt2Recs_.clear(); rt2Emissive_.clear();
-      std::fill(rt2RecOf_.begin(), rt2RecOf_.end(), -1);
-      rtSigCache_.meshes.clear();
-      std::unordered_set<const tool::Mesh*> sigMeshes;
-      auto noteSigMesh = [&](const tool::Mesh* m) { if (m && sigMeshes.insert(m).second) rtSigCache_.meshes.push_back({m, m->revision, m->pos.size(), m->idx.size()}); };
-      auto meshHash = [](const tool::Mesh& m) {
-        std::uint64_t h = 1469598103934665603ull;
-        auto mix = [&](std::uint64_t v) { h ^= v; h *= 1099511628211ull; };
-        const std::size_t np = m.pos.size(), ni = m.idx.size(), sp = std::max<std::size_t>(1, np / 64), si = std::max<std::size_t>(1, ni / 64);
-        for (std::size_t i = 0; i < np; i += sp) { std::uint32_t b[3]; std::memcpy(b, &m.pos[i], 12); mix(b[0]); mix(b[1]); mix(b[2]); }
-        for (std::size_t i = 0; i < ni; i += si) mix(m.idx[i]);
-        return h;
-      };
-      std::vector<const tool::Mesh*> todo;   // malhas sem BLAS valida (nova, revision nova ou conteudo diferente)
-      const tool::Mesh* lastMesh = nullptr; Rt2Blas* lastBlas = nullptr;
-      rt2Inst_.reserve(std::max<std::size_t>(rt2Inst_.capacity(), 1024u));
-      const std::uint64_t rtMask = sceneInfo.render.lighting.rtLayerMask;
-      scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
-        if (scene.world().has<Inactive>(e) || hiddenInView(e)) return;
-        const auto* rl = std::as_const(scene.world()).get<RenderLayerComp>(e);
-        const std::uint32_t lid = rl ? std::min<std::uint32_t>(rl->layerId, 63u) : 0u;
-        if ((rtMask & (1ull << lid)) == 0ull) return;
-        noteSigMesh(meshOf(mr));
-        bool wmReady = false; tool::Mat4 wm{};
-        const std::size_t recFirst = rt2Inst_.size();
-        pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) {
-          if (m.idx.size() < 3) return;
-          Rt2Blas* b = lastBlas;
-          if (&m != lastMesh) {
-            b = &rt2BlasOf_[&m];
-            if (b->seen != rt2Epoch_) {
-              b->seen = rt2Epoch_;
-              noteSigMesh(&m);
-              if (!b->built || b->revision != m.revision || b->pos != m.pos.size() || b->idx != m.idx.size() || b->hash != meshHash(m)) todo.push_back(&m);
-            }
-            lastMesh = &m; lastBlas = b;
-          }
-          if (!wmReady) { wm = drawMat(e); wmReady = true; }   // a BVH precisa da matriz ja corrigida (pivo/eixos)
-          Rt2Inst in;
-          in.blas = b;
-          toRows(wm, in.o2w);
-          const tool::Vec3 tm = giTextureMean(mat.albedoMap);
-          in.rec.albedoRough[0] = std::clamp(mat.albedo.x * tm.x, 0.f, 0.95f);
-          in.rec.albedoRough[1] = std::clamp(mat.albedo.y * tm.y, 0.f, 0.95f);
-          in.rec.albedoRough[2] = std::clamp(mat.albedo.z * tm.z, 0.f, 0.95f);
-          in.rec.albedoRough[3] = 0.5f;
-          in.rec.emissiveMetal[0] = mat.emissive.x; in.rec.emissiveMetal[1] = mat.emissive.y; in.rec.emissiveMetal[2] = mat.emissive.z;
-          in.rec.flags = mat.doubleSided ? LPR::kTlDouble : 0u;
-          rt2Inst_.push_back(in);
-        });
-        const std::size_t n = rt2Inst_.size() - recFirst;
-        if (n == 0) return;
-        if (rt2RecOf_.size() <= e.index) rt2RecOf_.resize(static_cast<std::size_t>(e.index) + 1, -1);
-        rt2RecOf_[e.index] = static_cast<std::int32_t>(rt2Recs_.size());
-        rt2Recs_.push_back({e.generation, static_cast<std::uint32_t>(recFirst), static_cast<std::uint32_t>(n)});
-      });
-      // Extrai os triangulos de uma malha para o formato do BVH (compartilhado pelo build sincrono e pelo assincrono).
-      auto extractTris = [](const tool::Mesh& m) {
-        std::vector<LPR::Triangle> tris;
-        tris.reserve(m.idx.size() / 3);
-        for (std::size_t i = 0; i + 2 < m.idx.size(); i += 3) {
-          const tool::u32 i0 = m.idx[i], i1 = m.idx[i + 1], i2 = m.idx[i + 2];
-          if (i0 >= m.pos.size() || i1 >= m.pos.size() || i2 >= m.pos.size()) continue;
-          const tool::Vec3 a = m.pos[i0], bb = m.pos[i1], c = m.pos[i2];
-          tris.push_back({{a.x, a.y, a.z}, {bb.x, bb.y, bb.z}, {c.x, c.y, c.z}});
-        }
-        return tris;
-      };
-      bool needFilter = false;
-      // BLAS novas ou editadas: a malha grande (> rt2AsyncTris_) constroi em segundo plano (nao trava o quadro no join); as pequenas constroem agora, em paralelo.
-      std::vector<std::size_t> todoSync; todoSync.reserve(todo.size());
-      for (std::size_t k = 0; k < todo.size(); ++k) {
-        const tool::Mesh& m = *todo[k];
-        if (std::any_of(rt2Pending_.begin(), rt2Pending_.end(), [&](const Rt2Pending& p) { return p.mesh == &m; })) { needFilter = true; continue; }   // ja em construcao: fica fora deste quadro
-        if (m.idx.size() / 3 > rt2AsyncTris_) {
-          Rt2Pending p; p.mesh = &m; p.revision = m.revision; p.pos = m.pos.size(); p.idx = m.idx.size(); p.hash = meshHash(m);
-          const auto mode = (m.idx.size() / 3) > kLbvhAbove ? LPR::BvhBuild::Lbvh : LPR::BvhBuild::BinnedSah;
-          p.fut = std::async(std::launch::async, [tris = extractTris(m), mode]() mutable { return LPR::BlasArena::Prepare(tris, mode); });
-          rt2Pending_.push_back(std::move(p));
-          needFilter = true;   // as instancias desta malha ficam fora ate o Commit no pickup
-          continue;
-        }
-        todoSync.push_back(k);
-      }
-      std::vector<LPR::BlasArena::Built> built(todoSync.size());
-      tool::parallelFor(todoSync.size(), 1, [&](std::size_t b0, std::size_t b1) {
-        for (std::size_t j = b0; j < b1; ++j) {
-          auto tris = extractTris(*todo[todoSync[j]]);
-          built[j] = LPR::BlasArena::Prepare(tris, tris.size() > kLbvhAbove ? LPR::BvhBuild::Lbvh : LPR::BvhBuild::BinnedSah);
-        }
-      });
-      for (std::size_t j = 0; j < todoSync.size(); ++j) {
-        const tool::Mesh& m = *todo[todoSync[j]];
-        Rt2Blas& b = rt2BlasOf_[&m];
-        if (b.id != LPR::BlasArena::kNone) { rt2Arena_.Remove(b.id); b.id = LPR::BlasArena::kNone; }
-        const std::size_t add = built[j].flat.verts.size() / 9;
-        if (rt2Arena_.TriCount() + add > kMaxRt2Tris) rt2Arena_.Compact();   // so as mortas saem; compactar sobe tudo, mas so quando o teto aperta
-        if (rt2Arena_.TriCount() + add > kMaxRt2Tris) {
-          b.built = false; needFilter = true;   // sem orcamento: as instancias dessa malha ficam fora ate sobrar espaco
-          if (!rt2BudgetWarned_) {
-            rt2BudgetWarned_ = true;
-            tool::debug().report("TOOL-W159", tool::Severity::Warning, "RT BVH de dois niveis (Light Prism): as BLAS passam de 6 milhoes de triangulos; as malhas que nao couberam ficaram fora do RT");
-          }
-          continue;
-        }
-        b.id = rt2Arena_.Commit(built[j]);
-        if (b.id != LPR::BlasArena::kNone) ++blasBuilds; else needFilter = true;
-        b.built = true; b.revision = m.revision; b.pos = m.pos.size(); b.idx = m.idx.size(); b.hash = meshHash(m);
-      }
-      // Malhas que sumiram da cena (ou que esta coleta nao viu) saem da arena; cada coleta completa revisita todas as instancias.
-      for (auto it = rt2BlasOf_.begin(); it != rt2BlasOf_.end();) {
-        if (it->second.seen != rt2Epoch_) { if (it->second.id != LPR::BlasArena::kNone) rt2Arena_.Remove(it->second.id); it = rt2BlasOf_.erase(it); }
-        else ++it;
-      }
-      // Instancias de malha sem BLAS (vazia ou fora do orcamento) saem, e as faixas por entidade se ajustam.
-      if (needFilter) {
-        std::size_t w = 0;
-        for (RtRec& r : rt2Recs_) {
-          const std::uint32_t first = r.first, count = r.count;
-          r.first = static_cast<std::uint32_t>(w);
-          for (std::uint32_t ii = first; ii < first + count; ++ii)
-            if (rt2Inst_[ii].blas->id != LPR::BlasArena::kNone) { if (w != ii) rt2Inst_[w] = rt2Inst_[ii]; ++w; }
-          r.count = static_cast<std::uint32_t>(w) - r.first;
-        }
-        rt2Inst_.resize(w);
-      }
-      std::vector<LPR::Aabb> boxes(rt2Inst_.size());
-      for (std::size_t ii = 0; ii < rt2Inst_.size(); ++ii) {
-        boxes[ii] = place(rt2Inst_[ii]);
-        if (isEmissive(rt2Inst_[ii])) rt2Emissive_.push_back(static_cast<std::uint32_t>(ii));
-      }
-      // Recoleta de cena ja valida (churn dinamico, ex.: Inactive/material/structuralEpoch subindo versao) usa LBVH (O(N), ~ms) no lugar de
-      // BinnedSah (recursivo, ate ~1.4 s): quando a coleta completa repete, o custo de reconstrucao domina e a qualidade de travessia do SAH
-      // nao compensa. So a 1a coleta (fria: rt2Valid_ falso) e as cenas enormes (> kLbvhAbove) usam SAH/LBVH como antes.
-      rt2Tlas_.Build(boxes, (rt2Valid_ || rt2Inst_.size() > kLbvhAbove) ? LPR::BvhBuild::Lbvh : LPR::BvhBuild::BinnedSah);
-      ++tlasBuilds; ++tlasBuildStruct;   // coleta completa: o conjunto de instancias mudou (auditoria P0)
-      repack();
-      rt2EmDirty_ = true;
-      rtSigCache_.meshesValid = true;
-      rt2GatherKey_ = rtSigCache_.key;
-      rt2RecsValid_ = true; rtRecsValid_ = false;   // as marcas consumidas aqui nao servem mais a coleta incremental da BVH achatada
-      for (const std::uint32_t d : rtMoved_) if (d < rtMovedFlag_.size()) rtMovedFlag_[d] = 0;
-      rtMoved_.clear(); rtMovedAll_ = false;
-      rt2Valid_ = true; rt2Sig_ = sig;
-      if (rtProfOn_) rtProf_.gather += rtMsSince(tGather);
     };
     // Emissores (triangulos com emissao, em mundo) para a amostragem direta de luz do GI, a partir das instancias emissivas.
     auto rt2Emitters = [&]() {
@@ -2890,7 +1577,7 @@ private:
           if (rtProfOn_) { rtProf_.sig += rtMsSince(tp); }
           if (!rtFlat_ || wantLpTwoLevelOnly) {
             // Dois niveis (padrao): BLAS por malha + TLAS por instancia. Por quadro so sobem o TLAS e as instancias (e a BLAS nova, se houver).
-            syncRtTwoLevel(sig);
+            syncRtTwoLevel(sig, pieces);
             if (rtProfOn_) tp = std::chrono::steady_clock::now();
             if (rt2SentSig_ != rt2Sig_) {
               tool::GpuRenderer::LpTwoLevelUpload up;
@@ -2908,7 +1595,7 @@ private:
               if (rtProfOn_) rtProf_.upload += rtMsSince(tp);
             }
           } else {
-            syncRtBvh(sig, true);
+            syncRtBvh(sig, true, pieces);
           }
           if (rtProfOn_) tp = std::chrono::steady_clock::now();
           // O resultado plano de um job pode chegar no mesmo quadro em que o proximo job leva a arvore (rtBvh_ nulo): com o objeto
@@ -2924,7 +1611,7 @@ private:
               rtLastFlatValid_ = false;
             } else {
               const LightPrism::Rt::FlatBvh flat = LightPrism::Rt::ExportFlat(*rtBvh_);
-              const std::vector<tool::RtInstInfo> leafMats = makeLeafMats(flat, rtTriInfo_);
+              const std::vector<tool::RtInstInfo> leafMats = makeRtLeafMats(flat, rtTriInfo_);
               if (rtProfOn_) { rtProf_.flat += rtMsSince(tp); tp = std::chrono::steady_clock::now(); }
               gpu.setLightPrismBvh(flat, leafMats, rtSig_);
             }
@@ -3197,7 +1884,7 @@ private:
     const tool::LightingSettings& lset = sceneInfo.render.lighting;
     const bool rtFxOn = lset.rayTracing && (lset.rtShadows || lset.rtLocalShadows || lset.rtReflections || lset.rtGi);
     if (lset.rayTracing && (lset.rtAo || rtFxOn)) {
-      syncRtBvh(rtSignature(), false);
+      syncRtBvh(rtSignature(), false, pieces);
     } else {
       if (rtBvhInFlight_ && rtBvhFuture_.valid() && rtBvhFuture_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         (void)rtBvhFuture_.get();
@@ -3225,114 +1912,29 @@ private:
 public:
   // ---------------------------------------------------------------- audio / Play
   // Unico passo de som por quadro, com ou sem Play (a pre-visualizacao toca fora dele).
-  void updateAudio() {
-    if (playing) updateListener();
-    std::erase_if(playingSources, [&](const PlayingSource& p) {
-      if (!audio.playing(p.voice)) return true;
-      const auto* a = scene.world().get<AudioSource>(p.e);
-      if (!a || a->voice != p.voice) { audio.stop(p.voice); return true; }
-      if (scene.world().has<Transform>(p.e)) audio.setPosition(p.voice, audioVec(worldPos(p.e)));
-      return false;
-    });
-    audio.update();
-  }
+  void updateAudio();
   static tool::AudioVec3 audioVec(tool::Vec3 v) { return {v.x, v.y, v.z}; }
   // O "ouvido": camera Principal marcada como Sound Ear, senao qualquer camera com Sound Ear, senao a camera da janela Scene.
-  void updateListener() {
-    tool::Entity ear;
-    for (auto e : principalCameras()) if (scene.world().get<CameraComp>(e)->soundEar) { ear = e; break; }
-    if (!scene.world().alive(ear)) scene.world().eachRead<CameraComp, Transform>([&](tool::Entity e, const CameraComp& c, const Transform&) { if (!scene.world().alive(ear) && c.soundEar) ear = e; });
-    const bool hasEar = scene.world().alive(ear);
-    const tool::Camera ec = hasEar ? cameraFor(ear) : view.sceneCamera(sceneInfo.render.drawDistance);
-    const tool::Vec3 f = tool::normalize(ec.target - ec.eye); const float n = std::sqrt(f.x * f.x + f.z * f.z);
-    tool::AudioListener l; l.position = audioVec(ec.eye);
-    if (n > 1e-4f) l.right = {-f.z / n, 0.f, f.x / n};
-    l.forward = audioVec(f);
-    l.up = {-l.right.z * f.y, l.right.z * f.x - l.right.x * f.z, l.right.x * f.y};   // right x forward (right.y = 0)
-    audio.setListener(l);
-    audio.setBusVolume(tool::kBusMaster, hasEar ? scene.world().get<CameraComp>(ear)->earVolume : 1.f);
-  }
-  void playSource(tool::Entity e) {
-    auto* a = scene.world().get<AudioSource>(e); auto* t = scene.world().get<Transform>(e);
-    if (!a || !t || !a->clip[0]) return;
-    const tool::AudioClipPtr s = lib.sound(a->clip);
-    if (!s) return;
-    tool::PlayParams p; p.gain = a->volume; p.loop = a->loop; p.spatial = a->spatial;
-    p.space.position = audioVec(worldPos(e)); p.space.minDistance = a->minDistance; p.space.maxDistance = a->maxDistance;
-    audio.stop(a->voice);
-    a->voice = audio.play(s, p);
-    if (a->voice) playingSources.push_back({e, a->voice});
-  }
+  void updateListener();
+  void playSource(tool::Entity e);
   // ---------------------------------------------------------------- desfazer / refazer
-  UndoState captureState() {
-    int sel = -1, i = 0; scene.world().eachEntity([&](tool::Entity e) { if (scene.world().has<WbTransient>(e)) return; if (e == selected) sel = i; ++i; });   // mesmo filtro de saveAllEntities
-    return {saveAllEntities(scene).dump(), sel};
-  }
+  UndoState captureState();
   void undoReset() { undoStack.reset(captureState()); interactingPrev = false; }
   // Chamado todo quadro com "o usuario esta no meio de uma interacao?" (mouse apertado, campo ativo, gizmo arrastando).
-  void undoTick(bool interacting) {
-    if (playing) { interactingPrev = false; return; }   // o Play altera a cena: nao entra no historico
-    if (interactingPrev && !interacting && undoStack.commit(captureState())) requestViews();   // editou a cena: repinta (Q-206)
-    interactingPrev = interacting;
-  }
+  void undoTick(bool interacting);
   bool restoreState(const UndoState& st);   // editor_scene_file.cpp: desfazer, refazer e Stop; falso = texto estragado, a cena fica
-  bool undo() { if (playing) return false; undoStack.commit(captureState()); const UndoState* s = undoStack.undo(); if (!s || !restoreState(*s)) return false; statusLine = "Undo"; return true; }
-  bool redo() { if (playing) return false; const UndoState* s = undoStack.redo(); if (!s || !restoreState(*s)) return false; statusLine = "Redo"; return true; }
+  bool undo();
+  bool redo();
 
   // --- Play: fisica Newtoon + Tools + Input Map (implementado em editor_play.hpp) ---
   Newtoon::Collider colliderFor(tool::Entity e);   // collider de um objeto com PhysicsComp (tamanho = escala)
   void startPhysics();                              // cria o mundo de fisica a partir da cena
   void stepPlay(float dt);                          // entrada -> Tools -> fisica -> sincroniza Transforms -> eventos
 
-  void startPlay() {
-    gpu.warmUpForPlay();
-    { tool::CpuPassScope cs(gpuDev.get(), "play:audio"); audio.openDevice(); }
-    motionTeleport();   // o Play pode reposicionar tudo no primeiro quadro
-    play.clear(); vars.clear(); uiEvents.clear(); screenInput.clear();
-    {   // Sempre: script, Narrative, animacao, fisica e console mudam objetos no Play, e o Stop devolve a cena de antes.
-      tool::CpuPassScope cs(gpuDev.get(), "play:snapshot");
-      const UndoState st = captureState();
-      play.snapshot = st.data; play.snapshotSel = st.selected; play.hasSnapshot = true;
-      scene.world().eachEntity([&](tool::Entity e) { play.snapshotObjects += scene.world().has<WbTransient>(e) ? 0u : 1u; });
-    }
-    if (scriptWatchdog) scriptWatchdog->start(sceneFileText(sceneInfo, play.snapshot), project.scenePath(sceneInfo.name + ".recovery"));
-    scriptHost.watchdog = scriptWatchdog.get();
-    collectPhysicsLinks(*this);   // solta do pai corpos e rodas (a fisica trabalha em espaco de mundo); Stop restaura
-    applyInputMap();
-    { tool::CpuPassScope cs(gpuDev.get(), "play:physics"); startPhysics(); }
-    playSec = 0.0;
-    wbAi.snapshot(scene.world());   // tick 0 dos agentes (R74); sem agentes nao faz nada
-    startSpriteAnims();
-    startAnimators();
-    startRigs();
-    playing = true; paused = false; stepOnce = false; sunRuntime = 0.f; objectInbox.clear(); narrPending.clear();
-    updateListener();
-    scene.world().each<AudioSource>([&](tool::Entity e, AudioSource& a) { if (a.playOnStart) playSource(e); });
-    { tool::CpuPassScope cs(gpuDev.get(), "play:narrative"); startNarrative(); }
-    { tool::CpuPassScope cs(gpuDev.get(), "play:scripts"); startScripts(); }
-  }
-  void stopPlay() {
-    cancelProgressiveTests();
-    clearGrassTest();
-    narrRun.reset();
-    stopScripts();
-    animInsts_.clear();
-    stopRigs();
-    playing = false; paused = false; stepOnce = false; sunRuntime = 0.f;
-    for (const PlayingSource& p : playingSources) audio.stop(p.voice);
-    playingSources.clear();
-    scene.world().each<AudioSource>([&](tool::Entity, AudioSource& a) { a.voice = {}; }); audio.setBusVolume(tool::kBusMaster, 1.f);   // volume do jogo: nao fica na previa
-    vars.clear();   // o jogo acabou: o Canvas volta ao texto da cena
-    if (play.hasSnapshot) { if (restoreState(UndoState{play.snapshot, play.snapshotSel})) statusLine = "Play stopped: scene restored"; }
-    wbAi.restore(scene.world());   // depois do restoreState: agentes sao WbTransient e sobrevivem, entao so o estado deles volta
-    play.clear();
-  }
+  void startPlay();
+  void stopPlay();
   // Ouve um arquivo de audio do projeto (pre-visualizacao no painel Assets), sem espacializacao.
-  void previewSound(const std::string& rel) {
-    audio.openDevice();
-    audio.stop(previewVoice);
-    if (const tool::AudioClipPtr s = lib.sound(rel)) previewVoice = audio.play(s);
-  }
+  void previewSound(const std::string& rel);
   // --- Animator Graph (Onda 6b): .toolanim por caminho (cache compartilhado) e instancias do Play ---
   // Invalida o cache de um caminho (ou tudo, com ""): chamar depois de salvar o .toolanim.
   std::string animEditRequest;   // .toolanim que o Inspector pediu para abrir no editor de nos (o main consome)
@@ -3343,15 +1945,7 @@ public:
   void startAnimators();                        // Play: uma instancia por objeto com Animator (play_animation.cpp)
   void joinAnimation(tool::Entity copy);        // objeto criado durante o Play, com os filhos
   bool hasAnimators() { bool any = false; scene.world().eachRead<AnimatorComp>([&](tool::Entity, const AnimatorComp&) { any = true; }); return any; }
-  void tickAnimators(float dt) {
-    tool::World& w = scene.world();
-    for (auto& in : animInsts_) {
-      const AnimatorComp* a = (!in.paused && w.alive(in.e) && !w.has<Inactive>(in.e)) ? std::as_const(w).get<AnimatorComp>(in.e) : nullptr;
-      const Transform* cur = (a && a->enabled) ? std::as_const(w).get<Transform>(in.e) : nullptr;
-      Transform next;
-      if (cur && animplay::tick(in, *cur, next, dt)) if (Transform* t = w.get<Transform>(in.e)) *t = next;
-    }
-  }
+  void tickAnimators(float dt);
   std::unordered_map<std::string, std::shared_ptr<const tool::anim::Graph>> animGraphs_;
 
   // --- Rig (Onda 7b): .toolrig por caminho (cache compartilhado) e skinning na CPU no Play ---
@@ -3364,15 +1958,7 @@ public:
     for (auto& in : rigInsts_) if (scene.world().alive(in->e)) scene.world().get<MeshRenderer>(in->e);   // epoca: volta ao caminho normal
     rigInsts_.clear();
   }
-  void tickRigs() {
-    tool::World& w = scene.world();
-    for (auto& in : rigInsts_) {
-      const RigComp* rc = (w.alive(in->e) && !w.has<Inactive>(in->e)) ? std::as_const(w).get<RigComp>(in->e) : nullptr;
-      if (!rc || !rc->enabled) continue;
-      in->mr = std::as_const(w).get<MeshRenderer>(in->e);
-      rigplay::tick(*in, std::as_const(w).get<AnimatorComp>(in->e));
-    }
-  }
+  void tickRigs();
   // Malha deformada do MeshRenderer (nullptr: nao tem rig ativo). Linear: poucos objetos com rig por cena.
   const tool::Mesh* skinnedMeshOf(const MeshRenderer& mr) const {
     for (const auto& in : rigInsts_) if (in->mr == &mr) return &in->out;
@@ -3394,54 +1980,13 @@ public:
   void openSpriteFile(const std::string& rel);  // duplo clique em Assets: abre no Sprite Editor, sem objeto
   void createSpriteFile();                      // .toolsprite a partir da imagem do objeto selecionado
   // Troca a imagem do sprite selecionado (importar / usar asset). Zera o quadro e o recorte.
-  bool assignSpriteImage(const std::string& rel) {
-    tool::World& w = scene.world();
-    SpriteRenderer* s = w.alive(selected) ? w.get<SpriteRenderer>(selected) : nullptr;
-    lib.reloadTexture(rel);        // esquece textura/falha antiga do mesmo caminho
-    spriteInvalidate = rel;
-    if (!s) {   // sem Sprite selecionado: o Sprite Editor abre a imagem como documento proprio
-      spriteFreeImage = rel;
-      spriteFreeFile.clear();
-      spriteAssetImage.clear();
-      statusLine = "Sprite Editor image: " + rel;
-      return true;
-    }
-    s->setTexturePath(rel);   // com .toolsprite: outra folha do mesmo personagem
-    s->sliceCols = s->sliceRows = 1; s->sliceIndex = 0; s->useUvRect = false;
-    syncSpriteMesh(w, selected);
-    spriteAssetImage.clear();   // o Sprite Editor relê recortes e clipes da imagem nova
-    statusLine = "Sprite image: " + rel;
-    return true;
-  }
+  bool assignSpriteImage(const std::string& rel);
   double playSec = 0.0;   // tempo de jogo desde o Play (soma dos dt): profiler.stats compara com o relogio
   void tick(double dt) {
     if (playing) tickPlay(dt);
     updateAudio();   // por ultimo: as fontes e o ouvinte ja estao na posicao deste quadro
   }
-  void tickPlay(double dt) {
-    if (paused) { if (!stepOnce) return; stepOnce = false; dt = 1.0 / 60.0; }
-    playSec += dt; readPlayInput();   // antes dos scripts: eles e os Tools veem o mesmo quadro
-    { ZoneTimer aiTimer(prof, Zone::AiTick); wbAi.step(scene.world(), dt); }   // IA dos agentes: so aqui (Play e fora de pausa); Step = dt 1/60 = 1 tick
-    // Relogio do sol: horas do jogo por segundo real = 1 / secondsPerHour do primeiro Global Light dinamico.
-    float hoursPerSec = 0.f;
-    scene.world().eachRead<GlobalLight>([&](tool::Entity, const GlobalLight& g) { if (hoursPerSec == 0.f && g.dynamic && g.secondsPerHour > 0.f) hoursPerSec = 1.f / g.secondsPerHour; });
-    sunRuntime += hoursPerSec * static_cast<float>(dt);
-    // Eventos de UI embutidos: "add_<var>" soma 1 a variavel, "sub_<var>" subtrai 1, "reset_<var>" zera. Narrative/scripts leem os mesmos eventos/variaveis.
-    for (const std::string& ev : uiEvents) {
-      if (ev.rfind("add_", 0) == 0) vars[ev.substr(4)] += 1.f; else if (ev.rfind("sub_", 0) == 0) vars[ev.substr(4)] -= 1.f; else if (ev.rfind("reset_", 0) == 0) vars[ev.substr(6)] = 0.f;
-    }
-    std::vector<std::string> evs; evs.swap(uiEvents);
-    tickNarrative(static_cast<float>(dt), evs);
-    deliverUiEvents(evs);   // clique do Canvas e "emit" do Narrative chegam aos scripts
-    try { tool::CpuPassScope cs(gpuDev.get(), "tick:scripts"); tickScripts(static_cast<float>(dt)); }   // uma falha do sistema de scripts para os scripts, nao o editor
-    catch (...) { tool::debug().report("TOOL-S009", tool::Severity::Error, "script system stopped after an internal error; the editor keeps running"); scriptHost.close(); }
-    tickSpawners(static_cast<float>(dt));
-    tickMovers(static_cast<float>(dt));
-    tickSpriteAnims(static_cast<float>(dt));
-    tickAnimators(static_cast<float>(dt));
-    tickRigs();
-    { tool::CpuPassScope cs(gpuDev.get(), "tick:physics"); stepPlay(static_cast<float>(dt)); }
-  }
+  void tickPlay(double dt);
 };
 
 } // namespace editor

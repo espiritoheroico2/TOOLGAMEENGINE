@@ -187,6 +187,9 @@ struct State {
   bool textOpen = false;                      // editor de texto no lugar da lista
   std::string textPath;                       // rel do arquivo em edicao
   std::string text;                           // conteudo em edicao (digitacao so no fim)
+  std::string textSaved;                      // ultimo conteudo lido/salvo (para detectar alteracoes ao fechar)
+  int cols = 6;
+  int viewRows = 4;
 };
 
 inline constexpr int kListRows = 14;   // linhas visiveis na lista (1 item por linha)
@@ -205,11 +208,31 @@ inline std::vector<std::size_t> Visible(const State& s) {
   return out;
 }
 
-// Quantas linhas podem sair da rolagem: total de linhas menos as visiveis.
+// Quantas linhas podem sair da rolagem: total de linhas menos as visiveis (grade elastica).
+[[nodiscard]] inline int MaxScroll(std::size_t count, int cols, int rows) noexcept {
+  const std::size_t c = static_cast<std::size_t>(std::max(1, cols));
+  const std::size_t totalRows = (count + c - 1) / c;
+  return std::max(0, static_cast<int>(totalRows) - std::max(1, rows));
+}
+
 inline int MaxScroll(std::size_t count, bool icon) {
-  const std::size_t cols = static_cast<std::size_t>(Cols(icon));
-  const int rows = static_cast<int>((count + cols - 1) / cols);
-  return std::max(0, rows - VisibleRows(icon));
+  return MaxScroll(count, Cols(icon), VisibleRows(icon));
+}
+
+[[nodiscard]] inline bool TextDirty(const State& s) noexcept { return s.textOpen && s.text != s.textSaved; }
+
+// Corta o nome no meio mantendo o inicio e a extensao, em limite UTF-8 seguro.
+[[nodiscard]] inline std::string CutMiddle(std::string_view name, std::size_t keepBytes) {
+  if (name.size() <= keepBytes || keepBytes < 7) return std::string(name);
+  const std::size_t dot = name.rfind('.');
+  const std::size_t tailMin = (dot != std::string_view::npos && name.size() - dot <= keepBytes / 2) ? (name.size() - dot + 2) : (keepBytes / 3);
+  const std::size_t headBudget = keepBytes - 3 - tailMin;
+  std::size_t headEnd = std::min(headBudget, name.size());
+  while (headEnd > 0 && (static_cast<unsigned char>(name[headEnd]) & 0xC0) == 0x80) --headEnd;
+  std::size_t tailStart = name.size() - std::min(tailMin, name.size());
+  while (tailStart < name.size() && (static_cast<unsigned char>(name[tailStart]) & 0xC0) == 0x80) ++tailStart;
+  if (headEnd >= tailStart) return std::string(name);
+  return std::string(name.substr(0, headEnd)) + "..." + std::string(name.substr(tailStart));
 }
 
 inline bool NeedsName(State::Mode m) {

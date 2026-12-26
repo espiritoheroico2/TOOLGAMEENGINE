@@ -73,6 +73,53 @@ enum class PortalKind : std::uint8_t {
     return {{x, y}, {w, h}};
 }
 
+// Posiciona um submenu em cascata ao lado de `parentItem` (tenta a direita; vira a esquerda se
+// estourar `viewport` com `margin`) e faz clamp vertical seguro dentro da viewport.
+[[nodiscard]] inline Rect ComputeSubmenuRect(
+    Rect parentItem,
+    Vec2 submenuSize,
+    Rect viewport,
+    float margin = 4.0f) noexcept
+{
+    if (!IsFinite(parentItem.position) || !IsFinite(parentItem.size) ||
+        !IsFinite(submenuSize) || !IsFinite(viewport.position) ||
+        !IsFinite(viewport.size) || !IsFinite(margin)) {
+        return {};
+    }
+
+    const float w = std::max(0.0f, submenuSize.x);
+    const float h = std::max(0.0f, submenuSize.y);
+    const float m = std::max(0.0f, margin);
+    const float vpW = std::max(0.0f, viewport.size.x);
+    const float vpH = std::max(0.0f, viewport.size.y);
+
+    float minX = viewport.position.x + m;
+    float maxX = viewport.position.x + vpW - m;
+    if (maxX < minX) {
+        minX = maxX = viewport.position.x + vpW * 0.5f;
+    }
+
+    float minY = viewport.position.y + m;
+    float maxY = viewport.position.y + vpH - m;
+    if (maxY < minY) {
+        minY = maxY = viewport.position.y + vpH * 0.5f;
+    }
+
+    const float parentW = std::max(0.0f, parentItem.size.x);
+
+    float x = parentItem.position.x + parentW;
+    if (x + w > maxX) {
+        const float flippedX = parentItem.position.x - w;
+        if (flippedX >= minX) {
+            x = flippedX;
+        }
+    }
+    x = std::clamp(x, minX, std::max(minX, maxX - w));
+
+    const float y = std::clamp(parentItem.position.y, minY, std::max(minY, maxY - h));
+    return {{x, y}, {w, h}};
+}
+
 struct PortalEntry {
     UIHandle handle{};
     PortalKind kind = PortalKind::Dropdown;

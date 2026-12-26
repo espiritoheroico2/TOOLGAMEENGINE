@@ -1,5 +1,6 @@
 // Modelo da janela Hierarchy (hierarchy_model.hpp): arvore, selecao por id, teclas, reparentar e faixa visivel.
 // Sem janela. Roda no ctest como Editor.HierarchyModel.
+#include "components.hpp"
 #include "hierarchy_model.hpp"
 
 #include <cstdio>
@@ -246,6 +247,48 @@ void TestSelectSurvivesRebuild() {
     CHECK(m.Selected() == 3);
 }
 
+void TestReorderSiblingsAndFirstChild() {
+    HierarchyModel m;
+    // 1. Reordenacao entre irmaos na raiz (InsertBefore / InsertAfter)
+    CHECK(m.SetItems({Obj(1, NoId, "A"), Obj(2, NoId, "B"), Obj(3, NoId, "C")}));
+    CHECK(m.RowCount() == 3 && m.IdOfRow(0) == 1 && m.IdOfRow(1) == 2 && m.IdOfRow(2) == 3);
+    CHECK(m.SetItems({Obj(3, NoId, "C"), Obj(1, NoId, "A"), Obj(2, NoId, "B")}));   // C antes de A
+    CHECK(m.IdOfRow(0) == 3 && m.IdOfRow(1) == 1 && m.IdOfRow(2) == 2);
+    // 2. Reordenacao dentro de um no pai e 1o filho sob pai expandido
+    CHECK(m.SetItems({Obj(1, NoId, "Pai"), Obj(2, 1, "Filho1"), Obj(3, 1, "Filho2")}));
+    CHECK(m.RowExpanded(0) && m.DepthOfRow(1) == 1 && m.IdOfRow(1) == 2 && m.IdOfRow(2) == 3);
+    CHECK(m.SetItems({Obj(1, NoId, "Pai"), Obj(3, 1, "Filho2"), Obj(2, 1, "Filho1")}));
+    CHECK(m.IdOfRow(1) == 3 && m.IdOfRow(2) == 2);
+    // 3. Bloqueio anti-ciclo
+    CHECK(!m.CanReparent(1, 3) && !m.CanReparent(1, 1));
+}
+
+void TestHierOrderPersistence() {
+    tool::Scene sc;
+    tool::World& w = sc.world();
+    const tool::Entity a = w.create(), b = w.create();
+    w.add<editor::Name>(a, editor::Name{"A"});
+    w.add<editor::Name>(b, editor::Name{"B"});
+    w.add<editor::HierOrder>(a, editor::HierOrder{10});
+    w.add<editor::HierOrder>(b, editor::HierOrder{2});
+    const tool::Json saved = editor::saveAllEntities(sc);
+    tool::Scene sc2;
+    const auto loaded = editor::loadAllEntities(sc2, saved);
+    CHECK(loaded.size() == 2);
+    const auto* oa = sc2.world().get<editor::HierOrder>(loaded[0]);
+    const auto* ob = sc2.world().get<editor::HierOrder>(loaded[1]);
+    CHECK(oa && oa->order == 10 && ob && ob->order == 2);
+    // Cena antiga sem "hierOrder": fallback deterministico para e.index
+    tool::Json legacy = tool::Json::array();
+    tool::Json lj = tool::Json::object();
+    lj.set("name", std::string("Legacy"));
+    legacy.push(lj);
+    tool::Scene sc3;
+    const auto legLoaded = editor::loadAllEntities(sc3, legacy);
+    const auto* ol = legLoaded.empty() ? nullptr : sc3.world().get<editor::HierOrder>(legLoaded[0]);
+    CHECK(ol && ol->order == static_cast<int>(legLoaded[0].index));
+}
+
 }  // namespace
 
 // O primeiro objeto da cena (indice 0, geracao 0) valia o mesmo que "nenhum": aparecia realcado sem selecao e nao selecionava.
@@ -282,6 +325,8 @@ int main() {
     TestCollapseAndReexpandPreservesDesiredSelection();
     TestSelectSurvivesRebuild();
     TestFirstEntityIsSelectable();
+    TestReorderSiblingsAndFirstChild();
+    TestHierOrderPersistence();
 
     std::printf("hierarchy model: %d checks, %d failed\n", run, failed);
     return failed == 0 ? 0 : 1;

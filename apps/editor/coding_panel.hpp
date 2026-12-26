@@ -11,6 +11,8 @@
 #pragma once
 
 #include "framed_window.hpp"
+#include "coding_panel_files.hpp"
+#include "coding_panel_syntax.hpp"
 #include "free_values.hpp"
 #include "i18n.hpp"
 #include "slider_value_edit.hpp"
@@ -309,21 +311,8 @@ class Panel {
   static constexpr std::uint32_t kClipList = 1u;
   static constexpr std::uint32_t kClipEditor = 2u;
 
-  // Arquivo de codigo listado: caminho relativo ao projeto e caminho absoluto.
-  struct Entry {
-    std::string rel;
-    fs::path abs;
-  };
-
-  // Linha exibida na lista de codigos (modo Pastas ou modo Lista plana).
-  struct ListRow {
-    bool isFolder = false;
-    bool collapsed = false;
-    int depth = 0;
-    int fileIndex = -1;     // valido quando !isFolder
-    std::string folderKey;  // valido quando isFolder
-    std::string label;
-  };
+  using Entry = files::Entry;
+  using ListRow = files::ListRow;
 
   // Retangulos de cada parte da janela, recalculados a cada quadro em layoutAll.
   struct Layout {
@@ -708,119 +697,12 @@ class Panel {
     }
   }
 
-  // ---------- Syntax Highlighting (coloracao de codigo em C++/JS/HLSL/GLSL) ----------
-  enum class Tok : std::uint8_t { Default = 0, Keyword, Type, Function, String, Comment, Number, Preproc };
-
-  static bool isIdentStart(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
-  }
-  static bool isIdentChar(char c) {
-    return isIdentStart(c) || (c >= '0' && c <= '9');
-  }
-
-  // Classifica cada byte do texto em um token de sintaxe (executado somente quando o codigo muda).
+  // ---------- Syntax Highlighting (delegado para coding_panel_syntax.hpp) ----------
   void ensureSyntaxTokens() {
     const std::string& src = field_->Edit().Text();
     if (!syntaxDirty_ && syntaxTokens_.size() == src.size()) return;
     syntaxDirty_ = false;
-    syntaxTokens_.assign(src.size(), static_cast<std::uint8_t>(Tok::Default));
-    const std::size_t n = src.size();
-    auto fill = [&](std::size_t a, std::size_t b, Tok t) {
-      const auto v = static_cast<std::uint8_t>(t);
-      for (std::size_t k = a; k < b && k < n; ++k) syntaxTokens_[k] = v;
-    };
-    static const char* const kKeywords[] = {
-        "if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue", "return",
-        "class", "struct", "enum", "union", "namespace", "using", "typedef", "template", "typename",
-        "public", "private", "protected", "virtual", "override", "final", "const", "constexpr", "static",
-        "inline", "extern", "auto", "void", "new", "delete", "this", "true", "false", "nullptr", "null",
-        "function", "let", "var", "export", "import", "from", "async", "await", "try", "catch", "throw",
-        "in", "out", "inout", "uniform", "cbuffer", "register", "discard"};
-    static const char* const kTypes[] = {
-        "int", "uint", "float", "double", "bool", "char", "short", "long", "unsigned", "signed", "size_t",
-        "int32_t", "uint32_t", "int64_t", "uint64_t", "uint8_t", "string", "vector", "map", "array",
-        "float2", "float3", "float4", "float4x4", "float3x3", "int2", "int3", "int4", "uint2", "uint3", "uint4",
-        "vec2", "vec3", "vec4", "mat3", "mat4", "Texture2D", "TextureCube", "SamplerState", "StructuredBuffer",
-        "Vec2", "Vec3", "Vec4", "Mat4", "Entity", "Transform", "Camera", "Mesh", "MeshRenderer", "Color"};
-
-    std::size_t i = 0;
-    while (i < n) {
-      const char c = src[i];
-      // Comentario de linha //
-      if (c == '/' && i + 1 < n && src[i + 1] == '/') {
-        const std::size_t start = i;
-        while (i < n && src[i] != '\n') ++i;
-        fill(start, i, Tok::Comment);
-        continue;
-      }
-      // Comentario de bloco /* ... */
-      if (c == '/' && i + 1 < n && src[i + 1] == '*') {
-        const std::size_t start = i;
-        i += 2;
-        while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/')) ++i;
-        i = std::min(n, i + 2);
-        fill(start, i, Tok::Comment);
-        continue;
-      }
-      // Strings "..." ou '...'
-      if (c == '"' || c == '\'') {
-        const char q = c;
-        const std::size_t start = i++;
-        while (i < n && src[i] != q && src[i] != '\n') {
-          if (src[i] == '\\' && i + 1 < n) ++i;
-          ++i;
-        }
-        if (i < n && src[i] == q) ++i;
-        fill(start, i, Tok::String);
-        continue;
-      }
-      // Diretiva de pre-processador (#include, #define, #pragma...)
-      if (c == '#') {
-        const std::size_t start = i++;
-        while (i < n && isIdentChar(src[i])) ++i;
-        fill(start, i, Tok::Preproc);
-        continue;
-      }
-      // Numeros (inteiros, floats, hex 0x...)
-      if ((c >= '0' && c <= '9') && (i == 0 || !isIdentChar(src[i - 1]))) {
-        const std::size_t start = i++;
-        while (i < n && (isIdentChar(src[i]) || src[i] == '.')) ++i;
-        fill(start, i, Tok::Number);
-        continue;
-      }
-      // Identificadores: palavra-chave, tipo, chamada de funcao ou variavel
-      if (isIdentStart(c)) {
-        const std::size_t start = i++;
-        while (i < n && isIdentChar(src[i])) ++i;
-        const std::string_view word(src.data() + start, i - start);
-        Tok kind = Tok::Default;
-        for (const char* kw : kKeywords) if (word == kw) { kind = Tok::Keyword; break; }
-        if (kind == Tok::Default) {
-          for (const char* ty : kTypes) if (word == ty) { kind = Tok::Type; break; }
-        }
-        if (kind == Tok::Default) {
-          std::size_t j = i;
-          while (j < n && (src[j] == ' ' || src[j] == '\t')) ++j;
-          if (j < n && src[j] == '(') kind = Tok::Function;
-        }
-        if (kind != Tok::Default) fill(start, i, kind);
-        continue;
-      }
-      ++i;
-    }
-  }
-
-  SU::Vec4 syntaxColor(Tok tok) const {
-    switch (tok) {
-      case Tok::Keyword:  return sui::PaletteColor({0.78f, 0.53f, 0.86f, 1.f});   // lilas (if, for, return, class...)
-      case Tok::Type:     return sui::PaletteColor({0.31f, 0.79f, 0.69f, 1.f});   // ciano-verde (float, vec3, Entity...)
-      case Tok::Function: return sui::PaletteColor({0.88f, 0.86f, 0.56f, 1.f});   // amarelo suave (funcoes)
-      case Tok::String:   return sui::PaletteColor({0.86f, 0.58f, 0.45f, 1.f});   // pessego ("strings")
-      case Tok::Comment:  return sui::PaletteColor({0.45f, 0.67f, 0.40f, 1.f});   // verde comentario (// ...)
-      case Tok::Number:   return sui::PaletteColor({0.71f, 0.84f, 0.65f, 1.f});   // menta claro (numeros)
-      case Tok::Preproc:  return sui::PaletteColor({0.42f, 0.68f, 0.94f, 1.f});   // azul claro (#include, #define)
-      default:            return style_.text;
-    }
+    syntax::tokenizeSource(src, syntaxTokens_);
   }
 
   // Itens do campo (fundo ja pintado; aqui texto colorido por sintaxe, selecao e caret), recortados pelo editor.
@@ -833,34 +715,10 @@ class Panel {
     target.paintOrder = paintList_.paint;
     const SU::Rect content = field_->ContentRect();
     auto items = Elm::BuildTextFieldItems(*field_, style_, layout, placeholder, content, target, kClipEditor);
-
-    // Aplica as cores de sintaxe diretamente nos glifos visiveis (zero draw calls extras!).
     if (!field_->Edit().Text().empty() && !syntaxTokens_.empty()) {
-      const float scroll = field_->ScrollY();
-      const float viewH = content.size.y;
-      std::vector<std::uint32_t> visibleOffsets;
-      visibleOffsets.reserve(items.size());
-      for (const ST::TextLine& line : layout.lines) {
-        if (line.y + line.height < scroll) continue;
-        if (line.y > scroll + viewH) break;
-        for (std::size_t q = 0; q < line.quadCount; ++q) {
-          const ST::GlyphQuad& quad = layout.quads[line.firstQuad + q];
-          if (quad.bounds.size.x <= 0.f || quad.bounds.size.y <= 0.f) continue;
-          visibleOffsets.push_back(quad.clusterByteOffset);
-        }
-      }
-      std::size_t glyphIdx = 0;
-      for (auto& item : items) {
-        if (item.textureSlice != target.textureSlice) continue;
-        if (glyphIdx >= visibleOffsets.size()) break;
-        const std::uint32_t off = visibleOffsets[glyphIdx++];
-        if (off < syntaxTokens_.size()) {
-          const Tok tok = static_cast<Tok>(syntaxTokens_[off]);
-          if (tok != Tok::Default) item.tintPremultipliedLinear = syntaxColor(tok);
-        }
-      }
+      syntax::applySyntaxColors(items, layout, syntaxTokens_, field_->ScrollY(), content.size.y,
+                                target.textureSlice, style_.text);
     }
-
     paintList_.items.insert(paintList_.items.end(), items.begin(), items.end());
     paintList_.paint += items.size() + 1;
   }
@@ -1097,73 +955,22 @@ class Panel {
     syntaxDirty_ = true;
   }
 
-  // ---------- Arquivos ----------
+  // ---------- Arquivos (delegado para coding_panel_files.hpp) ----------
   void rescan() {
     scanned_ = true;
-    files_.clear();
     current_ = -1;
     setText(std::string(), 0);
     dirty_ = false;
-    std::error_code ec;
-    if (projectRoot_.empty() || !fs::is_directory(projectRoot_, ec)) return;
-    fs::recursive_directory_iterator it(projectRoot_, fs::directory_options::skip_permission_denied, ec), end;
-    for (; !ec && it != end; it.increment(ec)) {
-      const fs::path p = it->path();
-      std::error_code e2;
-      if (it->is_directory(e2)) {
-        if (skipDirectory(p.filename().string())) it.disable_recursion_pending();
-        continue;
-      }
-      if (!it->is_regular_file(e2) || !isCodeFile(p)) continue;
-      files_.push_back({fs::relative(p, projectRoot_, e2).generic_string(), p});
-      if (files_.size() >= kMaxFiles) break;
-    }
-    // Inclui os shaders HLSL da engine (pbr.hlsl, surface_common.hlsl e biblioteca) para edicao + hot-reload ao vivo.
-    const fs::path shaderDir = fs::path("assets") / "shaders" / "hlsl";
-    if (fs::is_directory(shaderDir, ec)) {
-      fs::recursive_directory_iterator sit(shaderDir, fs::directory_options::skip_permission_denied, ec), send;
-      for (; !ec && sit != send; sit.increment(ec)) {
-        std::error_code e2;
-        if (!sit->is_regular_file(e2) || !isCodeFile(sit->path())) continue;
-        files_.push_back({std::string("[Shaders] ") + fs::relative(sit->path(), shaderDir, e2).generic_string(), sit->path()});
-        if (files_.size() >= kMaxFiles) break;
-      }
-    }
-    std::sort(files_.begin(), files_.end(), [](const Entry& a, const Entry& b) { return a.rel < b.rel; });
+    files::scanWorkspaceFiles(projectRoot_, kMaxFiles, files_);
     rebuildVisibleRows();
-  }
-
-  // Pastas ignoradas ao procurar codigo (ocultas, build, third_party, node_modules...).
-  static bool skipDirectory(const std::string& name) {
-    static const char* const kSkip[] = {".git", ".vs", ".vscode", "out", "build", "Build", "third_party", "node_modules"};
-    if (!name.empty() && name[0] == '.') return true;
-    return std::any_of(std::begin(kSkip), std::end(kSkip), [&](const char* s) { return name == s; });
-  }
-
-  // Extensao (ou CMakeLists.txt) que conta como codigo-fonte para a lista.
-  static bool isCodeFile(const fs::path& p) {
-    if (p.filename() == "CMakeLists.txt") return true;
-    static const char* const kExt[] = {".cpp", ".cc", ".cxx", ".c", ".hpp", ".hh", ".hxx", ".h", ".inl", ".cmake",
-                                       ".py", ".lua", ".glsl", ".hlsl", ".vert", ".frag", ".comp", ".sh", ".bat",
-                                       ".ps1", ".js", ".ts", ".cs"};
-    const std::string ext = p.extension().string();
-    return std::any_of(std::begin(kExt), std::end(kExt), [&](const char* e) { return ext == e; });
   }
 
   // Abre um codigo: salva o atual (se mudou) e carrega o escolhido.
   void open(std::size_t index) {
     if (static_cast<int>(index) == current_) return;
     if (dirty_) save();
-    std::ifstream f(files_[index].abs, std::ios::binary);
-    std::stringstream ss;
-    ss << f.rdbuf();
-    const std::string raw = ss.str();
-    crlf_ = raw.find("\r\n") != std::string::npos;
     std::string text;
-    text.reserve(raw.size());
-    for (char c : raw) {
-      if (c != '\r') text.push_back(c);   // o campo trabalha com \n; save() devolve \r\n se o arquivo era assim
-    }
+    files::readNormalizedFile(files_[index].abs, text, crlf_, false);
     current_ = static_cast<int>(index);
     dirty_ = false;
     externalConflict_ = false;
@@ -1177,17 +984,8 @@ class Panel {
   // Recarrega o arquivo aberto do disco mantendo caret e scroll quando solicitado.
   void reloadCurrentFromDisk(bool preserveView, std::size_t prevCaret, float prevScroll) {
     if (current_ < 0 || static_cast<std::size_t>(current_) >= files_.size()) return;
-    std::ifstream f(files_[static_cast<std::size_t>(current_)].abs, std::ios::binary);
-    if (!f) return;
-    std::stringstream ss;
-    ss << f.rdbuf();
-    const std::string raw = ss.str();
-    crlf_ = raw.find("\r\n") != std::string::npos;
     std::string text;
-    text.reserve(raw.size());
-    for (char c : raw) {
-      if (c != '\r') text.push_back(c);
-    }
+    if (!files::readNormalizedFile(files_[static_cast<std::size_t>(current_)].abs, text, crlf_, true)) return;
     dirty_ = false;
     setText(text, preserveView ? std::min(prevCaret, text.size()) : 0);
     issues_.clear();
@@ -1200,37 +998,13 @@ class Panel {
   }
 
   static bool sameFilePath(const fs::path& a, const fs::path& b) {
-    if (a.empty() || b.empty()) return false;
-    std::error_code ec;
-    if (fs::equivalent(a, b, ec) && !ec) return true;
-    std::string sa = a.lexically_normal().generic_string();
-    std::string sb = b.lexically_normal().generic_string();
-#ifdef _WIN32
-    auto lower = [](std::string& s) {
-      for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    };
-    lower(sa);
-    lower(sb);
-#endif
-    return sa == sb;
+    return files::sameFilePath(a, b);
   }
 
   // Grava o arquivo aberto (restaura CRLF se era o original) e limpa o marcador de alterado.
   void save() {
     if (current_ < 0) return;
-    std::string out = field_->Edit().Text();
-    if (crlf_) {
-      std::string withCr;
-      withCr.reserve(out.size() + out.size() / 16);
-      for (char c : out) {
-        if (c == '\n') withCr += "\r\n";
-        else withCr.push_back(c);
-      }
-      out = std::move(withCr);
-    }
-    std::ofstream f(files_[static_cast<std::size_t>(current_)].abs, std::ios::binary | std::ios::trunc);
-    if (!f) return;   // falha ao salvar: o texto continua na tela e o arquivo fica marcado
-    f << out;
+    if (!files::writeCrlfAwareFile(files_[static_cast<std::size_t>(current_)].abs, field_->Edit().Text(), crlf_)) return;
     dirty_ = false;
     externalConflict_ = false;
     externalNotice_ = false;

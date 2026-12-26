@@ -52,8 +52,32 @@ bool DragDropControl::Cancel() noexcept {
     return true;
 }
 
+bool AcceptsTypeList(std::string_view accepted, std::string_view type) noexcept {
+    if (accepted.empty()) return true;
+    if (type.empty()) return false;
+
+    std::size_t i = 0;
+    while (i < accepted.size()) {
+        while (i < accepted.size() &&
+               (accepted[i] == ' ' || accepted[i] == ',' || accepted[i] == '\t' ||
+                accepted[i] == '\r' || accepted[i] == '\n')) {
+            ++i;
+        }
+        const std::size_t start = i;
+        while (i < accepted.size() &&
+               accepted[i] != ' ' && accepted[i] != ',' && accepted[i] != '\t' &&
+               accepted[i] != '\r' && accepted[i] != '\n') {
+            ++i;
+        }
+        if (i > start && accepted.substr(start, i - start) == type) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool DragDropControl::Accepts(const DropTarget& target, const DragPayload& payload) noexcept {
-    return target.acceptedType.empty() || target.acceptedType == payload.type;
+    return AcceptsTypeList(target.acceptedType, payload.type);
 }
 
 std::optional<UIHandle> DragDropControl::FindTarget(Vec2 pointer,

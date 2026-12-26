@@ -69,9 +69,28 @@ struct TextLayoutKeyHash {
     return key;
 }
 
+struct TextCacheStats {
+    std::uint64_t hits = 0;
+    std::uint64_t misses = 0;
+    std::uint64_t evictions = 0;
+    std::uint64_t invalidations = 0;
+};
+
 class TextLayoutCache {
   public:
     explicit TextLayoutCache(std::size_t maxEntries = 512) noexcept : maxEntries_{maxEntries == 0 ? 1 : maxEntries} {}
+
+    // Atualiza o contexto (escala e revisao do atlas); se mudar, invalida entradas antigas.
+    void SetContext(float fontScale, std::uint64_t atlasRevision) noexcept {
+        const float safeScale = (fontScale > 0.0f && fontScale == fontScale) ? fontScale : 1.0f;
+        if (safeScale == contextFontScale_ && atlasRevision == contextAtlasRevision_) return;
+        contextFontScale_ = safeScale;
+        contextAtlasRevision_ = atlasRevision;
+        if (!entries_.empty()) {
+            entries_.clear();
+            ++invalidations_;
+        }
+    }
 
     // Devolve o layout guardado para a chave. Se faltar, chama build() (que devolve TextLayoutResult) e guarda o
     // resultado. Ver a validade da referencia no topo do arquivo.
@@ -97,6 +116,9 @@ class TextLayoutCache {
     [[nodiscard]] std::size_t MaxEntries() const noexcept { return maxEntries_; }
     [[nodiscard]] std::uint64_t Hits() const noexcept { return hits_; }
     [[nodiscard]] std::uint64_t Misses() const noexcept { return misses_; }
+    [[nodiscard]] std::uint64_t Evictions() const noexcept { return evictions_; }
+    [[nodiscard]] std::uint64_t Invalidations() const noexcept { return invalidations_; }
+    [[nodiscard]] TextCacheStats Stats() const noexcept { return {hits_, misses_, evictions_, invalidations_}; }
 
   private:
     struct Entry {
@@ -111,6 +133,7 @@ class TextLayoutCache {
             if (it->second.lastUse < oldest->second.lastUse) oldest = it;
         }
         entries_.erase(oldest);
+        ++evictions_;
     }
 
     std::unordered_map<TextLayoutKey, Entry, TextLayoutKeyHash> entries_;
@@ -118,6 +141,10 @@ class TextLayoutCache {
     std::uint64_t clock_ = 0;
     std::uint64_t hits_ = 0;
     std::uint64_t misses_ = 0;
+    std::uint64_t evictions_ = 0;
+    std::uint64_t invalidations_ = 0;
+    float contextFontScale_ = 1.0f;
+    std::uint64_t contextAtlasRevision_ = 0;
 };
 
 } // namespace ToolEngine::SpriteUi::Text

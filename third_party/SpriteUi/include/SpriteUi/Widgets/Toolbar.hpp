@@ -125,4 +125,39 @@ private:
                                                                      const ToolbarStyle& style, float zOrder,
                                                                      std::uint64_t paintOrder);
 
+struct ToolbarRowMetrics {
+    float buttonHeight = 22.0f;
+    float fontSize = 12.0f;
+    float gap = 4.0f;
+    float textPadding = 14.0f;
+    float iconInset = 2.0f;
+    float separatorLead = 6.0f;
+    float separatorTrail = 10.0f;
+};
+
+struct ToolbarRowPlacement {
+    Rect buttonRect{};
+    Rect iconRect{};
+    Vec2 textPosition{};
+};
+
+// Construtor de linha de barra com medicao de texto injetada (sem depender de SDL ou STB).
+class ToolbarRowLayout {
+public:
+    using MeasureTextFn = std::function<float(std::string_view text, float fontSize)>;
+
+    ToolbarRowLayout(Vec2 origin, ToolbarRowMetrics metrics = {}, MeasureTextFn measureText = {}) noexcept;
+
+    void Reset(Vec2 origin) noexcept;
+    [[nodiscard]] ToolbarRowPlacement NextButton(std::string_view label, bool hasIcon = true);
+    [[nodiscard]] Rect NextSeparator() noexcept;
+    [[nodiscard]] float CursorX() const noexcept { return cursorX_; }
+
+private:
+    Vec2 origin_{};
+    float cursorX_ = 0.0f;
+    ToolbarRowMetrics metrics_{};
+    MeasureTextFn measureText_{};
+};
+
 } // namespace ToolEngine::SpriteUi::Widgets

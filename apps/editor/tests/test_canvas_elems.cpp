@@ -19,6 +19,37 @@ static void check(bool ok, const char* what) {
 // Nome do elemento i (campo name, gravado pelo Rename).
 static std::string nm(const editor::CanvasComp& c, int i) { return c.items[i].name; }
 
+// Testes de aninhamento Element -> Window (Add, AppendRows, SetParent, CanReparent, Delete e JSON).
+static void testWindowParenting() {
+  using namespace editor;
+  namespace ce = editor::canvas_elems;
+  namespace hm = editor::hierarchy_model;
+  CanvasComp c;
+  int sel = ce::kNone;
+  const int w0 = ce::Add(c, static_cast<int>(UiKind::Window), sel);
+  const int t0 = ce::Add(c, static_cast<int>(UiKind::Text), sel, w0);
+  const int b0 = ce::Add(c, static_cast<int>(UiKind::Button), sel);
+  check(w0 == 0 && t0 == 1 && b0 == 2, "indices criados");
+  check(ce::ParentIndex(c, t0) == w0 && ce::ParentIndex(c, b0) == ce::kNone, "Add com parentIdx aponta para Window");
+  check(!ce::SetParent(c, w0, b0) && !ce::SetParent(c, w0, w0), "recusa pai nao-Window e auto-pai");
+  check(ce::SetParent(c, b0, w0) && ce::ParentIndex(c, b0) == w0, "SetParent move Button para Window");
+  const hm::Id cvKey = (hm::Id{5} << 32) | 9u;
+  const hm::Id otherKey = (hm::Id{6} << 32) | 10u;
+  std::vector<hm::Item> rows{{cvKey, hm::NoId, "HUD", hm::Kind::Canvas}};
+  ce::AppendRows(rows, cvKey, c);
+  check(rows[1].isWindow && rows[2].parent == ce::RowId(cvKey, w0), "AppendRows aninha filho sob Window");
+  hm::HierarchyModel mdl;
+  mdl.Sync(rows);
+  check(mdl.CanReparent(ce::RowId(cvKey, b0), ce::RowId(cvKey, w0)), "CanReparent aceita Element -> Window");
+  check(!mdl.CanReparent(ce::RowId(cvKey, w0), ce::RowId(cvKey, b0)), "CanReparent recusa Window -> Button");
+  check(!mdl.CanReparent(ce::RowId(cvKey, b0), ce::RowId(otherKey, w0)), "CanReparent recusa outro Canvas");
+  CanvasComp back;
+  readItems(itemsJson(c), back);
+  check(ce::ParentIndex(back, 1) == 0 && ce::ParentIndex(back, 2) == 0, "parentId sobrevive ida e volta JSON");
+  check(ce::SetParent(c, b0, ce::kNone) && ce::ParentIndex(c, b0) == ce::kNone, "SetParent kNone solta filho");
+  check(ce::Delete(c, w0, sel) && ce::ParentIndex(c, 0) == ce::kNone, "apagar Window limpa parentId dos filhos");
+}
+
 int main() {
   using namespace editor;
   namespace ce = editor::canvas_elems;
@@ -177,6 +208,7 @@ int main() {
   readItems(oldArr, oldc);
   check(oldc.count == 1 && std::strcmp(oldc.items[0].name, "") == 0, "arquivo antigo sem name carrega com nome vazio");
   check(ce::DisplayName(oldc.items[0]) == "Text", "sem nome: mostra o nome do tipo");
+  testWindowParenting();
 
   if (g_fail == 0) std::printf("OK\n");
   return g_fail == 0 ? 0 : 1;

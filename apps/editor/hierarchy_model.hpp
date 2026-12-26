@@ -86,6 +86,8 @@ class HierarchyModel {
         return changed;
     }
 
+    bool SetItems(std::vector<Item> items, bool playing = false) { return Sync(std::move(items), playing); }
+
     [[nodiscard]] const std::vector<Wd::TreeRow>& Rows() const noexcept { return tree_.VisibleRows(); }
     [[nodiscard]] std::size_t RowCount() const noexcept { return tree_.VisibleRows().size(); }
     [[nodiscard]] Id IdOfRow(std::size_t row) const noexcept { return idOfNode(tree_.VisibleRows()[row].node); }
@@ -218,10 +220,16 @@ class HierarchyModel {
     }
 
     // Reparentar: child vira filho de parent. Recusa o proprio objeto e qualquer ancestral da arvore (ciclo).
+    // Para elementos de UI: aceita apenas Element -> Window no mesmo Canvas.
     [[nodiscard]] bool CanReparent(Id child, Id parent) const {
         if (child == NoId || parent == NoId || child == parent) return false;
-        if (IsElemId(child) || IsElemId(parent)) return false;   // linhas de elemento nao entram na hierarquia de objetos
+        if (IsElemId(child) != IsElemId(parent)) return false;
         if (!index_.count(child) || !index_.count(parent)) return false;
+        if (IsElemId(child)) {
+            const Item* p = Find(parent);
+            if (!p || !p->isWindow) return false;
+            if ((child & 0x0000FFFFFFFFFFFFull) != (parent & 0x0000FFFFFFFFFFFFull)) return false;
+        }
         for (Id up = parent; up != NoId;) {
             if (up == child) return false;
             const Item* item = Find(up);

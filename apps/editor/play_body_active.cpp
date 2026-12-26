@@ -47,8 +47,8 @@ void addVoxels(Editor& ed) {
     ed.pushVoxelChunkPhysics(e, chunk, t);
     any = true;
   });
-  if (!any || ed.play.built || ed.play.ents.empty()) return;
-  ed.play.world.Rebuild(ed.play.tf, ed.play.rb, ed.play.col);
+  if (!any || ed.play.ents.empty()) return;
+  ed.play.world.Rebuild(ed.play.tf, ed.play.rb, ed.play.col);   // inclui as colunas novas na BVH4 mesmo se o mundo ja estava pronto
   ed.play.built = true;
 }
 
@@ -102,6 +102,7 @@ void resizeBody(Editor& ed, tool::Entity e) {
     for (size_t i = 0; i < play.ents.size(); ++i)
       if (play.ents[i] == e && !play.dead[i]) play.disableBody(e, static_cast<uint32_t>(i));
     ed.pushVoxelChunkPhysics(e, *chunk, *t);
+    play.world.Rebuild(play.tf, play.rb, play.col);   // colunas novas precisam entrar na BVH4 na mesma hora
     return;
   }
   const int body = play.resolveBody(e);

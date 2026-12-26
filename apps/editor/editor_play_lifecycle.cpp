@@ -1,0 +1,193 @@
+// Corpos de ciclo de vida do Play, Undo/Redo, audio de previa, animators e rigs, extraidos de editor_state.hpp (Plano 29, E-E3).
+#include "editor_state.hpp"
+
+namespace editor {
+
+UndoState Editor::captureState() {
+  int sel = -1, i = 0;
+  scene.world().eachEntity([&](tool::Entity e) {
+    if (scene.world().has<WbTransient>(e)) return;
+    if (e == selected) sel = i;
+    ++i;
+  });   // mesmo filtro de saveAllEntities
+  return {saveAllEntities(scene).dump(), sel};
+}
+
+bool Editor::undo() {
+  if (playing) return false;
+  undoStack.commit(captureState());
+  const UndoState* s = undoStack.undo();
+  if (!s || !restoreState(*s)) return false;
+  statusLine = "Undo";
+  return true;
+}
+
+bool Editor::redo() {
+  if (playing) return false;
+  const UndoState* s = undoStack.redo();
+  if (!s || !restoreState(*s)) return false;
+  statusLine = "Redo";
+  return true;
+}
+
+void Editor::startPlay() {
+  gpu.warmUpForPlay();
+  { tool::CpuPassScope cs(gpuDev.get(), "play:audio"); audio.openDevice(); }
+  motionTeleport();   // o Play pode reposicionar tudo no primeiro quadro
+  play.clear(); vars.clear(); uiEvents.clear(); screenInput.clear();
+  {   // Sempre: script, Narrative, animacao, fisica e console mudam objetos no Play, e o Stop devolve a cena de antes.
+    tool::CpuPassScope cs(gpuDev.get(), "play:snapshot");
+    const UndoState st = captureState();
+    play.snapshot = st.data; play.snapshotSel = st.selected; play.hasSnapshot = true;
+    scene.world().eachEntity([&](tool::Entity e) { play.snapshotObjects += scene.world().has<WbTransient>(e) ? 0u : 1u; });
+  }
+  if (scriptWatchdog) scriptWatchdog->start(sceneFileText(sceneInfo, play.snapshot), project.scenePath(sceneInfo.name + ".recovery"));
+  scriptHost.watchdog = scriptWatchdog.get();
+  collectPhysicsLinks(*this);   // solta do pai corpos e rodas (a fisica trabalha em espaco de mundo); Stop restaura
+  applyInputMap();
+  { tool::CpuPassScope cs(gpuDev.get(), "play:physics"); startPhysics(); }
+  playSec = 0.0;
+  wbAi.snapshot(scene.world());   // tick 0 dos agentes (R74); sem agentes nao faz nada
+  startSpriteAnims();
+  startAnimators();
+  startRigs();
+  playing = true; paused = false; stepOnce = false; sunRuntime = 0.f; objectInbox.clear(); narrPending.clear();
+  updateListener();
+  scene.world().each<AudioSource>([&](tool::Entity e, AudioSource& a) { if (a.playOnStart) playSource(e); });
+  { tool::CpuPassScope cs(gpuDev.get(), "play:narrative"); startNarrative(); }
+  { tool::CpuPassScope cs(gpuDev.get(), "play:scripts"); startScripts(); }
+}
+
+void Editor::stopPlay() {
+  cancelProgressiveTests();
+  clearGrassTest();
+  narrRun.reset();
+  stopScripts();
+  animInsts_.clear();
+  stopRigs();
+  playing = false; paused = false; stepOnce = false; sunRuntime = 0.f;
+  for (const PlayingSource& p : playingSources) audio.stop(p.voice);
+  playingSources.clear();
+  scene.world().each<AudioSource>([&](tool::Entity, AudioSource& a) { a.voice = {}; });
+  audio.setBusVolume(tool::kBusMaster, 1.f);   // volume do jogo: nao fica na previa
+  vars.clear();   // o jogo acabou: o Canvas volta ao texto da cena
+  if (play.hasSnapshot) { if (restoreState(UndoState{play.snapshot, play.snapshotSel})) statusLine = "Play stopped: scene restored"; }
+  wbAi.restore(scene.world());   // depois do restoreState: agentes sao WbTransient e sobrevivem, entao so o estado deles volta
+  play.clear();
+}
+
+void Editor::previewSound(const std::string& rel) {
+  audio.openDevice();
+  audio.stop(previewVoice);
+  if (const tool::AudioClipPtr s = lib.sound(rel)) previewVoice = audio.play(s);
+}
+
+void Editor::tickAnimators(float dt) {
+  tool::World& w = scene.world();
+  for (auto& in : animInsts_) {
+    const AnimatorComp* a = (!in.paused && w.alive(in.e) && !w.has<Inactive>(in.e)) ? std::as_const(w).get<AnimatorComp>(in.e) : nullptr;
+    const Transform* cur = (a && a->enabled) ? std::as_const(w).get<Transform>(in.e) : nullptr;
+    Transform next;
+    if (cur && animplay::tick(in, *cur, next, dt)) if (Transform* t = w.get<Transform>(in.e)) *t = next;
+  }
+}
+
+void Editor::tickRigs() {
+  tool::World& w = scene.world();
+  for (auto& in : rigInsts_) {
+    const RigComp* rc = (w.alive(in->e) && !w.has<Inactive>(in->e)) ? std::as_const(w).get<RigComp>(in->e) : nullptr;
+    if (!rc || !rc->enabled) continue;
+    in->mr = std::as_const(w).get<MeshRenderer>(in->e);
+    rigplay::tick(*in, std::as_const(w).get<AnimatorComp>(in->e));
+  }
+}
+
+void Editor::updateAudio() {
+  if (playing) updateListener();
+  std::erase_if(playingSources, [&](const PlayingSource& p) {
+    if (!audio.playing(p.voice)) return true;
+    const auto* a = scene.world().get<AudioSource>(p.e);
+    if (!a || a->voice != p.voice) { audio.stop(p.voice); return true; }
+    if (scene.world().has<Transform>(p.e)) audio.setPosition(p.voice, audioVec(worldPos(p.e)));
+    return false;
+  });
+  audio.update();
+}
+
+void Editor::updateListener() {
+  tool::Entity ear;
+  for (auto e : principalCameras()) if (scene.world().get<CameraComp>(e)->soundEar) { ear = e; break; }
+  if (!scene.world().alive(ear)) scene.world().eachRead<CameraComp, Transform>([&](tool::Entity e, const CameraComp& c, const Transform&) { if (!scene.world().alive(ear) && c.soundEar) ear = e; });
+  const bool hasEar = scene.world().alive(ear);
+  const tool::Camera ec = hasEar ? cameraFor(ear) : view.sceneCamera(sceneInfo.render.drawDistance);
+  const tool::Vec3 f = tool::normalize(ec.target - ec.eye); const float n = std::sqrt(f.x * f.x + f.z * f.z);
+  tool::AudioListener l; l.position = audioVec(ec.eye);
+  if (n > 1e-4f) l.right = {-f.z / n, 0.f, f.x / n};
+  l.forward = audioVec(f);
+  l.up = {-l.right.z * f.y, l.right.z * f.x - l.right.x * f.z, l.right.x * f.y};   // right x forward (right.y = 0)
+  audio.setListener(l);
+  audio.setBusVolume(tool::kBusMaster, hasEar ? scene.world().get<CameraComp>(ear)->earVolume : 1.f);
+}
+
+void Editor::playSource(tool::Entity e) {
+  auto* a = scene.world().get<AudioSource>(e); auto* t = scene.world().get<Transform>(e);
+  if (!a || !t || !a->clip[0]) return;
+  const tool::AudioClipPtr s = lib.sound(a->clip);
+  if (!s) return;
+  tool::PlayParams p; p.gain = a->volume; p.loop = a->loop; p.spatial = a->spatial;
+  p.space.position = audioVec(worldPos(e)); p.space.minDistance = a->minDistance; p.space.maxDistance = a->maxDistance;
+  audio.stop(a->voice);
+  a->voice = audio.play(s, p);
+  if (a->voice) playingSources.push_back({e, a->voice});
+}
+
+void Editor::undoTick(bool interacting) {
+  if (playing) { interactingPrev = false; return; }   // o Play altera a cena: nao entra no historico
+  if (interactingPrev && !interacting && undoStack.commit(captureState())) requestViews();   // editou a cena: repinta (Q-206)
+  interactingPrev = interacting;
+}
+
+bool Editor::assignSpriteImage(const std::string& rel) {
+  tool::World& w = scene.world();
+  SpriteRenderer* s = w.alive(selected) ? w.get<SpriteRenderer>(selected) : nullptr;
+  lib.reloadTexture(rel);        // esquece textura/falha antiga do mesmo caminho
+  spriteInvalidate = rel;
+  if (!s) {   // sem Sprite selecionado: o Sprite Editor abre a imagem como documento proprio
+    spriteFreeImage = rel;
+    spriteFreeFile.clear();
+    spriteAssetImage.clear();
+    statusLine = "Sprite Editor image: " + rel;
+    return true;
+  }
+  s->setTexturePath(rel);   // com .toolsprite: outra folha do mesmo personagem
+  s->sliceCols = s->sliceRows = 1; s->sliceIndex = 0; s->useUvRect = false;
+  syncSpriteMesh(w, selected);
+  spriteAssetImage.clear();   // o Sprite Editor rele recortes e clipes da imagem nova
+  statusLine = "Sprite image: " + rel;
+  return true;
+}
+
+void Editor::tickPlay(double dt) {
+  if (paused) { if (!stepOnce) return; stepOnce = false; dt = 1.0 / 60.0; }
+  playSec += dt; readPlayInput();   // antes dos scripts: eles e os Tools veem o mesmo quadro
+  { ZoneTimer aiTimer(prof, Zone::AiTick); wbAi.step(scene.world(), dt); }   // IA dos agentes: so aqui (Play e fora de pausa); Step = dt 1/60 = 1 tick
+  float hoursPerSec = 0.f;
+  scene.world().eachRead<GlobalLight>([&](tool::Entity, const GlobalLight& g) { if (hoursPerSec == 0.f && g.dynamic && g.secondsPerHour > 0.f) hoursPerSec = 1.f / g.secondsPerHour; });
+  sunRuntime += hoursPerSec * static_cast<float>(dt);
+  for (const std::string& ev : uiEvents) {
+    if (ev.rfind("add_", 0) == 0) vars[ev.substr(4)] += 1.f; else if (ev.rfind("sub_", 0) == 0) vars[ev.substr(4)] -= 1.f; else if (ev.rfind("reset_", 0) == 0) vars[ev.substr(6)] = 0.f;
+  }
+  std::vector<std::string> evs; evs.swap(uiEvents);
+  tickNarrative(static_cast<float>(dt), evs);
+  deliverUiEvents(evs);   // clique do Canvas e "emit" do Narrative chegam aos scripts
+  try { tool::CpuPassScope cs(gpuDev.get(), "tick:scripts"); tickScripts(static_cast<float>(dt)); }
+  catch (...) { tool::debug().report("TOOL-S009", tool::Severity::Error, "script system stopped after an internal error; the editor keeps running"); scriptHost.close(); }
+  tickSpawners(static_cast<float>(dt));
+  tickMovers(static_cast<float>(dt));
+  tickSpriteAnims(static_cast<float>(dt));
+  tickAnimators(static_cast<float>(dt));
+  tickRigs();
+  { tool::CpuPassScope cs(gpuDev.get(), "tick:physics"); stepPlay(static_cast<float>(dt)); }
+}
+
+} // namespace editor

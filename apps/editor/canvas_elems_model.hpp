@@ -63,31 +63,66 @@ inline constexpr std::uint64_t kCanvasMask = 0x0000FFFFFFFFFFFFull;
 // Parte do canvas (48 bits) num id de linha; compare com (chave do objeto & kCanvasMask).
 [[nodiscard]] inline hm::Id CanvasPartOfRow(hm::Id id) { return id & kCanvasMask; }
 
-// Acrescenta as linhas dos elementos do canvas (pai = canvasKey) a lista de itens da Hierarchy.
+// Indice valido na lista do canvas?
+[[nodiscard]] inline bool ValidIndex(const CanvasComp& c, int i) { return i >= 0 && i < c.count && i < kMaxUi; }
+
+// Indice do elemento com o id informado, ou kNone.
+[[nodiscard]] inline int FindById(const CanvasComp& c, const char* id) {
+  if (!id || id[0] == '\0') return kNone;
+  for (int i = 0; i < c.count && i < kMaxUi; ++i) {
+    if (std::strncmp(c.items[i].id, id, sizeof c.items[i].id) == 0) return i;
+  }
+  return kNone;
+}
+
+// Indice da Window pai do elemento i, ou kNone (raiz do Canvas).
+[[nodiscard]] inline int ParentIndex(const CanvasComp& c, int i) {
+  if (!ValidIndex(c, i) || c.items[i].parentId[0] == '\0') return kNone;
+  const int p = FindById(c, c.items[i].parentId);
+  if (p == i || !ValidIndex(c, p) || c.items[p].kind != static_cast<int>(UiKind::Window)) return kNone;
+  return p;
+}
+
+// Acrescenta as linhas dos elementos do canvas (pai = canvasKey ou Window pai) a lista de itens da Hierarchy.
 inline void AppendRows(std::vector<hm::Item>& items, hm::Id canvasKey, const CanvasComp& c) {
   for (int i = 0; i < c.count && i < kMaxUi; ++i) {
     hm::Item item;
     item.id = RowId(canvasKey, i);
-    item.parent = canvasKey;
+    const int p = ParentIndex(c, i);
+    item.parent = p >= 0 ? RowId(canvasKey, p) : canvasKey;
     item.label = RowLabel(c.items[i]);
     item.kind = hm::Kind::Element;
     item.editText = c.items[i].name;
+    item.isWindow = c.items[i].kind == static_cast<int>(UiKind::Window);
     items.push_back(std::move(item));
   }
 }
 
-// Indice valido na lista do canvas?
-[[nodiscard]] inline bool ValidIndex(const CanvasComp& c, int i) { return i >= 0 && i < c.count && i < kMaxUi; }
+// Define ou limpa a Window pai do elemento childIdx (parentIdx == kNone limpa). Recusa ciclos e nao-Window.
+inline bool SetParent(CanvasComp& c, int childIdx, int parentIdx) {
+  if (!ValidIndex(c, childIdx)) return false;
+  if (parentIdx == kNone) { c.items[childIdx].parentId[0] = '\0'; return true; }
+  if (!ValidIndex(c, parentIdx) || parentIdx == childIdx) return false;
+  if (c.items[parentIdx].kind != static_cast<int>(UiKind::Window)) return false;
+  for (int up = parentIdx, hops = 0; up >= 0 && hops < kMaxUi; up = ParentIndex(c, up), ++hops) {
+    if (up == childIdx) return false;
+  }
+  std::snprintf(c.items[childIdx].parentId, sizeof c.items[childIdx].parentId, "%s", c.items[parentIdx].id);
+  return true;
+}
 
 // Novo elemento do tipo dado, no fim da lista: ids e ordem Z novos e os valores iniciais do tipo (initUiKind).
 // Posicao e cor ficam nos padroes de UiElem. Devolve o indice, ou kNone se a lista esta cheia ou o tipo e invalido.
 // A selecao passa para o novo elemento.
-inline int Add(CanvasComp& c, int kind, int& selected) {
+inline int Add(CanvasComp& c, int kind, int& selected, int parentIdx = kNone) {
   if (c.count >= kMaxUi || kind < 0 || kind >= static_cast<int>(UiKind::Count)) return kNone;
   UiElem& e = c.items[c.count];
   e = UiElem{};
   stampNew(e, c);   // usa c.count para o Z: o elemento ainda nao conta, entao fica acima dos existentes
   initUiKind(e, kind);
+  if (ValidIndex(c, parentIdx) && c.items[parentIdx].kind == static_cast<int>(UiKind::Window)) {
+    std::snprintf(e.parentId, sizeof e.parentId, "%s", c.items[parentIdx].id);
+  }
   if (kind == static_cast<int>(UiKind::Text)) std::snprintf(e.text, sizeof e.text, "%s", "Text");
   else if (kind == static_cast<int>(UiKind::Button)) {
     std::snprintf(e.text, sizeof e.text, "%s", "Button");
@@ -131,9 +166,16 @@ inline bool Move(CanvasComp& c, int i, int dir, int& selected) {
   return true;
 }
 
-// Apaga o elemento i e desloca os seguintes. Selecao: o apagado limpa; um indice maior desce uma posicao.
+// Apaga o elemento i, limpa parentId dos filhos (se era Window) e desloca os seguintes.
 inline bool Delete(CanvasComp& c, int i, int& selected) {
   if (!ValidIndex(c, i)) return false;
+  char removedId[sizeof c.items[i].id]{};
+  std::snprintf(removedId, sizeof removedId, "%s", c.items[i].id);
+  for (int k = 0; k < c.count; ++k) {
+    if (k != i && removedId[0] != '\0' && std::strncmp(c.items[k].parentId, removedId, sizeof removedId) == 0) {
+      c.items[k].parentId[0] = '\0';
+    }
+  }
   for (int k = i; k + 1 < c.count; ++k) c.items[k] = c.items[k + 1];
   --c.count;
   c.items[c.count] = UiElem{};

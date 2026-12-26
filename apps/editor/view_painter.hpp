@@ -201,6 +201,7 @@ struct PaintList {
   std::uint64_t paint = 1;
   std::vector<SR::UIRenderItem> items;
   std::vector<TriRun> runs;
+  std::vector<SR::ClipRectGPU>* clips = nullptr;   // opcional: permite pushClip/popClip dentro da mesma ShapeList
 };
 
 class ShapePainter {
@@ -214,25 +215,35 @@ public:
   // Grava as formas de `list` em `out`, com o recorte `clip`. Os textos do grupo saem no fim do grupo, ou antes de
   // um painel (assim o painel cobre o que veio antes dele).
   void append(const ShapeList& list, std::uint32_t clip, PaintList& out) {
+    std::vector<std::uint32_t> clipStack{clip};
     for (const Shape& s : list.shapes()) {
+      const std::uint32_t curClip = clipStack.back();
       switch (s.kind) {
+        case ShapeKind::PushClip:
+          flushText(curClip, out);
+          clipStack.push_back(pushSubClip(out, curClip, s.a, s.b));
+          break;
+        case ShapeKind::PopClip:
+          flushText(curClip, out);
+          if (clipStack.size() > 1) clipStack.pop_back();
+          break;
         case ShapeKind::Text:
           if (s.wrap > 0.f) addWrapped(s);
           else text_.addText(textX(s), textY(s), s.text, s.size, premultiplied(s.color), textWidth(s));
           break;
         case ShapeKind::Image:
-          flushText(clip, out);   // o que veio antes (texto) fica embaixo da imagem
-          addImage(s, clip, out);
+          flushText(curClip, out);   // o que veio antes (texto) fica embaixo da imagem
+          addImage(s, curClip, out);
           break;
-        case ShapeKind::Triangle: addTriangle(s, clip, out); break;
+        case ShapeKind::Triangle: addTriangle(s, curClip, out); break;
         case ShapeKind::Panel:
-          flushText(clip, out);
-          addPanel(s, clip, out);
+          flushText(curClip, out);
+          addPanel(s, curClip, out);
           break;
-        default: addPrimitive(s, clip, out); break;
+        default: addPrimitive(s, curClip, out); break;
       }
     }
-    flushText(clip, out);
+    flushText(clipStack.back(), out);
   }
 
 private:
@@ -253,6 +264,15 @@ private:
   float textY(const Shape& s) const { const float k = alignYOf(s); return k > 0.f ? s.a.y - text_.layout(s.text, s.size).size.y * k : s.a.y; }
   static float textWidth(const Shape& s) { return s.r > 0.f ? s.r : 1e6f; }
 
+  static std::uint32_t pushSubClip(PaintList& out, std::uint32_t curClip, Pixel a, Pixel b) {
+    if (!out.clips || curClip >= out.clips->size()) return curClip;
+    const SR::ClipRectGPU& p = (*out.clips)[curClip];
+    const float x0 = std::max(p.x0, std::min(a.x, b.x)), y0 = std::max(p.y0, std::min(a.y, b.y));
+    const float x1 = std::min(p.x1, std::max(a.x, b.x)), y1 = std::min(p.y1, std::max(a.y, b.y));
+    out.clips->push_back(SR::ClipRectGPU{x0, y0, std::max(x0, x1), std::max(y0, y1)});
+    return static_cast<std::uint32_t>(out.clips->size() - 1);
+  }
+
   // Linha, retangulo, circulo (ou anel de linhas): um item por forma, todos com a mesma cor e o mesmo recorte.
   void addPrimitive(const Shape& s, std::uint32_t clip, PaintList& out) {
     const SU::Vec4 col = premultiplied(s.color);
@@ -260,10 +280,14 @@ private:
       case ShapeKind::Line:
         if (auto item = SR::MakeLine(out.owner, toVec(s.a), toVec(s.b), s.thickness, col, clip, 0.f, out.paint++)) out.items.push_back(*item);
         break;
-      case ShapeKind::RoundRect: {
+      case ShapeKind::RoundRect:
+      case ShapeKind::RoundRectTop: {
         const SU::Rect rect = rectOf(s.a, s.b);
         if (s.radius > 0.f) {
-          if (auto item = SR::MakeRoundedRect(out.owner, rect, s.radius, col, clip, 0.f, out.paint++)) out.items.push_back(*item);
+          if (auto item = SR::MakeRoundedRect(out.owner, rect, s.radius, col, clip, 0.f, out.paint++)) {
+            if (s.kind == ShapeKind::RoundRectTop) { item->cornerRadii[2] = 0.f; item->cornerRadii[3] = 0.f; }
+            out.items.push_back(*item);
+          }
         } else {
           out.items.push_back(SR::MakeSolidRect(out.owner, rect, col, clip, 0.f, out.paint++));
         }

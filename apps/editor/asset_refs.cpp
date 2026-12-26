@@ -69,7 +69,7 @@ int applyToDisk(Editor& ed, const Change& c) {
   };
   std::error_code ec;
   const fs::path open = ed.project.scenePath(ed.sceneInfo.name);   // a cena aberta e gravada por quem chamou
-  for (const char* dir : {"Assets", "Materials", "Scenes", "Effects"})
+  for (const char* dir : {"Assets", "Materials", "Scenes", "Effects", "Scripts", "Narrative", "Configs", "Prefabs"})
     for (auto it = fs::recursive_directory_iterator(ed.project.root / dir, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
       if (isData(it->path()) && it->path() != open && it->is_regular_file(ec)) one(it->path());
   one(ed.project.root / "project.json");
@@ -87,15 +87,29 @@ void renameInside(const fs::path& file, const std::string& rel) {
   }
 }
 
+// Mantem o material aberto no Inspector alinhado quando ele ou uma textura dele muda de nome.
+void syncSelectedMaterial(Editor& ed, const Change& c) {
+  if (ed.selectedMaterialPath.empty()) return;
+  renamePath(ed.selectedMaterialPath, c.from, c.to);
+  renamePath(ed.selectedMaterialLoadedPath, c.from, c.to);
+  if (!c.matFrom.empty() && !c.matTo.empty() && ed.selectedMaterialAsset.name == c.matFrom)
+    ed.selectedMaterialAsset.name = c.matTo;
+  renamePath(ed.selectedMaterialAsset.texture, c.from, c.to);
+  renamePath(ed.selectedMaterialAsset.normalMap, c.from, c.to);
+  renamePath(ed.selectedMaterialAsset.shaderGraph, c.from, c.to);
+}
+
 }  // namespace
 
 int renameEverywhere(Editor& ed, const std::string& from, const std::string& to) {
   const Change c{from, to, materialOf(from), materialOf(to)};
   applyToOpenScene(ed, c);
+  syncSelectedMaterial(ed, c);
   renameInside(ed.project.resolve(to), to);
   const int failed = applyToDisk(ed, c);
   ed.lib.clear();
   ed.sprites.clear();
+  ed.materials.invalidate();
   return failed;
 }
 

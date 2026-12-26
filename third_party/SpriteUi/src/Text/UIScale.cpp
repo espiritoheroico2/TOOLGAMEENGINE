@@ -25,6 +25,26 @@ float SanitizeUIScale(float uiScale) noexcept {
     return std::clamp(uiScale, kMinUIScale, kMaxUIScale);
 }
 
+float ComposedUIScale(float textSetting, float interfaceFactor) noexcept {
+    const float t = (std::isfinite(textSetting) && textSetting > 0.0f) ? textSetting : 1.0f;
+    const float f = (std::isfinite(interfaceFactor) && interfaceFactor > 0.0f) ? interfaceFactor : 1.0f;
+    return std::clamp(t * f, kMinUIScale, kMaxUIScale);
+}
+
+UITypographyMetrics ScaleTypography(float composedScale, const UITypographyMetrics& base) noexcept {
+    const float s = (std::isfinite(composedScale) && composedScale > 0.0f) ? composedScale : 1.0f;
+    UITypographyMetrics out = base;
+    out.caption *= s;
+    out.body *= s;
+    out.title *= s;
+    out.rowHeight *= s;
+    out.controlHeight *= s;
+    out.barHeight *= s;
+    out.gapInner *= s;
+    out.gapOuter *= s;
+    return out;
+}
+
 std::uint32_t BitmapRasterSizeFor(float logicalFontSize, float uiScale, const BitmapRasterPolicy& policy) noexcept {
     return ChooseBitmapRasterPixelSize(logicalFontSize, SanitizeUIScale(uiScale), policy);
 }
