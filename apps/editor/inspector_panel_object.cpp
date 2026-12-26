@@ -441,6 +441,11 @@ void InspectorPanel::partTextureRow(int part, char* texture) {
     }
     if (texture[0] && selected == 0) { options.push_back(texture); selected = options.size() - 1; }
     const std::vector<std::string> list = options;
+    const float rowY = y_;
+    dropZone(rect(ctrlX_, rowY, ctrlW_, Metrics::kRowH), "asset-image", [this, part, texture](const std::string& chosen) {
+        std::snprintf(texture, 160, "%s", chosen.c_str());
+        if (hooks_.setPartTexture) hooks_.setPartTexture(part, chosen);
+    });
     drop(T("Texture"), std::move(options), selected, [this, part, texture, list](std::size_t i) {
         const std::string chosen = i == 0 || i >= list.size() ? std::string() : list[i];
         std::snprintf(texture, 160, "%s", chosen.c_str());

@@ -22,6 +22,7 @@
 #include "tool/render/render_queue.hpp"
 #include "tool/render/entity_manager.hpp"
 #include "tool/render/gpu_scene.hpp"
+#include "tool/render/gpu_geometry_cache.hpp"
 #include "tool/render/frustum_cull.hpp"
 #include "tool/render/fsr1.hpp"
 #include "tool/render/motion_vectors.hpp"
@@ -1334,17 +1335,12 @@ public:
     skyWanted_ = false;   // o skybox vale por quadro (drawSkybox)
     stats_ = {};
     stats_.valid = true;
-    if ((frame_ & 63) == 0) for (auto it = meshes_.begin(); it != meshes_.end();) {
-      if (frame_ - it->second.lastUse > 1800) {
-        freeMesh(it->second);
-        it = meshes_.erase(it);
-      } else ++it;
-    }
+    if (dev_) geomCache_.evictUnused(*dev_, frame_);
   }
 
   void drawDynamic(u32 slot, const Mesh& m, const Mat4& world, const Material& mat) {
     if (!open_ || m.idx.empty()) return;
-    GpuMesh& g = dynamicSlot(slot, m);
+    GpuMesh& g = geomCache_.dynamicSlot(*dev_, slot, m, frame_);
     if (g.index.isNull()) return;
     addDraw(makeDraw(&g, world, mat));
   }
@@ -2765,7 +2761,7 @@ public:
     if (!cullArgsBuf_.isNull()) return dev_->readBuffer(cullArgsBuf_, raw);
     return false;
   }
-  size_t cachedMeshes() const { return meshes_.size(); }
+  size_t cachedMeshes() const { return geomCache_.cachedMeshes(); }
   const render::RenderViewStats& renderStats() const { return stats_; }
   const LightPrism::ClusterSystem* clusters() const { return clusters_.get(); }
   // Total de uploads do BatchCB desde a criacao (um por lote desenhado). Diferenca entre dois quadros = uploads por quadro.
@@ -2816,10 +2812,8 @@ public:
   size_t cachedTextures() const { return texs_.size(); }
 
   void forget(const Mesh& m) {
-    auto it = meshes_.find(&m);
-    if (it == meshes_.end()) return;
-    dev_->destroy(it->second.vertex); dev_->destroy(it->second.index); meshes_.erase(it);
-    emAccelValid_ = false;
+    if (!dev_) return;
+    if (geomCache_.forget(*dev_, m)) emAccelValid_ = false;
   }
 
 private:
@@ -2828,8 +2822,7 @@ private:
     stats_.passes[static_cast<std::size_t>(pass)].recordDraw(indexCount, instances);
   }
 
-  // blas e mutavel: e construido sob demanda (ensureBlas) a partir de um Draw, que guarda a malha como const.
-  struct GpuMesh { rhi::BufferId vertex, index; mutable rhi::AccelId blas; u32 count = 0; const void* posKey = nullptr; size_t nVert = 0, nIdx = 0, vCap = 0, iCap = 0; u64 lastUse = 0; u32 rev = 0; bool dynamic = false; bool rewritable = false; render::SphereBounds bounds; Vec3 halfExtents{}; };
+  using GpuMesh = render::GpuMesh;
   struct Draw { const GpuMesh* mesh; Mat4 world; Material mat; rhi::TextureId tex; f32 tw, th; rhi::TextureId ntex; bool shadowOnly = false; /* entra so na lista de sombra: o Entity Manager desenha o opaco */ u64 mkey = 0; /* chave de movimento (0 = sem rastreio) */ };
   // Chave de lote de textura: nearest (1 bit) + albedo (31 bits) + normal map (31 bits) + dupla face (1 bit).
   // Instancias com chaves diferentes nunca entram no mesmo lote (textura/sampler/pipeline mudam por lote).
@@ -2984,29 +2977,6 @@ private:
 
   static Mat4 toTool(const LightPrism::Mat4& m) { Mat4 r; for (int c = 0; c < 4; ++c) for (int k = 0; k < 4; ++k) r.m[c][k] = m.m[k][c]; return r; }
 
-  static render::SphereBounds meshSphere(const Mesh& m, Vec3* outHalfExtents = nullptr) {
-    if (outHalfExtents) *outHalfExtents = {};
-    if (m.pos.empty()) return {};
-    Vec3 lo = m.pos.front(), hi = m.pos.front();
-    auto finite = [](Vec3 p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); };
-    if (!finite(lo)) return {};
-    for (Vec3 p : m.pos) {
-      if (!finite(p)) return {};
-      lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
-      hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
-    }
-    const Vec3 center{(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f};
-    f32 radius2 = 0.f;
-    for (Vec3 p : m.pos) {
-      const Vec3 d = p - center;
-      radius2 = std::max(radius2, dot(d, d));
-    }
-    const f32 radius = std::sqrt(radius2);
-    if (!finite(center) || !std::isfinite(radius)) return {};
-    if (outHalfExtents) *outHalfExtents = {(hi.x - lo.x) * 0.5f, (hi.y - lo.y) * 0.5f, (hi.z - lo.z) * 0.5f};
-    return {{center.x, center.y, center.z}, radius, true};
-  }
-
   void buildShadowQueue(ShadowQueue& queue, const render::Frustum& frustum, bool csm,
                        const std::vector<const Draw*>& casters, bool appendInstances = true, f32 texelWorld = 0.f) {
     shadowItemsScratch_.clear();
@@ -3069,37 +3039,6 @@ private:
     return {lightHash, casterHash};
   }
 
-  static void packVertices(const Mesh& m, std::vector<f32>& v) {
-    const size_t n = m.pos.size();
-    v.resize(n * 8);
-    const bool hasUv = m.uv.size() == n * 2;
-    f32* dst = v.data();
-    for (size_t i = 0; i < n; ++i, dst += 8) {
-      dst[0] = m.pos[i].x; dst[1] = m.pos[i].y; dst[2] = m.pos[i].z;
-      dst[3] = m.normal[i].x; dst[4] = m.normal[i].y; dst[5] = m.normal[i].z;
-      dst[6] = hasUv ? m.uv[2 * i] : 0.f;
-      dst[7] = hasUv ? m.uv[2 * i + 1] : 0.f;
-    }
-  }
-
-  void freeMesh(GpuMesh& g) {
-    if (!g.vertex.isNull()) dev_->destroy(g.vertex);
-    if (!g.index.isNull()) dev_->destroy(g.index);
-    dev_->destroyAccel(g.blas);
-    const u64 lu = g.lastUse; g = GpuMesh{}; g.lastUse = lu;
-  }
-
-  // BLAS da malha estatica para ray tracing (sombra por ray query). Constroi uma vez por upload e espera a GPU (uso pontual).
-  // Malhas dinamicas (dynamicSlot) nao entram: o BLAS seria refeito a cada quadro. Sem suporte a RT, nao faz nada.
-  rhi::AccelId ensureBlas(const GpuMesh& g) const {
-    if (!g.blas.isNull() || g.dynamic || g.vertex.isNull() || g.index.isNull() || !dev_->supportsRayTracing() || g.nVert < 3) return g.blas;
-    rhi::AccelGeometry geo;
-    geo.vertices = g.vertex; geo.vertexStride = 32u; geo.vertexCount = static_cast<u32>(g.nVert);   // 8 floats por vertice: posicao no inicio
-    geo.indices = g.index; geo.indexCount = static_cast<u32>(g.nIdx); geo.indices16 = false;
-    g.blas = dev_->buildBlas(geo);
-    return g.blas;
-  }
-
   // TLAS do sol (passo 2 da sombra por raio na GPU): uma instancia por malha estatica desenhada neste quadro, com a matriz de
   // mundo. O `userId` da instancia e o indice do Draw em draws_ (o passo de sombra o usa para achar o objeto). Malhas dinamicas
   // ficam de fora (o BLAS seria refeito a cada quadro). Liga so com fr.rtShadows (rtSun_); sem isso o TLAS e liberado.
@@ -3146,7 +3085,7 @@ private:
     for (size_t i = 0; i < draws_.size(); ++i) {
       const Draw& d = draws_[i];
       if (d.mesh->dynamic || d.mesh->count == 0) continue;
-      const rhi::AccelId blas = ensureBlas(*d.mesh);
+      const rhi::AccelId blas = geomCache_.ensureBlas(*dev_, *d.mesh);
       if (blas.isNull()) continue;
       rhi::AccelInstance inst;
       inst.blas = blas;
@@ -3984,77 +3923,7 @@ private:
     imports_.clear(); imp_ = Imports{};
   }
 
-  GpuMesh& upload(const Mesh& m) {
-    GpuMesh& g = meshes_[&m];
-    g.lastUse = frame_;
-    if (!g.vertex.isNull() && g.posKey == m.pos.data() && g.nVert == m.pos.size() && g.nIdx == m.idx.size() && g.rev == m.revision) return g;
-    // Buffers regravaveis com folga, escritos pela fila de comandos, em dois casos:
-    //  - a malha ja foi enviada e mudou: costuma mudar de novo, entao atualiza no lugar;
-    //  - malha pequena: criar buffer com dados iniciais custa 1 a 3 ms cada no D3D12, qualquer que seja o tamanho (as 14 malhas da
-    //    grade do Game levavam ~80 ms no primeiro quadro). A grande segue imutavel: a folga e a copia extra pesariam.
-    constexpr size_t kSmallMesh = 2048;   // vertices ou indices
-    if (!m.pos.empty() && !m.idx.empty() && (!g.vertex.isNull() || (m.pos.size() <= kSmallMesh && m.idx.size() <= kSmallMesh * 3))) return updateInPlace(g, m);
-    freeMesh(g);
-    packVertices(m, packBuf_);
-    // Buffers estaticos ja nascem com BIND_RAY_TRACING quando a GPU tem ray tracing: o BLAS (ensureBlas) usa esses mesmos buffers.
-    const bool rt = dev_->supportsRayTracing();
-    g.vertex = dev_->createBuffer({packBuf_.size() * sizeof(f32), rhi::BufferUsage::Vertex, false, 0u, false, rt}, packBuf_.data());
-    g.index = dev_->createBuffer({m.idx.size() * sizeof(u32), rhi::BufferUsage::Index, false, 0u, false, rt}, m.idx.data());
-    g.count = static_cast<u32>(m.idx.size());
-    g.posKey = m.pos.data(); g.nVert = m.pos.size(); g.nIdx = m.idx.size(); g.rev = m.revision;
-    g.vCap = packBuf_.size() * sizeof(f32); g.iCap = m.idx.size() * sizeof(u32);
-    g.bounds = meshSphere(m, &g.halfExtents);
-    return g;
-  }
-
-  // Regrava a malha nos buffers dela (USAGE_DEFAULT: o conteudo vale entre quadros, ao contrario do dinamico, que exige Map todo quadro).
-  // Continua "estatica" para o ray tracing: o BLAS antigo e descartado e ensureBlas o refaz quando precisar.
-  GpuMesh& updateInPlace(GpuMesh& g, const Mesh& m) {
-    packVertices(m, packBuf_);
-    const size_t vb = packBuf_.size() * sizeof(f32), ib = m.idx.size() * sizeof(u32);
-    const bool rt = dev_->supportsRayTracing();
-    dev_->destroyAccel(g.blas);
-    g.blas = {};
-    const auto ensure = [&](rhi::BufferId& b, size_t& cap, size_t need, rhi::BufferUsage usage) {
-      if (g.rewritable && !b.isNull() && need <= cap) return;
-      if (!b.isNull()) dev_->destroy(b);
-      const size_t newCap = (need + need / 2 + 3) & ~size_t{3};
-      b = dev_->createBuffer({newCap, usage, false, 0u, false, rt}, nullptr);
-      cap = b.isNull() ? 0 : newCap;   // falhou: a proxima chamada tenta criar de novo
-    };
-    ensure(g.vertex, g.vCap, vb, rhi::BufferUsage::Vertex);
-    ensure(g.index, g.iCap, ib, rhi::BufferUsage::Index);
-    g.rewritable = true;
-    if (!g.vertex.isNull()) dev_->updateBuffer(g.vertex, packBuf_.data(), vb);
-    if (!g.index.isNull()) dev_->updateBuffer(g.index, m.idx.data(), ib);
-    g.count = g.vertex.isNull() || g.index.isNull() ? 0u : static_cast<u32>(m.idx.size());
-    g.posKey = m.pos.data(); g.nVert = m.pos.size(); g.nIdx = m.idx.size(); g.rev = m.revision;
-    g.bounds = meshSphere(m, &g.halfExtents);
-    return g;
-  }
-
-  GpuMesh& dynamicSlot(u32 slot, const Mesh& m) {
-    GpuMesh& g = dyn_[slot];
-    g.lastUse = frame_;
-    packVertices(m, packBuf_);
-    const size_t vb = packBuf_.size() * sizeof(f32), ib = m.idx.size() * sizeof(u32);
-    if (g.vertex.isNull() || vb > g.vCap) {
-      if (!g.vertex.isNull()) dev_->destroy(g.vertex);
-      g.vCap = std::max<size_t>(vb, g.vCap + g.vCap / 2);
-      g.vertex = dev_->createBuffer({g.vCap, rhi::BufferUsage::Vertex, true}, nullptr);
-    }
-    if (g.index.isNull() || ib > g.iCap) {
-      if (!g.index.isNull()) dev_->destroy(g.index);
-      g.iCap = std::max<size_t>(ib, g.iCap + g.iCap / 2);
-      g.index = dev_->createBuffer({g.iCap, rhi::BufferUsage::Index, true}, nullptr);
-    }
-    if (vb) dev_->updateBuffer(g.vertex, packBuf_.data(), vb);
-    if (ib) dev_->updateBuffer(g.index, m.idx.data(), ib);
-    g.count = static_cast<u32>(m.idx.size());
-    g.posKey = m.pos.data(); g.nVert = m.pos.size(); g.nIdx = m.idx.size(); g.rev = m.revision; g.dynamic = true;
-    g.bounds = meshSphere(m, &g.halfExtents);
-    return g;
-  }
+  GpuMesh& upload(const Mesh& m) { return geomCache_.upload(*dev_, m, frame_); }
 
   void ensureShadowTargets(u32 res) {
     if (shW_ == res && !shColor_[0].isNull()) return;
@@ -4091,10 +3960,7 @@ private:
     fsr_.release(); fsrOk_ = false; fsrActive_ = false; fsrWant_ = false; fsr4_ = {}; fsr4Use_ = fsr4Wanted_ = fsr4Ran_ = false;
     releaseTargetCaches();
     releaseImports();
-    for (auto& [k, g] : meshes_) freeMesh(g);
-    meshes_.clear();
-    for (auto& [k, g] : dyn_) freeMesh(g);
-    dyn_.clear();
+    geomCache_.release(*dev_);
     for (auto& [k, t] : targets_) destroyTarget(t);
     targets_.clear(); color_ = depth_ = bloomA_ = bloomB_ = outFull_ = out_ = glow_ = ssr_ = sssMask_ = sssTmp_ = defGbuf0_ = defGbuf1_ = defGbuf2_ = defDepth_ = kNullHandle;
     for (auto& [k, t] : texs_) if (!t.isNull()) dev_->destroy(t);
@@ -5011,9 +4877,7 @@ private:
   std::unordered_map<u64, Target> targets_;
   u64 frame_ = 0;
   std::unique_ptr<rhi::ICommandList> cl_;
-  std::unordered_map<const Mesh*, GpuMesh> meshes_;
-  std::unordered_map<u32, GpuMesh> dyn_;
-  std::vector<f32> packBuf_;
+  render::GpuGeometryCache geomCache_;
   u32 w_ = 0, h_ = 0, drawCount_ = 0;
 };
 

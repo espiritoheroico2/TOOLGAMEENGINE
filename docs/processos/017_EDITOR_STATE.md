@@ -79,3 +79,45 @@ Feita pelo Juiz. `editor_state.hpp`: 3.660 → 3.612 linhas; a câmera virou `Sc
 A coordenação leu o diff do `editor_state.hpp` e registrou o teste no CMake. O roteiro automático do Juiz apagaria 19 campos que não eram da câmera; a coordenação avisou antes e eles ficaram.
 
 **Não verificado ainda:** build completo e autotestes (vão no build 32).
+
+---
+
+## 11. Plano do Passo 1b (`ObjectFactory`) + Redução de `scenes_spriteui.hpp` (< 1.200L)
+
+**Data:** 26/12/2026 | **Autor:** Painter (Leon) | **Juiz:** Juiz-2 (`f914a5ba-d4c3-47ff-99ef-870ee5b0720b`) | **Base:** `990c90c`
+
+### 11.1 Quick-Win Lei 13 — `apps/editor/scenes_spriteui.hpp` (1.215L -> ~1.161L)
+- **Problema:** `apps/editor/scenes_spriteui.hpp` tem `1.215` linhas (15 linhas acima do teto de `1.200L` da Lei 13).
+- **Extração SOLID:**
+  - Criar `apps/editor/scenes_spriteui_style.hpp` (`<= 80L`, bem abaixo de `120L`), recebendo o bloco coeso de medidas e helpers de cor/estilo das linhas `61-114` de `scenes_spriteui.hpp`:
+    - `struct Theme`
+    - `using Colors = editor::file_panel_colors::Colors;` e `PaletteColors()`
+    - `ClearTint()` e `Srgb(...)`
+  - Em `apps/editor/scenes_spriteui.hpp`: incluir `"scenes_spriteui_style.hpp"` e remover as linhas `61-114`.
+  - **Resultado esperado:** `scenes_spriteui.hpp` cai de `1.215L` para `~1.161L` (`< 1.200L`), **eliminando 1 monólito inteiro** da dívida conhecida da Lei 13 (de 13 casos para 12).
+  - **Funções > 80L em `scenes_spriteui.hpp`:** `Frame` (112L), `handleClick` (82L), `addContent` (168L) — **intactas**.
+  - **Teste:** `Editor.ScenesView` (`apps/editor/tests/test_scenes_view.cpp`) continua cobrindo `Theme`, `PaletteColors` e layout sem alteração de comportamento.
+
+### 11.2 Passo 1b — `ObjectFactory` (`apps/editor/object_factory.hpp` / `apps/editor/object_factory.cpp`)
+- **Problema:** `apps/editor/editor_state.hpp` tem `3.540L` (Lei 13), misturando estado global do editor com toda a fábrica de criação/cópia de entidades (`:1270-1447`).
+- **Extração SOLID (sem estado próprio, funções `<= 80L`, zero mudança de comportamento):**
+  - **Novos arquivos:**
+    - `apps/editor/object_factory.hpp` (`<= 60L`): declara `struct ObjectFactory` (stateless, recebe `tool::Scene&`, `const Project&`, e `Editor&` apenas onde precisa de `collectSubtree`/`setParent`/`isEntityManager` em `duplicate`).
+    - `apps/editor/object_factory.cpp` (`<= 160L`): implementa os métodos (todos `<= 30L <= 80L`):
+      - `make(tool::Scene&, const char* name, bool withTransform)`
+      - `makeMesh(...)`, `makeSprite(...)`, `makeCamera(...)`, `makeCamera2D(...)`, `makeCanvas(...)`, `makeGlobalLight(...)`, `makePointLight(...)`, `makeAudio(...)`
+      - `attachScript(...)`, `cloneScript(...)`, `releaseScript(...)`
+      - `duplicate(Editor&, tool::Entity e, bool shareScript)`
+  - **Em `apps/editor/editor_state.hpp`:**
+    - Inclui `"object_factory.hpp"`.
+    - Os métodos `make*`, `attachScript`, `cloneScript`, `releaseScript`, `makeScriptUnique` e `duplicate` permanecem como **encaminhadores de 1 linha** para `ObjectFactory::...` (preservando 100% dos ~90 callers existentes sem risco de regressão).
+    - **Redução esperada em `editor_state.hpp`:** de `3.540L` para `~3.435L` (`-105L`).
+    - `renderScene` (`:2015`, 1.299L) — **não será tocada** (fica para o Passo 2).
+  - **Em `apps/editor/CMakeLists.txt`:**
+    - Registrar `object_factory.cpp` em `tool_editor_state` (`:8`) e o novo teste unitário `apps/editor/tests/test_object_factory.cpp` (`Editor.ObjectFactory`).
+  - **Fora de escopo (proibido tocar):** `gpu_renderer.hpp`, `diligent_device.cpp`, `soft_renderer.hpp`.
+
+### 11.3 Testes e Verificações Previstas
+- `apps/editor/tests/test_object_factory.cpp` (`<= 80L`): testa `ObjectFactory::make`, `makeMesh`, `makeCamera` (criação automática do filho `Audio Listener` + tag `Principal`), `makeCamera2D`, `makeCanvas`, `makeGlobalLight`, `makePointLight`, `makeAudio`.
+- Após `SENTENÇA: APROVADO`: rodar `python tools/leis/check_laws.py` e `python tools/leis/function_lines.py` em todos os arquivos criados/editados (sem builds e sem git de escrita).
+- **NÃO VERIFICADO (regra do ciclo):** compilação e execução de `ctest` aguardam janela de build do Coordenador.

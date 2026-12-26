@@ -28,6 +28,32 @@ namespace poly = editor::mesh_poly;
 
 } // namespace
 
+int FinishMeshEditor10Tests() {
+  const auto& tex = me::uvCheckerTexture();
+  Check(tex.w == 64 && tex.h == 64 && tex.id != 0 && tex.rgba.size() == 64 * 64 * 4, "uvCheckerTexture gera 64x64 RGBA persistente");
+  tool::Material mat;
+  mat.albedo = {0.2f, 0.3f, 0.4f};
+  me::applyUvChecker(true, mat);
+  Check(mat.albedoMap == &tex && mat.albedo.x == 1.f && mat.normalMap == nullptr, "applyUvChecker sobrescreve albedoMap no estudo");
+
+  const tool::Mesh m = me::makeUnitCube();
+  std::vector<std::uint8_t> mask(m.pos.size(), 0);
+  const tool::Vec3 custom{1.5f, -2.f, 3.f};
+  const tool::Vec3 piv = me::computePivot(m, mask, me::PivotMode::Cursor3D, custom);
+  Check(std::fabs(piv.x - 1.5f) < 1e-4f && std::fabs(piv.y + 2.f) < 1e-4f && std::fabs(piv.z - 3.f) < 1e-4f,
+        "computePivot Cursor3D usa posicao customizada fora da origem");
+
+  tool::Vec3 cur = custom;
+  Check(!me::cursorToSelection(m, mask, cur) && std::fabs(cur.x - 1.5f) < 1e-4f,
+        "cursorToSelection sem selecao mantem Cursor 3D intacto");
+  mask[0] = 1;
+  Check(me::cursorToSelection(m, mask, cur) && std::fabs(cur.x - m.pos[0].x) < 1e-4f,
+        "cursorToSelection com selecao move Cursor 3D para mediana");
+
+  std::printf("[mesh-editor-10] resultados\n");
+  return editor::tests::finish(gFailures);
+}
+
 int main() {
   tool::Mesh m = tool::Mesh::cube(0.5f);
   editor::tool_shell::UndoStack<tool::Mesh> undo(32);
@@ -176,6 +202,5 @@ int main() {
     Check(editor::tool_shell::validateRegistry(reg.data(), reg.size()), "registro do Mesh Editor e integro e sem ids repetidos");
   }
 
-  std::printf("[mesh-editor-10] resultados\n");
-  return editor::tests::finish(gFailures);
+  return FinishMeshEditor10Tests();
 }

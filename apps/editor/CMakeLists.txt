@@ -5,7 +5,7 @@ target_link_libraries(tool_editor_engine INTERFACE tool::scene tool::canvas tool
 
 # Metodos do Editor que sairam dos cabecalhos (plano 14, lote E1). Os defines e links sao PUBLIC de proposito: o layout de
 # Editor muda com TOOL_EDITOR_GPU, entao quem liga esta biblioteca tem de compilar igual a ela.
-add_library(tool_editor_state STATIC editor_scene_file.cpp editor_hier.cpp em_sync.cpp editor_play.cpp play_body_sync.cpp play_body_active.cpp play_animation.cpp physics_links.cpp physics_vehicle.cpp physics_ragdoll.cpp scene_logic.cpp sprite_play.cpp editor_scripts.cpp ecs_test.cpp gi_sync.cpp
+add_library(tool_editor_state STATIC editor_scene_file.cpp editor_hier.cpp object_factory.cpp em_sync.cpp editor_play.cpp play_body_sync.cpp play_body_active.cpp play_animation.cpp physics_links.cpp physics_vehicle.cpp physics_ragdoll.cpp scene_logic.cpp sprite_play.cpp editor_scripts.cpp ecs_test.cpp gi_sync.cpp
   console_scene_cmds.cpp console_host_cmds.cpp console_host_mcp.cpp console_script_cmds.cpp console_diag_cmds.cpp console_prop_cmds.cpp console_asset_cmds.cpp   # ecs_test.cpp usa o ConsoleHost
   editor_state_api.cpp editor_state_view.cpp editor_state_light.cpp editor_state_rt.cpp editor_state_sss.cpp fx_particles.cpp
   image_io.cpp)   # editor_state.hpp chama loadImageFile. Sem estes a biblioteca nao liga sozinha
@@ -742,6 +742,11 @@ add_test(NAME Editor.ModelTextures COMMAND editor_model_textures_tests)
 add_executable(editor_texture_cache_tests tests/test_texture_cache.cpp)
 target_link_libraries(editor_texture_cache_tests PRIVATE tool_editor_state)
 add_test(NAME Editor.TextureCache COMMAND editor_texture_cache_tests)
+
+# Fabrica de objetos (ObjectFactory, Passo 1b do Processo 017). Sem janela e sem GPU.
+add_executable(editor_object_factory_tests tests/test_object_factory.cpp)
+target_link_libraries(editor_object_factory_tests PRIVATE tool_editor_state)
+add_test(NAME Editor.ObjectFactory COMMAND editor_object_factory_tests)
 
 # Janela Settings: linhas "em uso agora", custo do GI e teto de raios no JSON. Sem janela e sem GPU.
 add_executable(editor_settings_status_tests tests/test_settings_render_status.cpp)

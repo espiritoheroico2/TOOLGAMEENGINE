@@ -538,6 +538,10 @@ void InspectorPanel::uiImageRow(const char* text, char* buf, std::size_t cap) {
         selected = options.size() - 1;
     }
     const std::vector<std::string> list = options;
+    const float rowY = y_;
+    dropZone(rect(ctrlX_, rowY, ctrlW_, Metrics::kRowH), "asset-image", [buf, cap](const std::string& chosen) {
+        std::snprintf(buf, cap, "%s", chosen.c_str());
+    });
     drop(text, std::move(options), selected, [buf, cap, list](std::size_t i) {
         const std::string chosen = i == 0 || i >= list.size() ? std::string() : list[i];
         std::snprintf(buf, cap, "%s", chosen.c_str());

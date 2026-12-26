@@ -9,6 +9,7 @@
 #pragma once
 #include <chrono>
 #include "inspector_cache.hpp"
+#include "object_factory.hpp"
 #include "components.hpp"
 #include "rig_play.hpp"    // Rig no Play (Onda 7b): skinning na CPU da malha do objeto
 #include "anim_play.hpp"    // Animator Graph no Play (Onda 6b): pose do tool::anim::Runtime -> Transform
@@ -282,12 +283,10 @@ struct Editor {
   std::string spriteFreeImage;           // Q-216: imagem aberta no Sprite Editor quando nenhum Sprite esta selecionado (caminho relativo)
   std::string spriteInvalidate;          // Q-216: imagem trocada/gerada: o Sprite Editor esquece cache de textura e copia de pintura
   // Mesh Editor 1.0 (plano 53): snap, wireframe, raio-X, UV checker, espelho, pivo, modificadores e slots de material.
-  bool meshSnapOn = false;
-  bool meshWireframe = false;
-  bool meshXRay = false;
-  bool meshUvChecker = false;
+  bool meshSnapOn = false, meshWireframe = false, meshXRay = false, meshUvChecker = false;
   int meshMirrorAxis = -1;        // -1=Off, 0=X, 1=Y, 2=Z
   int meshPivotMode = 0;          // 0=Median, 1=Cursor3D, 2=IndividualOrigins
+  tool::Vec3 meshCursor3D{};      // pivo Cursor 3D no espaco local da malha (BUG-037)
   int meshActiveMatSlot = 0;
   std::vector<mesh_edit::Modifier> meshModifiers;
   mesh_edit::MaterialTable meshMaterials;
@@ -1267,14 +1266,7 @@ struct Editor {
   void applyApi(int choice);
 
   // ---------------------------------------------------------------- objetos
-  tool::Entity make(const char* name, bool withTransform = true) {
-    tool::World& w = scene.world();
-    tool::Entity e = w.create();
-    Name n; std::snprintf(n.text, sizeof n.text, "%s", name); w.add<Name>(e, n);
-    w.add<RenderLayerComp>(e, RenderLayerComp{kDefaultRenderLayerId}); scene_layers::born(w, e);
-    if (withTransform) w.add<Transform>(e);
-    return e;   // sem script: o script ToolObject so existe quando o usuario clica em "Add Script"
-  }
+  tool::Entity make(const char* name, bool withTransform = true) { return ObjectFactory::make(scene, name, withTransform); }
   // Camada de renderizacao do objeto (0 = Default se nao existir ou se a camada foi apagada).
   std::uint32_t entityRenderLayer(tool::Entity e) const {
     const auto& cw = std::as_const(scene.world());
@@ -1292,81 +1284,18 @@ struct Editor {
   void setEntityRenderLayer(tool::Entity e, std::uint32_t layerId);
   // Apos apagar uma camada (ou todas), realoca objetos que apontavam para camada inexistente de volta para Default (0).
   void sanitizeDeletedRenderLayers();
-  // Script ToolObject: opcional. Criado sob demanda (botao "Add Script") como arquivo em Assets/Scripts.
-  void attachScript(tool::Entity e) {
-    tool::World& w = scene.world();
-    const std::string rel = createScriptFile(project, w.get<Name>(e)->text);
-    if (rel.empty()) { tool::logWarn("Could not create the script file for a new object."); return; }
-    ScriptComp sc; ser::copyStr(sc.path, sizeof sc.path, rel); w.add<ScriptComp>(e, sc);
-  }
-  // Ao duplicar, o clone recebe uma COPIA do script (editar um nao altera o outro).
-  void cloneScript(tool::Entity c) {
-    tool::World& w = scene.world();
-    auto* sc = w.get<ScriptComp>(c);
-    if (!sc) return;   // o clone so ganha script se o original tiver
-    std::string text; const bool had = readScript(project, sc->path, text);
-    const std::string rel = createScriptFile(project, w.get<Name>(c)->text);
-    sc->path[0] = 0;
-    if (rel.empty()) return;
-    if (had) writeScript(project, rel, text);
-    ser::copyStr(sc->path, sizeof sc->path, rel);
-  }
-  // Ao apagar um objeto, o script some junto SE ainda for o texto inicial (nunca apagamos codigo que o usuario escreveu)
-  // e se nenhum outro objeto usa o mesmo arquivo.
-  void releaseScript(tool::Entity e) {
-    tool::World& w = scene.world();
-    auto* sc = w.get<ScriptComp>(e); auto* n = w.get<Name>(e);
-    if (!sc || !n || !sc->path[0]) return;
-    bool shared = false;
-    w.each<ScriptComp>([&](tool::Entity o, ScriptComp& other) { if (o != e && std::strcmp(other.path, sc->path) == 0) shared = true; });
-    std::string text;
-    if (!shared && readScript(project, sc->path, text) && text == scriptTemplate(n->text)) { std::error_code ec; fs::remove(project.resolve(sc->path), ec); }
-  }
-  tool::Entity makeMesh(const char* name, int shape, float x, float y, float z) {
-    tool::Entity e = make(name);
-    scene.world().get<Transform>(e)->pos[0] = x; scene.world().get<Transform>(e)->pos[1] = y; scene.world().get<Transform>(e)->pos[2] = z;
-    MeshRenderer m; m.shape = shape; scene.world().add<MeshRenderer>(e, m);
-    return e;
-  }
-  // Objeto Sprite (plano 43, escopo 6): objeto com SpriteRenderer e o MeshRenderer derivado que o desenha.
-  tool::Entity makeSprite(const char* name, float x, float y, float z) {
-    tool::Entity e = make(name);
-    auto* t = scene.world().get<Transform>(e); t->pos[0] = x; t->pos[1] = y; t->pos[2] = z;
-    scene.world().add<SpriteRenderer>(e, SpriteRenderer{});
-    syncSpriteMesh(scene.world(), e);
-    return e;
-  }
-  tool::Entity makeCamera(bool principal) {
-    tool::Entity e = make(principal ? "Main Camera" : "Camera");
-    auto* t = scene.world().get<Transform>(e); t->pos[1] = 2.5f; t->pos[2] = 7.f; t->rot[0] = -15.f;
-    scene.world().add<CameraComp>(e);
-    if (principal) { scene.world().addTag(e, scene.tag("Principal")); scene.world().get<CameraComp>(e)->soundEar = true; }
-    // Toda camera (3D ou 2D) nasce com um filho "Audio Listener" na mesma posicao: o ouvido de audio acompanha a camera.
-    tool::Entity ear = make("Audio Listener");
-    scene.world().add<Parent>(ear, Parent{e});
-    return e;
-  }
-  // Camera 2D: camera ortografica de jogo (CameraComp::ortho2D). O render da vista dela pula iluminacao 3D
-  // (sombra, SSAO, bloom) mesmo com a cena em 3D; sprites, particulas e SpriteUI continuam.
-  tool::Entity makeCamera2D() {
-    tool::Entity e = makeCamera(false);
-    scene.world().get<CameraComp>(e)->ortho2D = true;
-    if (auto* n = scene.world().get<Name>(e)) std::snprintf(n->text, sizeof n->text, "%s", "Camera 2D");
-    return e;
-  }
-  tool::Entity makeCanvas() { tool::Entity e = make("Canvas"); scene.world().add<CanvasComp>(e, FullCanvas()); return e; }
-  tool::Entity makeGlobalLight() { tool::Entity e = make("Global Light"); scene.world().get<Transform>(e)->pos[1] = 6.f; scene.world().add<GlobalLight>(e); return e; }
-  tool::Entity makePointLight() {
-    tool::Entity e = make("Point Light"); scene.world().get<Transform>(e)->pos[1] = 2.5f;
-    tool::Light l; l.type = tool::LightType::Point; l.range = 12.f; l.intensity = 18.f; l.color = {1.f, 0.7f, 0.4f}; l.castShadow = true; scene.world().add<LightComp>(e, LightComp{l});
-    return e;
-  }
-  tool::Entity makeAudio(const std::string& clipRel) {
-    tool::Entity e = make("Audio Source");
-    AudioSource a; ser::copyStr(a.clip, sizeof a.clip, clipRel); scene.world().add<AudioSource>(e, a);
-    if (!clipRel.empty()) ser::copyStr(scene.world().get<Name>(e)->text, sizeof(Name::text), fs::path(clipRel).stem().string());
-    return e;
-  }
+  // Script ToolObject: opcional (assets/Scripts). Encaminhado para ObjectFactory (Passo 1b).
+  void attachScript(tool::Entity e) { ObjectFactory::attachScript(scene, project, e); }
+  void cloneScript(tool::Entity c) { ObjectFactory::cloneScript(scene, project, c); }
+  void releaseScript(tool::Entity e) { ObjectFactory::releaseScript(scene, project, e); }
+  tool::Entity makeMesh(const char* name, int shape, float x, float y, float z) { return ObjectFactory::makeMesh(scene, name, shape, x, y, z); }
+  tool::Entity makeSprite(const char* name, float x, float y, float z) { return ObjectFactory::makeSprite(scene, name, x, y, z); }
+  tool::Entity makeCamera(bool principal) { return ObjectFactory::makeCamera(scene, principal); }
+  tool::Entity makeCamera2D() { return ObjectFactory::makeCamera2D(scene); }
+  tool::Entity makeCanvas() { return ObjectFactory::makeCanvas(scene); }
+  tool::Entity makeGlobalLight() { return ObjectFactory::makeGlobalLight(scene); }
+  tool::Entity makePointLight() { return ObjectFactory::makePointLight(scene); }
+  tool::Entity makeAudio(const std::string& clipRel) { return ObjectFactory::makeAudio(scene, clipRel); }
   // Modelo importado: um objeto "pai" e um objeto por no do arquivo, ligados por Parent (editor_hier.hpp).
   tool::Entity makeModel(const std::string& rel);
   void assignAsset(const std::string& rel) { if (std::find(sceneInfo.assets.begin(), sceneInfo.assets.end(), rel) == sceneInfo.assets.end()) sceneInfo.assets.push_back(rel); }
@@ -1426,25 +1355,7 @@ struct Editor {
   void makeScriptUnique(tool::Entity e) { cloneScript(e); }
 
   // shareScript = true (Flyweight / Copy-on-Write): compartilha o mesmo .tool.cpp sem duplicar arquivo em disco.
-  tool::Entity duplicate(tool::Entity e, bool shareScript = false) {
-    if (isEntityManager(e)) { statusLine = "The Entity Manager cannot be duplicated."; return e; }   // um por cena
-    tool::World& w = scene.world();
-    if (!w.alive(e)) return {};
-    std::vector<tool::Entity> order;
-    std::vector<int> parentIdx;
-    collectSubtree(e, order, &parentIdx, true);
-    const tool::Entity par = parentOf(e);
-    std::vector<tool::Entity> clones(order.size());
-    tool::TagMask principal;   // a camera principal continua sendo a original
-    for (const tool::TagId id : tagIdsFor("Principal")) principal.set(id);
-    for (std::size_t i = 0; i < order.size(); ++i) clones[i] = cloneEntity(w, order[i], principal);
-    tool::Entity c = clones[0];
-    if (!shareScript) cloneScript(c);
-    if (auto* t = w.get<Transform>(c)) t->pos[0] += 0.5f;
-    if (w.alive(par)) setParent(c, par, false);
-    for (std::size_t i = 1; i < clones.size(); ++i) setParent(clones[i], clones[static_cast<std::size_t>(parentIdx[i])], false);
-    return c;
-  }
+  tool::Entity duplicate(tool::Entity e, bool shareScript = false) { return ObjectFactory::duplicate(*this, e, shareScript); }
   void destroy(tool::Entity e);                     // apaga o objeto e todos os seus filhos (editor_hier.hpp)
   // --- hierarquia pai/filho (editor_hier.hpp) ---
   tool::Entity parentOf(tool::Entity e);            // pai valido ou {}
@@ -2071,12 +1982,10 @@ private:
     // Resolucao de assets por quadro SEM lookup de string por objeto (ver materialFor/MaterialMemo): vale so dentro desta
     // preparacao de vista (nenhum asset e recarregado no meio dela), entao nao ha resultado velho.
     MaterialMemo memo;
-    auto applyLocalSss = [&](tool::Entity e, const MeshRenderer& mr, tool::Material& m) {
-      applyLocalSssToMaterial(e, mr, m);
-    };
     auto material = [&](tool::Entity e, const MeshRenderer& mr) {
       tool::Material m = materialFor(e, mr, memo);
-      applyLocalSss(e, mr, m);
+      applyLocalSssToMaterial(e, mr, m);
+      editor::mesh_edit::applyUvChecker(meshStudioView && meshUvChecker, m);
       return m;
     };
     // Pedacos desenhados por um objeto: um por parte (no de modelo, cada parte com o seu material; a cor editada
@@ -2103,7 +2012,8 @@ private:
           if (override && override->texture[0]) m.albedoMap = lib.texture(override->texture);
           else if (singlePart && mr.textureId != 0) m.albedoMap = lib.texture(mr.texturePath());
           if (singlePart && mr.normalMapId != 0) { m.normalMap = lib.texture(mr.normalMapPath()); m.normalStrength = mr.normalStrength; }
-          applyLocalSss(e, mr, m);
+          applyLocalSssToMaterial(e, mr, m);
+          editor::mesh_edit::applyUvChecker(meshStudioView && meshUvChecker, m);
           fn(pickMesh(part.meshRef(), e, cam), m);
         }
         return;

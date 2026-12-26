@@ -20,6 +20,44 @@ void Check(bool ok, const char* what) {
 
 }  // namespace
 
+int FinishInspectorTagsTests(const editor::sui::TextAtlasSet& text, editor::sui::SpriteUiSdlRenderer& renderer) {
+  namespace IP = editor::inspector_panel;
+  IP::Hooks h;
+  h.uiImages = [] { return std::vector<std::string>{"Images/btn.png"}; };
+  h.assets = [](editor::AssetKind) { return std::vector<std::string>{"Images/part.png"}; };
+  std::string gotPart;
+  h.setPartTexture = [&](int, const std::string& rel) { gotPart = rel; };
+
+  editor::UiElem ui{};
+  ui.kind = static_cast<int>(editor::UiKind::Image);
+  IP::Context uctx;
+  uctx.hasObject = true;
+  uctx.uiElem = &ui;
+  IP::InspectorPanel uPanel(text, renderer);
+  const float uh = uPanel.prepare(uctx, h, 300.f);
+  (void)uPanel.draw(nullptr, {0.f, 0.f, 300.f, uh}, {0.f, 0.f, 300.f, uh}, true);
+  bool droppedUi = false;
+  for (float y = 20.f; y < uh && !droppedUi; y += 10.f) droppedUi = uPanel.tryDrop(200.f, y, "asset-image", "Images/btn.png");
+  Check(droppedUi && std::string(ui.image) == "Images/btn.png", "BUG-305: uiImageRow aceita drop de asset-image");
+
+  editor::MeshRenderer mr;
+  mr.shape = 3;
+  mr.node = 0;
+  editor::PartInfo part{0, "Body", {1.f, 1.f, 1.f}, 0.5f, 0.f, ""};
+  IP::Context pctx;
+  pctx.hasObject = true;
+  pctx.mesh = &mr;
+  pctx.parts = {part};
+  IP::InspectorPanel pPanel(text, renderer);
+  pPanel.setAllSections(true);
+  const float ph = pPanel.prepare(pctx, h, 300.f);
+  (void)pPanel.draw(nullptr, {0.f, 0.f, 300.f, ph}, {0.f, 0.f, 300.f, ph}, true);
+  bool droppedPart = false;
+  for (float y = 20.f; y < ph && !droppedPart; y += 10.f) droppedPart = pPanel.tryDrop(200.f, y, "asset-image", "Images/part.png");
+  Check(droppedPart && gotPart == "Images/part.png", "BUG-305: partTextureRow aceita drop de asset-image");
+  return editor::tests::finish(gFailures);
+}
+
 int main() {
   namespace IP = editor::inspector_panel;
 
@@ -174,5 +212,5 @@ int main() {
   Check(hEmpty > hNoObject, "com objeto, a secao Resources aparece (mais altura que o aviso sem objeto)");
 
   (void)removed;   // o clique no botao Remove e testado a mao (coordenadas dependem do layout)
-  return editor::tests::finish(gFailures);
+  return FinishInspectorTagsTests(text, renderer);
 }

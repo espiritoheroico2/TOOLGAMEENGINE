@@ -4,7 +4,7 @@
 - **Juiz:** Juiz-2 (`f914a5ba-d4c3-47ff-99ef-870ee5b0720b`)
 - **Base:** `990c90c`
 - **Plano:** `docs/painter/007_INSPECTOR_DROP_E_MESH_EDITOR.md`
-- **Status:** AGUARDANDO JULGAMENTO (revisao pos-lacunas; somente leitura no codigo; build Release em andamento)
+- **Status:** ENTREGUE — AGUARDANDO AUDITORIA POS-ENTREGA DO JUIZ-2
 
 ---
 
@@ -66,5 +66,7 @@
 
 ## 4. Verificacoes Realizadas e Nao Verificadas
 
-- **Realizado (somente leitura):** `git rev-parse --short HEAD` (`990c90c`), contagem de linhas e `python tools/leis/function_lines.py`.
-- **Nao verificado (build Release em andamento):** compilacao e execucao de testes (`cmake --build`, `ctest`, `ToolEditor.exe`).
+- **Realizado (pos-entrega estatica):**
+  - `python tools/leis/check_laws.py`: `13: 10 | pioras: 0` (`editor_state.hpp` caiu de 3.453L para **3.450L**, `mesh_editor_panel.hpp` ficou em **1.191L < 1.200L**).
+  - `python tools/leis/function_lines.py`: `applyMeshRequests` e `buildRightPanel` divididas em helpers `<= 80L` (nenhuma funcao editada/criada > 80L; funcoes > 80L pre-existentes intocadas ou reduzidas).
+- **Nao verificado (regra sem builds neste ciclo):** compilacao e execucao de testes (`cmake --build`, `ctest`, `ToolEditor.exe`).

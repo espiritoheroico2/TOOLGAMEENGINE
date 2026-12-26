@@ -83,3 +83,63 @@ O número "antes" do tempo de quadro será medido no passo 1, junto com as image
 **Passo 1, primeira rodada (24/12, executável do build 31, 320x180):** 41 imagens em Vulkan, 41 em D3D12 e 24 em OpenGL (18 casos não existem lá: ray tracing, velocidade, GTAO, SSS e FSR 1). Três casos **não provavam nada** e foram consertados no teste, à espera do build 32: o céu ficava escondido pelo chão, o modo diferido tem de sair igual (não diferente) e as sondas nunca eram ligadas. As imagens valem como referência só depois dessa correção, e a segunda rodada (tolerância) ainda não foi feita.
 
 **Terceiro julgamento: APROVADO** para começar pelo passo 1. Não verificado pelo Juiz: a execução dos testes, os valores da tolerância e o ray tracing no OpenGL.
+
+## 11. Plano detalhado do Passo 2 (`GpuGeometryCache`)
+
+**Responsável:** Professor Flow-1. **Alvo:** extrair o cache de geometria (upload, regravação in-place, slots dinâmicos, eviction, BLAS sob demanda e empacotamento de vértices/bounds) de `GpuRenderer` para classe própria seguindo SRP.
+
+### 11.1 Novo arquivo e classe
+
+- **Arquivo:** `engine/render/include/tool/render/gpu_geometry_cache.hpp` (header-only, namespace `tool::render`, seguindo o padrão de `lazy_target.hpp` e `gpu_scene.hpp`).
+- **Tipos extraídos:** `struct GpuMesh` (movida de `GpuRenderer` para `tool::render::GpuMesh`; `GpuRenderer` mantém apenas `using GpuMesh = render::GpuMesh;` privado).
+- **Classe `GpuGeometryCache`:**
+  - Não-copiável; possui apenas os três campos extraídos:
+    - `std::unordered_map<const Mesh*, GpuMesh> meshes_;`
+    - `std::unordered_map<u32, GpuMesh> dyn_;`
+    - `std::vector<f32> packBuf_;` (reutilizado entre chamadas, zero alocações extras por quadro após aquecimento).
+  - Constantes nomeadas: `kSmallMeshVerts = 2048`, `kEvictAfterFrames = 1800`, `kEvictStrideMask = 63`.
+  - Métodos públicos (todos `<= 80` linhas):
+    - `GpuMesh& upload(rhi::IDevice& dev, const Mesh& m, u64 frame)` — hit de cache por `(posKey, nVert, nIdx, rev)`, caminho `updateInPlace` para malhas pequenas/já enviadas e criação imutável (com `BIND_RAY_TRACING` se `dev.supportsRayTracing()`) para malhas grandes.
+    - `GpuMesh& dynamicSlot(rhi::IDevice& dev, u32 slot, const Mesh& m, u64 frame)` — buffers dinâmicos com crescimento geométrico (`1.5x`).
+    - `rhi::AccelId ensureBlas(rhi::IDevice& dev, const GpuMesh& g) const` — constrói e armazena `g.blas` sob demanda para malhas estáticas válidas quando `dev.supportsRayTracing()` for verdadeiro.
+    - `bool forget(rhi::IDevice& dev, const Mesh& m)` — remove a malha do cache e libera `vertex`, `index` e `blas` via `freeMesh` (corrige vazamento de `blas` que havia no `forget` original; retorna `true` se existia).
+    - `void evictUnused(rhi::IDevice& dev, u64 frame)` — quando `(frame & kEvictStrideMask) == 0`, libera entradas com `frame - lastUse > kEvictAfterFrames`.
+    - `void release(rhi::IDevice& dev)` — libera todos os recursos de `meshes_` e `dyn_` e limpa `packBuf_`.
+    - `size_t cachedMeshes() const`, `size_t dynamicSlots() const`.
+    - Helpers estáticos: `packVertices(const Mesh& m, std::vector<f32>& out)` e `meshSphere(const Mesh& m, Vec3* outHalfExtents = nullptr)`.
+  - Métodos privados: `updateInPlace(...)` e `freeMesh(...)`, ambos `<= 80` linhas.
+
+### 11.2 Alterações em `GpuRenderer` (`gpu_renderer.hpp`)
+
+- **Campos removidos:** `meshes_`, `dyn_`, `packBuf_` (3 campos saem).
+- **Campo adicionado:** `render::GpuGeometryCache geomCache_;` (1 campo entra; saldo líquido `-2` campos, além de isolar toda a lógica de VB/IB/BLAS de malhas).
+- **Funções removidas de `GpuRenderer`:** `meshSphere`, `packVertices`, `freeMesh`, `ensureBlas`, `updateInPlace`, `dynamicSlot`.
+- **Pontos de delegação (assinaturas públicas intactas):**
+  - `cachedMeshes()` -> `geomCache_.cachedMeshes()`
+  - `forget(const Mesh& m)` -> `if (dev_ && geomCache_.forget(*dev_, m)) emAccelValid_ = false;`
+  - `begin()` -> `if (dev_) geomCache_.evictUnused(*dev_, frame_);`
+  - `drawDynamic(...)` -> `geomCache_.dynamicSlot(*dev_, slot, m, frame_)`
+  - `upload(const Mesh& m)` (privado, 1 linha) -> `return geomCache_.upload(*dev_, m, frame_);`
+  - `buildSunAccel()` -> `geomCache_.ensureBlas(*dev_, *d.mesh)`
+  - `release()` -> `geomCache_.release(*dev_);`
+- **Fora do escopo deste passo:** `emBlasCache_` (Entity Manager, pertence ao Passo 3a `RtAccelScene`).
+
+### 11.3 Teste unitário sem GPU
+
+- **Arquivo:** `tests/test_gpu_geometry_cache.cpp` (registrado em `tests/CMakeLists.txt` no alvo `tool_tests`).
+- **Estratégia:** mock mínimo de `rhi::IDevice` em memória contabilizando `createBuffer`, `updateBuffer`, `destroy`, `buildBlas`, `destroyAccel` e `supportsRayTracing`.
+- **Casos cobertos:** cache hit sem recriar buffer; `updateInPlace` em malha pequena ao subir `revision`; malha grande criando buffer estático; `dynamicSlot` com crescimento `1.5x`; `evictUnused` respeitando janela de 1800 quadros e passo 64; `forget` destruindo VB/IB/BLAS; `ensureBlas` apenas para estáticas com RT ativo; `packVertices` e `meshSphere` (incluindo posição não-finita).
+
+### 11.4 Critérios de aceite
+
+1. Nenhuma assinatura pública de `GpuRenderer` alterada.
+2. `gpu_geometry_cache.hpp` com todas as funções `<= 80` linhas (Lei 34) e comentários em português ASCII.
+3. Redução de campos e linhas em `gpu_renderer.hpp`, confirmada por `python tools/leis/coupling.py` e `python tools/leis/check_laws.py`.
+4. Zero alocações extras por quadro em cache hit (reuso de `packBuf_` apenas no miss/update).
+5. `emBlasCache_` e arquivos proibidos (`editor_state.hpp`, `scenes_spriteui.hpp`, `diligent_device.cpp`, `soft_renderer.hpp`) intocados.
+
+### 11.5 Não verificado (pendente de build/GPU)
+
+- Compilação C++ e execução do `tool_tests` / `test_gpu_geometry_cache.cpp` (regra absoluta: sem builds automáticas nesta etapa).
+- Comparação visual com as imagens de referência do Passo 1 em Vulkan, D3D12 e OpenGL.
+

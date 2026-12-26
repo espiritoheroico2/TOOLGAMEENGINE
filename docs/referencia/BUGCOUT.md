@@ -9,19 +9,19 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Medida | Valor |
 |---|---:|
 | **Bugs identificados** | **355** |
-| **Bugs corrigidos** | **300** (84,5%) |
+| **Bugs corrigidos** | **303** (85,4%) |
 | Corrigidos em parte | 8 |
-| Abertos | 35 |
+| Abertos | 32 |
 | Antigos, a reconferir | 12 |
 | Suspeitas sem prova (fora da conta) | 12 |
 | **Taxa de ocorrência por dia de trabalho** | **8,5** (42 dias com commit) |
-| **Taxa de ocorrência a cada 100 commits** | **110,2** (322 commits) |
+| **Taxa de ocorrência a cada 100 commits** | **109,9** (323 commits) |
 
 ### Por área
 
 | Área | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
-| Editor e UI | 96 | 89 | 1 | 5 | 1 | 92,7% |
+| Editor e UI | 96 | 92 | 1 | 2 | 1 | 95,8% |
 | Render | 70 | 57 | 2 | 5 | 6 | 81,4% |
 | Física | 40 | 36 | 1 | 3 | 0 | 90,0% |
 | Scripts e Narrative | 34 | 23 | 0 | 11 | 0 | 67,6% |
@@ -45,7 +45,7 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Período | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
 | Versões 0.4 a 1.0 | 98 | 82 | 5 | 0 | 11 | 83,7% |
-| 2026-12 | 257 | 218 | 3 | 35 | 1 | 84,8% |
+| 2026-12 | 257 | 221 | 3 | 32 | 1 | 86,0% |
 
 <!-- numeros: fim -->
 
@@ -85,7 +85,7 @@ python tools/docs/bugcout.py
 | BUG-302 | 2026-12-24 | Editor e UI | O botão "Assign" da janela Assets só põe o arquivo na lista da cena; a dica diz que ele vai para o objeto selecionado. | Corrigido | [Processo 041](../processos/041_PAINTER_SCENES_E_ASSETS_ASSIGN.md) |
 | BUG-303 | 2026-12-24 | Editor e UI | Duplicar `Hero.tool.cpp` ou `Main.scene.json` na janela Assets estraga a extensão, e a cópia deixa de ser script ou cena. | Aberto | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
 | BUG-304 | 2026-12-24 | Scripts e Narrative | `obj.create` sem posição põe câmera e luz na origem, e não onde o menu Criar põe. | Corrigido | [Processo 042](../processos/042_FLOW_OBJETOS_SCRIPTS_E_COPIAS.md) |
-| BUG-305 | 2026-12-24 | Editor e UI | A ajuda diz que dá para arrastar arquivo para os campos do Inspector, mas os campos não aceitam. | Aberto | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
+| BUG-305 | 2026-12-24 | Editor e UI | A ajuda diz que dá para arrastar arquivo para os campos do Inspector, mas os campos não aceitam. | Corrigido | [Processo 043](../processos/043_PAINTER_INSPECTOR_DROP_E_MESH_EDITOR.md) |
 | BUG-306 | 2026-12-24 | Física | Objeto desativado durante o Play continua com o corpo físico: some da tela e ainda bate nos outros. | Corrigido | [Processo 009](../processos/009_EDITOR_PLAY.md) |
 | BUG-307 | 2026-12-24 | Física | Objeto que começa desativado e é ativado no Play fica sem corpo físico, Animator e Rig. | Corrigido | [Processo 009](../processos/009_EDITOR_PLAY.md) |
 | BUG-308 | 2026-12-24 | Física | Em tela dividida, o raio de simulação e o detalhe da colisão seguem só a primeira câmera. | Corrigido | [Processo 009](../processos/009_EDITOR_PLAY.md) |
@@ -130,8 +130,8 @@ python tools/docs/bugcout.py
 | BUG-033 | 2026-12-24 | Scripts e Narrative | O evento emitido por um bloco do Narrative não chega ao script. | Corrigido | [Processo 040](../processos/040_FLOW_CANVAS_E_NARRATIVE_SCRIPTS.md) |
 | BUG-034 | 2026-12-23 | Editor e UI | No painel Cenas, os botões "Apagar", "Recarregar" e "Guardar" apareciam cortados na largura padrão. | Corrigido | [Processo 041](../processos/041_PAINTER_SCENES_E_ASSETS_ASSIGN.md) |
 | BUG-035 | 2026-12-23 | Light Prism e RT | Os modos de depuração "Irradiance" e "Probe State" mostravam só a posição das sondas, com cor fixa. | Aberto | [CHANGELOG](CHANGELOG.md) |
-| BUG-036 | 2026-12-23 | Editor e UI | No Mesh Editor, o UV Checker só acendia o botão, sem efeito. | Aberto | [CHANGELOG](CHANGELOG.md) |
-| BUG-037 | 2026-12-23 | Editor e UI | No Mesh Editor, o pivô "Cursor 3D" era sempre a origem. | Aberto | [CHANGELOG](CHANGELOG.md) |
+| BUG-036 | 2026-12-23 | Editor e UI | No Mesh Editor, o UV Checker só acendia o botão, sem efeito. | Corrigido | [Processo 043](../processos/043_PAINTER_INSPECTOR_DROP_E_MESH_EDITOR.md) |
+| BUG-037 | 2026-12-23 | Editor e UI | No Mesh Editor, o pivô "Cursor 3D" era sempre a origem. | Corrigido | [Processo 043](../processos/043_PAINTER_INSPECTOR_DROP_E_MESH_EDITOR.md) |
 | BUG-038 | 2026-12-23 | Editor e UI | No Mesh Editor, o arrasto ficava lento em malhas acima de 40 mil triângulos. | Aberto | [CHANGELOG](CHANGELOG.md) |
 | BUG-039 | 2026-12-23 | Cena e arquivos | Uma textura que falhou ao carregar ficava ausente até reabrir o projeto (o vigia de arquivos ainda não a recarrega sozinho). | Parcial | [CHANGELOG](CHANGELOG.md) |
 | BUG-040 | 2026-12-23 | Light Prism e RT | Com ray tracing por hardware, a luz rebatida sai errada e diferente do modo por software, porque a direção da superfície é inventada (GI e reflexos). | Aberto | [Plano 08](../planos/08_PLANO_GI_LIGHTPRISM_V2.md) |

@@ -191,6 +191,17 @@ inline tool::Vec3 computePivot(const tool::Mesh& m, const std::vector<std::uint8
   return cnt > 0 ? vecScale(sum, 1.f / static_cast<float>(cnt)) : tool::Vec3{0.f, 0.f, 0.f};
 }
 
+// Move o Cursor 3D para a mediana da selecao; sem selecao ativa mantem o cursor intacto (BUG-037).
+inline bool cursorToSelection(const tool::Mesh& m, const std::vector<std::uint8_t>& vertMask, tool::Vec3& cursor3D) {
+  for (std::size_t i = 0; i < m.pos.size() && i < vertMask.size(); ++i) {
+    if (vertMask[i]) {
+      cursor3D = computePivot(m, vertMask, PivotMode::Median, cursor3D);
+      return true;
+    }
+  }
+  return false;
+}
+
 // Snap por grade/incremento (#12).
 inline float snapValue(float v, float step) {
   if (step <= 1e-6f) return v;
@@ -694,6 +705,26 @@ inline std::vector<std::uint8_t> generateUvCheckerRgba(int size = 64, int tile =
     }
   }
   return out;
+}
+
+// Textura xadrez persistente em CPU (64x64 RGBA) e aplicacao no material durante o Mesh Editor (BUG-036).
+inline const tool::Texture& uvCheckerTexture() {
+  static const tool::Texture tex = [] {
+    tool::Texture t;
+    t.w = 64;
+    t.h = 64;
+    t.id = 0x7F000000000001ull;
+    t.rgba = generateUvCheckerRgba(64, 8);
+    return t;
+  }();
+  return tex;
+}
+
+inline void applyUvChecker(bool on, tool::Material& m) {
+  if (!on) return;
+  m.albedoMap = &uvCheckerTexture();
+  m.albedo = {1.f, 1.f, 1.f};
+  m.normalMap = nullptr;
 }
 
 // Garante UVs iniciais (projecao planar simples) se a malha ainda nao tiver UVs.

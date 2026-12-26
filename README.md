@@ -58,7 +58,7 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 - **Memória no Vulkan:** o editor quase vazio usa 359 MB de RAM, contra 251 MB no Direct3D 12. Antes eram 874 MB: o FSR 4 era preparado na abertura, mesmo desligado.
 - **OpenGL é um modo de compatibilidade:** sem ray tracing, sem Entity Manager na GPU e sem tempo de GPU, e mais lento que Vulkan e D3D12.
 - **Som sem escuta:** a biblioteca nova passa nos testes automáticos, mas ninguém ainda comparou o resultado de ouvido.
-- **Arquivos muito grandes:** restam 10 arquivos de produção acima de 1.200 linhas (`gpu_renderer.hpp` com 5.020, `editor_state.hpp` com 3.540, `diligent_device.cpp` com 2.336, `main.cpp` com 2.207, entre outros). Um verificador (`tools/leis/check_laws.py`) impede que cresçam. A divisão está em andamento.
+- **Arquivos muito grandes:** restam **7 arquivos de produção** acima de 1.200 linhas (`gpu_renderer.hpp` com 4.884, `editor_state.hpp` com 3.453, `main.cpp` com 2.207, `shader_graph_panel.hpp` com 1.755, `console_commands.hpp` com 1.371, `sprite_editor_panel.hpp` com 1.351 e `coding_panel.hpp` com 1.296 — `diligent_device.cpp`, `scenes_spriteui.hpp` e `soft_renderer.hpp` já saíram da dívida em 26/12). Um verificador (`tools/leis/check_laws.py`) impede que cresçam.
 - **Animação esquelética:** o importador glTF ignora ossos, animações e parte das texturas (embutidas, metálico/rugosidade e oclusão) (`engine/assets/include/tool/assets/gltf.hpp`), o skinning roda só na CPU e não há timeline.
 - **Frame generation** não está integrada; a opção aparece desabilitada.
 - **Espelho planar:** partículas não entram no reflexo.

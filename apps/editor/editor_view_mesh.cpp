@@ -136,7 +136,7 @@ void fillMeshGizmo(Editor& ed, tool::Entity sel, const tool::Camera& cam, const 
                           const std::vector<std::uint8_t>& vmask, vm::Area area, editor::mesh_editor_panel::Values& v) {
   if (!std::any_of(vmask.begin(), vmask.end(), [](std::uint8_t f) { return f != 0; })) return;
   const tool::Mat4 wm = ed.worldMat(sel);
-  const tool::Vec3 piv = wm.transformPoint(editor::mesh_edit::computePivot(mesh, vmask, static_cast<editor::mesh_edit::PivotMode>(ed.meshPivotMode)));
+  const tool::Vec3 piv = wm.transformPoint(editor::mesh_edit::computePivot(mesh, vmask, static_cast<editor::mesh_edit::PivotMode>(ed.meshPivotMode), ed.meshCursor3D));
   v.gizmoOk = true;
   v.gizmoMode = ed.meshGizmoMode;
   v.gizmoLocal = ed.gizmoLocal;
@@ -424,143 +424,121 @@ editor::mesh_editor_panel::Requests lockedMeshRequests(Editor& ed, editor::mesh_
 
 // Pedidos do Mesh Editor: troca de modo, orbita, zoom, o X da moldura (fecha a janela e a flag) e a selecao por clique.
 // Clique sem Ctrl/Shift substitui a selecao; no vazio limpa; Ctrl/Shift alterna o elemento.
-void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& asked) {
-  if (asked.help) editor::openHelp("mesh_editor");
-  const editor::mesh_editor_panel::Requests r = lockedMeshRequests(ed, asked);
+bool applyMeshSelAction(Editor& ed, const tool::Mesh* curMesh, int mode, int action) {
   namespace mp = editor::mesh_editor_panel;
   namespace me = editor::mesh_edit;
   namespace mpoly = editor::mesh_poly;
-  // Operador modal (Q-223): janela fechada ou outro objeto selecionado cancela; senao o painel so manda mouse/teclas/fim.
-  if (ed.meshOp.kind && (!(ed.showEditMesh || ed.meshSceneEdit) || !(ed.selected == ed.meshRingOwner))) editor::meshOpEnd(ed, false);
-  if (ed.meshOp.kind) {
-    editor::meshOpUpdate(ed, r.opDx, r.opKeys);
-    if (r.opEnd != 0) editor::meshOpEnd(ed, r.opEnd == 1);
-    if (r.close) { editor::meshOpEnd(ed, false); ed.showEditMesh = false; }
-    return;
+  if (!curMesh) return action >= mp::kActSelectAll && action <= mp::kActSelectLess;
+  const std::size_t total = mode == 0 ? curMesh->pos.size() : mode == 1 ? editor::meshTopology(ed, *curMesh).edges.size() : curMesh->idx.size() / 3;
+  switch (action) {
+    case mp::kActSelectAll: me::selectAll(ed.meshSel[mode], total); return true;
+    case mp::kActSelectNone: me::selectNone(ed.meshSel[mode], total); return true;
+    case mp::kActSelectInvert: me::selectInvert(ed.meshSel[mode], total); return true;
+    case mp::kActSelectLinked: case mp::kActSelectMore: case mp::kActSelectLess: {
+      const auto& topo = editor::meshTopology(ed, *curMesh);
+      const auto cur = mpoly::captureSel(topo, ed.meshSel);
+      const auto next = action == mp::kActSelectLinked ? mpoly::linkedSel(topo.poly, cur, mode)
+                      : action == mp::kActSelectMore ? mpoly::growSel(topo.poly, cur, mode) : mpoly::shrinkSel(topo.poly, cur, mode);
+      mpoly::applySel(topo, next, ed.meshSel);
+      return true;
+    }
+    default: return false;
   }
-  if (r.setMode >= 0 && r.setMode < mp::kModeCount) ed.meshMode = r.setMode;
-  applyMeshGizmo(ed, r, std::clamp(ed.meshMode, 0, 2));
-  if (r.selectMatSlot >= 0 && static_cast<std::size_t>(r.selectMatSlot) < ed.meshMaterials.slots.size())
-    ed.meshActiveMatSlot = r.selectMatSlot;
+}
 
-  const tool::Entity sel = ed.selected;
-  loadMeshSlots(ed, sel);
-  const auto* mr = ed.scene.world().alive(sel) ? ed.scene.world().get<ed_::MeshRenderer>(sel) : nullptr;
-  const tool::Mesh* curMesh = mr ? ed.meshOf(*mr) : nullptr;
-  const int mode = std::clamp(ed.meshMode, 0, 2);
-
-  // Copia: a operacao refaz o cache da malha no meio do caminho.
-  const auto edgesShown = curMesh && r.action >= 0 ? editor::meshTopology(ed, *curMesh).edges : std::vector<std::pair<tool::u32, tool::u32>>{};
-
-  switch (r.action) {
-    case mp::kActExtrude: editor::meshOpBegin(ed, editor::kMeshOpExtrude); break;   // E: modal (arrasta/digita, clique confirma)
-    case mp::kActUndo: editor::meshStep(ed, -1); break;
-    case mp::kActRedo: editor::meshStep(ed, 1); break;
-    case mp::kActSave: meshSave(ed); break;
-    case mp::kActExportObj:
-      if (curMesh) {
-        editor::meshExport(ed, sel, ".obj", me::toObj(*curMesh));
-      }
-      break;
-    case mp::kActExportGltf:
-      if (curMesh) {
-        editor::meshExport(ed, sel, ".gltf", me::toGltf(*curMesh));
-      }
-      break;
-    case mp::kActSelectAll:
-      if (curMesh) {
-        const std::size_t total = mode == 0 ? curMesh->pos.size() : mode == 1 ? editor::meshTopology(ed, *curMesh).edges.size() : curMesh->idx.size() / 3;
-        me::selectAll(ed.meshSel[mode], total);
-      }
-      break;
-    case mp::kActSelectNone:
-      if (curMesh) {
-        const std::size_t total = mode == 0 ? curMesh->pos.size() : mode == 1 ? editor::meshTopology(ed, *curMesh).edges.size() : curMesh->idx.size() / 3;
-        me::selectNone(ed.meshSel[mode], total);
-      }
-      break;
-    case mp::kActSelectInvert:
-      if (curMesh) {
-        const std::size_t total = mode == 0 ? curMesh->pos.size() : mode == 1 ? editor::meshTopology(ed, *curMesh).edges.size() : curMesh->idx.size() / 3;
-        me::selectInvert(ed.meshSel[mode], total);
-      }
-      break;
-    case mp::kActSelectLinked: case mp::kActSelectMore: case mp::kActSelectLess:   // valem nos tres modos
-      if (curMesh) {
-        const auto& topo = editor::meshTopology(ed, *curMesh);
-        const auto cur = mpoly::captureSel(topo, ed.meshSel);
-        const auto next = r.action == mp::kActSelectLinked ? mpoly::linkedSel(topo.poly, cur, mode)
-                        : r.action == mp::kActSelectMore ? mpoly::growSel(topo.poly, cur, mode) : mpoly::shrinkSel(topo.poly, cur, mode);
-        mpoly::applySel(topo, next, ed.meshSel);
-      }
-      break;
+bool applyMeshTransformAction(Editor& ed, tool::Entity sel, const tool::Mesh* curMesh, int mode,
+                              const std::vector<std::pair<tool::u32, tool::u32>>& edgesShown, int action) {
+  namespace mp = editor::mesh_editor_panel;
+  namespace me = editor::mesh_edit;
+  switch (action) {
     case mp::kActMovePos: case mp::kActMoveNeg:
       editor::meshPointsApply(ed, "Mesh Editor: moved selection.", nullptr, [&](tool::Mesh& m) {
         auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], edgesShown);
-        me::expandMaskToCoincident(m, vmask);   // move os coincidentes juntos: a face nao descola
-        const float step = (r.action == mp::kActMovePos ? 0.2f : -0.2f);
-        return me::translateVertices(m, vmask, {0.f, step, 0.f}, ed.meshSnapOn ? 0.25f : 0.f, ed.meshMirrorAxis);
+        me::expandMaskToCoincident(m, vmask);
+        return me::translateVertices(m, vmask, {0.f, action == mp::kActMovePos ? 0.2f : -0.2f, 0.f}, ed.meshSnapOn ? 0.25f : 0.f, ed.meshMirrorAxis);
       });
-      break;
+      return true;
     case mp::kActRotatePos:
       editor::meshPointsApply(ed, "Mesh Editor: rotated selection 15 deg.", nullptr, [&](tool::Mesh& m) {
         auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], edgesShown);
-        me::expandMaskToCoincident(m, vmask);   // gira os coincidentes juntos: a face nao descola
-        const tool::Vec3 piv = me::computePivot(m, vmask, static_cast<me::PivotMode>(ed.meshPivotMode));
-        return me::rotateVertices(m, vmask, 1, 15.f, piv);
+        me::expandMaskToCoincident(m, vmask);
+        return me::rotateVertices(m, vmask, 1, 15.f, me::computePivot(m, vmask, static_cast<me::PivotMode>(ed.meshPivotMode), ed.meshCursor3D));
       });
-      break;
+      return true;
     case mp::kActScaleUp: case mp::kActScaleDown:
       editor::meshPointsApply(ed, "Mesh Editor: scaled selection.", nullptr, [&](tool::Mesh& m) {
         auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], edgesShown);
-        me::expandMaskToCoincident(m, vmask);   // escala os coincidentes juntos: a face nao descola
-        const tool::Vec3 piv = me::computePivot(m, vmask, static_cast<me::PivotMode>(ed.meshPivotMode));
-        const float f = r.action == mp::kActScaleUp ? 1.15f : 0.87f;
-        return me::scaleVertices(m, vmask, {f, f, f}, piv);
+        me::expandMaskToCoincident(m, vmask);
+        const float f = action == mp::kActScaleUp ? 1.15f : 0.87f;
+        return me::scaleVertices(m, vmask, {f, f, f}, me::computePivot(m, vmask, static_cast<me::PivotMode>(ed.meshPivotMode), ed.meshCursor3D));
       });
-      break;
-    case mp::kActInset: editor::meshOpBegin(ed, editor::kMeshOpInset); break;       // I: modal
-    case mp::kActBevel: editor::meshOpBegin(ed, editor::kMeshOpBevel); break;       // Ctrl+B: modal
-    case mp::kActLoopCut: editor::meshOpBegin(ed, editor::kMeshOpLoopCut); break;   // Ctrl+R: modal, pela aresta selecionada
+      return true;
+    case mp::kActCyclePivot: ed.meshPivotMode = (ed.meshPivotMode + 1) % 3; return true;
+    case mp::kActCursorToSel:
+      if (curMesh) {
+        const auto vmask = me::selectedVertexMask(*curMesh, mode, ed.meshSel[mode], edgesShown);
+        me::cursorToSelection(*curMesh, vmask, ed.meshCursor3D);
+      }
+      return true;
+    case mp::kActCursorToOrigin: ed.meshCursor3D = {0.f, 0.f, 0.f}; return true;
+    case mp::kActApplyTransform:
+      if (editor::mesh_poly::PolyRing::PoseStep pose{true}; editor::meshPointsApply(ed, "Mesh Editor: applied object transform.", nullptr, [&](tool::Mesh& m) {
+        auto* tr = ed.scene.world().get<ed_::Transform>(sel);
+        if (!tr) return false;
+        pose.before = {tr->rot[0], tr->rot[1], tr->rot[2], tr->scale[0], tr->scale[1], tr->scale[2]};
+        m = me::applyTransformToMesh(m, {tr->scale[0], tr->scale[1], tr->scale[2]}, {tr->rot[0], tr->rot[1], tr->rot[2]});
+        tr->scale[0] = tr->scale[1] = tr->scale[2] = 1.f;
+        tr->rot[0] = tr->rot[1] = tr->rot[2] = 0.f;
+        return true;
+      })) ed.meshRing.setCurPose(pose);
+      return true;
+    default: return false;
+  }
+}
+
+bool applyMeshPolyAction(Editor& ed, int mode, int action) {
+  namespace mp = editor::mesh_editor_panel;
+  namespace mpoly = editor::mesh_poly;
+  switch (action) {
     case mp::kActSubdivide:
       editor::meshPolyApply(ed, "Mesh Editor: subdivided faces.", "Mesh Editor: select faces (Face mode) to subdivide.",
         [](mpoly::PolyMesh& p, const mpoly::ElementSel& s, std::vector<std::uint8_t>* out) { return mpoly::subdivideFaces(p, s.faces, out); });
-      break;
+      return true;
     case mp::kActFillHoles:
       editor::meshPolyApply(ed, "Mesh Editor: filled holes.", "Mesh Editor: no open holes found.",
         [](mpoly::PolyMesh& p, const mpoly::ElementSel&, std::vector<std::uint8_t>*) { return mpoly::fillHoles(p) > 0; });
-      break;
+      return true;
     case mp::kActMergeCenter:
       editor::meshPolyApply(ed, "Mesh Editor: merged vertices.", "Mesh Editor: select 2+ vertices to merge.",
         [mode](mpoly::PolyMesh& p, const mpoly::ElementSel& s, std::vector<std::uint8_t>*) { return mpoly::mergeVerts(p, mpoly::vertsOfSel(p, s, mode)) > 0; });
-      break;
-    case mp::kActRemoveDoubles: editor::meshPolyWeld(ed, 1e-4f); break;   // Alt+M: merge by distance
-    case mp::kActDissolve:   // Ctrl+X: vertices (n-gon ao redor), arestas (une as 2 faces) ou faces (funde a selecao)
+      return true;
+    case mp::kActRemoveDoubles: editor::meshPolyWeld(ed, 1e-4f); return true;
+    case mp::kActDissolve:
       editor::meshPolyApply(ed, "Mesh Editor: dissolved selection.", "Mesh Editor: select vertices, edges or faces to dissolve.",
         [mode](mpoly::PolyMesh& p, const mpoly::ElementSel& s, std::vector<std::uint8_t>*) {
-          if (mode == 0) return mpoly::dissolveVerts(p, s.verts) > 0;
-          return mpoly::dissolveEdges(p, mode == 1 ? s.edges : mpoly::edgesBetweenSelected(p, s.faces)) > 0;
+          return mode == 0 ? mpoly::dissolveVerts(p, s.verts) > 0
+                           : mpoly::dissolveEdges(p, mode == 1 ? s.edges : mpoly::edgesBetweenSelected(p, s.faces)) > 0;
         });
-      break;
-    case mp::kActTrisToQuads: meshTrisToQuads(ed); break;   // Alt+J
-    case mp::kActDeleteFaces:   // apaga o que o modo mostra: vertices, arestas ou faces
+      return true;
+    case mp::kActTrisToQuads: meshTrisToQuads(ed); return true;
+    case mp::kActDeleteFaces:
       editor::meshPolyApply(ed, "Mesh Editor: deleted selection.", "Mesh Editor: nothing selected to delete.",
         [mode](mpoly::PolyMesh& p, const mpoly::ElementSel& s, std::vector<std::uint8_t>*) {
           if (mode == 0) return mpoly::deleteVerts(p, s.verts) > 0;
           return (mode == 1 ? mpoly::deleteEdges(p, s.edges) : mpoly::deleteFaces(p, s.faces)) > 0;
         });
-      break;
+      return true;
     case mp::kActRecalcNormals:
       editor::meshPolyApply(ed, "Mesh Editor: normals recalculated outwards.", "Mesh Editor: normals already point outwards.",
         [](mpoly::PolyMesh& p, const mpoly::ElementSel&, std::vector<std::uint8_t>*) { return mpoly::orientOutward(p) > 0; });
-      break;
-    case mp::kActFlipNormals: editor::meshPolyFlip(ed); break;   // Alt+N
+      return true;
+    case mp::kActFlipNormals: editor::meshPolyFlip(ed); return true;
     case mp::kActShadeSmooth: case mp::kActShadeFlat:
-      editor::meshPolyApply(ed, r.action == mp::kActShadeSmooth ? "Mesh Editor: shade smooth." : "Mesh Editor: shade flat.", "Mesh Editor: shading is already like this.",
-        [smooth = r.action == mp::kActShadeSmooth](mpoly::PolyMesh& p, const mpoly::ElementSel&, std::vector<std::uint8_t>*) {
+      editor::meshPolyApply(ed, action == mp::kActShadeSmooth ? "Mesh Editor: shade smooth." : "Mesh Editor: shade flat.", "Mesh Editor: shading is already like this.",
+        [smooth = action == mp::kActShadeSmooth](mpoly::PolyMesh& p, const mpoly::ElementSel&, std::vector<std::uint8_t>*) {
           return std::exchange(p.smooth, smooth) != smooth;
         });
-      break;
+      return true;
     case mp::kActDeleteLoose:
       editor::meshPolyApply(ed, "Mesh Editor: loose geometry removed.", "Mesh Editor: no loose vertices.",
         [](mpoly::PolyMesh& p, const mpoly::ElementSel&, std::vector<std::uint8_t>*) {
@@ -568,13 +546,31 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& as
           p.compact();
           return p.v.size() != before;
         });
-      break;
-    case mp::kActGizmoMove: ed.meshGizmoMode = 0; break;     // G/R/S e os botoes do trilho escolhem o modo do gizmo
+      return true;
+    default: return false;
+  }
+}
+
+void applyMeshViewMatAction(Editor& ed, tool::Entity sel, const tool::Mesh* curMesh, int mode,
+                            const std::vector<std::pair<tool::u32, tool::u32>>& edgesShown, int action) {
+  namespace mp = editor::mesh_editor_panel;
+  namespace me = editor::mesh_edit;
+  namespace mpoly = editor::mesh_poly;
+  switch (action) {
+    case mp::kActExtrude: editor::meshOpBegin(ed, editor::kMeshOpExtrude); break;
+    case mp::kActInset: editor::meshOpBegin(ed, editor::kMeshOpInset); break;
+    case mp::kActBevel: editor::meshOpBegin(ed, editor::kMeshOpBevel); break;
+    case mp::kActLoopCut: editor::meshOpBegin(ed, editor::kMeshOpLoopCut); break;
+    case mp::kActUndo: editor::meshStep(ed, -1); break;
+    case mp::kActRedo: editor::meshStep(ed, 1); break;
+    case mp::kActSave: meshSave(ed); break;
+    case mp::kActExportObj: if (curMesh) editor::meshExport(ed, sel, ".obj", me::toObj(*curMesh)); break;
+    case mp::kActExportGltf: if (curMesh) editor::meshExport(ed, sel, ".gltf", me::toGltf(*curMesh)); break;
+    case mp::kActGizmoMove: ed.meshGizmoMode = 0; break;
     case mp::kActGizmoRotate: ed.meshGizmoMode = 1; break;
     case mp::kActGizmoScale: ed.meshGizmoMode = 2; break;
     case mp::kActToggleSnap: ed.meshSnapOn = !ed.meshSnapOn; break;
     case mp::kActCycleMirrorAxis: ed.meshMirrorAxis = ed.meshMirrorAxis >= 2 ? -1 : ed.meshMirrorAxis + 1; break;
-    case mp::kActCyclePivot: ed.meshPivotMode = (ed.meshPivotMode + 1) % 3; break;
     case mp::kActToggleWireframe: ed.meshWireframe = !ed.meshWireframe; break;
     case mp::kActToggleXRay: ed.meshXRay = !ed.meshXRay; break;
     case mp::kActToggleUvChecker: ed.meshUvChecker = !ed.meshUvChecker; break;
@@ -598,19 +594,16 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& as
       break;
     case mp::kActUvRotate90:
       editor::meshPointsApply(ed, "Mesh Editor: rotated UVs 90 deg.", nullptr, [&](tool::Mesh& m) {
-        const auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], edgesShown);
-        return me::transformUvs(m, vmask, 0.f, 0.f, 90.f, 1.f, 1.f);
+        return me::transformUvs(m, me::selectedVertexMask(m, mode, ed.meshSel[mode], edgesShown), 0.f, 0.f, 90.f, 1.f, 1.f);
       });
       break;
     case mp::kActUvScaleUp:
       editor::meshPointsApply(ed, "Mesh Editor: scaled UVs.", nullptr, [&](tool::Mesh& m) {
-        const auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], edgesShown);
-        return me::transformUvs(m, vmask, 0.f, 0.f, 0.f, 1.25f, 1.25f);
+        return me::transformUvs(m, me::selectedVertexMask(m, mode, ed.meshSel[mode], edgesShown), 0.f, 0.f, 0.f, 1.25f, 1.25f);
       });
       break;
     case mp::kActMatAddSlot: {
-      me::MaterialSlot slot;
-      slot.name = "Mat " + std::to_string(ed.meshMaterials.slots.size());
+      me::MaterialSlot slot{"Mat " + std::to_string(ed.meshMaterials.slots.size()), {}, {0.7f, 0.7f, 0.7f, 1.f}};
       const float hue = static_cast<float>((ed.meshMaterials.slots.size() * 67) % 360) / 360.f;
       slot.baseColor[0] = 0.45f + 0.45f * std::fabs(std::sin(hue * 6.28f));
       slot.baseColor[1] = 0.45f + 0.45f * std::fabs(std::sin((hue + 0.33f) * 6.28f));
@@ -627,20 +620,39 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& as
     case mp::kActMatSelect:
       if (curMesh) me::selectByMaterialSlot(ed.meshMaterials, curMesh->idx.size() / 3, static_cast<std::uint16_t>(std::max(0, ed.meshActiveMatSlot)), ed.meshSel[2]);
       break;
-    case mp::kActApplyTransform:
-      if (editor::mesh_poly::PolyRing::PoseStep pose{true}; editor::meshPointsApply(ed, "Mesh Editor: applied object transform.", nullptr, [&](tool::Mesh& m) {
-        auto* tr = ed.scene.world().get<ed_::Transform>(sel);
-        if (!tr) return false;
-        pose.before = {tr->rot[0], tr->rot[1], tr->rot[2], tr->scale[0], tr->scale[1], tr->scale[2]};
-        m = me::applyTransformToMesh(m, {tr->scale[0], tr->scale[1], tr->scale[2]}, {tr->rot[0], tr->rot[1], tr->rot[2]});
-        tr->scale[0] = tr->scale[1] = tr->scale[2] = 1.f;
-        tr->rot[0] = tr->rot[1] = tr->rot[2] = 0.f;
-        return true;
-      })) ed.meshRing.setCurPose(pose);
-      break;
     default: break;
   }
-  ed.meshYaw -= r.orbitX * 0.01f;   // mesmo sentido da Scene (yaw -= dx): com += o giro horizontal ficava invertido
+}
+
+void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& asked) {
+  if (asked.help) editor::openHelp("mesh_editor");
+  const editor::mesh_editor_panel::Requests r = lockedMeshRequests(ed, asked);
+  namespace mp = editor::mesh_editor_panel;
+  if (ed.meshOp.kind && (!(ed.showEditMesh || ed.meshSceneEdit) || !(ed.selected == ed.meshRingOwner))) editor::meshOpEnd(ed, false);
+  if (ed.meshOp.kind) {
+    editor::meshOpUpdate(ed, r.opDx, r.opKeys);
+    if (r.opEnd != 0) editor::meshOpEnd(ed, r.opEnd == 1);
+    if (r.close) { editor::meshOpEnd(ed, false); ed.showEditMesh = false; }
+    return;
+  }
+  if (r.setMode >= 0 && r.setMode < mp::kModeCount) ed.meshMode = r.setMode;
+  applyMeshGizmo(ed, r, std::clamp(ed.meshMode, 0, 2));
+  if (r.selectMatSlot >= 0 && static_cast<std::size_t>(r.selectMatSlot) < ed.meshMaterials.slots.size())
+    ed.meshActiveMatSlot = r.selectMatSlot;
+
+  const tool::Entity sel = ed.selected;
+  loadMeshSlots(ed, sel);
+  const auto* mr = ed.scene.world().alive(sel) ? ed.scene.world().get<ed_::MeshRenderer>(sel) : nullptr;
+  const tool::Mesh* curMesh = mr ? ed.meshOf(*mr) : nullptr;
+  const int mode = std::clamp(ed.meshMode, 0, 2);
+  const auto edgesShown = curMesh && r.action >= 0 ? editor::meshTopology(ed, *curMesh).edges : std::vector<std::pair<tool::u32, tool::u32>>{};
+
+  if (r.action >= 0 && !applyMeshSelAction(ed, curMesh, mode, r.action) &&
+      !applyMeshTransformAction(ed, sel, curMesh, mode, edgesShown, r.action) &&
+      !applyMeshPolyAction(ed, mode, r.action)) {
+    applyMeshViewMatAction(ed, sel, curMesh, mode, edgesShown, r.action);
+  }
+  ed.meshYaw -= r.orbitX * 0.01f;
   ed.meshPitch = std::clamp(ed.meshPitch + r.orbitY * 0.01f, -1.5f, 1.5f);
   ed.meshDist = std::clamp(ed.meshDist * std::pow(0.9f, r.zoom), 0.3f, 200.f);
   if (r.select) {
@@ -649,7 +661,6 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& as
     if (r.selectIndex >= 0 && static_cast<std::size_t>(r.selectIndex) < f.size()) {
       const std::uint8_t nextVal = r.selectAdd ? static_cast<std::uint8_t>(f[static_cast<std::size_t>(r.selectIndex)] ^ 1) : std::uint8_t{1};
       if (mode == 2 && curMesh) {
-        // Modo Face: a face clicada inteira, e so ela. O grupo coplanar juntava as partes de um corte ou de uma subdivisao.
         const auto& triFace = editor::meshTopology(ed, *curMesh).triFace;
         const auto hit = static_cast<std::size_t>(r.selectIndex);
         for (std::size_t t = 0; t < triFace.size() && t < f.size(); ++t)

@@ -2,7 +2,7 @@
 
 > Medido em 23/12/2026, no código posterior ao commit `1097b3a`, **com o build de 23/12**. Leis: [`140_LEIS_DE_ENGENHARIA.md`](../140_LEIS_DE_ENGENHARIA.md). Ordem de trabalho: [plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
 
-> **Conferido em 25/12/2026 (build 33):** só o tamanho dos arquivos (lei 13) e o verificador, com 0 pioras. `components.hpp` saiu da lista: caiu para 737 linhas. A lei 34 (função de até 80 linhas) ganhou um contador, `tools/leis/function_lines.py`, que o verificador ainda não chama. As demais classificações são de 23/12.
+> **Conferido em 26/12/2026 (varredura estática sem build):** `python tools/leis/check_laws.py` = `13: 13, 15: 0, 32: 0, 36: 8, 136: 0 | pioras: 0`. `components.hpp` caiu para 738 linhas (fora da lista). Medição de `function_lines.py` nas pastas principais e `coupling.py` nos 3 monólitos adicionada nas leis 13, 14, 34, 36 e 136. As demais classificações sem nova medição permanecem de 23/12.
 
 **A engine ainda não cumpre as leis.** Das 100 obrigatórias, 13 estão cumpridas, 34 em parte, 17 não, e 32 nunca foram medidas.
 
@@ -49,22 +49,22 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 
 `python tools/leis/check_laws.py` compara o código com `tools/leis/baseline.json`. A dívida antiga é tolerada e só pode diminuir. Os testes `Laws.Check` e `Laws.SelfTest` rodam no `ctest`.
 
-<details><summary>Arquivos acima de 1.200 linhas</summary>
+<details><summary>Arquivos acima de 1.200 linhas (13 arquivos em 26/12/2026)</summary>
 
 | Arquivo | Linhas |
 |---|---:|
 | `engine/render/include/tool/render/gpu_renderer.hpp` | 5.020 |
-| `apps/editor/editor_state.hpp` | 3.579 |
+| `apps/editor/editor_state.hpp` | 3.540 |
 | `engine/rhi_diligent/src/diligent_device.cpp` | 2.336 |
-| `apps/editor/main.cpp` | 2.208 |
+| `apps/editor/main.cpp` | 2.207 |
 | `apps/editor/shader_graph_panel.hpp` | 1.755 |
 | `third_party/SpriteUi/tests/test_main.cpp` | 1.637 |
-| `apps/editor/sprite_editor_panel.hpp` | 1.351 |
 | `third_party/SpriteUi/tests/Visual/ElementCaptures.cpp` | 1.504 |
-| `apps/editor/console_commands.hpp` | 1.371 |
 | `tests/test_render.cpp` | 1.410 |
+| `apps/editor/console_commands.hpp` | 1.371 |
+| `apps/editor/sprite_editor_panel.hpp` | 1.351 |
 | `apps/editor/coding_panel.hpp` | 1.296 |
-| `apps/editor/scenes_spriteui.hpp` | 1.219 |
+| `apps/editor/scenes_spriteui.hpp` | 1.215 |
 | `engine/render/include/tool/render/soft_renderer.hpp` | 1.208 |
 
 </details>
@@ -92,8 +92,8 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 
 | Lei | Enunciado | Situação | Evidência |
 |---:|---|---|---|
-| 13 | Nenhum arquivo fonte pode ultrapassar 1.200 linhas. | Não cumpre | 14 arquivos acima do limite (lista abaixo). O verificador impede que cresçam |
-| 14 | Todo monólito (`gpu_renderer.hpp`, `selftest.hpp`, `editor_state.hpp`) deve ser quebrado em no máximo 6 meses. | Não cumpre | `gpu_renderer.hpp` 5.021, `editor_state.hpp` 3.753 linhas. `selftest.hpp` dividido em 23/12. Blocos E e F |
+| 13 | Nenhum arquivo fonte pode ultrapassar 1.200 linhas. | Não cumpre | 13 arquivos acima de 1.200L em 26/12/2026 (`check_laws.py`: `13: 13`, `pioras: 0`). Lista atualizada acima |
+| 14 | Todo monólito (`gpu_renderer.hpp`, `selftest.hpp`, `editor_state.hpp`) deve ser quebrado em no máximo 6 meses. | Não cumpre | Medição em 26/12/2026: `gpu_renderer.hpp` 5.020L (`GpuRenderer`: 510 campos tocados, 220 funções; `release` 314 campos, `end` 239 campos), `editor_state.hpp` 3.540L (`Editor`: 124 campos tocados, 136 funções; `renderScene` 1.299L/91 campos), `diligent_device.cpp` 2.336L (`DiligentDevice`: 63 campos, 88 funções). `selftest.hpp` dividido em 23/12 |
 | 15 | A regra de dependência “para baixo” deve ser enforceada por ferramenta (ou script de CI). | Cumpre | `tools/leis/check_laws.py` reprova dependência para cima. Roda no `ctest`; não há CI |
 | 16 | O núcleo (`engine/core` + `engine/ecs` + `engine/rhi`) deve compilar e passar testes sem o editor. | Parcial | O preset `test` compila sem o editor. Não foi executado nesta rodada |
 | 17 | Interfaces públicas devem ser estáveis. Mudanças que quebram a API pública exigem major version bump. | Não cumpre | Versão fixa em 1.0.0. Nada acusa quebra da API pública |
@@ -118,9 +118,9 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 | 31 | Proibido código “temporário” que fica mais de 14 dias. | Não medido | — |
 | 32 | TODO e FIXME devem ter responsável e data de expiração. | Cumpre | Nenhum TODO, FIXME ou HACK solto; verificação automática |
 | 33 | Magic numbers são proibidos em código de produção. Use named constants ou enums. | Não medido | — |
-| 34 | Funções com mais de 80 linhas devem ser justificadas ou quebradas. | Não cumpre | Falta ferramenta que meça tudo. Na Newtoon, as funções longas dos arquivos 3D, o `Step` do 2D e o `ConvexCollide` foram divididos ([005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md)); na SpriteUI restam seis ([004](../processos/004_SPRITEUI.md)) |
+| 34 | Funções com mais de 80 linhas devem ser justificadas ou quebradas. | Não cumpre | `tools/leis/function_lines.py` em 26/12/2026: `apps/editor` (produção) 113 funções > 80L (`Editor::renderScene` 1.299L, `helpScriptTopics` 735L, `drawIcon` 354L) + 43 em `apps/editor/tests`; `engine/render` 19 funções > 80L (10 em `gpu_renderer.hpp`, maior `end` 891L); `engine/rhi_diligent` 3 funções > 80L (todas em `diligent_device.cpp`, maior 109L); `engine/ecs` 0 funções > 80L |
 | 35 | Complexidade ciclomática acima de 15 em funções críticas deve ser reduzida. | Não medido | Falta ferramenta |
-| 36 | Nunca use `new`/`delete` cru em código novo. Prefira containers e smart pointers da engine. | Parcial | O verificador aponta 8 arquivos: 1 na engine (`sdl_window.cpp`), 1 em teste da engine e 6 na PSS, onde parte é entregue na hora a ponteiro inteligente |
+| 36 | Nunca use `new`/`delete` cru em código novo. Prefira containers e smart pointers da engine. | Parcial | `check_laws.py` em 26/12/2026: 8 arquivos (17 ocorrências): `engine/platform/src/sdl_window.cpp` (2), `tests/test_ai_core.cpp` (2) e 6 arquivos em `third_party/PrincipiaSound` (13 ocorrências no total) |
 | 37 | Todos os erros recuperáveis devem usar o sistema de diagnósticos `TOOL-Exxx`. | Parcial | O sistema `TOOL-xxx` existe. A cobertura não foi medida |
 | 38 | Logs de erro devem conter contexto suficiente para reproduzir o problema. | Não medido | — |
 | 39 | Código morto deve ser removido, não comentado. | Parcial | 9 shaders antigos sem uso em `assets/shaders/`. Sistemas usados só por testes: SimLod, ReSTIR, névoa por froxel e atlas de sombras. Juntas, ragdoll e rodas da Newtoon, antes sem uso, agora funcionam no editor. XPBD, `SkeletalPhysicsSolver` e `DynamicBone` têm teste, mas nenhum uso no editor. Motor de veículo e `MoveKinematic` (24/12) têm teste na biblioteca; o editor ainda não os usa |
@@ -265,7 +265,7 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 | 133 | Estados inválidos detectados em runtime devem ser reportados com `TOOL-Exxx` e, se possível, recuperados. | Parcial | Existe em várias áreas, sem medição |
 | 134 | Serialização deve ser resiliente a campos novos e campos removidos (forward/backward compatibility básica). | Parcial | Campo ausente usa o padrão. Versão futura não foi testada |
 | 135 | O sistema de device lost deve ser testado sob condições reais (TDR, remoção de GPU, etc.). | Parcial | Remoção forçada em D3D12 e erro simulado em Vulkan. Nenhum TDR real |
-| 136 | Nunca engula exceções silenciosamente em código de produção. | Parcial | Os leitores de partículas agora avisam (`TOOL-W161`). Resta 1 ponto: tamanho de sprite em `editor_workspace_panels.hpp` |
+| 136 | Nunca engula exceções silenciosamente em código de produção. | Cumpre (automático) | `check_laws.py` em 26/12/2026: `136: 0` (0 ocorrências em código de produção) |
 
 ### Sustentabilidade Solo e Longo Prazo
 

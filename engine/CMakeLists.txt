@@ -121,7 +121,14 @@ endif()
 
 # Backend grafico real (Diligent). Vulkan/OpenGL, D3D11 e D3D12 opcionais no Windows.
 if(TOOL_WITH_DILIGENT)
-  add_library(tool_rhi_diligent STATIC rhi_diligent/src/diligent_device.cpp rhi_diligent/src/lightprism_bridge.cpp)
+  add_library(tool_rhi_diligent STATIC
+    rhi_diligent/src/diligent_device.cpp
+    rhi_diligent/src/diligent_device_init.cpp
+    rhi_diligent/src/diligent_commands.cpp
+    rhi_diligent/src/diligent_pipeline_cache.cpp
+    rhi_diligent/src/diligent_resources.cpp
+    rhi_diligent/src/diligent_rt.cpp
+    rhi_diligent/src/lightprism_bridge.cpp)
   target_include_directories(tool_rhi_diligent PUBLIC rhi_diligent/include)
   target_link_libraries(tool_rhi_diligent PUBLIC tool_rhi)
   set(_dl_libs Diligent-GraphicsEngineVk-static Diligent-GraphicsEngineOpenGL-static)

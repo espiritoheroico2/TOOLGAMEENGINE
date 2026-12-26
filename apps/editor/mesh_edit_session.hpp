@@ -444,7 +444,7 @@ inline bool meshGizmoBegin(Editor& ed, tool::Entity e, std::vector<std::uint8_t>
   auto* mr = ed.scene.world().alive(e) ? ed.scene.world().get<MeshRenderer>(e) : nullptr;
   const tool::Mesh* cur = mr ? ed.meshOf(*mr) : nullptr;
   if (!cur || cur->pos.empty()) return false;
-  const tool::Vec3 piv = mesh_edit::computePivot(*cur, mask, static_cast<mesh_edit::PivotMode>(ed.meshPivotMode));
+  const tool::Vec3 piv = mesh_edit::computePivot(*cur, mask, static_cast<mesh_edit::PivotMode>(ed.meshPivotMode), ed.meshCursor3D);
   const tool::Mat4 world = ed.worldMat(e);
   if (!mesh_edit::gizmoBegin(ed.meshDrag, *cur, std::move(mask), piv, world, inverseAffine(world), mode, handle, mouse0, g, eye,
                              localAxes, ed.meshMirrorAxis))
