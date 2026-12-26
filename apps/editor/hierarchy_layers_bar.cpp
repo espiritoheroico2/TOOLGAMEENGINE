@@ -170,7 +170,7 @@ bool isUserLayerTab(std::uint32_t id) {
     return id != kAllTab && id != 0u && id != kPlusTab;
 }
 
-SU::Vec4 layerTabBg(std::uint32_t id, bool selected, bool drop, const HierarchyPanel::Colors& colors) {
+SU::Vec4 layerTabBg(std::uint32_t id, bool selected, bool drop, const Colors& colors) {
     if (drop) return colors.dropOn;
     if (isUserLayerTab(id)) return sui::PaletteColor(editor::palette::layerTabColor(id, selected, editor::palette::active()));
     return selected ? colors.rowSel : colors.btn;

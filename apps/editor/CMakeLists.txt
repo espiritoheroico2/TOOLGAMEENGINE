@@ -623,7 +623,7 @@ add_test(NAME Editor.WorldBuilder COMMAND editor_world_builder_tests)
 # Modelo da janela Hierarchy (hierarchy_model.hpp): arvore, selecao por id, teclas e faixa visivel.
 add_executable(editor_hierarchy_model_tests tests/test_hierarchy_model.cpp)
 target_include_directories(editor_hierarchy_model_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(editor_hierarchy_model_tests PRIVATE SpriteUi::SpriteUI)
+target_link_libraries(editor_hierarchy_model_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
 add_test(NAME Editor.HierarchyModel COMMAND editor_hierarchy_model_tests)
 
 # Indice id -> posicao do Sync (mesmos ids, reordenados, removidos, novos, rotulo alterado).

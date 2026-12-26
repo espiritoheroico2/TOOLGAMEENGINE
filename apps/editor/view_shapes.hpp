@@ -37,7 +37,7 @@ inline Color rgbaF(float r, float g, float b, float a) {
   return Rgba(q(r), q(g), q(b), q(a));
 }
 
-enum class ShapeKind : std::uint8_t { Line, RoundRect, RoundRectTop, CircleFilled, Ring, Triangle, Text, Panel, Image, PushClip, PopClip };
+enum class ShapeKind : std::uint8_t { Line, RoundRect, CircleFilled, Ring, Triangle, Text, Panel, Image, RoundRectTop, PushClip, PopClip };
 
 // Uma forma. Campos sem uso no tipo ficam zerados: a/b = pontos, c = terceiro ponto (triangulo), r = raio, espessura
 // ou largura maxima do texto, radius = cantos (retangulo e painel), size = fonte (texto), centered = texto centrado

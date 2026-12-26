@@ -43,17 +43,19 @@ int FinishInspectorTagsTests(const editor::sui::TextAtlasSet& text, editor::sui:
   editor::MeshRenderer mr;
   mr.shape = 3;
   mr.node = 0;
-  editor::PartInfo part{0, "Body", {1.f, 1.f, 1.f}, 0.5f, 0.f, ""};
+  editor::PartOverrides ovs;
+  ovs.items.push_back(editor::PartOverride{0});
   IP::Context pctx;
   pctx.hasObject = true;
   pctx.mesh = &mr;
-  pctx.parts = {part};
+  pctx.overrides = &ovs;
+  pctx.parts = {{0, "Body"}};
   IP::InspectorPanel pPanel(text, renderer);
   pPanel.setAllSections(true);
   const float ph = pPanel.prepare(pctx, h, 300.f);
   (void)pPanel.draw(nullptr, {0.f, 0.f, 300.f, ph}, {0.f, 0.f, 300.f, ph}, true);
   bool droppedPart = false;
-  for (float y = 20.f; y < ph && !droppedPart; y += 10.f) droppedPart = pPanel.tryDrop(200.f, y, "asset-image", "Images/part.png");
+  for (float y = 20.f; y < ph && gotPart.empty(); y += 10.f) droppedPart = pPanel.tryDrop(200.f, y, "asset-image", "Images/part.png");
   Check(droppedPart && gotPart == "Images/part.png", "BUG-305: partTextureRow aceita drop de asset-image");
   return editor::tests::finish(gFailures);
 }

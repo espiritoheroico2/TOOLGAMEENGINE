@@ -267,8 +267,8 @@ private:
   static std::uint32_t pushSubClip(PaintList& out, std::uint32_t curClip, Pixel a, Pixel b) {
     if (!out.clips || curClip >= out.clips->size()) return curClip;
     const SR::ClipRectGPU& p = (*out.clips)[curClip];
-    const float x0 = std::max(p.x0, std::min(a.x, b.x)), y0 = std::max(p.y0, std::min(a.y, b.y));
-    const float x1 = std::min(p.x1, std::max(a.x, b.x)), y1 = std::min(p.y1, std::max(a.y, b.y));
+    const float x0 = std::max(p.minX, std::min(a.x, b.x)), y0 = std::max(p.minY, std::min(a.y, b.y));
+    const float x1 = std::min(p.maxX, std::max(a.x, b.x)), y1 = std::min(p.maxY, std::max(a.y, b.y));
     out.clips->push_back(SR::ClipRectGPU{x0, y0, std::max(x0, x1), std::max(y0, y1)});
     return static_cast<std::uint32_t>(out.clips->size() - 1);
   }

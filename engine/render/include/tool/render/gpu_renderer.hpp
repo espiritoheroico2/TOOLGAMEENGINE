@@ -1528,6 +1528,7 @@ private:
 
   // Passe de espelhos (antes do opaco). Para cada espelho ativo, visivel, dentro de maxDist e de frente para a camera:
   // renderiza no alvo do espelho tanto a lista da CPU quanto o Entity Manager / cena persistente (GPU) e o Skybox.
+  struct MirrorDraw { const GpuMesh* mesh = nullptr; Mat4 world; render::mirror::Settings s; u32 drawIndex = ~0u; };
   struct MirrorRun { u32 first, count; const Draw* d; };
   void collectMirrorCpuDraws(u32 i, const MirrorDraw& md, const render::mirror::Plane& pl, std::vector<MirrorRun>& runs);
   void setupMirrorEmAndPersist(u32 i, const MirrorDraw& md, const render::mirror::Plane& pl,
@@ -1827,7 +1828,6 @@ private:
   std::vector<u32> mvMovedScratch_;
   // ---- Espelho planar (docs/planos/54) ----
   static constexpr u32 kMaxMirrors = 4;   // espelhos por quadro: cada um renderiza a cena de novo, na sua escala
-  struct MirrorDraw { const GpuMesh* mesh = nullptr; Mat4 world; render::mirror::Settings s; u32 drawIndex = ~0u; };
   std::vector<MirrorDraw> mirrors_;
   bool mirrorReady_ = false;
   rhi::TextureId reflColor_[kMaxMirrors], reflDepth_[kMaxMirrors];

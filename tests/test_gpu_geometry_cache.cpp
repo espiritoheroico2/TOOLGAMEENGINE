@@ -31,7 +31,7 @@ public:
   rhi::TextureId createTexture(const rhi::TextureDesc&, const void*) override { return kNullHandle; }
   rhi::ShaderId createShader(const rhi::ShaderDesc&) override { return kNullHandle; }
   rhi::PipelineId createPipeline(const rhi::PipelineDesc&) override { return kNullHandle; }
-  void destroy(rhi::Handle h) override {
+  void destroy(Handle h) override {
     if (!h.isNull()) ++buffersDestroyed;
   }
   void updateBuffer(rhi::BufferId b, const void*, size_t) override {

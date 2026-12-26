@@ -17,7 +17,7 @@ bool View::updateScrollbar(const FrameInput& in) {
   return barUse;
 }
 
-SR::FramePacket View::buildFramePacket(const FrameInput& in, SU::LayoutScene& scene) {
+SR::FramePacket View::buildFramePacket(const FrameInput& in, SU::SceneExtractionResult& scene) {
   for (auto& item : scene.renderItems) {
     if (const auto* visual = bridge_.GetVisual(item.handle)) {
       item.tintPremultipliedLinear = visual->tintPremultipliedLinear;
@@ -717,7 +717,7 @@ void View::tryConfirm(std::vector<Action>& actions) {
   }
   const std::string problem = AM::NameProblemFor(state_, state_.name);
   if (!problem.empty()) {
-    state_.status = T(problem);
+    state_.status = T(problem.c_str());
     return;
   }
   state_.status.clear();

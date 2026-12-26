@@ -705,8 +705,7 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
   scene_layers::load(w, e, j);
   scene_io::loadLegacyParticles(w, e, j);
   scene_io::loadParticles(w, e, j);
-  const int defOrder = static_cast<int>(e.index);
-  w.add<HierOrder>(e, HierOrder{j.has("hierOrder") ? static_cast<int>(j["hierOrder"].asNumber(defOrder)) : defOrder});
+  if (j.has("hierOrder")) w.add<HierOrder>(e, HierOrder{static_cast<int>(j["hierOrder"].asNumber(0.0))});
   return e;
 }
 

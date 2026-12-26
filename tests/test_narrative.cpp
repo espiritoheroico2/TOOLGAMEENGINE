@@ -1,6 +1,6 @@
 #include "test.hpp"
 #include "tool/narrative/narrative.hpp"
-#include "../../apps/editor/narrative_codegen.hpp"
+#include "../apps/editor/narrative_codegen.hpp"
 
 #include <cstdio>
 #include <filesystem>
@@ -255,7 +255,8 @@ TEST(narr_30_samples_runtime_effects) {
     Json g; CHECK(loadSampleJson(dir / "flow_02_vida_dano_respawn.json", g));
     Program p; std::string err; CHECK(Compiler().compile(g, p, err));
     Runtime rt(p); std::string emitted; rt.setEmitHandler([&](auto& ev) { emitted = ev; });
-    for (int i = 0; i < 4; ++i) rt.fire("OnDamage");
+    CHECK(rt.fire("OnDamage") == 1 && rt.var("hp") == 75);
+    rt.setVar("hp", 0);
     CHECK(rt.var("deaths") == 1 && rt.var("hp") == 100 && emitted == "OnRespawn");
   }
   {

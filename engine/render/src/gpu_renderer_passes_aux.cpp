@@ -44,7 +44,7 @@ void GpuRenderer::appendShadowInstances(ShadowQueue& queue) {
   }
 }
 
-GpuRenderer::PointFaceSignature GpuRenderer::pointShadowFaceSignature(const ShadowLight& light, u32 face, const ShadowQueue& queue) const {
+PointFaceSignature GpuRenderer::pointShadowFaceSignature(const ShadowLight& light, u32 face, const ShadowQueue& queue) const {
   std::uint64_t lightHash = 1469598103934665603ull;
   std::uint64_t casterHash = 1469598103934665603ull;
   auto mixLightU = [&](std::uint64_t value) { lightHash ^= value; lightHash *= 1099511628211ull; };
@@ -222,7 +222,7 @@ bool GpuRenderer::runGpuCull(size_t opaqueCount, const render::Frustum& fr) {
   return true;
 }
 
-GpuRenderer::HizSet* GpuRenderer::ensureHiz() {
+HizSet* GpuRenderer::ensureHiz() {
   const u64 key = (static_cast<u64>(w_) << 32) | h_;
   auto it = hizSets_.find(key);
   if (it == hizSets_.end()) {

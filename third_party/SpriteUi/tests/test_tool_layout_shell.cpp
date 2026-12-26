@@ -26,8 +26,12 @@ void TestProtectsViewportOnTinyWindow() {
     CHECK(normal.showLeft && normal.showRight && normal.showBottom && normal.bottomOpen);
     CHECK(normal.viewport.size.x >= 140.0f && normal.viewport.size.y >= 96.0f);
 
-    // Janela muito pequena: Right e Bottom recolhem/somem para proteger a Viewport.
-    const ShellLayout tiny = ComputeShellLayout({{0.0f, 0.0f}, {320.0f, 200.0f}}, true);
+    // Janela estreita (320px): Right encolhe para proteger Viewport; em 280px Right some.
+    const ShellLayout narrow = ComputeShellLayout({{0.0f, 0.0f}, {320.0f, 200.0f}}, true);
+    CHECK(narrow.showRight && narrow.right.size.x < 228.0f);
+    CHECK(narrow.viewport.size.x >= 140.0f && narrow.viewport.size.y >= 96.0f);
+
+    const ShellLayout tiny = ComputeShellLayout({{0.0f, 0.0f}, {280.0f, 200.0f}}, true);
     CHECK(!tiny.showRight);
     CHECK(tiny.viewport.size.x >= 140.0f);
     CHECK(tiny.viewport.size.y >= 96.0f);

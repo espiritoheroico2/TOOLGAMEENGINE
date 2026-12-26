@@ -129,7 +129,7 @@ void TestElasticAndCompact(const editor::sui::TextAtlasSet& text) {
   FrameInput in; in.frameId = ++id;
   view.Frame(973.f, 900.f, in, acts);
   const SU::Rect fr = view.frameRect();
-  Check(InsideRect(fr, view.openHandle() ? view.rectOf(view.openHandle()) : SU::Rect{}), "assets_actions_inside_frame: Open dentro em 973x246");
+  Check(InsideRect(fr, view.rectOf(view.openHandle())), "assets_actions_inside_frame: Open dentro em 973x246");
   Check(InsideRect(fr, view.rectOf(view.deleteHandle())), "assets_actions_inside_frame: Delete dentro em 973x246");
   view.Scroll(-AM::MaxScroll(s.items.size(), s.cols, s.viewRows));
   in.frameId = ++id;
@@ -311,7 +311,7 @@ int main() {
     Check(s.scroll == 3, "roda do mouse rola a lista");
     view.Scroll(-100);
     Settle(view, id);
-    Check(s.scroll == AM::MaxScroll(s.items.size(), false), "rolagem para no fim da lista");
+    Check(s.scroll == AM::MaxScroll(s.items.size(), s.cols, s.viewRows) && s.viewRows == 13, "rolagem para no fim da lista");
   }
 
   // 9. Subir e migalhas: "<" sobe uma pasta; a migalha devolve a pasta clicada.

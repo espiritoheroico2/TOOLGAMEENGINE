@@ -62,9 +62,9 @@ void TestPaletteFadeConverges() {
 
 void TestComposedScaleAndTypography() {
     const float nan = std::numeric_limits<float>::quiet_NaN();
-    CHECK(std::fabs(ComposedUIScale(1.25f, 1.2f) - 1.5f) < 1e-4f);
-    CHECK(ComposedUIScale(nan, -2.0f) == 1.0f);
-    CHECK(ComposedUIScale(10.0f, 2.0f) == Text::kMaxUIScale);
+    CHECK(std::fabs(Text::ComposedUIScale(1.25f, 1.2f) - 1.5f) < 1e-4f);
+    CHECK(Text::ComposedUIScale(nan, -2.0f) == 1.0f);
+    CHECK(Text::ComposedUIScale(10.0f, 2.0f) == Text::kMaxUIScale);
 
     const Text::UITypographyMetrics scaled = Text::ScaleTypography(1.5f);
     CHECK(std::fabs(scaled.barHeight - 48.0f) < 1e-4f);

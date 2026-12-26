@@ -36,7 +36,7 @@ int FinishMeshEditor10Tests() {
   me::applyUvChecker(true, mat);
   Check(mat.albedoMap == &tex && mat.albedo.x == 1.f && mat.normalMap == nullptr, "applyUvChecker sobrescreve albedoMap no estudo");
 
-  const tool::Mesh m = me::makeUnitCube();
+  const tool::Mesh m = tool::Mesh::cube(0.5f);
   std::vector<std::uint8_t> mask(m.pos.size(), 0);
   const tool::Vec3 custom{1.5f, -2.f, 3.f};
   const tool::Vec3 piv = me::computePivot(m, mask, me::PivotMode::Cursor3D, custom);

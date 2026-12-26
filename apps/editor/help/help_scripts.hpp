@@ -815,7 +815,7 @@ Aperte Tocar, ande até a porta e aperte E. A porta sobe 3 m. Se estiver longe, 
 # Avançado
 Os scripts movem os objetos sem física, então o jogador atravessa a porta fechada. Para bloquear a passagem, dê à porta um corpo físico Cinemático e mova o jogador com "Tool: Move" num corpo Dinâmico, no lugar do script de andar.
 - Duas portas: copie o objeto e renomeie. O script usa a posição do próprio objeto, então cada porta funciona sozinha.
-- Porta trancada: confira uma chave no seu script antes de colocar open como verdadeiro.)H"}), helpScriptsUiCppTopic()};
+- Porta trancada: confira uma chave no seu script antes de colocar open como verdadeiro.)H"})}, helpScriptsUiCppTopic()};
 }
 
 }  // namespace editor

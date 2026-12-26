@@ -908,7 +908,7 @@ void HierarchyPanel::addRow(std::size_t row, const sui::Box& list) {
         const std::uint32_t tidx = drag_.HoveredTarget()->index;
         if (tidx >= kZoneBase && tidx < kTabHandle && ((tidx - kZoneBase) / 3u) == row) {
             const int zone = static_cast<int>((tidx - kZoneBase) % 3u);
-            const hm::Id dragged = drag_.ActivePayload() ? std::stoull(drag_.ActivePayload()->data) : hm::NoId;
+            const hm::Id dragged = drag_.Payload().data.empty() ? hm::NoId : std::stoull(drag_.Payload().data);
             if (zone == 1) {
                 list_.addSolid(0.f, y, list.w, rowH(), colors_.dropOn, 0.16f);
             } else if (!hm::IsElemId(dragged)) {

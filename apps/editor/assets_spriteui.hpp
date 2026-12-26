@@ -453,7 +453,7 @@ class View {
   // Menu de contexto (botao direito em um arquivo/pasta): Open, Rename, Duplicate, Copy path, Delete.
   bool handleContextMenu(const FrameInput& in, std::vector<Action>& actions);
   bool updateScrollbar(const FrameInput& in);
-  SR::FramePacket buildFramePacket(const FrameInput& in, SU::LayoutScene& scene);
+  SR::FramePacket buildFramePacket(const FrameInput& in, SU::SceneExtractionResult& scene);
   SU::Rect contextMenuRect() const;
   void addContextMenu(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, float mx, float my);
 
