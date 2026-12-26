@@ -15,9 +15,102 @@ namespace {
     return Rendering::SrgbStraightToLinearPremultiplied(srgbStraight);
 }
 
-[[nodiscard]] bool NeedsSeparatorBefore(const std::vector<ToolbarItem>& items, std::size_t index) noexcept {
-    if (index == 0) return items[index].separatorBefore;
-    return items[index].separatorBefore || items[index].group != items[index - 1].group;
+// Medidas ja saneadas de uma barra, no eixo dela (main) e no outro (cross).
+struct Track {
+    const std::vector<ToolbarItem>& items;
+    const std::vector<ToolbarItemForm>& forms;
+    bool horizontal;
+    bool fit;
+    float gap;
+    float sep;
+    float size; // Tamanho padrao do item no eixo.
+};
+
+[[nodiscard]] float ItemExtent(const Track& t, std::size_t i) noexcept {
+    if (t.forms[i] == ToolbarItemForm::Compact) return std::max(0.0f, t.items[i].compactExtent);
+    return t.items[i].extent > 0.0f ? t.items[i].extent : t.size;
+}
+
+// Ha separador antes do item `i`, sendo `prev` o item visivel anterior do mesmo lado (NoControlIndex = nenhum)?
+// Com Fit, um separador sem item de um dos lados some, e o separatorBefore de um item escondido continua valendo.
+[[nodiscard]] bool SeparatorBetween(const Track& t, std::size_t prev, std::size_t i) noexcept {
+    if (t.sep <= 0.0f) return false;
+    if (prev == NoControlIndex) return !t.fit && t.items[i].separatorBefore;
+    if (t.items[i].group != t.items[prev].group) return true;
+    for (std::size_t k = prev + 1; k <= i; ++k) {
+        if (t.items[k].separatorBefore) return true;
+    }
+    return false;
+}
+
+// Comprimento ocupado por um lado (comeco ou fim) da barra.
+[[nodiscard]] float RunLength(const Track& t, bool trailing) noexcept {
+    float length = 0.0f;
+    std::size_t prev = NoControlIndex;
+    for (std::size_t i = 0; i < t.items.size(); ++i) {
+        if (t.items[i].trailing != trailing || t.forms[i] == ToolbarItemForm::Hidden) continue;
+        if (SeparatorBetween(t, prev, i)) length += t.sep + t.gap;
+        length += ItemExtent(t, i) + t.gap;
+        prev = i;
+    }
+    return prev == NoControlIndex ? 0.0f : length - t.gap;
+}
+
+[[nodiscard]] float TotalLength(const Track& t) noexcept {
+    const float head = RunLength(t, false);
+    const float tail = RunLength(t, true);
+    return head + tail + (head > 0.0f && tail > 0.0f ? t.gap : 0.0f);
+}
+
+// Primeiro encurta, depois esconde, sempre do item menos importante, ate caber em `available`.
+void FitForms(const Track& t, std::vector<ToolbarItemForm>& forms, float available) {
+    std::vector<std::size_t> order(t.items.size());
+    for (std::size_t i = 0; i < order.size(); ++i) order[i] = t.items.size() - 1 - i;
+    std::stable_sort(order.begin(), order.end(), [&t](std::size_t a, std::size_t b) {
+        return t.items[a].priority < t.items[b].priority;
+    });
+    for (const std::size_t i : order) {
+        if (TotalLength(t) <= available) return;
+        const float compact = t.items[i].compactExtent;
+        if (compact > 0.0f && compact < ItemExtent(t, i)) forms[i] = ToolbarItemForm::Compact;
+    }
+    for (const std::size_t i : order) {
+        if (TotalLength(t) <= available) return;
+        forms[i] = ToolbarItemForm::Hidden;
+    }
+}
+
+// Poe os retangulos de um lado, a partir de `cursor` no eixo da barra.
+void PlaceRun(const Track& t, bool trailing, float cursor, float cross, const ToolbarStyle& style,
+              ToolbarLayout& layout) {
+    const float pad = std::max(0.0f, style.padding);
+    const Vec2 origin = layout.bounds.position;
+    const Vec2 size = layout.bounds.size;
+    const float availCross = std::max(0.0f, (t.horizontal ? size.y : size.x) - 2.0f * pad);
+    const float crossOrigin = (t.horizontal ? origin.y : origin.x) + pad;
+    const float crossStart = crossOrigin + 0.5f * std::max(0.0f, availCross - cross);
+    std::size_t prev = NoControlIndex;
+    for (std::size_t i = 0; i < t.items.size(); ++i) {
+        if (t.items[i].trailing != trailing || t.forms[i] == ToolbarItemForm::Hidden) continue;
+        if (SeparatorBetween(t, prev, i)) {
+            const float margin = std::max(0.0f, style.separatorMargin);
+            const float length = std::max(0.0f, availCross - 2.0f * margin);
+            if (t.horizontal) {
+                layout.separatorRects.push_back({{cursor, crossOrigin + margin}, {t.sep, length}});
+            } else {
+                layout.separatorRects.push_back({{crossOrigin + margin, cursor}, {length, t.sep}});
+            }
+            cursor += t.sep + t.gap;
+        }
+        const float extent = ItemExtent(t, i);
+        if (t.horizontal) {
+            layout.itemRects[i] = {{cursor, crossStart}, {extent, cross}};
+        } else {
+            layout.itemRects[i] = {{crossStart, cursor}, {cross, extent}};
+        }
+        cursor += extent + t.gap;
+        prev = i;
+    }
 }
 
 } // namespace
@@ -130,45 +223,31 @@ ToolbarLayout LayoutToolbar(Rect bounds, const ToolbarControl& toolbar, const To
     layout.bounds = {{bx, by}, {w, h}};
 
     const auto& items = toolbar.Items();
-    layout.itemRects.reserve(items.size());
+    layout.itemRects.resize(items.size());
+    layout.forms.assign(items.size(), ToolbarItemForm::Full);
 
     const float pad = std::max(0.0f, style.padding);
-    const float gap = std::max(0.0f, style.gap);
-    const float sepThick = std::max(0.0f, style.separatorThickness);
-    const float sepMargin = std::max(0.0f, style.separatorMargin);
     const float itemW = std::max(0.0f, style.itemWidth);
     const float itemH = std::max(0.0f, style.itemHeight);
-
     const bool horizontal = (toolbar.orientation == ToolbarOrientation::Horizontal);
-    float cursor = horizontal ? (bx + pad) : (by + pad);
+    const Track track{items,
+                      layout.forms,
+                      horizontal,
+                      style.overflow == ToolbarOverflow::Fit,
+                      std::max(0.0f, style.gap),
+                      std::max(0.0f, style.separatorThickness),
+                      horizontal ? itemW : itemH};
+    const float main = horizontal ? w : h;
+    const float start = (horizontal ? bx : by) + pad;
+    if (track.fit) FitForms(track, layout.forms, std::max(0.0f, main - 2.0f * pad));
 
-    for (std::size_t i = 0; i < items.size(); ++i) {
-        if (NeedsSeparatorBefore(items, i) && sepThick > 0.0f) {
-            if (horizontal) {
-                const float sepH = std::max(0.0f, h - 2.0f * (pad + sepMargin));
-                layout.separatorRects.push_back({{cursor, by + pad + sepMargin}, {sepThick, sepH}});
-                cursor += sepThick + gap;
-            } else {
-                const float sepW = std::max(0.0f, w - 2.0f * (pad + sepMargin));
-                layout.separatorRects.push_back({{bx + pad + sepMargin, cursor}, {sepW, sepThick}});
-                cursor += sepThick + gap;
-            }
-        }
-
-        if (horizontal) {
-            const float availH = std::max(0.0f, h - 2.0f * pad);
-            const float rectH = itemH > 0.0f ? std::min(itemH, availH) : availH;
-            const float rectY = by + pad + 0.5f * std::max(0.0f, availH - rectH);
-            layout.itemRects.push_back({{cursor, rectY}, {itemW, rectH}});
-            cursor += itemW + gap;
-        } else {
-            const float availW = std::max(0.0f, w - 2.0f * pad);
-            const float rectW = itemW > 0.0f ? std::min(itemW, availW) : availW;
-            const float rectX = bx + pad + 0.5f * std::max(0.0f, availW - rectW);
-            layout.itemRects.push_back({{rectX, cursor}, {rectW, itemH}});
-            cursor += itemH + gap;
-        }
-    }
+    // Tamanho no outro eixo: o do estilo, limitado ao que a barra tem (0 no estilo = o que houver).
+    const float availCross = std::max(0.0f, (horizontal ? h : w) - 2.0f * pad);
+    const float wanted = horizontal ? itemH : itemW;
+    const float cross = wanted > 0.0f ? std::min(wanted, availCross) : availCross;
+    PlaceRun(track, false, start, cross, style, layout);
+    const float tail = RunLength(track, true);
+    PlaceRun(track, true, (horizontal ? bx : by) + main - pad - tail, cross, style, layout);
     return layout;
 }
 

@@ -72,11 +72,21 @@ struct alignas(64) Rigidbody2D {
   bool freezeRotation = false;
   bool isSleeping = false;
   bool grounded = false;
+  uint8_t lockedAxes = 0;   // kLockPositionX, kLockPositionY e kLockRotationZ; os outros bits nao tem efeito no 2D
 
+  bool RotationLocked() const noexcept { return freezeRotation || (lockedAxes & kLockRotationZ) != 0; }
   bool IsStatic() const noexcept { return !isKinematic && inverseMass <= 0.f; }
   bool IsDynamic() const noexcept { return !isKinematic && inverseMass > 0.f; }
-  // Inercia inversa que os contatos usam: rotacao travada nao recebe giro (como InvInertiaWorldSym no mundo 3D).
-  float SolverInverseInertia() const noexcept { return freezeRotation ? 0.f : inverseInertia; }
+  // Inercia inversa que os contatos usam: corpo parado, plataforma movel e rotacao travada nao recebem giro (como
+  // InvInertiaWorldSym no mundo 3D).
+  float SolverInverseInertia() const noexcept { return !IsDynamic() || RotationLocked() ? 0.f : inverseInertia; }
+  // Como Rigidbody::Restrain: tira a velocidade dos eixos travados antes de mover o corpo.
+  void Restrain() noexcept {
+    if (!IsDynamic()) return;
+    if (lockedAxes & kLockPositionX) velocity.x = 0.f;
+    if (lockedAxes & kLockPositionY) velocity.y = 0.f;
+    if (RotationLocked()) angularVelocity = 0.f;
+  }
 
   void SetMass(float m) noexcept {
     if (!(m > 0.f) || !std::isfinite(m)) m = 0.f;   // como no 3D: massa NaN ou infinita vira corpo estatico
@@ -137,6 +147,7 @@ class PhysicsWorld2D {
   float fixedDt = 1.f / 60.f;
   int maxStepsPerFrame = 5;
   int solverIterations = 8;
+  int relaxIterations = 4;   // passadas sem o empurrao, depois de mover os corpos (RelaxContacts)
   float baumgarte = 0.2f, slop = 0.005f, restitutionThreshold = 1.f;
   bool enableWarmStarting = true;
   float warmStartFactor = 0.85f;
@@ -374,7 +385,10 @@ class PhysicsWorld2D {
     Vec2 p, n, t;
     Vec2 ra, rb;
     float depth = 0.f, e = 0.f, mu = 0.f;
-    float normalMass = 0.f, tangentMass = 0.f, bias = 0.f, impulseSoftScale = 0.f;
+    float normalMass = 0.f, tangentMass = 0.f, impulseSoftScale = 0.f;
+    float hardMass = 0.f;   // massa sem a parte macia, usada em RelaxContacts
+    float bias = 0.f;       // velocidade que tira a sobreposicao: sai em RelaxContacts
+    float bounce = 0.f;     // quique do material: fica
     float jn = 0.f, jt = 0.f;
   };
 
@@ -448,9 +462,12 @@ class PhysicsWorld2D {
         if (enableWarmStarting && !warmCache_.empty()) WarmStart(c, rb);
       }
       SolveContacts(rb);
-      StoreImpulses();
     }
     IntegratePositions(tf, rb, dt);
+    if (!contacts_.empty()) {
+      RelaxContacts(rb);
+      StoreImpulses();
+    }
     UpdateSleep(rb, dt);
     EmitPairEvents(col, n);
     prevPairs_.swap(curPairs_);
@@ -470,11 +487,11 @@ class PhysicsWorld2D {
         const Vec2 g = r.overrideGravity ? r.gravity : gravity;
         if (r.useGravity) r.velocity += g * (r.gravityScale * dt);
         r.velocity += r.forceAccumulator * (r.inverseMass * dt);
-        if (!r.freezeRotation) r.angularVelocity += r.torqueAccumulator * (r.inverseInertia * dt);
+        r.angularVelocity += r.torqueAccumulator * (r.SolverInverseInertia() * dt);
         r.forceAccumulator = {}; r.torqueAccumulator = 0.f;
         r.velocity *= 1.f / (1.f + r.linearDamping * dt);
         r.angularVelocity *= 1.f / (1.f + r.angularDamping * dt);
-        if (r.freezeRotation) r.angularVelocity = 0.f;
+        r.Restrain();
       }
     });
   }
@@ -560,7 +577,7 @@ class PhysicsWorld2D {
     const float rna = Cross(c.ra, c.n);
     const float rnb = Cross(c.rb, c.n);
     const float kn = A.inverseMass + B.inverseMass + rna * rna * A.SolverInverseInertia() + rnb * rnb * B.SolverInverseInertia();
-    c.normalMass = kn > 1e-9f ? 1.f / kn : 0.f;
+    c.normalMass = c.hardMass = kn > 1e-9f ? 1.f / kn : 0.f;
     c.t = Perp(c.n);
     const float rta = Cross(c.ra, c.t);
     const float rtb = Cross(c.rb, c.t);
@@ -581,7 +598,7 @@ class PhysicsWorld2D {
       c.impulseSoftScale = 0.f;
       c.bias = std::min(4.f, baumgarte / dt * pen);
     }
-    if (vn < -restitutionThreshold) c.bias += -c.e * vn;
+    if (vn < -restitutionThreshold) c.bounce = -c.e * vn;
   }
 
   // Reaplica o impulso do passo anterior do mesmo ponto (busca binaria no cache ordenado).
@@ -604,8 +621,13 @@ class PhysicsWorld2D {
     }
   }
 
-  void SolveContacts(std::vector<Rigidbody2D>& rb) {
-    for (int it = 0; it < solverIterations; ++it) {
+  void SolveContacts(std::vector<Rigidbody2D>& rb) { IterateContacts(rb, solverIterations, true); }
+  // Depois de mover os corpos: tira da velocidade o empurrao que desfez a sobreposicao (o "relax" do Soft Step).
+  // Sem isto quem pousa ganha ate alguns m/s para cima, quica e perde o chao por varios passos.
+  void RelaxContacts(std::vector<Rigidbody2D>& rb) { IterateContacts(rb, relaxIterations, false); }
+
+  void IterateContacts(std::vector<Rigidbody2D>& rb, int iterations, bool push) {
+    for (int it = 0; it < iterations; ++it) {
       for (auto& c : contacts_) {
         Rigidbody2D& A = rb[c.a];
         Rigidbody2D& B = rb[c.b];
@@ -616,7 +638,8 @@ class PhysicsWorld2D {
         };
         {
           const Vec2 vrel = (B.velocity + Cross(B.angularVelocity, c.rb)) - (A.velocity + Cross(A.angularVelocity, c.ra));
-          float dj = c.normalMass * (-Dot(vrel, c.n) + c.bias) - c.impulseSoftScale * c.jn;
+          const float vn = Dot(vrel, c.n);
+          const float dj = push ? c.normalMass * (c.bounce + c.bias - vn) - c.impulseSoftScale * c.jn : c.hardMass * (c.bounce - vn);
           const float old = c.jn;
           c.jn = std::max(0.f, old + dj);
           apply(c.n * (c.jn - old));
@@ -664,6 +687,7 @@ class PhysicsWorld2D {
         const Entity i = activeIndices_[idx];
         Rigidbody2D& r = rb[i];
         if (r.IsStatic() || (r.isSleeping && !r.isKinematic)) continue;
+        r.Restrain();   // o contato usa a massa inteira do corpo
         tf[i].position += r.velocity * dt;
         tf[i].rotation += r.angularVelocity * dt;
       }

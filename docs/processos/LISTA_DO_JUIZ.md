@@ -15,6 +15,12 @@ Linhas contadas em 24/12, só de C++ e shaders, sem testes nem autoteste no caso
 | Light Prism | [007](007_LIGHT_PRISM.md) | Reprovado; nada corrigido |
 | Editor: abrir, salvar, desfazer e sair | [008](008_EDITOR_ABRIR_SALVAR_DESFAZER.md) | Reprovado; o que perdia trabalho foi corrigido, faltam 3 itens |
 | Editor: o Play | [009](009_EDITOR_PLAY.md) | Reprovado; plano novo a julgar, nada corrigido |
+| `editor_state.hpp` (3.579 linhas) | [017](017_EDITOR_STATE.md) | Passo 1a aprovado e feito (câmera da Scene); faltam 1b, 2 e 3 |
+| `gpu_renderer.hpp` (5.020 linhas) | [018](018_GPU_RENDERER.md) | Plano aprovado; passo 1 em andamento |
+| Jogos 2D | [027](027_PLANO_JOGOS_2D.md) | Lotes 1, 2 e 3 aprovados para execução; falta julgar o fim |
+| Painter e o plano do Sprite Editor | [028](028_PAINTER.md) | Ficha aprovada; plano 001 aprovado na quarta e executado em 25/12. **Falta julgar a entrega** |
+| Toque e ações nos scripts | [032](032_TOQUE_E_ACOES.md) | Mérito fechado na segunda; falta julgar a entrega |
+| Painter e a janela Assets | [031](031_PAINTER_ASSETS.md) | Plano aprovado na segunda; falta executar |
 
 ## Editor (97.796 linhas): o que falta julgar
 
@@ -27,17 +33,17 @@ Linhas contadas em 24/12, só de C++ e shaders, sem testes nem autoteste no caso
 | 014 | Assets, texturas e exportação | `assets_*.hpp`, `material_*.hpp`, `texture_cache.hpp`, `export*.hpp` | Depois do parecer do Flow ([005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md)) |
 | 015 | Sprite Editor e animação | `sprite_*.hpp`, `anim*`, `editor_view_sprite.cpp` | Guarda pintura não salva |
 | 016 | Narrative e Shader Nodes | `narrative_*.hpp`, `shader_graph*.hpp`, `node_*.hpp` | Depois do Flow 003 |
-| 017 | `renderScene` e a ponte com o renderizador | `editor_state.hpp`, `em_sync.cpp`, `gi_sync.cpp` | Junto com a onda 2 do [plano 19](../planos/19_PLANO_DIVISAO_DE_ARQUIVOS_E_REVISAO_DAS_LEIS.md) |
 
 ## Engine e bibliotecas: nunca julgadas
 
 | Nº | Parte | Linhas |
 |---|---|---:|
-| 018 | Renderizador (`engine/render`): sombras, iluminação e passes, em dois ou três processos | 14.364 |
+| 029 | Resto do renderizador (`engine/render` fora de `gpu_renderer.hpp`), em dois processos | 14.364 no total |
 | 019 | Placa de vídeo (`engine/rhi`, `engine/rhi_diligent`, `engine/fidelityfx`) | 3.837 |
 | 020 | Principia Sound System (`third_party/PrincipiaSound`) e `engine/audio` | 11.793 + 322 |
 | 021 | Partículas (`engine/particles`, `engine/particles_ecs`) | 4.737 |
-| 022 | Entidades e cena (`engine/ecs`, `engine/scene`, `engine/core`, `engine/events`) | 2.363 |
+| 022 | Entidades e cena: [julgado](022_ECS.md), código reprovado e plano aprovado, com o [plano 22](../planos/22_PLANO_ECS.md) | 1.063 |
+| 030 | Base da engine (`engine/core`, `engine/events`), que estava dentro do 022 | 1.500, aproximado |
 | 023 | Importação de modelos (`engine/assets`) | 2.377 |
 | 024 | Animação, Narrative e IA (`engine/anim`, `engine/narrative`, `engine/ai`) | 2.452 |
 | 025 | O que sobra: rede, mods, pacotes, entrada, plataforma, matemática, depuração | 1.697 |

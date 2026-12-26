@@ -160,6 +160,7 @@ int main(int argc, char** argv) {
 
 static int runEditorMain(int argc, char** argv) {
   bool startPlaying = false, selfTest = false, playerMode = false;
+  const auto gameOnly = [&playerMode] { return playerMode || editor::gameFullscreen().on(); };   // so o jogo na janela
   // Opcoes de linha de comando (bench_cli.hpp): leitura pura, sem efeitos colaterais.
   const editor::bench_cli::Options bo = editor::bench_cli::parse(argc, argv);
   int maxFrames = bo.maxFrames;
@@ -251,7 +252,7 @@ static int runEditorMain(int argc, char** argv) {
   editor::PresentWindow presentWindow;   // antes do Editor: o dispositivo morre primeiro, a janela dele depois
   Editor ed;
   ed.mainWindow = window;
-  if (!headless && !playerMode) ed.scriptWatchdog = editor::makeScriptWatchdog();
+  if (!headless && !playerMode) { ed.scriptWatchdog = editor::makeScriptWatchdog(); ed.scriptHost.warmUp(); }
   ed.uiGpuWanted = uiGpuWanted;
   // Hook do Editor::applyApi para a UI no Diligent: acompanha o ciclo de vida do dispositivo (ver Editor::UiPhase).
   ed.uiHook = [&](Editor::UiPhase phase) -> bool {
@@ -362,7 +363,7 @@ static int runEditorMain(int argc, char** argv) {
     const std::filesystem::path base = editor::editorFolder();
     std::filesystem::current_path(base, pe);
     projectArg = (base / "Data" / "Project").string();
-    startPlaying = true;
+    startPlaying = true; editor::native_script_detail::shippedScripts() = base / "Data" / "Scripts";
   }
   if (!projectArg.empty()) {
     std::string err;
@@ -801,7 +802,7 @@ static int runEditorMain(int argc, char** argv) {
         in.anyViewBusy = !ed.viewsIdle();
         in.frameRequested = ed.frameRequested.load(std::memory_order_relaxed);
         // Sempre desenha: jogo exportado, roteiro de teste, primeiros quadros, navegacao livre, troca de API e fila do console.
-        in.alwaysRender = playerMode || scriptPlayer != nullptr || frame < 30 || ed.freeFly || ed.apiPending >= 0 ||
+        in.alwaysRender = gameOnly() || scriptPlayer != nullptr || frame < 30 || ed.view.freeFly || ed.apiPending >= 0 ||
                           editor::consoleBusy(ed);
         in.nowSec = nowS;
         double deadline = editor::frame_pacing::kNoDeadline;
@@ -992,6 +993,7 @@ static int runEditorMain(int argc, char** argv) {
     }
     while (SDL_PollEvent(&e)) {
       trailingAt = static_cast<double>(SDL_GetTicksNS()) * 1e-9 + 0.45;   // quadro extra depois da ultima atividade (prazos de 0,4 s)
+      if (editor::fullscreenEscape(e) || forwardTouch(ed, e, window, gameOnly() || dockShown(editor::dock_host::Kind::Game, ed.showGame))) continue;
       editor::frameInput().onEvent(e);   // entrada do quadro (SDL), para a Scene e o Game
       // Arraste de referencia (Assets/Hierarchy -> campo do Inspector): acompanha o ponteiro e, ao soltar, entrega ao campo.
       if (e.type == SDL_EVENT_MOUSE_MOTION) { editor::dragref::motion(e.motion.x, e.motion.y); if (editor::dragref::active()) ed.requestFrame(); }
@@ -1004,12 +1006,13 @@ static int runEditorMain(int argc, char** argv) {
       }
       if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) editor::pointer_guard::observeLeft(gPointerGuard, true);
       if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) editor::pointer_guard::observeLeft(gPointerGuard, false);
+      if (editor::fullscreenInput(e) && !(gModal && gModal->isOpen())) { gGamePanel->handleEvent(e); if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) editor::globalShortcut(ed, e.key, playerMode, false, quit); continue; }
       // Movimento do mouse sem botao (so passar por cima) nao conta como atividade: senao a cena nunca fica ociosa
       // e cada pixel de mouse refaz as duas vistas por 3 quadros. A interface continua redesenhando a cada quadro.
       // Q-206: clique/roda tomado so por um painel de interface nao acorda as vistas 3D (so mudanca de cena acorda:
       // undoTick/restoreState e troca de selecao chamam requestViews). O contador entra no destrutor, entao os
       // caminhos com `continue` (modal, menu, popups) e os eventos de teclado continuam acordando como antes.
-      const bool hoverOnly = e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state == 0 && !ed.freeFly;
+      const bool hoverOnly = e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state == 0 && !ed.view.freeFly;
       struct WakeOnExit {
         int& n;
         bool pending;
@@ -1051,7 +1054,6 @@ static int runEditorMain(int argc, char** argv) {
       const auto hoverOffOthers = [&](ToolEngine::SpriteUi::UIHandle owner) {
         if (e.type != SDL_EVENT_MOUSE_MOTION) return;
         namespace pr2 = editor::panel_router;
-        using DKi = editor::dock_host::Kind;
         if (owner != pr2::kHierarchyHandle && hierPanel) (void)hierPanel->handleEvent(offEvt);
         if (owner != pr2::kInspectorHandle && inspPanel) (void)inspPanel->handleEvent(offEvt);
         if (owner != pr2::kSettingsHandle && settingsPanel) (void)settingsPanel->handleEvent(offEvt);
@@ -1060,7 +1062,6 @@ static int runEditorMain(int argc, char** argv) {
         if (owner != pr2::kCodingHandle && codingPanel) (void)codingPanel->handleEvent(offEvt);
         if (consolePanel) (void)consolePanel->handleEvent(offEvt, true);
         if (profPanel) (void)profPanel->handleEvent(offEvt, true);
-        (void)sizeof(DKi);
       };
       const bool popupOnArrival = pointerEvt &&
           ((gModal && gModal->isOpen()) || (menuPanel && menuPanel->popupOpen()) ||
@@ -1113,9 +1114,8 @@ static int runEditorMain(int argc, char** argv) {
         }
       }
       // Docking em seguida: aba ou grip consumidos aqui nao chegam as janelas (o arraste e do host).
-      const bool dockHandled = !playerMode && gDock && gDock->onEvent(e);
-      [[maybe_unused]] const bool spriteUiHandled =
-          spriteUiDiagnostics.handleEvent(e, ed.showSpriteUiDiagnostics);
+      const bool dockHandled = !gameOnly() && gDock && gDock->onEvent(e);
+      [[maybe_unused]] const bool spriteUiHandled = spriteUiDiagnostics.handleEvent(e, ed.showSpriteUiDiagnostics);
       [[maybe_unused]] const bool profHandled = !dockHandled && profPanel && gateSimple(editor::dock_host::idOf(editor::dock_host::Kind::Profiler), [&](const SDL_Event& ev) { return profPanel->handleEvent(ev, dockShown(editor::dock_host::Kind::Profiler, ed.showProfiler)); });
       // Help, Test map, Input Map e Export: moldura padrao no dock. Q-208: mesma entrega unica dos outros paineis.
       using DockKind = editor::dock_host::Kind;
@@ -1241,7 +1241,7 @@ static int runEditorMain(int argc, char** argv) {
       // Atalhos globais: so quando nenhum campo de texto esta digitando.
       if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && !SDL_TextInputActive(window)) editor::globalShortcut(ed, e.key, playerMode, sceneFrameHandled, quit);
       if (ed.logKeys && e.type == SDL_EVENT_TEXT_INPUT) tool::logInfo(std::string("[keys] text '") + (e.text.text ? e.text.text : "") + "'");
-      if (e.type == SDL_EVENT_MOUSE_MOTION && ed.freeFly) { ed.mouseDX += e.motion.xrel; ed.mouseDY += e.motion.yrel; } // navegacao livre: mouse capturado
+      if (e.type == SDL_EVENT_MOUSE_MOTION && ed.view.freeFly) { ed.view.mouseDX += e.motion.xrel; ed.view.mouseDY += e.motion.yrel; } // navegacao livre: mouse capturado
       if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED) editor::touchAssets();   // voltou de outro app: reconfere as listas (rede de seguranca do vigia)
       if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(window))) {
         editor::requestQuit(ed, quitState.wants, !headless && maxFrames <= 0 && !playerMode ? modalConfirm() : editor::ConfirmFn{});
@@ -1286,9 +1286,9 @@ static int runEditorMain(int argc, char** argv) {
     editor::openPendingProject(ed, modalConfirm());
     editor::stepQuit(ed, quitState, quit, !headless && !playerMode, modalConfirm());
     { // navegacao livre (Alt): o mouse fica preso na janela (modo relativo) e a UI ignora o mouse ate sair
-      if (ed.flyChanged) {
-        ed.flyChanged = false; ed.mouseDX = ed.mouseDY = 0.f;
-        SDL_SetWindowRelativeMouseMode(window, ed.freeFly);
+      if (ed.view.flyChanged) {
+        ed.view.flyChanged = false; ed.view.mouseDX = ed.view.mouseDY = 0.f;
+        SDL_SetWindowRelativeMouseMode(window, ed.view.freeFly);
       }
     }
     zone.stop();
@@ -1304,13 +1304,14 @@ static int runEditorMain(int argc, char** argv) {
     const bool themeFading = editor::palette::tickFade(frameIn.dt);
     const bool mouseHeld = frameIn.held[0];
     const bool deleteHeld = SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_DELETE] != 0;
-    ed.undoTick(mouseHeld || deleteHeld || ed.freeFly); // fim de interacao = novo passo do historico
+    ed.undoTick(mouseHeld || deleteHeld || ed.view.freeFly); // fim de interacao = novo passo do historico
     ed.emDeferStaticBatch = !ed.playing && mouseHeld;
     if (ed.lib.pollTextures()) ed.requestViews();
     beginViewsFrame();
     const int gameViews = static_cast<int>(std::clamp<std::size_t>(ed.principalCameras().size(), 1, 2));   // Game dividido: uma vista por camera
-    ed.active3dViews = playerMode ? gameViews : -1;
-    if (playerMode) {
+    editor::stepFullscreen(ed, window);
+    ed.active3dViews = gameOnly() ? gameViews : -1;
+    if (gameOnly()) {
       drawGameWindow(ed, renderer, true);
     } else {
       const float barH = editor::ui_style::barHeight();   // barras de menu e de status (SpriteUI)
@@ -1435,7 +1436,7 @@ static int runEditorMain(int argc, char** argv) {
             benchFx = tool::combinePostFx(ed.sceneInfo.render.post, cc->post);
           }
         } else {
-          bc = ed.sceneCamera();
+          bc = ed.view.sceneCamera(ed.sceneInfo.render.drawDistance);
         }
         if (benchOrbit) {
           const float dx = bc.eye.x - bc.target.x;
@@ -1533,10 +1534,9 @@ static int runEditorMain(int argc, char** argv) {
     //   Por ultimo (fora do loop): barra de status, barra de menus + dropdowns, guias de arraste e tooltips.
     for (int pass = 0; pass < 2; ++pass) {
     const bool floatPass = pass == 1;
-    auto onPass = [&](editor::dock_host::Kind k) { return (gDock && gDock->floating(editor::dock_host::idOf(k))) == floatPass; };
+    auto onPass = [&](editor::dock_host::Kind k) { return !editor::gameFullscreen().on() && (gDock && gDock->floating(editor::dock_host::idOf(k))) == floatPass; };
     { tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:views");   // tempo de CPU por painel: aparece em "passes" do perf.bench
-    drawViewPanelsPass(ed, renderer, playerMode ? !floatPass : onPass(editor::dock_host::Kind::Game),
-                       !playerMode && onPass(editor::dock_host::Kind::Scene)); }
+    drawViewPanelsPass(ed, renderer, gameOnly() ? !floatPass : onPass(editor::dock_host::Kind::Game), !gameOnly() && onPass(editor::dock_host::Kind::Scene)); }
     drawMeshPass(ed, renderer, onPass(editor::dock_host::Kind::MeshEditor));
     drawSpritePass(ed, renderer, onPass(editor::dock_host::Kind::SpriteEditor));
     if (profPanel && onPass(editor::dock_host::Kind::Profiler)) {   // Profiler: moldura SpriteUI com o botao Exportar
@@ -1798,7 +1798,7 @@ static int runEditorMain(int argc, char** argv) {
         tool::logInfo("Test map: " + std::to_string(made) + " chunks");
       }
     }
-    if (editorInfoPanel && floatPass) {   // Editor info (SpriteUI): abre com o que esta salvo; Save e Close viram acoes do host
+    if (editorInfoPanel && floatPass && !gameOnly()) {   // Editor info (SpriteUI): abre com o que esta salvo; Save e Close viram acoes do host
       if (ed.showEditorInfo && !editorInfoWasOpen) editorInfoPanel->open(ed.projSettings);
       editorInfoWasOpen = ed.showEditorInfo;
       if (ed.showEditorInfo) {
@@ -1914,7 +1914,7 @@ static int runEditorMain(int argc, char** argv) {
         tool::logError(std::string("Export SpriteUI render failed: ") + SDL_GetError());
         exportPanel.reset();
       } else {
-        if (exportRequested) exportPanel->setResult(editor::exportui::runExport(ed));
+        exportPanel->update(ed, exportRequested);
         if (exportPanel->chrome().consumeClose()) ed.showExport = false;
         if (exportPanel->chrome().consumeHelp()) editor::openHelp("export");
       }
@@ -1939,11 +1939,11 @@ static int runEditorMain(int argc, char** argv) {
       }
     }
     // Fim da passada 0 (docked): desenha as faixas de abas acopladas ANTES das janelas flutuantes (pass 1).
-    if (!floatPass && gDock && !playerMode) { tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:dock tabs"); gDock->overlayDockedTabs(renderer); }
+    if (!floatPass && gDock && !gameOnly()) { tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:dock tabs"); gDock->overlayDockedTabs(renderer); }
     }
     exportRequested = false;
-    if (gScriptPanel && !gScriptPanel->render(renderer, window, ed, SDL_GetTicks() / 1000.0)) tool::logError(std::string("Script render failed: ") + SDL_GetError());   // janela flutuante: por cima das docadas
-    if (statusPanel) {   // barra de status na base
+    if (gScriptPanel && !gameOnly() && !gScriptPanel->render(renderer, window, ed, SDL_GetTicks() / 1000.0)) tool::logError(std::string("Script render failed: ") + SDL_GetError());   // janela flutuante: por cima das docadas
+    if (statusPanel && !gameOnly()) {   // barra de status na base
       int viewportW = 0, viewportH = 0;
       SDL_GetWindowSize(window, &viewportW, &viewportH);
       if (!statusPanel->draw(renderer, statusBarInfo(ed), [](const char* s) { return T(s); }, nowSec, static_cast<float>(viewportW), static_cast<float>(viewportH), editor::ui_style::barHeight())) {
@@ -1951,7 +1951,7 @@ static int runEditorMain(int argc, char** argv) {
         statusPanel.reset();
       }
     }
-    if (menuPanel) {   // barra de menus + menus suspensos: SEMPRE por cima de todas as janelas (acopladas e flutuantes)
+    if (menuPanel && !gameOnly()) {   // barra de menus + menus suspensos: SEMPRE por cima de todas as janelas (acopladas e flutuantes)
       std::vector<editor::mainmenu::Request> menuRequests;
       menuPanel->setState(editor::menuStateOf(ed), [](const char* text) { return T(text); });
       if (!menuPanel->draw(renderer, window, editor::ui_style::barHeight(), menuRequests)) {
@@ -1973,7 +1973,7 @@ static int runEditorMain(int argc, char** argv) {
           editor::applyMenuRequest(ed, quitState.wants, window, !headless && maxFrames <= 0 && !playerMode, request, menuHooks);
       }
     }
-    if (!headless && !playerMode && ed.showSpriteUiDiagnostics) {
+    if (!headless && !gameOnly() && ed.showSpriteUiDiagnostics) {
       const auto stats = ed.prof.stats();
       if (!spriteUiDiagnostics.draw(
               renderer, window, ed.showSpriteUiDiagnostics, stats.fps,
@@ -1985,7 +1985,7 @@ static int runEditorMain(int argc, char** argv) {
     }
     float mouseX = 0.f, mouseY = 0.f;
     SDL_GetMouseState(&mouseX, &mouseY);
-    const bool textFieldHovered = SDL_GetMouseFocus() == window && (
+    const bool textFieldHovered = !gameOnly() && SDL_GetMouseFocus() == window && (
         (hierPanel && ed.showHierarchy && hierPanel->wantsTextCursor(mouseX, mouseY)) ||
         (consolePanel && ed.showConsole && consolePanel->wantsTextCursor(mouseX, mouseY)) ||
         (inspPanel && ed.showInspector && gInspectorFrame && inspPanel->wantsTextCursor(mouseX, mouseY)) ||
@@ -2003,17 +2003,17 @@ static int runEditorMain(int argc, char** argv) {
         cursorWarningLogged = true;
       }
     }
-    if (tipLayer) {   // baloes de ajuda (Settings e Scenes) por cima de tudo
+    if (tipLayer && !gameOnly()) {   // baloes de ajuda (Settings e Scenes) por cima de tudo
       int tw = 0, th = 0;
       SDL_GetWindowSize(window, &tw, &th);
       editor::tooltip::Tooltip* sceneTip = (scenesPanel && ed.showScenes) ? &scenesPanel->view().tooltip() : nullptr;   // so com a Scenes aberta (alvo antigo nao reaparece)
       if (!tipLayer->draw(renderer, static_cast<float>(tw), static_cast<float>(th), sceneTip)) tool::logError(std::string("Tooltip render failed: ") + SDL_GetError());
     }
-    if (gDock && !playerMode) gDock->overlayDrag(renderer);   // guias de encaixe/arraste e destaque de bordas: por cima de tudo
-    if (hierPanel && !playerMode) {   // menu Create do Hierarchy e submenus: acima de todas as janelas (nao cortados pela Scene)
+    if (gDock && !gameOnly()) gDock->overlayDrag(renderer);   // guias de encaixe/arraste e destaque de bordas: por cima de tudo
+    if (hierPanel && !gameOnly()) {   // menu Create do Hierarchy e submenus: acima de todas as janelas (nao cortados pela Scene)
       if (!hierPanel->drawMenus(renderer)) tool::logError(std::string("Hierarchy menu render failed: ") + SDL_GetError());
     }
-    if (inspPanel && !playerMode) {   // listas suspensas e seletor de cor do Inspector: acima de todas as janelas
+    if (inspPanel && !gameOnly()) {   // listas suspensas e seletor de cor do Inspector: acima de todas as janelas
       if (!inspPanel->drawPopups(renderer)) tool::logError(std::string("Inspector popup render failed: ") + SDL_GetError());
     }
     if (gModal && gModal->isOpen()) {   // popup modal de confirmacao / nova cena: camada mais alta do editor

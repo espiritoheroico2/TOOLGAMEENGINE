@@ -24,8 +24,14 @@ No Console, clique numa linha que comeca com `[Nome]` para selecionar o objeto. 
 | TOOL-S005 | Comando para um objeto que nao existe na cena (`script_host.hpp`). |
 | TOOL-S006 | Valor invalido (NaN, infinito, fora da faixa). A mudanca e ignorada (`script_host.hpp`). |
 | TOOL-S009 | Erro interno do sistema de scripts (`editor_state.hpp`). |
-| TOOL-S010 | `setVelocity` ou `addImpulse` num objeto sem corpo dinamico (`editor_scripts.cpp`). |
+| TOOL-S010 | `setVelocity` ou `addImpulse` num objeto sem corpo dinamico (`editor_scripts.cpp`), ou leitura de `body` num objeto sem corpo (`script_host.hpp`). |
 | TOOL-S011 | `setMotor`, `drive`, `fly` ou `setRagdoll` (e as formas `joint.motor`, `vehicle.drive`, `vehicle.fly` e `ragdoll.enable`) num objeto sem a junta, o veiculo ou o ragdoll funcionando no Play (`editor_scripts.cpp`). |
+| TOOL-S012 | `self.input` com uma acao que nao existe no Mapa de botoes. Vale zero. Sai uma vez por script e por nome, com a lista das que existem (`script_host.hpp`). |
+| TOOL-W171 | O texto `{nome}` do Canvas usa uma variavel que nao existe. Na tela aparece 0. Sai uma vez por texto e por Play (`fx.hpp`). |
+| TOOL-E012 | Arquivo `.toolsprite` recusado: JSON invalido, indice de folha ou recorte que nao existe, ou limite estourado. O aviso traz o caminho e o motivo (`sprite_library.hpp`). |
+| TOOL-E013 | `sprite.play` ou "Clipe de animacao" com um nome que o arquivo nao tem. Sai uma vez por nome, com a lista dos que existem; o objeto continua como estava (`sprite_play.cpp`). |
+| TOOL-E019 | O `project.json` não pôde ser gravado ao mudar a tela do jogo. A escolha vale só até fechar o editor (`game_screen_save.hpp`). |
+| TOOL-E014 | O sistema recusou a tela cheia. O jogo continua na janela (`game_view_panel.hpp`). |
 
 ## Codigos que so valem para trechos antigos
 

@@ -1,10 +1,14 @@
 // Testes de theme_colors.hpp: as cores de janelas e barras vem da paleta em uso, entao trocar o tema as muda.
-// Sem janela e sem SpriteUI (so sui_palette.hpp e theme_colors.hpp).
+// Sem janela (da SpriteUI so o cabecalho ColorContrast.hpp, via theme_colors.hpp).
+#include "theme.hpp"
 #include "theme_colors.hpp"
+#include "SpriteUi/Core/ColorContrast.hpp"
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -45,10 +49,63 @@ const Named kTokens[] = {
     {"keycapBg", &tc::Colors::keycapBg},   {"keycapText", &tc::Colors::keycapText}, {"helpBubble", &tc::Colors::helpBubble},
 };
 
+// Copia da formula que o editor usava antes de passar a conta para a SpriteUI: e o gabarito, nao mude.
+namespace old {
+float Luminance(const Rgb& c) {
+  auto lin = [](float v) { return v <= 0.03928f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+  return 0.2126f * lin(c.r) + 0.7152f * lin(c.g) + 0.0722f * lin(c.b);
+}
+float Contrast(const Rgb& a, const Rgb& b) {
+  const float la = Luminance(a), lb = Luminance(b);
+  return (std::max(la, lb) + 0.05f) / (std::min(la, lb) + 0.05f);
+}
+Rgb EnsureContrast(Rgb fg, const Rgb& bg, const Rgb& toward, float minRatio) {
+  for (int i = 0; i < 12 && Contrast(fg, bg) < minRatio; ++i) fg = editor::palette::mixRgb(fg, toward, 0.25f);
+  return fg;
+}
+}  // namespace old
+
+// Os 4 presets e os 6 temas de theme.hpp (os dois que a janela pode receber), como paletas.
+std::vector<editor::palette::Palette> AllPalettes() {
+  namespace pl = editor::palette;
+  std::vector<pl::Palette> out(pl::kPresets.begin(), pl::kPresets.end());
+  for (const auto& t : editor::builtinThemes()) {
+    pl::Custom c = pl::custom();
+    const editor::Rgba b[5] = {t.base.bg, t.base.surface, t.base.text, t.base.accent, t.base.border};
+    for (int i = 0; i < 5; ++i) c.base[i] = {b[i].x, b[i].y, b[i].z};
+    pl::deriveTokens(c);
+    out.push_back({t.key, c.token[0], c.token[1], c.token[2], c.token[3], c.token[4], c.token[5], c.token[6], c.token[7]});
+  }
+  return out;
+}
+
+// contrast_library_matches_editor_formula: bit a bit, todos os pares de cor de cada paleta.
+void contrast_library_matches_editor_formula() {
+  const auto pals = AllPalettes();
+  int pairs = 0, ratio = 0, ensure = 0;
+  for (const auto& p : pals) {
+    const tc::Colors c = tc::From(p);
+    const Rgb all[] = {c.panel, c.surface, c.text, c.textDim, c.accent, c.btn, c.btnHover, c.toggleOn, c.toggleOnText, c.hairline};
+    for (const Rgb& a : all)
+      for (const Rgb& b : all) {
+        ++pairs;
+        const float x = old::Contrast(a, b), y = tc::Contrast(a, b);
+        if (std::memcmp(&x, &y, sizeof x) != 0) ++ratio;
+        const Rgb u = old::EnsureContrast(a, b, c.text, 4.5f), v = tc::EnsureContrast(a, b, c.text, 4.5f);
+        if (std::memcmp(&u, &v, sizeof u) != 0) ++ensure;
+      }
+  }
+  std::printf("contraste: %zu paletas, %d pares\n", pals.size(), pairs);
+  Check(pals.size() == 10 && pairs == 1000, "contrast_library_matches_editor_formula: 10 paletas, 1000 pares");
+  Check(ratio == 0, "contrast_library_matches_editor_formula: razao igual bit a bit");
+  Check(ensure == 0, "contrast_library_matches_editor_formula: EnsureContrast igual bit a bit");
+}
+
 }  // namespace
 
 // Roda os testes: troca de tema muda cada token, assinatura muda com a paleta, Custom reage a cor-base e tokens ficam em 0..1.
 int main() {
+  contrast_library_matches_editor_formula();
   editor::palette::fade().enabled = false;   // aqui so importam as cores de cada tema; a troca animada tem teste proprio (test_ui_anim)
   // Escuro azul x Claro: todo token usado por janelas e barras muda (incluindo o erro).
   const tc::Colors dark = tc::From(editor::palette::kPresets[0]);

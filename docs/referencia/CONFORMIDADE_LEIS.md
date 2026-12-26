@@ -2,6 +2,8 @@
 
 > Medido em 23/12/2026, no código posterior ao commit `1097b3a`, **com o build de 23/12**. Leis: [`140_LEIS_DE_ENGENHARIA.md`](../140_LEIS_DE_ENGENHARIA.md). Ordem de trabalho: [plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
 
+> **Conferido em 25/12/2026 (build 33):** só o tamanho dos arquivos (lei 13) e o verificador, com 0 pioras. `components.hpp` saiu da lista: caiu para 737 linhas. A lei 34 (função de até 80 linhas) ganhou um contador, `tools/leis/function_lines.py`, que o verificador ainda não chama. As demais classificações são de 23/12.
+
 **A engine ainda não cumpre as leis.** Das 100 obrigatórias, 13 estão cumpridas, 34 em parte, 17 não, e 32 nunca foram medidas.
 
 | Situação | Leis 1–100 | Leis 101–140 |
@@ -51,20 +53,19 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 
 | Arquivo | Linhas |
 |---|---:|
-| `engine/render/include/tool/render/gpu_renderer.hpp` | 5.021 |
-| `apps/editor/editor_state.hpp` | 3.753 |
+| `engine/render/include/tool/render/gpu_renderer.hpp` | 5.020 |
+| `apps/editor/editor_state.hpp` | 3.579 |
 | `engine/rhi_diligent/src/diligent_device.cpp` | 2.336 |
-| `apps/editor/main.cpp` | 2.238 |
+| `apps/editor/main.cpp` | 2.208 |
 | `apps/editor/shader_graph_panel.hpp` | 1.755 |
 | `third_party/SpriteUi/tests/test_main.cpp` | 1.637 |
-| `apps/editor/sprite_editor_panel.hpp` | 1.566 |
-| `apps/editor/components.hpp` | 1.541 |
+| `apps/editor/sprite_editor_panel.hpp` | 1.351 |
 | `third_party/SpriteUi/tests/Visual/ElementCaptures.cpp` | 1.504 |
-| `apps/editor/console_commands.hpp` | 1.463 |
+| `apps/editor/console_commands.hpp` | 1.371 |
 | `tests/test_render.cpp` | 1.410 |
 | `apps/editor/coding_panel.hpp` | 1.296 |
 | `apps/editor/scenes_spriteui.hpp` | 1.219 |
-| `engine/render/include/tool/render/soft_renderer.hpp` | 1.209 |
+| `engine/render/include/tool/render/soft_renderer.hpp` | 1.208 |
 
 </details>
 

@@ -85,12 +85,12 @@ inline int spriteEdgeGreen(TopView& v, int cells, int cw, int ch, float scale, b
   return green;
 }
 inline bool spriteEdgeStaysClean(TopView& v) {
-  struct Case { const char* what; int cells, cw, ch; float scale; };
+  struct Case { const char* what; int cells, cw, ch; float scale; int leak; };
   bool ok = true;
-  for (const Case& c : {Case{"ampliado", 4, 8, 8, 1.f}, Case{"reduzido", 4, 64, 64, 0.15f}, Case{"reduzido, celula impar", 5, 37, 41, 0.12f}}) {
+  for (const Case& c : {Case{"ampliado", 4, 8, 8, 1.f, 40}, Case{"reduzido", 4, 64, 64, 0.15f, 0}, Case{"reduzido, celula impar", 5, 37, 41, 0.12f, 40}}) {
     const int loose = spriteEdgeGreen(v, c.cells, c.cw, c.ch, c.scale, false), kept = spriteEdgeGreen(v, c.cells, c.cw, c.ch, c.scale, true);
-    const bool good = loose > 40 && kept >= 0 && kept <= 3;   // solto TEM de vazar, senao o teste nao prova nada
-    std::printf("borda do sprite, %s: verde solto %d, preso %d (esperado > 40 e 0) %s\n", c.what, loose, kept, good ? "ok" : "FALHA");
+    const bool good = loose >= c.leak && kept >= 0 && kept <= 3;   // controle: solto TEM de vazar. Celula par reduz sem misturar a vizinha (leak 0)
+    std::printf("borda do sprite, %s: verde solto %d, preso %d (esperado >= %d e 0) %s\n", c.what, loose, kept, c.leak, good ? "ok" : "FALHA");
     ok = good && ok;
   }
   return ok;

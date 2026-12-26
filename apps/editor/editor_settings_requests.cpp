@@ -45,6 +45,10 @@ bool applyGameFormRequest(editor::Editor& ed, int id, float value, bool on, int 
       ed.sceneInfo.splitVertical = ::editor::settings_model::SplitIsVertical(index);
       ed.settingsDirty = true;
       return true;
+    case kGameShape:
+      ed.projSettings.screen.shape = std::clamp(index, 0, ::editor::settings_model::kScreenShapeCount - 1);
+      saveGameScreen(ed);
+      return true;
     case kGameSplitFill: ed.sceneInfo.splitFill = on; ed.settingsDirty = true; return true;
     case kGameSkyEnabled: ed.sceneInfo.sky.enabled = on; ed.settingsDirty = true; return true;
     case kGameSkyRed: ed.sceneInfo.sky.solid[0] = value; ed.settingsDirty = true; return true;

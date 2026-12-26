@@ -115,3 +115,28 @@ Um passo por vez, em grupos de arquivos separados. Cada passo se desfaz sozinho,
 | 8 | A4: funções longas, uma por vez. `AllocateFrame` sai da lista: só os testes a usam | Até 80 linhas; imagem e tempo iguais aos do passo 0 |
 
 **A3 continua sendo decisão do João**, sabendo que tirar a grade exige reescrever três testes de `tests/test_render.cpp`.
+
+## 12. Atualização para julgamento da segunda versão do plano (25/12/2026 — v2, lacunas da sentença fechadas)
+
+Correção expressa da defesa: o registro anterior errou ao dizer que D1 (`BUG-280`) já estava pronto (`statsSameView = haveLastView && lastViewKey == key;` em `ClusterSystem.cpp:180` é exatamente o defeito!), citou o arquivo inexistente `test_bvh.cpp` (os testes reais são `test_rt.cpp` e `test_bvh_flat.cpp`), e incluiu A5 (`BUG-040`), que é tecnicamente impossível só nos shaders sem o buffer de normais em `engine/render/src/ddgi_pass.cpp` (volta para a Etapa 3 do Plano 08).
+
+| Item | Estado real / destino neste lote | Prova |
+|---|---|---|
+| D1 (BUG-280: estatísticas adaptativas com 2 vistas) | **A corrigir neste lote** | `third_party/LightPrism/src/Cluster/ClusterSystem.cpp:151,175-201`: com vistas A, B, A, B, `lastViewKey == key` é sempre falso e `AdaptBudget` nunca ajusta `maxIndices` |
+| A1 (`test_two_level.cpp`: cena após compactar) | **A corrigir neste lote** | `third_party/LightPrism/tests/test_two_level.cpp:140,208-214`: apenas 2 objetos após `Compact()` (94 acertos < 100) |
+| D2 (`Bvh.cpp`: profundidade real <= `kStackSize`) | **A corrigir neste lote** | `third_party/LightPrism/src/Rt/Bvh.cpp:41,139,273,329,365,415,450`: trunca `m_depth` sem limitar árvore; 4 pilhas `stack[kStackSize]` |
+| A5 (BUG-040: `DdgiTraceDxr.compute.hlsl`) | **Retirado deste lote -> Etapa 3 do Plano 08** | HLSL SM 6.5 `RayQuery` não entrega vértices/normais; `engine/render/src/ddgi_pass.cpp:54-56,245-247` não liga buffer de normais (fora da competência de 007) |
+| A3 (`ProbeGrid`) | **CONSULTA AO JOÃO (fora de edição)** | Manter `ProbeGrid` e corrigir 4.013 falhas, OU mover para `C:\Notused` e reescrever 3 testes em `tests/test_render.cpp` |
+
+### Escopo liberado para julgamento e implementação neste lote (somente D1, A1 e D2)
+
+1. **D1 (`ClusterSystem.cpp` + `tests/test_cluster_system.cpp`):** guardar estado adaptativo por `ViewKey` (`budgetOverride`, `calmFrames`, `lastClusters`, `lastMaxIndices`) e, no início de `Execute`, consumir `ReadbackStats` aplicando-o à vista `lastViewKey` que produziu aquele readback **antes** de `UpdateGrid(cam)` trocar `grid` para a nova vista. Adicionar teste alternando duas vistas (`640x360` e `1280x720`) com `requestedIndices > maxIndices` e provando que ambas crescem o orçamento.
+2. **A1 (`tests/test_two_level.cpp`):** em `TestRevisionAndCompaction`, instanciar mais objetos das BLAS vivas após `Compact()` para ultrapassar 100 acertos com 0 divergências, mantendo `CHECK(hits > 100)` intacto.
+3. **D2 (`src/Rt/Bvh.cpp` + `tests/test_rt.cpp`):** forçar nó folha em `BuildSah` (`:41`) e `CollapseLbvh` (`:139`) quando `depth >= kStackSize` (garantindo profundidade real <= 128 sem perder triângulos), adicionar guarda defensiva `sp < kStackSize` nas 4 travessias (`:329`, `:365`, `:415`, `:450`), e adicionar teste em `tests/test_rt.cpp` com > 150 triângulos sobrepostos em progressão geométrica (`1.08^i`), provando `MaxDepth() <= 128` e 0 divergências contra `IntersectBruteForce`.
+4. **Arquivos liberados após `APROVADO`:** `third_party/LightPrism/src/Cluster/ClusterSystem.cpp`, `third_party/LightPrism/tests/test_cluster_system.cpp`, `third_party/LightPrism/tests/test_two_level.cpp`, `third_party/LightPrism/src/Rt/Bvh.cpp`, `third_party/LightPrism/tests/test_rt.cpp`.
+5. **Leis aplicáveis:** 1, 13, 14, 34, 37, 47, 56, 74, 113, 129, 136.
+6. **Critérios de aceite:** nenhuma lacuna em D1, A1 e D2; todas as funções alteradas <= 80 linhas; 3 testes de regressão escritos; `python tools/leis/check_laws.py` sai com 0.
+7. **Denúncias fora deste lote:** `assets/shaders/hlsl/rt_refl.hlsl` (normal inventada -> Plano 08 Etapa 3) e `TwoLevel.hpp:296,328` (guarda defensiva em `TraceBlas`/`TraceTlas` para `TlView` externo).
+8. **Não verificado:** compilação, execução de `lp_*_tests`, medição GPU do passo 0 e A3 (`ProbeGrid`, aguardando decisão do João).
+9. **Como reverter:** desfazer somente as linhas nos 5 arquivos liberados acima.
+

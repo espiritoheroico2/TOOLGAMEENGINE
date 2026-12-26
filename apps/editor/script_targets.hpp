@@ -25,10 +25,31 @@ inline bool decodeScriptRef(const std::string& s, ScriptRef& out) {
   return std::from_chars(p, p + 8, out.index, 16).ptr == p + 8 && std::from_chars(p + 8, p + 16, out.generation, 16).ptr == p + 16;
 }
 
+// Nome -> primeiro objeto com esse nome. Remonta so quando um nome mudou ou um objeto nasceu,
+// morreu ou adormeceu, e nao a cada busca.
+template <class NameT, class Entity> class ScriptNameIndex {
+public:
+  template <class World> Entity find(const World& world, const std::string& name) {
+    const auto names = world.template epochOf<NameT>(), structure = world.structuralEpoch();
+    if (names != names_ || structure != structure_ || &world != world_) {
+      map_.clear();
+      world.template eachRead<NameT>([&](Entity e, const NameT& n) { map_.emplace(n.text, e); });   // emplace: o primeiro fica
+      names_ = names; structure_ = structure; world_ = &world;
+    }
+    const auto it = map_.find(name);
+    return it != map_.end() && world.alive(it->second) && !world.isDormant(it->second) ? it->second : Entity{};
+  }
+
+private:
+  std::unordered_map<std::string, Entity> map_;
+  const void* world_ = nullptr;
+  std::uint64_t names_ = 0, structure_ = 0;
+};
+
 // Referencia: O(1), e objeto destruido ou apagado nao cai em outro. Nome: o que a checagem achou, se ainda vale;
-// senao o primeiro com esse nome. So leitura const: a versao do componente de nome nao sobe.
+// senao o primeiro com esse nome, pelo indice. So leitura const: a versao do componente de nome nao sobe.
 template <class NameT, class Entity, class World>
-Entity findScriptTarget(const World& world, const std::string& name, const ScriptFound& found) {
+Entity findScriptTarget(const World& world, const std::string& name, const ScriptFound& found, ScriptNameIndex<NameT, Entity>& index) {
   const auto usable = [&](Entity e) { return world.alive(e) && !world.isDormant(e); };
   Entity r{};
   ScriptRef ref;
@@ -44,8 +65,7 @@ Entity findScriptTarget(const World& world, const std::string& name, const Scrip
     const NameT* n = usable(e) ? world.template get<NameT>(e) : nullptr;
     if (n && name == n->text) return e;
   }
-  world.template eachRead<NameT>([&](Entity e, const NameT& n) { if (!world.alive(r) && name == n.text) r = e; });
-  return r;
+  return index.find(world, name);
 }
 
 }  // namespace editor

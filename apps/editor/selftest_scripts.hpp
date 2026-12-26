@@ -54,9 +54,6 @@ inline void runScriptPlayChecks(Editor& ed, Check&& check) {
   const UndoState before = ed.captureState();
   clearScene(ed.scene, true);
   ed.selected = {};
-  const auto physicsBefore = ed.sceneInfo.physics;
-  ed.sceneInfo.physics = {};   // outro teste deixa gravidade em X e Z na cena; as contas daqui valem para a padrao
-  ed.sceneInfo.physics.enabled = true;
   const std::string head = "#include \"tool/core/native_script_api.hpp\"\n";
   const std::string start = "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Start(ToolScriptCtx* ctx) ";
   const std::string update = "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) ";
@@ -103,7 +100,6 @@ inline void runScriptPlayChecks(Editor& ed, Check&& check) {
   check(reported("TOOL-S004"), "a key name that does not exist warns (S004)");
   ed.stopPlay();
   ed.restoreState(before);
-  ed.sceneInfo.physics = physicsBefore;
 }
 
 // O Stop devolve a cena mesmo quando so um script (sem fisica, animacao ou logica pronta) mexeu nela.

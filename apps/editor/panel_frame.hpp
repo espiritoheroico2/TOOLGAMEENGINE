@@ -25,6 +25,7 @@ struct UiColors {
   view::Color border = view::Rgba(56, 64, 78, 200);
   view::Color button = view::Rgba(33, 41, 54);
   view::Color buttonOn = view::Rgba(51, 92, 133);
+  view::Color buttonHover = view::Rgba(49, 61, 78);   // mouse em cima: degrau de superficie, o texto continua legivel
   view::Color text = view::Rgba(233, 234, 238);
   view::Color textDim = view::Rgba(143, 144, 153);
   view::Color accent = view::Rgba(64, 102, 178);
@@ -42,6 +43,7 @@ struct UiColors {
     viewportBg = view::rgbaF(std::max(0.f, t.panel.r - 0.045f), std::max(0.f, t.panel.g - 0.045f), std::max(0.f, t.panel.b - 0.045f), 1.f);
     border = c(t.hairline);
     button = c(t.btn);
+    buttonHover = c(t.btnHover);
     buttonOn = c(t.toggleOn);   // Q-198: ligado = degrau de superficie (o destaque fica para texto/filete)
     text = c(t.text);
     textDim = c(t.textDim);

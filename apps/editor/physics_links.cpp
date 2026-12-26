@@ -93,6 +93,7 @@ void collectPhysicsLinks(Editor& ed) {
   w.eachRead<RagdollComp>([&](tool::Entity e, const RagdollComp&) { if (active(e)) dolls.push_back(e); });
   for (tool::Entity e : cars) collectVehicle(ed, e);
   for (tool::Entity e : dolls) collectRagdoll(ed, e);
+  ed.play.links.triedDolls = dolls;
   // A fisica trabalha em espaco de mundo: corpo e roda saem do pai durante o Play; o Stop restaura a cena. Membro de
   // boneco fica com o pai ate ser solto, para a animacao continuar valendo.
   w.eachRead<PhysicsComp>([&](tool::Entity e, const PhysicsComp&) { if (w.alive(ed.parentOf(e)) && !isRagdollMember(ed.play, e)) loose.push_back(e); });
@@ -113,6 +114,37 @@ void buildPhysicsLinks(Editor& ed) {
   const tool::World& w = ed.scene.world();
   ed.scene.world().eachRead<JointComp>([&](tool::Entity e, const JointComp& c) { if (!w.has<Inactive>(e)) joints.emplace_back(e, c); });
   for (const auto& [e, c] : joints) buildJoint(ed, e, c);
+}
+
+void joinPhysics(Editor& ed, const std::vector<tool::Entity>& born) {
+  const tool::World& w = ed.scene.world();
+  PlayRuntime& play = ed.play;
+  auto& cars = play.links.vehicles;
+  auto& dolls = play.links.ragdolls;
+  const size_t car0 = cars.size(), doll0 = dolls.size();
+  for (tool::Entity e : born) {
+    if (w.has<VehicleEngineComp>(e)) collectVehicle(ed, e);
+    if (!w.has<RagdollComp>(e)) continue;
+    play.links.triedDolls.push_back(e);
+    collectRagdoll(ed, e);
+  }
+  for (size_t i = car0; i < cars.size(); ++i)
+    for (const auto& wheel : cars[i].wheels) ed.bakeWorld(wheel.e);
+  for (size_t i = doll0; i < dolls.size(); ++i) addRagdollBodies(ed, dolls[i]);
+  for (tool::Entity e : born) {
+    if (isRagdollMember(play, e)) continue;
+    if (w.has<PhysicsComp>(e) && w.alive(ed.parentOf(e))) ed.bakeWorld(e);   // como em collectPhysicsLinks
+    ed.pushRuntimeBody(e);
+  }
+  if (play.ents.empty()) return;
+  if (!play.built) { play.world.Rebuild(play.tf, play.rb, play.col); play.built = true; }
+  for (size_t i = doll0; i < dolls.size(); ++i) buildRagdoll(ed, dolls[i]);
+  for (size_t i = car0; i < cars.size();) {
+    if (buildVehicle(ed, cars[i])) ++i;
+    else cars.erase(cars.begin() + static_cast<std::ptrdiff_t>(i));
+  }
+  for (tool::Entity e : born)
+    if (const JointComp* j = w.get<JointComp>(e)) buildJoint(ed, e, JointComp(*j));
 }
 
 void stepPhysicsLinks(Editor& ed, float dt) {

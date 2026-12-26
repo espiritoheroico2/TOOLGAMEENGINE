@@ -1,7 +1,9 @@
-// Vigia de script preso (lei 131). Script e C++ nativo na thread principal: um laco infinito para o editor inteiro, e
-// interromper codigo nativo no meio deixaria travas e memoria pela metade. Entao o vigia nao mexe no script: ele salva o que
-// se perderia (a cena de antes do Play), diz qual script travou e deixa o usuario decidir entre esperar e fechar.
+// Vigia de script preso (lei 131). Script e C++ nativo na thread principal: um laco infinito para o editor inteiro.
+// O vigia salva o que se perderia (a cena de antes do Play), diz qual script travou e deixa o usuario decidir: parar so o
+// script (script_interrupt.hpp), esperar ou fechar. A memoria que o script tinha alocado na hora vaza.
 #pragma once
+#include "script_interrupt.hpp"
+
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
@@ -20,6 +22,7 @@ public:
   struct Hang {
     std::string script;
     std::filesystem::path saved;   // copia de recuperacao; vazio se nao havia cena ou se a gravacao falhou
+    std::function<bool()> stop;    // para o script; false = nao deu (ele nao passou pelo proprio codigo) ou ja tinha voltado
   };
   using OnHang = std::function<void(const Hang&)>;   // roda na thread do vigia
 
@@ -31,6 +34,7 @@ public:
   // Inicio do Play. O texto da cena e copiado aqui: com o script preso, nada do editor pode ser lido com seguranca.
   void start(std::string sceneText, std::filesystem::path recoveryFile) {
     stop();
+    interrupt_.bindCurrentThread();
     scene_ = std::move(sceneText);
     file_ = std::move(recoveryFile);
     quit_ = false;
@@ -48,10 +52,11 @@ public:
   // Em volta de cada chamada de script. Nulo = sem vigia (selftest, jogo exportado).
   class Call {
   public:
-    Call(ScriptWatchdog* w, const std::string& script) : w_(w) {
+    Call(ScriptWatchdog* w, const std::string& script, const void* fn = nullptr) : w_(w) {
       if (!w_) return;
       std::lock_guard lk(w_->mu_);
       w_->script_ = script;
+      w_->fn_ = fn;
       w_->since_ = Clock::now();
       w_->inside_ = true;
       ++w_->serial_;
@@ -69,6 +74,17 @@ public:
   };
 
 private:
+  // Na thread do vigia. A trava garante que a chamada pausada e a mesma do aviso: sem ela, nenhuma comeca nem termina.
+  bool interrupt(unsigned long long serial, const void* fn) {
+    const ScriptInterrupt::Range script = ScriptInterrupt::moduleOf(fn);   // antes de pausar: usa a trava do carregador
+    for (const auto end = Clock::now() + std::chrono::seconds(3); Clock::now() < end; std::this_thread::yield()) {
+      const std::lock_guard lk(mu_);
+      if (!inside_ || serial_ != serial) return false;
+      if (interrupt_.tryOnce(script)) return true;
+    }
+    return false;
+  }
+
   void run() {
     std::unique_lock lk(mu_);
     unsigned long long told = 0;
@@ -76,7 +92,7 @@ private:
     while (!cv_.wait_for(lk, limit_ / 4, [this] { return quit_; })) {
       if (!inside_ || Clock::now() - since_ < limit_ || (told == serial_ && Clock::now() < again)) continue;
       told = serial_;
-      Hang h{script_, {}};
+      Hang h{script_, {}, [this, serial = serial_, fn = fn_] { return interrupt(serial, fn); }};
       lk.unlock();   // gravar e perguntar demoram; o script pode terminar nesse meio-tempo
       if (!scene_.empty() && !file_.empty()) {
         std::error_code ec;
@@ -99,6 +115,8 @@ private:
   std::mutex mu_;
   std::condition_variable cv_;
   std::string script_;
+  const void* fn_ = nullptr;        // funcao do script em curso: diz qual e a DLL
+  ScriptInterrupt interrupt_;
   Clock::time_point since_{};
   unsigned long long serial_ = 0;
   bool inside_ = false;

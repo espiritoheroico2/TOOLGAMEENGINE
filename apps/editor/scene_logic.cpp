@@ -44,7 +44,7 @@ void Editor::openSceneNarrative() {
 
 // Tambem resolve o alvo de comando de script (referencia do proprio objeto); ver script_targets.hpp.
 tool::Entity Editor::findByName(const std::string& n) {
-  return findScriptTarget<Name, tool::Entity>(scene.world(), n, scriptHost.found);
+  return findScriptTarget<Name, tool::Entity>(scene.world(), n, scriptHost.found, nameIndex);
 }
 
 void Editor::startNarrative() {
@@ -90,6 +90,14 @@ void Editor::tickNarrative(float dt, const std::vector<std::string>& events) {
   syncNarrativeVars();
 }
 
+// O texto do evento e o que o usuario escreveu no botao ou no bloco. O Narrative ja o recebeu em tickNarrative.
+void Editor::deliverUiEvents(const std::vector<std::string>& evs) {
+  for (const std::string& ev : evs) {
+    if (ev.empty()) continue;
+    for (std::size_t i = 0; i < scriptHost.instances().size(); ++i) scriptCall(*scriptHost.instances()[i], 1, 0.f, ev);
+  }
+}
+
 // Acoes disponiveis nos blocos "action" do grafo.
 void Editor::narrativeAction(const std::string& name, const std::string& arg) {
   auto& w = scene.world();
@@ -98,6 +106,12 @@ void Editor::narrativeAction(const std::string& name, const std::string& arg) {
   else if (name == "destroy") { const tool::Entity t = findByName(arg); if (w.alive(t)) destroy(t); }
   else if (name == "send") { const size_t bar = arg.find('|'); sendEvent(arg.substr(0, bar), bar == std::string::npos ? std::string() : arg.substr(bar + 1)); }
   else if (name == "setActive") { const size_t bar = arg.find('|'); const std::string v = bar == std::string::npos ? "" : arg.substr(bar + 1); setActiveByName(arg.substr(0, bar), v == "1" || v == "true"); }
+  else if (name == "playSprite") {   // "Heroi|correndo"
+    const size_t bar = arg.find('|');
+    const tool::Entity t = findByName(arg.substr(0, bar));
+    if (w.alive(t)) playSprite(t, bar == std::string::npos ? std::string() : arg.substr(bar + 1), false);
+    else tool::logWarn("[narrative] playSprite: object '" + arg.substr(0, bar) + "' not found (use Object|animation)");
+  }
   else if (name == "ui_show" || name == "ui_hide") { const tool::Entity t = findByName(arg); if (auto* u = w.alive(t) ? w.get<CanvasComp>(t) : nullptr) u->visible = name == "ui_show"; }
   else if (name == "particles_on" || name == "particles_off") { const tool::Entity t = findByName(arg); if (auto* p = w.alive(t) ? w.get<ParticleFxComp>(t) : nullptr) p->playing = name == "particles_on"; }
   else tool::logWarn("[narrative] unknown action '" + name + "'");

@@ -6,10 +6,13 @@
 #pragma once
 #include "tool/core/log.hpp"
 #include "tool/core/native_script_api.hpp"
+#include "script_compiler.hpp"
 #include "script_keys.hpp"
 #include "script_targets.hpp"
 #include "script_watchdog.hpp"
 #include "tool/debug/debug.hpp"
+#include "tool/input/input.hpp"
+#include "tool/input/touch.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -28,6 +31,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #if defined(_WIN32)
@@ -43,110 +47,6 @@
 namespace editor {
 
 namespace native_script_detail {
-
-inline std::uint64_t fnv1a64(const std::string& s) {
-  std::uint64_t h = 14695981039346656037ull;
-  for (unsigned char c : s) { h ^= c; h *= 1099511628211ull; }
-  return h;
-}
-
-inline std::string hex64(std::uint64_t v) {
-  char b[17];
-  std::snprintf(b, sizeof b, "%016llx", static_cast<unsigned long long>(v));
-  return std::string(b);
-}
-
-inline std::filesystem::path findEngineIncludeDir() {
-  std::error_code ec;
-  const std::filesystem::path candidates[] = {
-#ifdef TOOL_SOURCE_DIR
-    std::filesystem::path(TOOL_SOURCE_DIR) / "engine" / "core" / "include",
-#endif
-    std::filesystem::current_path(ec) / "engine" / "core" / "include",
-    std::filesystem::current_path(ec).parent_path() / "engine" / "core" / "include",
-    std::filesystem::path("engine/core/include")
-  };
-  for (const auto& c : candidates) {
-    if (std::filesystem::exists(c / "tool" / "core" / "native_script_api.hpp", ec)) return std::filesystem::weakly_canonical(c, ec);
-  }
-  return {};
-}
-
-#if defined(_WIN32)
-inline std::string findVcvars64Bat() {
-  static bool probed = false;
-  static std::string cached;
-  if (probed) return cached;
-  probed = true;
-  std::error_code ec;
-  const char* roots[] = {"C:\\Program Files\\Microsoft Visual Studio", "C:\\Program Files (x86)\\Microsoft Visual Studio"};
-  const char* vers[]  = {"18", "2026", "2022", "2019"};
-  const char* eds[]   = {"Community", "Professional", "Enterprise", "BuildTools"};
-  for (const char* r : roots) {
-    for (const char* v : vers) {
-      for (const char* e : eds) {
-        const std::filesystem::path bat = std::filesystem::path(r) / v / e / "VC" / "Auxiliary" / "Build" / "vcvars64.bat";
-        if (std::filesystem::exists(bat, ec)) { cached = bat.string(); return cached; }
-      }
-    }
-  }
-  const char* pf86 = std::getenv("ProgramFiles(x86)");
-  if (!pf86) pf86 = "C:\\Program Files (x86)";
-  const std::filesystem::path vswhere = std::filesystem::path(pf86) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe";
-  if (std::filesystem::exists(vswhere, ec)) {
-    const std::filesystem::path tmpDir = std::filesystem::temp_directory_path(ec);
-    const std::filesystem::path batProbe = tmpDir / "tool_vswhere_probe.bat";
-    const std::filesystem::path tmpOut = tmpDir / "tool_vswhere_out.txt";
-    {
-      std::ofstream bf(batProbe, std::ios::trunc);
-      bf << "@echo off\r\n\"" << vswhere.string()
-         << "\" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath > \""
-         << tmpOut.string() << "\" 2>nul\r\n";
-    }
-    STARTUPINFOA si{}; si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    std::string cmd = "cmd.exe /c \"" + batProbe.string() + "\"";
-    if (CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-      WaitForSingleObject(pi.hProcess, 15000);
-      CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
-      std::ifstream f(tmpOut);
-      std::string line;
-      if (std::getline(f, line)) {
-        while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) line.pop_back();
-        const std::filesystem::path bat = std::filesystem::path(line) / "VC" / "Auxiliary" / "Build" / "vcvars64.bat";
-        if (std::filesystem::exists(bat, ec)) cached = bat.string();
-      }
-    }
-    std::filesystem::remove(batProbe, ec);
-    std::filesystem::remove(tmpOut, ec);
-  }
-  return cached;
-}
-#endif
-
-// Extrai o primeiro erro de compilacao do log do MSVC: "arquivo.cpp(12): error C2065: ..."
-inline void parseMsvcError(const std::string& log, int& lineOut, std::string& msgOut) {
-  lineOut = 0;
-  std::istringstream ss(log);
-  std::string line;
-  while (std::getline(ss, line)) {
-    if (line.find("error ") != std::string::npos || line.find("fatal error ") != std::string::npos) {
-      const size_t lp = line.find('('), rp = line.find(')', lp == std::string::npos ? 0 : lp);
-      if (lp != std::string::npos && rp != std::string::npos && rp > lp + 1) {
-        lineOut = std::atoi(line.substr(lp + 1, rp - lp - 1).c_str());
-      }
-      msgOut = line;
-      return;
-    }
-  }
-  msgOut = log.empty() ? "C++ script compilation failed" : log.substr(0, 240);
-}
-
-inline std::uint64_t scriptSourceHash(const std::string& source) {
-  std::uint64_t h = fnv1a64(source);
-  h ^= static_cast<std::uint64_t>(TOOL_SCRIPT_API_VERSION) * 0x9E3779B97F4A7C15ull;
-  return h ? h : 1ull;
-}
 
 #if defined(_WIN32)
 // Wrappers SEH puros (sem objetos C++ com destrutor na stack, exigencia C2712 do MSVC /EHsc):
@@ -165,75 +65,11 @@ __declspec(noinline) inline bool sehCallEvent(ToolScriptEventFn fn, ToolScriptCt
 }
 #endif
 
-inline bool compileCppToDll(const std::string& source, const std::string& cacheTag, std::filesystem::path& dllOut, int& errLine, std::string& errMsg) {
-  (void)cacheTag;   // chave pura pelo codigo-fonte + versao da ABI: N entidades com o mesmo script compilam 1 unica vez
-  errLine = 0; errMsg.clear();
-#if defined(_WIN32)
-  // Compilam: o Play (thread principal), o Coding e o MCP (segundo plano). O mesmo codigo usa os mesmos arquivos
-  // temporarios; em fila, o segundo ja encontra a DLL pronta.
-  static std::mutex oneAtATime;
-  const std::lock_guard<std::mutex> lock(oneAtATime);
-  std::error_code ec;
-  const std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "ToolEngine_CppScripts";
-  std::filesystem::create_directories(cacheDir, ec);
-  const std::filesystem::path incDir = findEngineIncludeDir();
-  std::ifstream layer(incDir / "tool" / "core" / "script.hpp", std::ios::binary);
-  std::stringstream layerText; layerText << layer.rdbuf();   // mudanca no script.hpp tambem tem de recompilar
-  const std::string key = hex64(scriptSourceHash(source + layerText.str()));
-  dllOut = cacheDir / ("script_" + key + ".dll");
-  if (std::filesystem::exists(dllOut, ec) && std::filesystem::file_size(dllOut, ec) > 0) return true;
-
-  const std::filesystem::path srcFile = cacheDir / ("script_" + key + ".cpp");
-  const std::filesystem::path objFile = cacheDir / ("script_" + key + ".obj");
-  const std::filesystem::path logFile = cacheDir / ("script_" + key + ".log");
-  const std::filesystem::path batFile = cacheDir / ("build_"  + key + ".bat");
-  {
-    std::ofstream out(srcFile, std::ios::binary | std::ios::trunc);
-    if (!out) { errMsg = "cannot write temp C++ script source"; return false; }
-    out << source;
-  }
-  const std::string incFlag = incDir.empty() ? std::string() : (" /I\"" + incDir.string() + "\"");
-  const std::string vcvars = findVcvars64Bat();
-  {
-    std::ofstream bf(batFile, std::ios::trunc);
-    if (!bf) { errMsg = "cannot write temp C++ build script"; return false; }
-    bf << "@echo off\r\n";
-    if (!vcvars.empty()) bf << "call \"" << vcvars << "\" >nul 2>&1\r\n";
-    bf << "cl /nologo /LD /O2 /EHsc /std:c++20" << incFlag
-       << " \"" << srcFile.string() << "\" /Fe:\"" << dllOut.string()
-       << "\" /Fo:\"" << objFile.string() << "\" > \"" << logFile.string() << "\" 2>&1\r\n";
-  }
-  STARTUPINFOA si{}; si.cb = sizeof(si);
-  PROCESS_INFORMATION pi{};
-  std::string cmd = "cmd.exe /c \"" + batFile.string() + "\"";
-  DWORD exitCode = 1;
-  if (CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-    WaitForSingleObject(pi.hProcess, 60000);
-    GetExitCodeProcess(pi.hProcess, &exitCode);
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-  }
-  std::filesystem::remove(batFile, ec);
-  if (exitCode != 0 || !std::filesystem::exists(dllOut, ec)) {
-    std::ifstream lf(logFile);
-    std::stringstream ss; ss << lf.rdbuf();
-    parseMsvcError(ss.str(), errLine, errMsg);
-    std::filesystem::remove(dllOut, ec);
-    return false;
-  }
-  return true;
-#else
-  (void)source; (void)cacheTag; (void)dllOut;
-  errMsg = "Native C++ DLL hot-reload is currently implemented for Windows (MSVC).";
-  return false;
-#endif
-}
-
 } // namespace native_script_detail
 
 class ScriptHost {
 public:
-  enum class CmdKind { Send, SetActive, Instantiate, Destroy, AddComp, RemoveComp, SetPos, SetRot, SetColor, SetMat, SetVel, AddImpulse, Motor, Drive, Ragdoll, Fly };
+  enum class CmdKind { Send, SetActive, Instantiate, Destroy, AddComp, RemoveComp, SetPos, SetRot, SetColor, SetMat, SetVel, AddImpulse, Motor, Drive, Ragdoll, Fly, SpritePlay, SpriteSet };
   struct Cmd {
     CmdKind kind; std::string a, b; bool flag = false; float delay = 0.f; float v[4] = {0.f, 0.f, 0.f, 0.f};
   };
@@ -289,14 +125,14 @@ public:
   static bool compileCheck(const std::string& source, const std::string& name, int& line, int& col, std::string& msg) {
     col = 0;
     std::filesystem::path dll;
-    return native_script_detail::compileCppToDll(source, name, dll, line, msg);
+    return native_script_detail::compileCppToDll(source, dll, line, msg);
   }
 
   ScriptHost() = default;
   ScriptHost(const ScriptHost&) = delete;
   ScriptHost& operator=(const ScriptHost&) = delete;
   // Sem stopScripts antes, o dono pode ja ter destruido o que as funcoes ligadas capturam.
-  ~ScriptHost() { lookup = nullptr; exists = nullptr; readLoose = nullptr; readVehicle = nullptr; close(); }
+  ~ScriptHost() { lookup = nullptr; exists = nullptr; readLoose = nullptr; readSprite = nullptr; readVehicle = nullptr; close(); }
 
   void open(const std::vector<Entry>& list) {
     close();
@@ -305,6 +141,9 @@ public:
     warned_.clear();
     found.clear();
     spawnSeq = 0;
+    std::vector<std::string> sources;   // os novos compilam juntos; add() depois so os encontra prontos
+    for (const Entry& en : list) if (en.enabled && !en.source.empty()) sources.push_back(en.source);
+    native_script_detail::compileMany(std::move(sources));
     for (const Entry& en : list) add(en);
   }
 
@@ -327,7 +166,7 @@ public:
     }
     std::filesystem::path dllPath;
     int errLine = 0; std::string errMsg;
-    if (!native_script_detail::compileCppToDll(en.source, en.name, dllPath, errLine, errMsg)) {
+    if (!native_script_detail::compileCppToDll(en.source, dllPath, errLine, errMsg)) {
       in->failed = true; in->errLine = errLine; in->error = errMsg;
       error(in.get(), "TOOL-C001", errMsg, errLine);
       insts_.push_back(std::move(in));
@@ -416,6 +255,13 @@ public:
   }
 
   void reportCrash(Inst& in, const char* fnName, unsigned long sehCode) {
+    if (sehCode == kScriptInterruptCode) {   // parado pelo vigia: o codigo parou no meio, entao ninguem mais usa esta DLL
+      for (auto& other : insts_) if (other->mod == in.mod) { other->failed = true; other->error = "stopped"; }
+      in.failed = true;
+      in.error = std::string("stopped in ") + fnName + ": it did not return. Objects with this script stay off until the next Play";
+      error(&in, "TOOL-E005", in.error);
+      return;
+    }
     char hex[32];
     std::snprintf(hex, sizeof hex, "0x%08lX", sehCode);
     in.failed = true;
@@ -428,7 +274,7 @@ public:
     in.started = true;
     if (!in.fnStart) return true;
     in.phase = "start";
-    const ScriptWatchdog::Call guard(watchdog, in.name);
+    const ScriptWatchdog::Call guard(watchdog, in.name, reinterpret_cast<const void*>(in.fnStart));
 #if defined(_WIN32)
     unsigned long sehCode = 0;
     if (!native_script_detail::sehCallStart(in.fnStart, &in.ctx, &sehCode)) {
@@ -445,7 +291,7 @@ public:
     if (in.failed) return false;
     if (!in.fnUpdate) return true;
     in.phase = "update";
-    const ScriptWatchdog::Call guard(watchdog, in.name);
+    const ScriptWatchdog::Call guard(watchdog, in.name, reinterpret_cast<const void*>(in.fnUpdate));
 #if defined(_WIN32)
     unsigned long sehCode = 0;
     if (!native_script_detail::sehCallUpdate(in.fnUpdate, &in.ctx, dt, &sehCode)) {
@@ -462,7 +308,7 @@ public:
     if (in.failed) return false;
     if (!in.fnEvent) return true;
     in.phase = "OnEvent";
-    const ScriptWatchdog::Call guard(watchdog, in.name);
+    const ScriptWatchdog::Call guard(watchdog, in.name, reinterpret_cast<const void*>(in.fnEvent));
 #if defined(_WIN32)
     unsigned long sehCode = 0;
     if (!native_script_detail::sehCallEvent(in.fnEvent, &in.ctx, ev.c_str(), &sehCode)) {
@@ -473,6 +319,13 @@ public:
     in.fnEvent(&in.ctx, ev.c_str());
 #endif
     return !in.failed;
+  }
+
+  // O ambiente do compilador leva segundos para ler: comeca ao abrir o editor, para o primeiro script nao esperar.
+  void warmUp() {
+#if defined(_WIN32)
+    warm_ = std::async(std::launch::async, [] { (void)native_script_detail::compiler(); });
+#endif
   }
 
   // Compilacao em background ao salvar um .tool.cpp no painel Coding (nao trava o editor; fila de 1 slot para Ctrl+S seguidos).
@@ -514,9 +367,21 @@ public:
   uint32_t spawnSeq = 0;
   std::function<bool(const std::string&)> exists;
   std::function<bool(const std::string&)> readLoose;                             // ragdoll solto?
+  std::function<std::string(const std::string&)> readSprite;                     // clipe que esta tocando
   std::function<bool(const std::string&, float&, float&, int&)> readVehicle;   // velocidade, rpm, marcha
+  std::function<bool(const std::string&, float v[3], bool&, int&)> readBody;    // velocidade, no chao, tipo do corpo
+  std::function<bool(const std::string&, const std::string&)> readTag;           // o objeto tem a tag?
+  std::function<std::string(const std::string&, int)> readTagged;                // referencia do objeto numero i com a tag
+  std::function<bool(const std::string&, float&)> readVar;                       // false = a variavel nao existe
+  std::function<void(const std::string&, float)> writeVar;
+  std::function<bool(const std::string&, tool::ActionState&)> readAction;        // false = a acao nao existe no Mapa de botoes
+  std::function<std::string()> actionNames;
+  std::function<bool(int, tool::Touch&)> readTouch;                              // false = acabaram os toques
   ScriptWatchdog* watchdog = nullptr;   // do Editor; avisa quando um script nao volta
   ScriptFound found;   // nomes ja achados neste quadro: a aplicacao do comando nao varre a cena de novo
+
+  // Os pedidos do quadro foram aplicados: as copias existem (ou o aviso ja saiu).
+  void clearBorn() { born_.clear(); }
 
   // Para mensagens: a referencia do proprio objeto vira o nome dele.
   std::string labelOf(const std::string& target) const {
@@ -527,7 +392,7 @@ public:
   }
 
   bool checkTarget(Inst* in, const std::string& name, const char* fn) {
-    if (!exists || (in && name == in->selfRef) || exists(name)) return true;   // o proprio existe: esta rodando
+    if (!exists || (in && name == in->selfRef) || born_.count(name) || exists(name)) return true;   // o proprio existe: esta rodando
     warn(in, "TOOL-S005", std::string(fn) + ": objeto '" + name + "' nao existe na cena");
     return false;
   }
@@ -549,7 +414,7 @@ private:
     in.started = false;
     if (in.failed || !in.mod || !in.mod->fnCleanup) return;
     in.phase = "cleanup";
-    const ScriptWatchdog::Call guard(watchdog, in.name);
+    const ScriptWatchdog::Call guard(watchdog, in.name, reinterpret_cast<const void*>(in.mod->fnCleanup));
 #if defined(_WIN32)
     unsigned long sehCode = 0;
     // Mesma assinatura do Start: o mesmo wrapper SEH serve.
@@ -558,6 +423,11 @@ private:
     in.mod->fnCleanup(&in.ctx);
 #endif
   }
+
+  std::unordered_set<std::string> born_;   // nomes das copias pedidas e ainda nao criadas
+  std::future<void> warm_;
+  std::string spriteClip_;   // texto devolvido por spriteClip
+  std::string tagged_;       // texto devolvido por findByTag
 
   struct BgResult { bool ok = false; int errLine = 0; std::string errMsg; };
 
@@ -599,6 +469,7 @@ private:
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !target) return;
     target = own(in, target);
+    if (!in->host->checkTarget(in, target, "destroyObject")) return;
     in->host->cmds.push_back({CmdKind::Destroy, target, "", false, std::max(0.f, delaySec)});
   }
   static void cbSetPos(void* h, const char* target, float x, float y, float z) {
@@ -629,12 +500,86 @@ private:
     auto* in = static_cast<Inst*>(h);
     return in && in->host && in->host->readLoose && target && in->host->readLoose(own(in, target));
   }
+  static void cbSpritePlay(void* h, const char* target, const char* clip, bool restart) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !target || !clip) return;
+    target = own(in, target);
+    if (in->host->checkTarget(in, target, "sprite.play")) in->host->cmds.push_back({CmdKind::SpritePlay, target, clip, restart});
+  }
+  static void cbSpriteSet(void* h, const char* target, const char* field, float value) {
+    if (field) pushMotion(h, CmdKind::SpriteSet, "sprite", target, value, 0.f, 0.f, 0.f, field);
+  }
+  static const char* cbSpriteClip(void* h, const char* target) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !in->host->readSprite || !target) return "";
+    in->host->spriteClip_ = in->host->readSprite(own(in, target));
+    return in->host->spriteClip_.c_str();
+  }
+  static bool cbBodyState(void* h, const char* target, float velocity[3], bool* grounded, int* kind) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !in->host->readBody || !target || !velocity || !grounded || !kind) return false;
+    velocity[0] = velocity[1] = velocity[2] = 0.f; *grounded = false; *kind = 0;
+    target = own(in, target);
+    if (!in->host->checkTarget(in, target, "body")) return false;
+    if (in->host->readBody(target, velocity, *grounded, *kind)) return true;
+    in->host->warn(in, "TOOL-S010", "body: o objeto '" + in->host->labelOf(target) + "' nao tem corpo de fisica neste Play");
+    return false;
+  }
+  static bool cbHasTag(void* h, const char* target, const char* tag) {
+    auto* in = static_cast<Inst*>(h);
+    return in && in->host && in->host->readTag && target && tag && in->host->readTag(own(in, target), tag);
+  }
+  static const char* cbFindByTag(void* h, const char* tag, int index) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !in->host->readTagged || !tag || index < 0) return "";
+    in->host->tagged_ = in->host->readTagged(tag, index);
+    return in->host->tagged_.c_str();
+  }
+  // So letras, numeros e _: e o que o texto {nome} do Canvas e os blocos do Narrative aceitam.
+  static bool checkVar(Inst* in, const std::string& name) {
+    bool ok = !name.empty() && name.size() < 40 && !(name[0] >= '0' && name[0] <= '9');
+    for (const char c : name) ok = ok && (std::isalnum(static_cast<unsigned char>(c)) || c == '_');
+    if (!ok) in->host->warn(in, "TOOL-S006", "game: '" + name + "' nao serve como nome de variavel (letras sem acento, numeros e _)");
+    return ok;
+  }
+  static float cbVarGet(void* h, const char* name, float fallback) {
+    auto* in = static_cast<Inst*>(h);
+    float v = fallback;
+    if (in && in->host && in->host->readVar && name && checkVar(in, name) && !in->host->readVar(name, v)) return fallback;
+    return v;
+  }
+  static void cbVarSet(void* h, const char* name, float value) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !in->host->writeVar || !name || !checkVar(in, name)) return;
+    if (!std::isfinite(value)) { in->host->warn(in, "TOOL-S006", "game.set: valor NaN ou infinito ignorado"); return; }
+    in->host->writeVar(name, value);
+  }
+  static bool cbActionState(void* h, const char* action, float* value, bool* down, bool* pressed, bool* released) {
+    auto* in = static_cast<Inst*>(h);
+    if (!value || !down || !pressed || !released) return false;
+    *value = 0.f; *down = *pressed = *released = false;
+    if (!in || !in->host || !in->host->readAction || !action) return false;
+    tool::ActionState s;
+    if (!in->host->readAction(action, s)) {
+      in->host->warn(in, "TOOL-S012", std::string("input: a acao '") + action + "' nao existe no Mapa de botoes. Acoes: " + in->host->actionNames());
+      return false;
+    }
+    *value = s.value; *down = s.down; *pressed = s.pressed; *released = s.released;
+    return true;
+  }
+  static bool cbTouchState(void* h, int index, float position[2], int* finger, bool* pressed, bool* released) {
+    auto* in = static_cast<Inst*>(h);
+    tool::Touch t;
+    if (!in || !in->host || !in->host->readTouch || !position || !finger || !pressed || !released || !in->host->readTouch(index, t)) return false;
+    position[0] = t.x; position[1] = t.y; *finger = t.finger; *pressed = t.pressed; *released = t.released;
+    return true;
+  }
   static bool cbVehicleState(void* h, const char* target, float* speed, float* rpm, int* gear) {
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !in->host->readVehicle || !target || !speed || !rpm || !gear) return false;
     return in->host->readVehicle(own(in, target), *speed, *rpm, *gear);
   }
-  static void pushMotion(void* h, CmdKind kind, const char* fn, const char* target, float x, float y, float z, float w = 0.f) {
+  static void pushMotion(void* h, CmdKind kind, const char* fn, const char* target, float x, float y, float z, float w = 0.f, const char* detail = "") {
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !target) return;
     target = own(in, target);
@@ -643,7 +588,7 @@ private:
       return;
     }
     if (!in->host->checkTarget(in, target, fn)) return;
-    Cmd c{kind, target, ""}; c.v[0] = x; c.v[1] = y; c.v[2] = z; c.v[3] = w;
+    Cmd c{kind, target, detail}; c.v[0] = x; c.v[1] = y; c.v[2] = z; c.v[3] = w;
     in->host->cmds.push_back(std::move(c));
   }
   static void cbSetColor(void* h, const char* target, float r, float g, float b) {
@@ -675,11 +620,12 @@ private:
   }
   static void cbSpawnCopy(void* h, const char* src, const char* newName, const float* pos3) {
     auto* in = static_cast<Inst*>(h);
-    if (!in || !in->host || !src) return;
+    if (!in || !in->host || !src || !in->host->checkTarget(in, own(in, src), "spawnCopy")) return;
     // O nome da copia sai do nome digitado, nao da referencia.
     std::string copyName = newName ? std::string(newName) : (std::string(src) + "#" + std::to_string(++in->host->spawnSeq));
     Cmd c{CmdKind::Instantiate, own(in, src), std::move(copyName)};
     if (pos3) { c.flag = true; c.v[0] = pos3[0]; c.v[1] = pos3[1]; c.v[2] = pos3[2]; }
+    in->host->born_.insert(c.b);   // comando seguinte neste quadro ja pode falar com a copia
     in->host->cmds.push_back(std::move(c));
   }
 
@@ -715,6 +661,16 @@ private:
     in.ctx.fly = &cbFly;
     in.ctx.ragdollLoose = &cbRagdollLoose;
     in.ctx.vehicleState = &cbVehicleState;
+    in.ctx.spritePlay = &cbSpritePlay;
+    in.ctx.spriteSet = &cbSpriteSet;
+    in.ctx.spriteClip = &cbSpriteClip;
+    in.ctx.bodyState = &cbBodyState;
+    in.ctx.hasTag = &cbHasTag;
+    in.ctx.findByTag = &cbFindByTag;
+    in.ctx.varGet = &cbVarGet;
+    in.ctx.varSet = &cbVarSet;
+    in.ctx.actionState = &cbActionState;
+    in.ctx.touchState = &cbTouchState;
   }
 
   void launchBackgroundBuild(const std::string& source, const std::string& name) {
@@ -723,7 +679,7 @@ private:
     bgFut_ = std::async(std::launch::async, [source, name]() -> BgResult {
       BgResult r;
       std::filesystem::path dll;
-      r.ok = native_script_detail::compileCppToDll(source, name, dll, r.errLine, r.errMsg);
+      r.ok = native_script_detail::compileCppToDll(source, dll, r.errLine, r.errMsg);
       return r;
     });
   }

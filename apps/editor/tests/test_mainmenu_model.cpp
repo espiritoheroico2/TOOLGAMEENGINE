@@ -103,16 +103,18 @@ void TestBarButtonsFollowPlayState() {
   current = "TestBarButtonsFollowPlayState";
   MenuState state;
   auto buttons = editor::mainmenu::barButtons(state, Identity);
-  CHECK(buttons.size() == 2);  // Play + alternancia 2D/3D
+  CHECK(buttons.size() == 3);  // Play + tela cheia + alternancia 2D/3D
   CHECK(buttons[0].command == Command::Play);
   CHECK(buttons[0].label == "Play");
-  CHECK(buttons[1].command == Command::ToggleScene2D);
+  CHECK(buttons[1].command == Command::Fullscreen);
+  CHECK(buttons[2].command == Command::ToggleScene2D);
   state.playing = true;
   buttons = editor::mainmenu::barButtons(state, Identity);
-  CHECK(buttons.size() == 3);
+  CHECK(buttons.size() == 4);
   CHECK(buttons[0].command == Command::Stop);
   CHECK(buttons[1].command == Command::Pause);
   CHECK(buttons[1].label == "Pause");
+  CHECK(buttons[2].command == Command::Fullscreen);
   state.paused = true;
   buttons = editor::mainmenu::barButtons(state, Identity);
   CHECK(buttons[1].label == "Resume");

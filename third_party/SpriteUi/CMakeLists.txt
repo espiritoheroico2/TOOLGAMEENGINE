@@ -364,6 +364,10 @@ if(SPRITEUI_BUILD_TESTS)
     add_test(NAME SpriteUI.Controls COMMAND spriteui_controls_tests)
 
     # Mistura OKLab (Core/ColorMix.hpp) e mola amortecida (Animation/Spring.hpp).
+    add_executable(spriteui_color_contrast_tests tests/test_color_contrast.cpp)
+    target_link_libraries(spriteui_color_contrast_tests PRIVATE SpriteUi::SpriteUI)
+    add_test(NAME SpriteUI.ColorContrast COMMAND spriteui_color_contrast_tests)
+
     add_executable(spriteui_color_mix_tests tests/test_color_mix.cpp)
     target_include_directories(spriteui_color_mix_tests PRIVATE tests)
     target_link_libraries(spriteui_color_mix_tests PRIVATE SpriteUi::SpriteUI)

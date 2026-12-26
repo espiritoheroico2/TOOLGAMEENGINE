@@ -49,6 +49,36 @@ inline void runSceneRoundTripChecks(Editor& ed, const fs::path& tmp, Check&& che
   fs::remove(ed.project.scenePath("Longa"), ec);
 }
 
+// Cena com objetos demais recusa ao abrir e ao salvar; Desfazer e Stop nunca apagam a cena (plano 22, etapa 2).
+template <class Check>
+inline void runSceneLimitChecks(Editor& ed, Check&& check) {
+  std::error_code ec;
+  const auto count = [](tool::Scene& s) { std::size_t n = 0; s.world().eachEntity([&](tool::Entity) { ++n; }); return n; };
+  SceneFile out = ed.sceneInfo, in;
+  out.name = "Limite";
+  tool::Scene many, open;
+  for (int i = 0; i < 11; ++i) many.world().add<Name>(many.world().create(), Name{});
+  open.world().add<Name>(open.world().create(), Name{});
+  check(saveSceneFile(ed.project, many, out), "scene limit: the test scene is saved");
+  std::string err;
+  check(!loadSceneFile(ed.project, open, "Limite", in, &err, 10) && count(open) == 1 && err.find("11 objects") != std::string::npos,
+        "scene_over_limit_is_refused_and_keeps_open_scene");
+  check(!saveSceneFile(ed.project, open, out, 0) && loadSceneFile(ed.project, open, "Limite", in, nullptr, 11) && count(open) == 11,
+        "save_over_limit_keeps_file and scene_at_limit_opens_complete");
+  check(!writeSceneEntities(ed.project, out, "[]", 11, 10) && loadSceneFile(ed.project, open, "Limite", in) && count(open) == 11,
+        "save_over_limit_keeps_file: the copy taken before Play follows the same limit");
+  fs::remove(ed.project.scenePath("Limite"), ec);
+
+  const UndoState before = ed.captureState();
+  const std::size_t live = ed.scene.world().liveCount();
+  check(!ed.restoreState(UndoState{"[{", -1}) && ed.scene.world().liveCount() == live, "undo_with_broken_snapshot_keeps_scene");
+  UndoState large = before;
+  large.data.insert(1, std::string(17u << 20, ' '));   // mais de 16 MB: o limite padrao do leitor de JSON
+  check(ed.restoreState(large) && ed.scene.world().liveCount() == live, "undo and Stop bring back a scene above 16 MB");
+  ed.restoreState(before);
+  ed.undoReset();
+}
+
 // Tecla usada pelo Sprite Editor ou Mesh Editor nao pode agir tambem na cena.
 template <class Check>
 inline void runShortcutChecks(Editor& ed, Check&& check) {
@@ -95,12 +125,56 @@ inline void runQuitChecks(Editor& ed, Check&& check) {
   check(quit && good.settled && asked == 2, "quit: a good save closes without a second question");
 }
 
+// Falha ao gravar editor_settings.json avisa uma vez com TOOL-W174 e nao esconde falha de cena na saida (BUG-298/BUG-299).
+template <class Check>
+inline void runSaveSettingsChecks(Editor& ed, const fs::path& tmp, Check&& check) {
+  std::error_code ec;
+  const fs::path prevCwd = fs::current_path(ec);
+  const fs::path dir = tmp / "settings_ro";
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir, ec);
+  struct CwdGuard {
+    fs::path prev, temp;
+    ~CwdGuard() {
+      std::error_code e;
+      if (!prev.empty()) fs::current_path(prev, e);
+      fs::remove_all(temp, e);
+    }
+  } guard{prevCwd, dir};
+  fs::current_path(dir, ec);
+  check(saveSettings(ed), "settings: baseline save in temporary folder");   // zera warned antes do bloqueio
+  fs::remove(dir / "editor_settings.json", ec);
+  fs::create_directories(dir / "editor_settings.json", ec);
+  const std::size_t w0 = tool::debug().count(tool::Severity::Warning);
+  ed.statusLine.clear();
+  check(!saveSettings(ed) && !ed.statusLine.empty() && tool::debug().count(tool::Severity::Warning) == w0 + 1 &&
+            !tool::debug().history().empty() && tool::debug().history().back().code == "TOOL-W174",
+        "settings: first failed save returns false, sets statusLine and reports TOOL-W174");
+  check(!saveSettings(ed) && tool::debug().count(tool::Severity::Warning) == w0 + 1,
+        "settings: consecutive failed save does not repeat TOOL-W174");
+  fs::remove_all(dir / "editor_settings.json", ec);
+  check(saveSettings(ed), "settings: recovery save succeeds and resets warning state");
+  fs::remove(dir / "editor_settings.json", ec);
+  fs::create_directories(dir / "editor_settings.json", ec);
+  const std::string keepScene = ed.sceneInfo.name;
+  fs::create_directories(ed.project.scenePath("PresaCfg"), ec);
+  ed.sceneInfo.name = "PresaCfg";
+  check(!closeSaving(ed) && ed.statusLine.find("PresaCfg") != std::string::npos,
+        "quit: failed settings save does not overwrite scene failure statusLine");
+  fs::remove_all(ed.project.scenePath("PresaCfg"), ec);
+  ed.sceneInfo.name = keepScene;
+  fs::remove_all(dir / "editor_settings.json", ec);
+  check(saveSettings(ed), "settings: clean warning state after combined quit check");
+}
+
 template <class Check>
 inline void runSceneFileChecks(Editor& ed, const fs::path& tmp, Check&& check) {
   runUndoLimitChecks(check);
   check(ed.saveScene(), "scene file: save before the checks");
   runSceneRoundTripChecks(ed, tmp, check);
+  runSceneLimitChecks(ed, check);
   runQuitChecks(ed, check);
+  runSaveSettingsChecks(ed, tmp, check);
   runShortcutChecks(ed, check);
   const fs::path keepRoot = ed.project.root;
   const std::string keepScene = ed.sceneInfo.name;

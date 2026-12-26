@@ -21,7 +21,7 @@ std::string vehicleProblem(Editor& ed, tool::Entity e);                 // Vehic
 // physics_ragdoll.cpp
 void collectRagdoll(Editor& ed, tool::Entity root);
 bool isRagdollMember(const PlayRuntime& play, tool::Entity e);
-void addRagdollBodies(Editor& ed);                                      // antes do Rebuild
+void addRagdollBodies(Editor& ed, const PhysicsLinks::RagdollLink& r);  // antes de buildRagdoll
 void buildRagdoll(Editor& ed, PhysicsLinks::RagdollLink& r);
 int ragdollParentBody(const PlayRuntime& play, tool::Entity e);         // corpo da parte de cima, ou -1
 void stepRagdolls(Editor& ed, float dt);

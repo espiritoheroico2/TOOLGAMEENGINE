@@ -15,7 +15,7 @@ To try an example:
 3. Press Ctrl+S, then Play. You see the object do what the title says.
 Objects named in an example must exist in the scene with exactly those names.
 # Advanced
-Each script is a C++ file (Assets/Scripts/<Name>.tool.cpp), compiled when you save and when you press Play. The editor's selftest compiles every example here. A file is shared by every object that uses it: keep the state of each object in an array indexed by ctx->entityIndex, as the examples do.
+Each script is a C++ file (Assets/Scripts/<Name>.tool.cpp), compiled when you save and when you press Play. The editor's selftest compiles every example here. A file is shared by every object that uses it: so a static variable is one value for all of them. Give each object its own variables with tool::state<T>(ctx), as the examples do.
 # 1. Move and spin
 )H",
   kHelpSample02,
@@ -323,7 +323,7 @@ Para testar um exemplo:
 3. Aperte Ctrl+S e depois Tocar. Você vê o objeto fazer o que o título diz.
 Os objetos citados num exemplo devem existir na cena com exatamente esses nomes.
 # Avançado
-Cada script é um arquivo C++ (Assets/Scripts/<Nome>.tool.cpp), compilado ao salvar e ao apertar Tocar. O selftest do editor compila todos os exemplos daqui. Um arquivo é compartilhado por todos os objetos que o usam: guarde o estado de cada objeto num array indexado por ctx->entityIndex, como nos exemplos.
+Cada script é um arquivo C++ (Assets/Scripts/<Nome>.tool.cpp), compilado ao salvar e ao apertar Tocar. O selftest do editor compila todos os exemplos daqui. Um arquivo é compartilhado por todos os objetos que o usam: por isso uma variável static vale para todos ao mesmo tempo. Para cada objeto ter as suas variáveis, use tool::state<T>(ctx), como nos exemplos.
 # 1. Mover e girar
 )H",
   kHelpSample02,

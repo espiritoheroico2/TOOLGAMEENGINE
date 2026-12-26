@@ -386,19 +386,17 @@ bool isRagdollMember(const PlayRuntime& play, tool::Entity e) {
   return false;
 }
 
-void addRagdollBodies(Editor& ed) {
+void addRagdollBodies(Editor& ed, const Doll& r) {
   const tool::World& w = ed.scene.world();
-  for (Doll& r : ed.play.links.ragdolls) {
-    for (const Member& m : r.members) {
-      if (m.merged >= 0) continue;
-      const PhysicsComp* own = w.get<PhysicsComp>(m.e);
-      PhysicsComp p = own ? *own : PhysicsComp{};
-      p.body = 1;
-      p.mass = m.mass;
-      addPhysicsBody(ed.play, m.e, p, poseOf(ed, m.e), m.shape);
-      // O pivo de um membro costuma ficar na junta (ombro, joelho); o peso fica no meio da malha.
-      ed.play.setCenterOfMass(ed.play.ents.size() - 1, m.shape.offset);
-    }
+  for (const Member& m : r.members) {
+    if (m.merged >= 0) continue;
+    const PhysicsComp* own = w.get<PhysicsComp>(m.e);
+    PhysicsComp p = own ? *own : PhysicsComp{};
+    p.body = 1;
+    p.mass = m.mass;
+    addPhysicsBody(ed.play, m.e, p, poseOf(ed, m.e), m.shape);
+    // O pivo de um membro costuma ficar na junta (ombro, joelho); o peso fica no meio da malha.
+    ed.play.setCenterOfMass(ed.play.ents.size() - 1, m.shape.offset);
   }
 }
 

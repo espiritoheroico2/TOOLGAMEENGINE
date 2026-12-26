@@ -609,7 +609,7 @@ class ConsoleHost {
         return {p.x, p.y, p.z};
       }
     }
-    const tool::Camera c = ed_.sceneCamera();
+    const tool::Camera c = ed_.view.sceneCamera(ed_.sceneInfo.render.drawDistance);
     return {c.eye.x, c.eye.y, c.eye.z};
   }
 
@@ -680,8 +680,8 @@ class ConsoleHost {
       if (!ed_.scene.world().alive(o.cam)) return false;
       o.angle = std::atan2(dx, dz);
     } else {
-      ed_.freeFly = false;
-      o.angle = ed_.yaw;
+      ed_.view.freeFly = false;
+      o.angle = ed_.view.yaw;
     }
     o.active = true;
     orbit_ = o;
@@ -697,10 +697,10 @@ class ConsoleHost {
       lookAtAngles(pos, orbit_.center, yaw, pitch);
       setGameCamera(orbit_.cam, pos.x, pos.y, pos.z, yaw, pitch);
     } else {
-      ed_.target = {static_cast<float>(orbit_.center.x), static_cast<float>(orbit_.center.y), static_cast<float>(orbit_.center.z)};
-      ed_.dist = std::clamp(static_cast<float>(orbit_.radius), 0.5f, 5000.f);
-      ed_.pitch = std::asin(std::clamp(static_cast<float>(dy / std::max(orbit_.radius, 1e-6)), -0.99f, 0.99f));
-      ed_.yaw = static_cast<float>(orbit_.angle);
+      ed_.view.target = {static_cast<float>(orbit_.center.x), static_cast<float>(orbit_.center.y), static_cast<float>(orbit_.center.z)};
+      ed_.view.dist = std::clamp(static_cast<float>(orbit_.radius), 0.5f, 5000.f);
+      ed_.view.pitch = std::asin(std::clamp(static_cast<float>(dy / std::max(orbit_.radius, 1e-6)), -0.99f, 0.99f));
+      ed_.view.yaw = static_cast<float>(orbit_.angle);
       ed_.requestFrame();
     }
   }

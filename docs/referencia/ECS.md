@@ -1,7 +1,7 @@
 # ECS do ToolEngine
 
 Arquivo principal: `engine/ecs/include/tool/ecs/world.hpp` (namespace `tool`). Handles: `engine/core/include/tool/core/handle.hpp`.
-Usado pelo editor (`apps/editor`) e pela cena (`engine/scene`). Conferido no código em 22/12/2026. A interface foi escrita para poder trocar o backend por Flecs sem mudar o resto do código.
+Usado pelo editor (`apps/editor`) e pela cena (`engine/scene`). Conferido no código em 22/12/2026; as seções 3 e 4, em 25/12. A interface foi escrita para poder trocar o backend por Flecs sem mudar o resto do código.
 
 ## 1. Conceitos
 
@@ -43,6 +43,7 @@ w.eachEntity([&](tool::Entity e) { ... });
 
 Regras práticas:
 - `add` com o mesmo tipo **substitui** o valor. Guarde o ponteiro de `get`/`add` só até a próxima mudança do storage (o `std::vector` pode realocar).
+- `eachRead`, `forEachDense`, `parallelEach` e `parallelEachDense` **não** copiam a lista: não crie nem apague dentro deles. E, mesmo no `each`, acrescentar um componente do mesmo tipo invalida a referência em uso. A correção é a etapa 3 do [plano 22](../planos/22_PLANO_ECS.md), ainda não feita.
 - `each` **copia** a lista de índices antes de percorrer (num buffer reaproveitado), então a função pode criar ou apagar entidades sem quebrar o laço.
 - Acesso mutável (`get` não const, `each`, `add`, `remove`) sobe a versão do componente. Quem só lê deve usar `eachRead` ou o `get` const. `epochOf<T>()` diz em O(1) se algum `T` pode ter mudado; para mudanças por entidade há o `ChangeTracker`.
 - Ao destruir um objeto no editor, use `Editor::destroy` (apaga filhos e o script). `world.destroy` é a operação de baixo nível.
@@ -51,6 +52,8 @@ Regras práticas:
 
 - Cada **ToolObject** é uma entidade. Componentes: `Name`, `Transform`, `MeshRenderer`, `LightComp`, `CameraComp`, `AudioSource`, `PhysicsComp`, `ToolsComp`, `ScriptComp` (caminho do script), `CanvasComp` (UI de jogo, com camera e elementos), `ParticleFxComp`, `Parent`, `Inactive` (objeto desativado). Há também, entre outros, `SpriteRenderer`, `AnimatorComp`, `RigComp`, `SolidBodyComp`, `RigidBody2DComp`, `CanvasComp` e `RenderLayerComp`; a lista completa está em `apps/editor/components.hpp`.
 - `Parent{e}` faz a hierarquia. O `Transform` de um filho é **local**; o mundo é pai × local.
+- A lista única dos componentes de cena é `kSceneComponents`, em `apps/editor/scene_components.hpp`. Duplicar um objeto e a assinatura do Inspector usam essa lista. O arquivo de cena é escrito por `scene_io_render.hpp`, `scene_io_physics.hpp` e `scene_io_misc.hpp`.
+- Uma cena tem no máximo 100 mil objetos (`scene_limits.hpp`). Acima disso, abrir e salvar são recusados com `TOOL-E016`, e a cena aberta não se perde.
 - Na cena (`.scene.json`) só entram componentes que o `saveEntity` conhece. Componentes de **execução** (como `SpawnerComp` do teste de ECS) não são salvos.
 - No Play, a física (Newtoon) tem arrays próprios (`play.ents`, `play.tf`, `play.rb`, `play.col`) e um mapa `indexOf[entidade] → corpo`. Corpos criados no Play entram com `Editor::pushRuntimeBody`.
 - O Play é protegido por **snapshot**: ao parar, a cena volta ao estado de antes (inclusive objetos criados durante o Play).
@@ -58,7 +61,7 @@ Regras práticas:
 ## 4. Como adicionar um sistema novo
 
 1. Crie o componente (struct simples, sem ponteiros para o mundo).
-2. Se ele precisa ser salvo, adicione `saveEntity`/`loadEntity` em `components.hpp`.
+2. Se ele faz parte da cena, declare-o em `kSceneComponents` (`scene_components.hpp`) e escreva o salvar e o abrir no `scene_io_*.hpp` do assunto.
 3. Escreva o sistema como função que chama `w.each<...>` uma vez por quadro, dentro do `tick` do editor (ordem: Narrative → scripts → spawners → física → render).
 4. Se o sistema cria entidades no meio do laço, junte os handles numa lista e aplique depois (como a fila de comandos dos scripts).
 

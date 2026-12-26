@@ -314,6 +314,8 @@ public:
     if (!st || st->data.empty()) return {};
     return {st->data.data(), st->denseIdx.data(), st->data.size()};
   }
+  // Objetos criados daqui em diante nascem na ordem dos indices (a cena recriada pelo Stop fica na ordem em que estava).
+  void reuseInOrder() { ids_.reuseInOrder(); }
   // Consulta por indice interno (para laços densos): vivo, geracao atual e adormecido.
   bool aliveIndex(u32 i) const { return ids_.aliveIndex(i); }
   u32 generationAt(u32 i) const { return ids_.generationOf(i); }

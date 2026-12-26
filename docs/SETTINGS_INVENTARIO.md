@@ -9,7 +9,8 @@ Conferido em 22/12/2026 contra `apps/editor/settings_model.hpp`, `editor_setting
 ## `Graphics API`
 - [x] **Active API** (texto informativo)
 - [x] **Seletor de API** (`Software (CPU)`, `Vulkan`, `OpenGL`, `Direct3D 12`, `Direct3D 11`, conforme o que foi compilado)
-- [x] **Game resolution** (`Match window size`, `640x360`, `1280x720`, `1920x1080` e outras; com `Custom`, largura e altura)
+- [x] **Game resolution** (`Match window size`, `640x360`, `1280x720`, `1920x1080`, `2560x1440`, `3840x2160 (4K)`; com `Custom`, largura e altura). Fica no projeto e vale no jogo exportado
+- [x] **Screen shape** (aba Project: `Free`, `16:9`, `16:10`, `9:16`). Também no botão da barra da janela Game
 - [x] **Render scale** (travado quando o FSR está ligado)
 - [x] **Upscaling (software)** (`Off (SDL linear)`, `Bilinear`, `Bicubic (Catmull-Rom)`, `Lanczos2`)
 

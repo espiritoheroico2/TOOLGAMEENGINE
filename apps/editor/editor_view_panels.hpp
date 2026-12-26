@@ -83,5 +83,7 @@ void drawSpritePass(editor::Editor& ed, SDL_Renderer* sdl, bool onThisPass);
 // fechada), o painel recebe Values vazio e so solta o estado.
 // Desenha Scene e/ou Game somente na passada correta (pass 0 = acoplada no dock, pass 1 = flutuante por cima de tudo).
 void drawViewPanelsPass(editor::Editor& ed, SDL_Renderer* sdl, bool drawGame, bool drawScene);
+// Dedos na tela, so para o jogo. Devolve true se o evento era de dedo.
+bool forwardTouch(editor::Editor& ed, const SDL_Event& e, SDL_Window* window, bool gameShown);
 // Eventos: Scene e Jogo recebem o evento; devolve true se algum deles o tratou.
 bool forwardViewEvent(const SDL_Event& e, bool sceneShown, bool gameShown);

@@ -459,16 +459,12 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& as
     case mp::kActSave: meshSave(ed); break;
     case mp::kActExportObj:
       if (curMesh) {
-        const std::string rel = "Meshes/export_mesh.obj";
-        ed_::writeTextFile(ed.project.resolve(rel), me::toObj(*curMesh));
-        ed.statusLine = "Mesh Editor: exported: " + rel;
+        editor::meshExport(ed, sel, ".obj", me::toObj(*curMesh));
       }
       break;
     case mp::kActExportGltf:
       if (curMesh) {
-        const std::string rel = "Meshes/export_mesh.gltf";
-        ed_::writeTextFile(ed.project.resolve(rel), me::toGltf(*curMesh));
-        ed.statusLine = "Mesh Editor: exported: " + rel;
+        editor::meshExport(ed, sel, ".gltf", me::toGltf(*curMesh));
       }
       break;
     case mp::kActSelectAll:
@@ -632,14 +628,15 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& as
       if (curMesh) me::selectByMaterialSlot(ed.meshMaterials, curMesh->idx.size() / 3, static_cast<std::uint16_t>(std::max(0, ed.meshActiveMatSlot)), ed.meshSel[2]);
       break;
     case mp::kActApplyTransform:
-      editor::meshPointsApply(ed, "Mesh Editor: applied object transform.", nullptr, [&](tool::Mesh& m) {
+      if (editor::mesh_poly::PolyRing::PoseStep pose{true}; editor::meshPointsApply(ed, "Mesh Editor: applied object transform.", nullptr, [&](tool::Mesh& m) {
         auto* tr = ed.scene.world().get<ed_::Transform>(sel);
         if (!tr) return false;
+        pose.before = {tr->rot[0], tr->rot[1], tr->rot[2], tr->scale[0], tr->scale[1], tr->scale[2]};
         m = me::applyTransformToMesh(m, {tr->scale[0], tr->scale[1], tr->scale[2]}, {tr->rot[0], tr->rot[1], tr->rot[2]});
         tr->scale[0] = tr->scale[1] = tr->scale[2] = 1.f;
         tr->rot[0] = tr->rot[1] = tr->rot[2] = 0.f;
         return true;
-      });
+      })) ed.meshRing.setCurPose(pose);
       break;
     default: break;
   }

@@ -15,8 +15,14 @@ struct QuitState {
 };
 
 inline bool closeSaving(Editor& ed) {
-  const bool ok = ed.saveScene();   // a falha ja sai no Console com o TOOL-xxx
+  bool ok = ed.saveScene();   // a falha ja sai no Console com o TOOL-xxx
+  if (!sprite_doc::settle(ed.spriteDoc, [](const fs::path& p, const std::string& text) { return writeTextFile(p, text); })) {
+    ed.statusLine = "Sprite file save failed: " + ed.spriteDoc.pending.begin()->first.string();
+    ok = false;
+  }
+  const std::string keepErr = ok ? std::string{} : ed.statusLine;   // falha local de settings nao esconde o erro da cena/sprite
   saveSettings(ed);
+  if (!ok) ed.statusLine = keepErr;
   ed.themeDirty = ed.langDirty = ed.settingsDirty = false;
   return ok;
 }

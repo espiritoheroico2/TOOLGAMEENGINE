@@ -240,6 +240,7 @@ void openAssetItem(Editor& ed, editor::assets_model::State& s, const editor::ass
       break;
     case AM::Open::Instantiate: ed_::instantiateAsset(ed, it.rel); break;
     case AM::Open::OpenScene: ed.openScene(AM::SceneNameFrom(it.name)); break;
+    case AM::Open::OpenSprite: ed.openSpriteFile(it.rel); break;
     case AM::Open::EditText: openAssetText(ed, s, it); break;
     default: break;
   }
@@ -366,26 +367,10 @@ void applyAssetsActions(Editor& ed, editor::assetsui::Panel& panel, const std::v
         break;
       case A::Duplicate: {
         if (s.selected.empty()) break;
-        const auto src = ed.project.resolve(s.selected);
-        std::error_code ec;
-        if (!std::filesystem::exists(src, ec)) { s.status = T("Item not found."); break; }
-        const auto dir = src.parent_path();
-        const std::string stem = src.stem().string(), ext = src.extension().string();
-        std::filesystem::path dst;
-        for (int n = 1; n < 1000; ++n) {
-          const std::string suf = n == 1 ? "_copy" : ("_copy" + std::to_string(n));
-          dst = dir / (stem + suf + ext);
-          if (!std::filesystem::exists(dst, ec)) break;
-        }
-        if (std::filesystem::is_directory(src, ec)) std::filesystem::copy(src, dst, std::filesystem::copy_options::recursive, ec);
-        else std::filesystem::copy_file(src, dst, ec);
-        if (ec) s.status = std::string(T("Copy failed: ")) + ec.message();
-        else {
-          const std::string relDst = std::filesystem::relative(dst, ed.project.root, ec).generic_string();
-          s.selected = relDst;
-          s.status = std::string(T("Copied: ")) + relDst;
-          ed_::touchAssets();
-        }
+        std::string copy;
+        const std::string err = editor::asset_refs::duplicate(ed, s.selected, copy);
+        if (err.empty()) s.selected = copy;
+        s.status = err.empty() ? std::string(T("Copied: ")) + copy : err;
         break;
       }
       case A::CopyPath:

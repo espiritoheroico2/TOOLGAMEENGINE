@@ -40,7 +40,7 @@ inline const char* Lookup(std::string_view id) {
         {"open", "Opens the selected folder, scene or text file."},
         {"save", "Saves the text you typed into the file on disk."},
         {"add", "Adds the selected model or sound to the current scene as a new object."},
-        {"assign", "Assigns the selected model or sound to the object selected in the scene."},
+        {"assign", "Adds the selected model or sound to the list of this scene, so it loads together with it."},
         {"rename", "Renames the selected file or folder."},
         {"closeText", "Closes the text editor without leaving the Assets window."},
         {"delete", "Deletes the selected file or folder. It asks for confirmation first."},

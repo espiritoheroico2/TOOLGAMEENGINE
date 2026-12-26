@@ -135,6 +135,30 @@ inline void PhysicsWorld::DisableBody(std::vector<Rigidbody>& rb, std::vector<Co
   if (woken) woken->insert(woken->end(), resting.begin(), resting.end());
 }
 
+inline void PhysicsWorld::SetBodyEnabled(std::vector<Rigidbody>& rb, std::vector<Collider>& col, Entity e, bool on,
+                                         std::vector<Entity>* woken) {
+  if (e >= rb.size() || e >= col.size() || col[e].enabled == on) return;
+  std::vector<Entity> up;
+  SleepersTouching(rb, e, up);
+  joints_.ForEach([&](JointId, const JointSlot& s) {
+    const Entity other = s.joint.bodyA == e ? s.joint.bodyB : s.joint.bodyB == e ? s.joint.bodyA : kNoEntity;
+    if (other != kNoEntity && other < rb.size() && rb[other].IsDynamic()) up.push_back(other);
+  });
+  col[e].enabled = on;
+  if (on) {
+    if (rb[e].IsDynamic()) up.push_back(e);
+  } else {
+    rb[e].isSleeping = true;
+    if (e < cache_.size()) cache_[e].flags &= static_cast<uint8_t>(~kShapeValid);   // os raios param de acertar ja
+  }
+  NotifyBodyChanged(e);
+  for (Entity i : up) {
+    rb[i].WakeUp();
+    NotifyBodyAwake(i);
+  }
+  if (woken) woken->insert(woken->end(), up.begin(), up.end());
+}
+
 inline RaycastHit PhysicsWorld::RaycastBruteForce(const Vec3& origin, const Vec3& dirIn, float maxDistance,
                                                    const RaycastFilter& filter) const {
   RaycastHit best;

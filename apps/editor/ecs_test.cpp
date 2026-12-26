@@ -143,27 +143,6 @@ inline tool::Mesh buildTerrainTileMesh(float originX, float originZ, float tileS
 }
 } // namespace ecs_detail
 
-bool Editor::pushRuntimeBody(tool::Entity e) {
-  auto& w = scene.world();
-  const PhysicsComp* p = w.get<PhysicsComp>(e); const SolidBodyComp* sb = w.get<SolidBodyComp>(e); const Transform* t = w.get<Transform>(e);
-  if ((!p && !sb) || !t || w.has<Inactive>(e) || !sceneInfo.physics.enabled) return false;
-  const Newtoon::Transform nt = physics_links::poseOf(*this, e);
-  Newtoon::Collider c = colliderFor(e); c.isTrigger = p ? p->trigger : sb->trigger;
-  c.materialId = 0;   // material padrao (o teste nao precisa de material por objeto)
-  Newtoon::Rigidbody r;
-  if (p) {
-    if (p->body == 1) Newtoon::SetMassFromShape(r, c, p->mass); else { r.inverseMass = 0.f; r.inverseInertiaLocal = {0, 0, 0}; r.isKinematic = (p->body == 2); }
-    r.useGravity = p->useGravity; r.gravityScale = p->gravityScale; r.linearDamping = p->linearDamping; r.angularDamping = p->angularDamping;
-    r.freezeRotation = p->freezeRotation; r.useCCD = p->ccd; r.overrideGravity = p->overrideGravity; r.gravity = {p->gravity[0], p->gravity[1], p->gravity[2]};
-  } else {
-    r.inverseMass = 0.f; r.inverseInertiaLocal = {0, 0, 0}; r.useGravity = false;
-  }
-  play.registerBodyHandle(e, static_cast<uint32_t>(play.ents.size()));
-  play.ents.push_back(e); play.tf.push_back(nt); play.rb.push_back(r); play.col.push_back(c);
-  play.dead.push_back(0); play.culled.push_back(0); play.wasSleeping.push_back(0);
-  return true;
-}
-
 // Leva um ponto do mundo para coordenadas locais de um pai com matriz afim `pm` (coluna-maior: pm.m[coluna][linha]).
 // local = A^-1 * (mundo - t), onde A e a parte 3x3 e t a translacao. Devolve a escala de volume do pai (cbrt |det A|),
 // para a escala da filha acompanhar o pai. Pai degenerado (det ~ 0): devolve o deslocamento sem rotacao e escala 1.

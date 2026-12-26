@@ -121,6 +121,7 @@ struct Context {
     PlanarMirrorComp* planarMirror = nullptr;   // espelho planar do objeto (secao de malha)
     SssLocalComp* sssLocal = nullptr;           // SSS/SSP local do objeto (nullptr: ainda nao criado)
     SpriteRenderer* sprite = nullptr;
+    std::vector<std::string> spriteClips;   // animacoes do arquivo do sprite
     GlobalLight* global = nullptr;
     CameraComp* camera = nullptr;
     bool principal = false;
@@ -208,6 +209,8 @@ struct Hooks {
     std::function<void()> addMeshSlot;                             // cria o multimaterial (2 slots) ou adiciona um slot
     std::function<void()> removeMeshSlot;                          // remove o ultimo slot extra (faces dele voltam ao slot 0)
     std::function<void()> syncMeshSlots;                           // um slot mudou de material: manda o Mesh Editor recarregar
+    std::function<void(const std::string&)> setSpriteFile;        // Sprite > Sprite file (.toolsprite)
+    std::function<void()> createSpriteFile;
     std::function<void()> generateSpriteImage;                     // Sprite > Generate image: cria o PNG transparente e aponta o sprite para ele
     std::function<void()> syncSprite;                              // refaz o MeshRenderer derivado do sprite (depois de editar o SpriteRenderer)
     std::function<void()> removePhysics;                           // tira a fisica do objeto
@@ -455,6 +458,9 @@ class InspectorPanel {
         check(text, *target, [target](bool on) { *target = on; }, enabled);
     }
 
+    // Caixas X, Y e Z na mesma linha, so para os eixos de `shown` (bits kLock* da Newtoon).
+    void lockRow(const char* text, std::uint8_t* locks, std::uint8_t shown);
+
     // Lista de escolha com rotulo a esquerda.
     void drop(const char* text, std::vector<std::string> options, std::size_t index, std::function<void(std::size_t)> set, bool enabled = true);
 
@@ -671,6 +677,7 @@ class InspectorPanel {
     // Secao Sprite (plano 43, escopo 6): imagem do projeto, cor RGBA (alfa = opacidade), espelho, pivo e ordem.
     // Todos os callbacks escrevem direto no SpriteRenderer revalidado e disparam hooks_.syncSprite na hora da mudanca.
     void spriteSection();
+    void spriteAnimRow(const SpriteRenderer& s, std::function<void(const std::string&)> set);
 
     // Secao Animator: arquivo .toolanim (arraste do Assets) e valor inicial de cada parametro do grafo.
     void animatorSection();

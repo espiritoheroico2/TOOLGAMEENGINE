@@ -39,20 +39,23 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 - **Partículas:** bibliotecas `engine/particles` e `engine/particles_ecs`, com presets e o objeto "Particles" no editor.
 - **Materiais PBR:** clearcoat, transmission, metallic, roughness e emissão, `.obj`/`.mtl` multimaterial e Shader Nodes ligados a materiais (bake em textura na CPU).
 - **Compressão de texturas:** BC7, BC4 e BC1 nativos, em segundo plano e com cache em disco, também na exportação. A imagem original não é alterada.
-- **Modos 3D, 2D e Híbrido + Canvas:** escolha na criação do projeto, botão `3D`/`2D` na barra superior e UI de jogo com Canvas. Há um jogo 2D completo de exemplo em [`samples/Plataforma2D`](samples/Plataforma2D/LEIA-ME.md).
+- **Modos 3D, 2D e Híbrido + Canvas:** escolha na criação do projeto, botão `3D`/`2D` na barra superior e UI de jogo com Canvas.
+- **Jogos 2D:** um personagem é um objeto só, com várias animações num arquivo `.toolsprite`; trava de rotação e posição por eixo; corpo 2D como sensor; `self.sprite`, `self.body` e `self.game` nos scripts; camadas opcionais na Hierarchy, com destaque na Scene; botão de tela cheia no Play. Exemplo em [`samples/Plataforma2D`](samples/Plataforma2D/LEIA-ME.md), refeito em 24/12 e ainda não jogado até o fim depois disso.
 - **Scripts em C++ nativo** (`.tool.cpp`) com recarga de DLL (`apps/editor/script_host.hpp`); exige o compilador MSVC. Uma queda no script é contida. Se ele travar, o editor grava uma cena de recuperação e pergunta se quer esperar ou fechar.
 - **Som próprio:** Principia Sound System (`third_party/PrincipiaSound`), com WAV, MP3, FLAC, Ogg Vorbis e o áudio de MKV/WebM.
 - **Narrative Controller + Narrative Code:** editor de grafos com 33 tipos de blocos, [30 fluxos prontos](docs/NARRATIVE_30_FLUXOS.md) e geração de código C++ em 6 fases.
 - **Console e MCP:** console com comandos, canal externo por pipe nomeado e ponte MCP (`ToolEditor.exe --mcp`) com acesso confinado aos arquivos do projeto.
-- **Testes:** `tests/` (núcleo), `apps/editor/tests/` (editor), `apps/gpu_test`, `ToolEditor --selftest` e fuzzers em `tests/fuzz/`. No build Release de 23/12/2026 (11:48): selftest com 1.177 verificações e nenhuma falha; `ctest` com 171 de 171. O `window_api_switch` sai como pulado quando outra janela cobre a do teste. `--selftest-suite` roda uma parte só. Mais cedo no mesmo dia, o núcleo passou no AddressSanitizer (preset `asan-msvc`).
+- **Testes:** `tests/` (núcleo), `apps/editor/tests/` (editor), `apps/gpu_test`, `ToolEditor --selftest` e fuzzers em `tests/fuzz/`. No build Release de 25/12/2026: 173 de 173 testes de processador, 18 de 18 de placa de vídeo, 48 de 48 do SpriteUI e 1.543 verificações do autoteste, sem falha. `--selftest-suite` roda uma parte só. O AddressSanitizer passou no núcleo em 23/12 (preset `asan-msvc`) e não foi repetido.
 
 ## Pontos fracos
 
+- **Celular e toque:** o jogo aceita até 10 dedos, botões na tela, e os scripts leem ações (teclado, controle e toque) com `self.input`. Falta testar com tela de toque e controle de verdade, falta o analógico na tela, e não há exportação para Android. A lista está no [plano 23](docs/planos/23_PLANO_MOBILE_E_TOUCH.md).
+- **Bugs conhecidos:** 347 registrados, 268 corrigidos e 59 abertos; os demais estão corrigidos em parte ou a reconferir. A lista completa está no BUGCOUT.
 - **NTBC desativado:** a compressão própria perdia em qualidade para um BC1 simples. O código que lê `.ntbc` antigo continua, mas o editor não gera mais esses arquivos.
 - **Memória no Vulkan:** o editor quase vazio usa 359 MB de RAM, contra 251 MB no Direct3D 12. Antes eram 874 MB: o FSR 4 era preparado na abertura, mesmo desligado.
 - **OpenGL é um modo de compatibilidade:** sem ray tracing, sem Entity Manager na GPU e sem tempo de GPU, e mais lento que Vulkan e D3D12.
 - **Som sem escuta:** a biblioteca nova passa nos testes automáticos, mas ninguém ainda comparou o resultado de ouvido.
-- **Arquivos muito grandes:** `gpu_renderer.hpp` e `editor_state.hpp` passam de 4 mil linhas. Um verificador impede que cresçam. O autoteste e a maior parte dos cabeçalhos grandes do editor já foram divididos.
+- **Arquivos muito grandes:** `gpu_renderer.hpp` tem 5.020 linhas e `editor_state.hpp`, 3.579. Um verificador impede que cresçam. A divisão está em andamento.
 - **Animação esquelética:** o importador glTF ignora ossos, animações e parte das texturas (embutidas, metálico/rugosidade e oclusão) (`engine/assets/include/tool/assets/gltf.hpp`), o skinning roda só na CPU e não há timeline.
 - **Frame generation** não está integrada; a opção aparece desabilitada.
 - **Espelho planar:** partículas não entram no reflexo.
@@ -120,7 +123,7 @@ apps/sandbox    jogo de teste
 tests           testes automatizados; tests/fuzz = fuzzers
 tools           utilitários, inclusive tools/shaders
 assets          shaders (hlsl, glsl, lightprism), idiomas, temas e exemplos
-samples         projetos de exemplo (Fisica: juntas, ragdoll e veículos); o editor cria "Projeto Final/Project"
+samples         projetos de exemplo (Fisica: juntas, ragdoll e veículos; Plataforma2D: jogo 2D); o editor cria "Projeto Final/Project"
 docs/           planos, estudos, referência e imagens
 ```
 Dependências apontam sempre para baixo: scene → events/ecs → debug → core.
@@ -130,6 +133,7 @@ Dependências apontam sempre para baixo: scene → events/ecs → debug → core
 - [`docs/140_LEIS_DE_ENGENHARIA.md`](docs/140_LEIS_DE_ENGENHARIA.md): as leis do projeto, e [`CONFORMIDADE_LEIS.md`](docs/referencia/CONFORMIDADE_LEIS.md): o que ainda não é cumprido.
 - [`docs/00_INDICE.md`](docs/00_INDICE.md): índice de toda a documentação.
 - [`docs/planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md`](docs/planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md): ordem de trabalho atual.
+- [`docs/referencia/BUGCOUT.md`](docs/referencia/BUGCOUT.md): todos os bugs, abertos e corrigidos.
 - [`docs/referencia/COMPILAR.md`](docs/referencia/COMPILAR.md): guia de compilação; versão em inglês em [`HOW_TO_BUILD_EN.txt`](docs/referencia/HOW_TO_BUILD_EN.txt).
 - [`docs/referencia/CHANGELOG.md`](docs/referencia/CHANGELOG.md): histórico de mudanças.
 - [`docs/estudos/RENDER_MILHOES.md`](docs/estudos/RENDER_MILHOES.md), [`FISICA_OTIMIZACAO.md`](docs/estudos/FISICA_OTIMIZACAO.md), [`NEWTOON_GPU.md`](docs/estudos/NEWTOON_GPU.md): estudos de escala e física.

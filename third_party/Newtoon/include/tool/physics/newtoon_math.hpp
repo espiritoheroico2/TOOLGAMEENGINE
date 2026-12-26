@@ -144,6 +144,20 @@ struct SymMat3 {
         m02 * v.x + m12 * v.y + m22 * v.z,
     };
   }
+
+  // Inercia inversa de um corpo que nao gira em torno do eixo do mundo `k`. Zerar so a linha e a coluna deixaria os
+  // outros eixos girando mais do que a inercia deles permite; por isso o eixo e eliminado (complemento de Schur).
+  void LockAxis(int k) noexcept {
+    const Vec3 c = k == 0 ? Vec3{m00, m01, m02} : k == 1 ? Vec3{m01, m11, m12} : Vec3{m02, m12, m22};
+    const float d = k == 0 ? m00 : k == 1 ? m11 : m22;
+    if (d > 0.f) {
+      m00 -= c.x * c.x / d; m01 -= c.x * c.y / d; m02 -= c.x * c.z / d;
+      m11 -= c.y * c.y / d; m12 -= c.y * c.z / d; m22 -= c.z * c.z / d;
+    }
+    if (k == 0) m00 = m01 = m02 = 0.f;
+    else if (k == 1) m01 = m11 = m12 = 0.f;
+    else m02 = m12 = m22 = 0.f;
+  }
 };
 
 // Quaternion (x, y, z, w) compacto (16 bytes, alinhamento 4 B para que Transform ocupe exatos 40 B sem buracos).

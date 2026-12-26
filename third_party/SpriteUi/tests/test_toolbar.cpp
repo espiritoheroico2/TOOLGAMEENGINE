@@ -179,9 +179,120 @@ void TestBuildToolbarItems() {
     CHECK(hasIconItem);
 }
 
+// Barra com 6 botoes de prioridades diferentes e dois de vista no fim, como a de um editor.
+std::vector<ToolbarItem> MakeFitItems() {
+    auto item = [](const char* id, std::uint32_t group, float extent, float compact, std::uint8_t priority, bool trailing) {
+        ToolbarItem it;
+        it.id = id;
+        it.group = group;
+        it.extent = extent;
+        it.compactExtent = compact;
+        it.priority = priority;
+        it.trailing = trailing;
+        return it;
+    };
+    return {item("status", 0, 80.0f, 0.0f, 0, false),   item("snap", 0, 60.0f, 26.0f, 10, false),
+            item("undo", 1, 60.0f, 26.0f, 12, false),   item("save", 2, 90.0f, 26.0f, 14, false),
+            item("open", 2, 90.0f, 26.0f, 14, false),   item("less", 9, 24.0f, 0.0f, 200, true),
+            item("more", 9, 24.0f, 0.0f, 200, true)};
+}
+
+ToolbarStyle FitStyle() {
+    ToolbarStyle style;
+    style.padding = 0.0f;
+    style.gap = 4.0f;
+    style.separatorThickness = 12.0f;
+    style.itemHeight = 22.0f;
+    style.overflow = ToolbarOverflow::Fit;
+    return style;
+}
+
+ToolbarLayout FitAt(float width) {
+    ToolbarControl toolbar;
+    toolbar.SetItems(MakeFitItems());
+    return LayoutToolbar(Rect{{10.0f, 0.0f}, {width, 22.0f}}, toolbar, FitStyle());
+}
+
+// Campos novos no padrao: os retangulos sao os de sempre, mesmo sem espaco.
+void TestDefaultsUnchanged() {
+    ToolbarControl toolbar;
+    toolbar.SetItems(MakeSampleItems());
+    ToolbarStyle style;
+    const ToolbarLayout layout = LayoutToolbar(Rect{{0.0f, 0.0f}, {50.0f, 44.0f}}, toolbar, style);
+    CHECK(style.overflow == ToolbarOverflow::None);
+    CHECK(layout.itemRects.size() == 4);
+    CHECK(layout.forms.size() == 4);
+    CHECK(Near(layout.itemRects[0].position.x, 4.0f) && Near(layout.itemRects[0].size.x, 36.0f));
+    CHECK(Near(layout.itemRects[1].position.x, 44.0f));
+    CHECK(Near(layout.itemRects[2].position.x, 89.0f)); // gap + separador de 1 px
+    CHECK(Near(layout.itemRects[3].position.x, 129.0f));
+    for (const ToolbarItemForm form : layout.forms) CHECK(form == ToolbarItemForm::Full);
+}
+
+void TestShortensByPriority() {
+    // Tudo inteiro pede 80+4+60+4+12+4+60+4+12+4+90+4+90 (428) + 4 + 24+4+24 = 484.
+    const ToolbarLayout all = FitAt(484.0f);
+    for (const ToolbarItemForm form : all.forms) CHECK(form == ToolbarItemForm::Full);
+    const ToolbarLayout one = FitAt(483.0f);
+    CHECK(one.forms[1] == ToolbarItemForm::Compact); // menor prioridade com forma curta
+    CHECK(Near(one.itemRects[1].size.x, 26.0f));
+    CHECK(one.forms[2] == ToolbarItemForm::Full && one.forms[3] == ToolbarItemForm::Full);
+    const ToolbarLayout three = FitAt(483.0f - 34.0f - 34.0f);
+    CHECK(three.forms[2] == ToolbarItemForm::Compact);
+    CHECK(three.forms[4] == ToolbarItemForm::Compact); // empate: o de indice maior
+    CHECK(three.forms[3] == ToolbarItemForm::Full);
+    CHECK(three.forms[0] == ToolbarItemForm::Full);
+}
+
+void TestHidesWhenStillTooNarrow() {
+    // Todos curtos: 80+4+26+4+12+4+26+4+12+4+26+4+26 (232) + 4 + 52 = 288.
+    const ToolbarLayout layout = FitAt(260.0f);
+    CHECK(layout.forms[0] == ToolbarItemForm::Hidden); // prioridade 0 sai primeiro
+    CHECK(layout.itemRects[0].size.x == 0.0f && layout.itemRects[0].size.y == 0.0f);
+    CHECK(layout.forms[1] == ToolbarItemForm::Compact);
+    CHECK(HitTestToolbar(layout.itemRects[0].position, layout) != 0);
+    // Grupo inteiro escondido: o separador dele some junto.
+    const ToolbarLayout tiny = FitAt(130.0f);
+    CHECK(tiny.forms[1] == ToolbarItemForm::Hidden && tiny.forms[2] == ToolbarItemForm::Hidden);
+    CHECK(tiny.separatorRects.empty());
+    CHECK(tiny.forms[5] == ToolbarItemForm::Compact || tiny.forms[5] == ToolbarItemForm::Full);
+}
+
+void TestTrailingSticksToEnd() {
+    const ToolbarLayout wide = FitAt(800.0f);
+    CHECK(Near(wide.itemRects[6].Max().x, 810.0f));
+    CHECK(Near(wide.itemRects[5].Max().x + 4.0f, wide.itemRects[6].position.x));
+    CHECK(wide.separatorRects.size() == 2); // nao ha separador entre o comeco e o fim
+}
+
+void TestNeverOverlapsAtAnyWidth() {
+    bool overlap = false;
+    bool outside = false;
+    for (int width = 0; width <= 600; ++width) {
+        const ToolbarLayout layout = FitAt(static_cast<float>(width));
+        std::vector<Rect> shown = layout.separatorRects;
+        for (const Rect& r : layout.itemRects) {
+            if (r.size.x > 0.0f) shown.push_back(r);
+        }
+        for (std::size_t i = 0; i < shown.size(); ++i) {
+            if (shown[i].position.x < 10.0f - 1.0e-3f || shown[i].Max().x > 10.0f + static_cast<float>(width) + 1.0e-3f) outside = true;
+            for (std::size_t j = i + 1; j < shown.size(); ++j) {
+                if (shown[i].position.x < shown[j].Max().x - 1.0e-3f && shown[j].position.x < shown[i].Max().x - 1.0e-3f) overlap = true;
+            }
+        }
+    }
+    CHECK(!overlap);
+    CHECK(!outside);
+}
+
 } // namespace
 
 int main() {
+    TestDefaultsUnchanged();
+    TestShortensByPriority();
+    TestHidesWhenStillTooNarrow();
+    TestTrailingSticksToEnd();
+    TestNeverOverlapsAtAnyWidth();
     TestHorizontalAndVerticalLayout();
     TestExclusiveSelectionAndDisabledItems();
     TestHitTestAndPointerInteraction();

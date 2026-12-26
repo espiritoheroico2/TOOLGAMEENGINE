@@ -13,6 +13,7 @@
 #include "project.hpp"
 #include "project_engine_settings.hpp"
 #include "render_layers.hpp"
+#include "settings_model.hpp"
 
 #include <algorithm>
 #include <array>
@@ -72,6 +73,21 @@ struct PlatformSettings {
 // Modo do projeto escolhido na criacao: 3D (completo), 2D (desativa recursos 3D pesados e trava camera 2D) ou Hibrido.
 enum class ProjectMode : int { Mode3D = 0, Mode2D = 1, Hybrid = 2 };
 
+// Tela do jogo <-> JSON. O mesmo bloco "screen" vai no project.json e nas configuracoes do editor.
+inline tool::Json screenJson(const settings_model::GameScreen& s) {
+  tool::Json j = tool::Json::object();
+  j.set("shape", s.shape); j.set("resolution", s.resMode); j.set("customW", s.customW); j.set("customH", s.customH);
+  return j;
+}
+inline settings_model::GameScreen screenFromJson(const tool::Json& j) {
+  settings_model::GameScreen s;
+  s.shape = std::clamp(static_cast<int>(ser::num(j, "shape", 0.f)), 0, settings_model::kScreenShapeCount - 1);
+  s.resMode = std::clamp(static_cast<int>(ser::num(j, "resolution", 0.f)), 0, settings_model::kResolutionCustom);
+  s.customW = std::clamp(static_cast<int>(ser::num(j, "customW", 1280.f)), settings_model::kCustomWidthMin, settings_model::kCustomWidthMax);
+  s.customH = std::clamp(static_cast<int>(ser::num(j, "customH", 720.f)), settings_model::kCustomHeightMin, settings_model::kCustomHeightMax);
+  return s;
+}
+
 struct ProjectSettings {
   std::vector<TagLink> links;
   ExportPreset exportPreset;
@@ -91,6 +107,7 @@ struct ProjectSettings {
   PlatformSettings platform;
   // Compressao das texturas (Settings > Optimization And Tools, texture_cache.hpp). Bloco "textures" do project.json.
   texture_cache::Mode textureMode = texture_cache::Mode::Quality;
+  settings_model::GameScreen screen;   // formato e resolucao do jogo
   // Camadas de renderizacao e LOD Dissolve por camada (salvos em project.json).
   RenderLayerRegistry renderLayers;
 
@@ -160,6 +177,7 @@ struct ProjectSettings {
     in.set("description", info.description); in.set("copyright", info.copyright); in.set("website", info.website);
     j.set("editorInfo", in);
     j.set("engine", engine.toJson());
+    j.set("screen", screenJson(screen));
     j.set("renderLayers", renderLayers.toJson());
     {
       Json au = Json::object();
@@ -187,7 +205,9 @@ struct ProjectSettings {
     return j;
   }
   void fromJson(const tool::Json& j) {
+    const settings_model::GameScreen lastUsed = screen;   // projeto antigo, sem o bloco: vale o ultimo escolhido no editor
     *this = ProjectSettings{};
+    screen = j["screen"].isObject() ? screenFromJson(j["screen"]) : lastUsed;
     size_t n = 0;
     for (auto& o : j["tagLinks"].items()) if (++n <= 64 && o.isObject()) link(o["alias"].asString(), o["target"].asString());
     ser::copyStr(externalEditor, sizeof externalEditor, j["externalEditor"].asString());

@@ -154,6 +154,8 @@ class HierarchyModel {
         return true;
     }
     [[nodiscard]] bool Filtering() const noexcept { return filter_.active(); }
+    // So a busca abre tudo e trava o +/-; na aba de uma camada a arvore recolhe como sempre.
+    [[nodiscard]] bool Searching() const noexcept { return filter_.searching(); }
     // Linha que so aparece para mostrar onde o resultado esta (nao combina com o filtro).
     [[nodiscard]] bool OnlyPath(const Item& item) const { return filter_.active() && !filter_.matches(item); }
 
@@ -196,7 +198,7 @@ class HierarchyModel {
     // reabrir restaura a selecao desejada se ela voltar a ficar visivel.
     Outcome Toggle(Id id) {
         const std::size_t node = nodeOf(id);
-        if (node == Wd::NoControlIndex || filter_.active() || pins_.Has(id)) return {};
+        if (node == Wd::NoControlIndex || filter_.searching() || pins_.Has(id)) return {};
         const Id before = Selected();
         if (!tree_.Toggle(node)) return {};
         if (desiredSelectedId_ != NoId) (void)tree_.Select(nodeOf(desiredSelectedId_));   // so marca se voltou a ter linha
@@ -205,9 +207,9 @@ class HierarchyModel {
 
     // Teclas de seta e Enter. Enter numa folha pede para focar o objeto (activate). Enter num no com filhos alterna.
     Outcome Key(Wd::TreeKey key) {
-        if (key == Wd::TreeKey::Enter && (isLeafSelected() || (filter_.active() && Selected() != NoId))) return Outcome{false, Selected()};
+        if (key == Wd::TreeKey::Enter && (isLeafSelected() || (filter_.searching() && Selected() != NoId))) return Outcome{false, Selected()};
         const bool expands = key == Wd::TreeKey::Right || key == Wd::TreeKey::Enter;
-        if (filter_.active() ? expands || key == Wd::TreeKey::Left : expands && pins_.Has(Selected())) return {};
+        if (filter_.searching() ? expands || key == Wd::TreeKey::Left : expands && pins_.Has(Selected())) return {};
         const Id before = Selected();
         if (!tree_.Key(key)) return {};
         const Outcome out = afterTreeChange(before);
@@ -297,7 +299,7 @@ class HierarchyModel {
     // O no nasce aberto? Com o filtro, sempre. Preso, nunca. startCollapsed: so se o usuario abriu (opened_); os demais
     // so fecham se o usuario fechou (collapsed_).
     [[nodiscard]] bool opensItem(const Item& item) const {
-        if (filter_.active()) return true;
+        if (filter_.searching()) return true;
         if (pins_.Has(item.id)) return false;
         return item.startCollapsed ? opened_.count(item.id) != 0 : !collapsed_.count(item.id);
     }
@@ -338,7 +340,7 @@ class HierarchyModel {
 
     // Depois de uma acao na arvore: guarda a expansao (para a proxima reconstrucao) e diz o que mudou.
     Outcome afterTreeChange(Id before) {
-        for (std::size_t node = 0; !filter_.active() && node < tree_.NodeCount(); ++node) {
+        for (std::size_t node = 0; !filter_.searching() && node < tree_.NodeCount(); ++node) {
             if (!tree_.HasChildren(node)) continue;
             const Id id = idOfNode(node);
             if (pins_.Has(id)) continue;   // fechado por estar preso, nao por escolha: volta como estava ao soltar

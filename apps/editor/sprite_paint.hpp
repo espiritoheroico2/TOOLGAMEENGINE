@@ -72,6 +72,7 @@ struct State {
   std::vector<std::uint8_t> rgba;                // resultado composto de todas as camadas visiveis
   bool dirty = false;
   FileStamp disk;                                // o arquivo como foi lido; vazio = nao conferir
+  int diskW = 0, diskH = 0;                      // tamanho da imagem no arquivo: difere de w x h apos redimensionar sem salvar
   int lastX = -1, lastY = -1;
   // Linha e retangulo (Q-213): o arraste guarda inicio e fim; o desenho so entra ao soltar (commitShape).
   bool shapeActive = false;
@@ -185,6 +186,7 @@ inline bool begin(State& s, const std::string& path, int w, int h, const std::ve
   s.rgba = src;
   s.dirty = false;
   s.disk = {};
+  s.diskW = w; s.diskH = h;
   s.history.clear();
   return true;
 }
@@ -564,6 +566,7 @@ inline SaveResult saveImage(State& s, const std::string& path) {
   }
   if (!savePng(path, s)) return SaveResult::Failed;
   s.disk = fileStamp(path);
+  s.diskW = s.w; s.diskH = s.h;
   return SaveResult::Ok;
 }
 

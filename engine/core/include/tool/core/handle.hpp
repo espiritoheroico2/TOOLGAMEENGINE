@@ -3,6 +3,8 @@
 #pragma once
 #include "tool/core/types.hpp"
 
+#include <algorithm>
+#include <functional>
 #include <limits>
 #include <vector>
 
@@ -72,6 +74,9 @@ public:
   bool aliveIndex(u32 i) const { return i < gen_.size() && alive_[i]; }
   // Geracao atual do slot i. Pre-condicao: i < capacity().
   u32 generationOf(u32 i) const { return gen_[i]; }
+
+  // Os proximos create() pegam os slots livres do menor para o maior. Quem apaga tudo e recria mantem a ordem.
+  void reuseInOrder() { std::sort(free_.begin(), free_.end(), std::greater<u32>()); }
 
   // Quantidade de objetos vivos.
   size_t liveCount() const { return liveCount_; }

@@ -87,13 +87,14 @@ inline std::string Parent(std::string_view folder) {
 }
 
 // Duplo clique: o que acontece com o item (pasta entra, modelo e som vao para a cena, cena abre, texto edita).
-enum class Open : std::uint8_t { None, EnterFolder, Instantiate, OpenScene, EditText };
+enum class Open : std::uint8_t { None, EnterFolder, Instantiate, OpenScene, OpenSprite, EditText };
 inline Open DoubleClickAction(AssetKind k) {
   switch (k) {
     case AssetKind::Folder: return Open::EnterFolder;
     case AssetKind::Model:
     case AssetKind::Audio: return Open::Instantiate;
     case AssetKind::Scene: return Open::OpenScene;
+    case AssetKind::Sprite: return Open::OpenSprite;
     case AssetKind::Text: return Open::EditText;
     default: return Open::None;
   }
@@ -101,7 +102,7 @@ inline Open DoubleClickAction(AssetKind k) {
 
 // Menu de contexto: o que cada tipo oferece. Renomear e apagar valem para qualquer item.
 struct Menu {
-  bool addToScene = false;      // modelo
+  bool addToScene = false;      // modelo e sprite
   bool playPreview = false;     // som
   bool addAudioSource = false;  // som
   bool assignToScene = false;   // modelo e som
@@ -116,6 +117,7 @@ inline Menu MenuFor(AssetKind k) {
   switch (k) {
     case AssetKind::Model: m.addToScene = true; m.assignToScene = true; break;
     case AssetKind::Audio: m.playPreview = true; m.addAudioSource = true; m.assignToScene = true; break;
+    case AssetKind::Sprite: m.addToScene = true; break;
     case AssetKind::Text: m.edit = true; break;
     case AssetKind::Scene: m.openScene = true; break;
     case AssetKind::Folder: m.openFolder = true; break;

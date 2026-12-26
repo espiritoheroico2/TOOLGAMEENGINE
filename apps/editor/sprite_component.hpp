@@ -33,9 +33,16 @@ struct SpriteRenderer {
   char animClip[40] = "";
   bool animPlayOnStart = true;
   float animSpeed = 1.f;
+  // Arquivo .toolsprite do personagem (0 = nenhum: os recortes vem do <imagem>.sprite.json). Com ele, a imagem desenhada
+  // e a da folha do quadro. framePivot e frameCollider: usar o pivo e o colisor guardados em cada recorte.
+  std::uint32_t spriteFileId = 0;
+  bool framePivot = false, frameCollider = false;
   float animTime = 0.f;
   bool animPlaying = false;
 
+  bool hasSpriteFile() const { return *spriteFile() != 0; }
+  const char* spriteFile() const { return MeshStringPool::instance().c_str(spriteFileId); }
+  void setSpriteFile(std::string_view s) { spriteFileId = MeshStringPool::instance().intern(s); }
   const char* texturePath() const { return MeshStringPool::instance().c_str(textureId); }
   void setTexturePath(std::string_view s) { textureId = MeshStringPool::instance().intern(s); }
 };
@@ -98,6 +105,9 @@ inline void saveSpriteJson(tool::World& w, tool::Entity e, tool::Json& j) {
     if (sp->animClip[0]) {   // so com animacao (cenas antigas ficam iguais)
       o.set("animClip", std::string(sp->animClip)); o.set("animPlayOnStart", sp->animPlayOnStart); o.set("animSpeed", static_cast<double>(sp->animSpeed));
     }
+    if (sp->hasSpriteFile()) o.set("spriteFile", std::string(sp->spriteFile()));
+    if (sp->framePivot) o.set("framePivot", true);
+    if (sp->frameCollider) o.set("frameCollider", true);
     j.set("sprite", o);
   }
 }
@@ -124,6 +134,8 @@ inline void loadSpriteJson(tool::World& w, tool::Entity e, const tool::Json& j) 
     ser::copyStr(sp.animClip, sizeof sp.animClip, o["animClip"].asString());
     sp.animPlayOnStart = ser::flag(o, "animPlayOnStart", true);
     sp.animSpeed = ser::clampNum(o, "animSpeed", 1.f, 0.f, 8.f);
+    sp.setSpriteFile(o["spriteFile"].asString());
+    sp.framePivot = ser::flag(o, "framePivot", false); sp.frameCollider = ser::flag(o, "frameCollider", false);
     w.add<SpriteRenderer>(e, sp);
     syncSpriteMesh(w, e);
   }

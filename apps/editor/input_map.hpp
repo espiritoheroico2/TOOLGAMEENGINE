@@ -7,7 +7,8 @@
 //     Eixo  (kind 1): "moveX" -> tecla negativa + tecla positiva (A / D)  OU  analogico do gamepad (stick esquerdo X).
 //   Os botoes do gamepad sao por POSICAO (South = A no Xbox = X no PlayStation). No Windows o SDL3 le controles Xbox pelo XInput.
 //
-// USO NOS TOOLS/SCRIPTS: ed.input.down("Player 1/jump"), ed.input.pressed(...), ed.axis(scheme, "moveX").
+// USO NO EDITOR: ed.input.down("Player 1/jump"), ed.input.pressed(...), ed.axis(scheme, "moveX").
+// USO NOS SCRIPTS: self.input.down("jump") (primeiro mapa) ou self.input.down("Player 2/jump"): find() e read().
 // SEGURANCA: arquivo de texto editavel -> limites de tamanho/quantidade e codigos validados na leitura.
 #pragma once
 #include "project.hpp"
@@ -92,6 +93,43 @@ class InputMap {
   }
   bool down(const tool::InputSystem& in, size_t scheme, const std::string& action) const { return scheme < schemes.size() && in.down(std::string(schemes[scheme].name) + "/" + action); }
   bool pressed(const tool::InputSystem& in, size_t scheme, const std::string& action) const { return scheme < schemes.size() && in.pressed(std::string(schemes[scheme].name) + "/" + action); }
+
+  struct Found { const Scheme* scheme = nullptr; const MapRow* row = nullptr; explicit operator bool() const { return row != nullptr; } };
+  // "jump" procura no primeiro mapa; "Player 2/jump", no mapa com esse nome.
+  Found find(const std::string& name) const {
+    for (const Scheme& s : schemes) {
+      const std::string prefix = std::string(s.name) + "/";
+      const bool full = name.rfind(prefix, 0) == 0;
+      if (!full && &s != &schemes.front()) continue;
+      const std::string action = full ? name.substr(prefix.size()) : name;
+      for (const MapRow& r : s.rows) if (action == r.action) return {&s, &r};
+    }
+    return {};
+  }
+  // Estado de uma acao pelo nome. Eixo: value de -1 a 1, e down passa de meio caminho para qualquer lado. Falso: nao existe.
+  bool read(const tool::InputSystem& in, const std::string& name, tool::ActionState& out) const {
+    const Found f = find(name);
+    if (!f) return false;
+    if (f.row->kind == 0) { out = in.action(key(*f.scheme, *f.row)); return true; }
+    const tool::ActionState p = in.action(key(*f.scheme, *f.row, '+')), n = in.action(key(*f.scheme, *f.row, '-'));
+    out = {p.value - n.value, p.down || n.down, p.pressed || n.pressed, p.released || n.released};
+    return true;
+  }
+  // Acao do InputSystem que um botao da tela aciona: "jump", ou um lado do eixo ("moveX+", "moveX-"). Vazio: nenhuma.
+  std::string screenKey(const std::string& name) const {
+    if (const Found f = find(name)) return f.row->kind == 0 ? key(*f.scheme, *f.row) : std::string();
+    const char sign = name.empty() ? '\0' : name.back();
+    if (sign != '+' && sign != '-') return {};
+    const Found f = find(name.substr(0, name.size() - 1));
+    return f && f.row->kind == 1 ? key(*f.scheme, *f.row, sign) : std::string();
+  }
+  // Nomes aceitos por find(), para o aviso ao usuario.
+  std::string names() const {
+    std::string all;
+    for (const Scheme& s : schemes) for (const MapRow& r : s.rows)
+      all += (all.empty() ? "" : ", ") + (&s == &schemes.front() ? std::string() : std::string(s.name) + "/") + r.action;
+    return all;
+  }
 
   tool::Json toJson() const {
     tool::Json root = tool::Json::object(), arr = tool::Json::array();

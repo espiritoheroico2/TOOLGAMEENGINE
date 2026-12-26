@@ -829,6 +829,8 @@ class PolyRing {
 public:
   static constexpr std::size_t kMaxSnaps = 64;
   static constexpr std::size_t kMaxBytes = 128u * 1024u * 1024u;
+  // Rotacao e escala do objeto antes e depois do passo, quando a operacao tambem muda o objeto (Apply Transform).
+  struct PoseStep { bool has = false; std::array<float, 6> before{0, 0, 0, 1, 1, 1}, after{0, 0, 0, 1, 1, 1}; };
 
   [[nodiscard]] bool empty() const { return snaps_.empty(); }
   [[nodiscard]] std::size_t size() const { return snaps_.size(); }
@@ -836,17 +838,26 @@ public:
   [[nodiscard]] bool canUndo() const { return at_ > 0; }
   [[nodiscard]] bool canRedo() const { return !snaps_.empty() && at_ + 1 < snaps_.size(); }
   [[nodiscard]] const PolyMesh& cur() const { return snaps_[at_]; }
-  void clear() { snaps_.clear(); at_ = 0; bytes_ = 0; }
-  void reset(PolyMesh p) { clear(); bytes_ = p.bytes(); snaps_.push_back(std::move(p)); }
+  void clear() { snaps_.clear(); poses_.clear(); at_ = 0; bytes_ = 0; }
+  void reset(PolyMesh p) { clear(); bytes_ = p.bytes(); snaps_.push_back(std::move(p)); poses_.emplace_back(); }
+  void setCurPose(const PoseStep& s) { if (!poses_.empty()) poses_[at_] = s; }
+  // Passo que undo (dir < 0) ou redo (dir > 0) vai atravessar. Ler antes de andar.
+  [[nodiscard]] PoseStep poseStep(int dir) const {
+    if (dir < 0) return canUndo() ? poses_[at_] : PoseStep{};
+    return canRedo() ? poses_[at_ + 1] : PoseStep{};
+  }
   void push(PolyMesh p) {
     for (std::size_t i = at_ + 1; i < snaps_.size(); ++i) bytes_ -= snaps_[i].bytes();
     snaps_.resize(at_ + 1);
+    poses_.resize(at_ + 1);
     bytes_ += p.bytes();
     snaps_.push_back(std::move(p));
+    poses_.emplace_back();
     at_ = snaps_.size() - 1;
     while (snaps_.size() > 1 && (snaps_.size() > kMaxSnaps || bytes_ > kMaxBytes)) {   // o snapshot base (0) tambem pode cair
       bytes_ -= snaps_.front().bytes();
       snaps_.erase(snaps_.begin());
+      poses_.erase(poses_.begin());
       --at_;
     }
   }
@@ -859,6 +870,7 @@ public:
 
 private:
   std::vector<PolyMesh> snaps_;
+  std::vector<PoseStep> poses_;   // um por passo de snaps_
   std::size_t at_ = 0;
   std::size_t bytes_ = 0;
 };

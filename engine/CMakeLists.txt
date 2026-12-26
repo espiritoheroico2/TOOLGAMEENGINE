@@ -47,6 +47,7 @@ target_link_libraries(tool_physics INTERFACE Threads::Threads)
 # A engine so acrescenta o adaptador de threads (tool::parallelFor), que se instala sozinho antes de main().
 target_include_directories(tool_physics INTERFACE ${CMAKE_SOURCE_DIR}/third_party/Newtoon/include)
 target_sources(tool_physics INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/physics/src/newtoon_engine.cpp)
+tool_module(sprite DEPS tool_core) # Sprites 2D: recortes, clipes e o arquivo .toolsprite; logica pura, so cabecalhos
 tool_module(particles DEPS tool_core) # Particulas (pool SoA em chunks, emissor, modulos, efeitos JSON): so cabecalhos
 target_link_libraries(tool_particles INTERFACE Threads::Threads)
 # Particulas ECS: pool SoA, emissor como componente, modulos de dados, budget, backend CPU com parallelFor. O editor a usa
@@ -97,7 +98,7 @@ add_library(tool::fidelityfx ALIAS tool_fidelityfx)
 add_executable(tool_fidelityfx_probe fidelityfx/src/probe.cpp)
 target_link_libraries(tool_fidelityfx_probe PRIVATE tool_fidelityfx)
 # tool_particles entra aqui porque o editor (componentes e Inspector, que quase todos os testes do editor incluem) usa a biblioteca de particulas.
-tool_module(render DEPS tool_math tool_rhi tool_particles tool_particles_ecs LightPrism::LightPrism) # iluminacao: Light Prism (CPU; a ponte GPU fica em rhi_diligent)
+tool_module(render DEPS tool_math tool_rhi tool_sprite tool_particles tool_particles_ecs LightPrism::LightPrism) # iluminacao: Light Prism (CPU; a ponte GPU fica em rhi_diligent)
 # Passes ja separados do gpu_renderer.hpp (plano 03): em .cpp, para mudar um passe sem recompilar quem inclui o renderer.
 add_library(tool_render_passes STATIC render/src/ao_pass.cpp render/src/bloom_pass.cpp render/src/ddgi_pass.cpp render/src/emission_pass.cpp
   render/src/frame_graph.cpp render/src/fxaa_pass.cpp render/src/particle_pass.cpp render/src/postfx_pass.cpp

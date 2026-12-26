@@ -10,11 +10,14 @@
 namespace editor {
 
 // "{nome}" no texto vira o valor da variavel do jogo (ed.vars); suporta varias por texto.
-inline std::string uiFormat(const Editor& ed, const char* text) {
+// Nome sem variavel mostra 0 e, durante o Play, avisa uma vez por texto (TOOL-W171): um erro de digitacao parecia placar zerado.
+inline std::string uiFormat(Editor& ed, const char* text) {
   std::string out, src = text;
   for (size_t i = 0; i < src.size();) {
     if (src[i] == '{') { const size_t e = src.find('}', i); if (e != std::string::npos && e - i < 40) {
-      const auto it = ed.vars.find(src.substr(i + 1, e - i - 1)); char buf[32]; std::snprintf(buf, sizeof buf, "%g", static_cast<double>(it == ed.vars.end() ? 0.f : it->second)); out += buf; i = e + 1; continue; } }
+      const auto it = ed.vars.find(src.substr(i + 1, e - i - 1)); char buf[32];
+      if (it == ed.vars.end() && ed.playing) ed.scriptHost.warn(nullptr, "TOOL-W171", "Canvas: \"" + src + "\" usa a variavel '" + src.substr(i + 1, e - i - 1) + "', que nao existe neste jogo. Crie-a no Narrative ou com self.game.set");
+      std::snprintf(buf, sizeof buf, "%g", static_cast<double>(it == ed.vars.end() ? 0.f : it->second)); out += buf; i = e + 1; continue; } }
     out += src[i++];
   }
   return out;

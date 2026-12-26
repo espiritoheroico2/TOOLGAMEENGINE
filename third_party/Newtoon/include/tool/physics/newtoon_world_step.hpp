@@ -81,6 +81,9 @@ inline bool PhysicsWorld::Simulate(std::vector<Transform>& tf, std::vector<Rigid
   if (stats.sanitizedBodies > 0 && simError_.empty()) {
     simError_ = "PhysicsWorld::Simulate: corpo com NaN ou infinito na pose, velocidade ou forca; o valor foi zerado";
   }
+  if (badColliders_ > 0 && simError_.empty()) {
+    simError_ = "PhysicsWorld::Simulate: colisor com medida NaN ou infinita; o corpo nao encosta em nada";
+  }
   if (steps == 0 && cache_.size() != n) {
     if (Prepare(tf, rb, col, n)) ++stats.broadphaseBuilds;
     else ++stats.broadphaseRefits;
@@ -454,6 +457,7 @@ inline bool PhysicsWorld::FilterActiveByLod(const StepIO& io) {
         const Vec3 g = r.overrideGravity ? r.gravity : gravity;
         if (r.useGravity && g.IsFinite()) r.velocity += g * (r.gravityScale * pdt);
         r.velocity *= 1.f / (1.f + std::max(0.f, r.linearDamping) * pdt);
+        r.Restrain();
         io.tf[i].position += r.velocity * pdt;
         if (SanitizePose(io.tf[i])) ++stats.sanitizedBodies;
       }
@@ -500,7 +504,7 @@ inline void PhysicsWorld::IntegrateVelocities(const StepIO& io) {
       r.forceAccumulator = r.torqueAccumulator = {};
       r.velocity *= 1.f / (1.f + std::max(0.f, r.linearDamping) * effDt);
       r.angularVelocity *= 1.f / (1.f + std::max(0.f, r.angularDamping) * effDt);
-      if (r.freezeRotation) r.angularVelocity = {};
+      r.Restrain();
     }
     if (localSanitized > 0) sanitizedTotal.fetch_add(localSanitized, std::memory_order_relaxed);
   });

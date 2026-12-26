@@ -9,10 +9,13 @@
 #include "tool/physics/newtoon_2d.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <memory>
+#include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -106,6 +109,9 @@ struct PlayRuntime {
   std::vector<char> culled;                        // corpo em LOD Dormant pelo raio de simulacao
   std::vector<Newtoon::Vec3> savedVel, savedAngVel; // preserva velocidades ao entrar/sair do raio de simulacao (WS-05/4.1.E)
   std::vector<char> wasSleeping;                   // evita reescrever Transform de corpos ja dormindo
+  std::unordered_set<uint32_t> voxelOwners;        // entity.index dos chunks de voxel com colunas em `ents`
+  std::array<tool::u64, 6> bodySources{};          // versoes dos componentes de fisica na ultima syncPlayBodies
+  std::string physicsError;                        // ultimo aviso da Newtoon ja mostrado
   BodyShift shift;                                 // movimento dado por scripts, ainda sem passo fixo
   std::vector<Newtoon::Vec3> com;                  // centro de massa visto da origem do objeto; vazio = todos no centro
   size_t culledCount = 0;
@@ -113,6 +119,7 @@ struct PlayRuntime {
   std::vector<tool::Entity> destroyQueue;
   std::string snapshot;
   int snapshotSel = -1;
+  std::size_t snapshotObjects = 0;                 // quantos objetos ha em `snapshot`
   bool hasSnapshot = false;
   bool built = false;
 
@@ -144,16 +151,27 @@ struct PlayRuntime {
   void disableBody(tool::Entity ent, uint32_t bi) {
     std::vector<Newtoon::Entity> woken;
     world.DisableBody(rb, col, bi, &woken);
-    for (Newtoon::Entity i : woken) {
-      if (i < culled.size() && culled[i]) rb[i].isSleeping = true;   // parado pelo raio de simulacao: quem religa e ele
-      else if (i < wasSleeping.size()) wasSleeping[i] = 0;
-    }
+    keepCulledAsleep(woken);
     if (bi < rb.size()) rb[bi].isSleeping = true;
     if (bi < col.size()) col[bi].isTrigger = true;
     if (bi < dead.size()) dead[bi] = 1;
     if (bi < generations.size()) ++generations[bi];
     indexOf.erase(ent.index);
     handleOf.erase(ent.index);
+  }
+
+  // Objeto desativado sai da fisica e volta de onde parou, com a mesma massa, velocidade e juntas.
+  void enableBody(size_t body, bool on) {
+    if (dead[body] || col[body].enabled == on) return;
+    std::vector<Newtoon::Entity> woken;
+    world.SetBodyEnabled(rb, col, static_cast<Newtoon::Entity>(body), on, &woken);
+    keepCulledAsleep(woken);
+  }
+  void keepCulledAsleep(const std::vector<Newtoon::Entity>& woken) {
+    for (Newtoon::Entity i : woken) {
+      if (i < culled.size() && culled[i]) rb[i].isSleeping = true;   // parado pelo raio de simulacao: quem religa e ele
+      else if (i < wasSleeping.size()) wasSleeping[i] = 0;
+    }
   }
 
   // Na Newtoon a posicao do corpo e o centro de massa. Muda o centro sem mover o objeto nem o colisor; `local` em metros,
@@ -176,13 +194,13 @@ struct PlayRuntime {
     std::copy(tf.begin(), tf.end(), prevTf.begin());
   }
 
-  // Avalia o culling por raio da camera em paralelo para milhares de corpos dinamicos.
-  void updateSimulationRadiusParallel(tool::World& ecsWorld, float radius, float cx, float cy, float cz) {
+  // Avalia o culling por raio em paralelo para milhares de corpos dinamicos. Vale a camera mais perto (tela dividida).
+  void updateSimulationRadiusParallel(tool::World& ecsWorld, float radius, const std::vector<Newtoon::Vec3>& eyes) {
     // Limita ao menor vetor: dead/culled/tf/rb sao indexados pelo mesmo i (evita leitura fora do limite).
     const size_t count = std::min({ents.size(), tf.size(), rb.size(), dead.size(), culled.size()});
     if (count == 0) return;
 
-    if (radius > 0.f) {
+    if (radius > 0.f && !eyes.empty()) {
       if (savedVel.size() < count) {
         savedVel.resize(count);
         savedAngVel.resize(count);
@@ -199,10 +217,8 @@ struct PlayRuntime {
           const tool::Entity ent = ents[i];
           if (!ecsWorld.alive(ent)) continue;
 
-          const float dx = tf[i].position.x - cx;
-          const float dy = tf[i].position.y - cy;
-          const float dz = tf[i].position.z - cz;
-          const float d2 = dx * dx + dy * dy + dz * dz;
+          float d2 = (tf[i].position - eyes[0]).SqrMagnitude();
+          for (size_t k = 1; k < eyes.size(); ++k) d2 = std::min(d2, (tf[i].position - eyes[k]).SqrMagnitude());
 
           if (!culled[i] && d2 > outR2) {
             culled[i] = 1;

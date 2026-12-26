@@ -181,7 +181,7 @@ Result matAssign(Editor& ed, const Parsed& p) {
 const char* kindId(AssetKind k) {
   switch (k) {
     case AssetKind::Folder: return "folder"; case AssetKind::Model: return "model"; case AssetKind::Audio: return "audio";
-    case AssetKind::Scene: return "scene"; case AssetKind::Image: return "image"; case AssetKind::Text: return "text"; default: return "file";
+    case AssetKind::Scene: return "scene"; case AssetKind::Image: return "image"; case AssetKind::Sprite: return "sprite"; case AssetKind::Text: return "text"; default: return "file";
   }
 }
 

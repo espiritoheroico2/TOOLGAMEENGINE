@@ -4,6 +4,7 @@
 #include "editor_state.hpp"
 #include "inspector_panel.hpp"
 #include "selftest_context.hpp"
+#include "selftest_physics_bodies.hpp"
 #include "selftest_physics_ragdoll.hpp"
 #include "selftest_physics_scene.hpp"
 #include "selftest_physics_vehicle.hpp"
@@ -101,7 +102,8 @@ inline void selfTestPhysicsLinks(SelfTestContext& t) {
   for (const Part part : {Part{checkJointsInPlay}, Part{checkVehicleInPlay}, Part{checkVehiclePresetsInPlay}, Part{checkBoatInPlay}, Part{checkMotorcycleInPlay},
                           Part{checkAirplaneInPlay}, Part{checkHelicopterInPlay}, Part{checkVehicleControllerInPlay}, Part{checkVehicleAdvancedInPlay}, Part{checkVehicleTuningFiles},
                           Part{checkVehicleCenterOfMassInPlay}, Part{checkVehicleJointInPlay}, Part{checkRagdollFalls}, Part{checkRagdollAnimated},
-                          Part{checkRagdollAnimator}, Part{checkRagdollHit}, Part{checkRagdollMover}, Part{checkRagdollPivots}, Part{checkRagdollDetail}, Part{checkPhysicsLinkFiles}}) {
+                          Part{checkRagdollAnimator}, Part{checkRagdollHit}, Part{checkRagdollMover}, Part{checkRagdollPivots}, Part{checkRagdollDetail}, Part{checkPhysicsLinkFiles},
+                          Part{checkBodyActivation}, Part{checkBodyCopies}, Part{checkBodySizeAndVoxels}, Part{checkPlayAnimAndVars}, Part{checkMultiCameraPlay}}) {
     fresh();
     part(PhysicsLinkScene{ed}, t.check);
   }

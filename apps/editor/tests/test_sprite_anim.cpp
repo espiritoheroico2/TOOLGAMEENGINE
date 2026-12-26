@@ -87,6 +87,12 @@ void DocumentTests() {
     a = sa::parseAsset(Slurp(file));
     Check(a && a->slices[0].name == "novo", "gravacao que falhou continua pendente");
   }
+  {   // ao fechar o editor, a gravacao que falhou e tentada de novo
+    sd::Document d;
+    d.pending["a.sprite.json"] = "x";
+    Check(!sd::settle(d, [](const fs::path&, const std::string&) { return false; }) && d.pending.size() == 1, "sprite_failed_save_blocks_quit");
+    Check(sd::settle(d, [](const fs::path&, const std::string& x) { return x == "x"; }) && d.pending.empty(), "sprite_failed_save_is_retried_on_quit");
+  }
   {   // sprite_unreadable_json_is_not_overwritten
     const fs::path file = dir / "b.sprite.json", bak = dir / "b.sprite.json.bak";
     Spit(file, "{ quebrado");

@@ -1,6 +1,6 @@
 // assert precisa valer tambem no build Release (ctest roda Release).
 #undef NDEBUG
-// Reproduz o combo "Game resolution" de SettingsPanel (6 opcoes) para provar que Down+Up na borda abre a lista.
+// Reproduz o combo "Game resolution" de SettingsPanel (7 opcoes) para provar que Down+Up na borda abre a lista.
 #include "SpriteUi/Elements/Dropdown.hpp"
 
 #include <cassert>
@@ -20,6 +20,7 @@ void testResolutionDropdownOpensOnClick() {
         "1280 x 720 (HD)",
         "1920 x 1080 (Full HD)",
         "2560 x 1440 (QHD)",
+        "3840 x 2160 (4K)",
         "Custom",
     };
     dd.control.selectedIndex = 0;

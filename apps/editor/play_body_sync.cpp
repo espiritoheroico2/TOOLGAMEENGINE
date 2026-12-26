@@ -46,7 +46,12 @@ void moveBody(PlayRuntime& play, tool::Entity e, const float posA[3], const floa
   if (!moved && !turned) return;   // mesma pose todo quadro nao acorda o corpo
   if (const int k = body2D(play.phys2d, e); k >= 0) move2D(play.phys2d, static_cast<size_t>(k), posA, rotA, posB, rotB);
   const int b = play.built ? play.resolveBody(e) : -1;
-  if (b < 0) return;
+  if (b < 0) {   // chunk de voxel: um corpo por coluna, todos na pose do chunk
+    if (!play.voxelOwners.count(e.index)) return;
+    for (size_t i = 0; i < play.ents.size(); ++i)
+      if (play.ents[i] == e && !play.dead[i]) placeBody(play, static_cast<int>(i), posB, rotB);
+    return;
+  }
   const size_t i = static_cast<size_t>(b);
   if (!play.rb[i].IsDynamic()) { placeBody(play, b, moved ? posB : nullptr, turned ? rotB : nullptr); return; }
   Newtoon::Transform& t = play.tf[i];
@@ -113,6 +118,30 @@ void applyBodyShift(BodyShift& shift, int steps, float alpha, const std::vector<
     render[s.body].position += Newtoon::Vec3{s.d[0], s.d[1], s.d[2]} * (1.f - alpha);
     if (s.turned) render[s.body].rotation = tf[s.body].rotation;
   }
+}
+
+float bodyMass(const PlayRuntime& play, tool::Entity e) {
+  if (const int k = body2D(play.phys2d, e); k >= 0) {
+    const Newtoon::Rigidbody2D& r = play.phys2d.rb[static_cast<size_t>(k)];
+    return r.IsDynamic() ? 1.f / r.inverseMass : 0.f;
+  }
+  const int b = play.built ? play.resolveBody(e) : -1;
+  return b >= 0 && play.rb[static_cast<size_t>(b)].IsDynamic() ? 1.f / play.rb[static_cast<size_t>(b)].inverseMass : 0.f;
+}
+
+bool readBody(const PlayRuntime& play, tool::Entity e, float velocity[3], bool& grounded, int& kind) {
+  if (const int k = body2D(play.phys2d, e); k >= 0) {
+    const Newtoon::Rigidbody2D& r = play.phys2d.rb[static_cast<size_t>(k)];
+    velocity[0] = r.velocity.x; velocity[1] = r.velocity.y; velocity[2] = 0.f;
+    grounded = r.grounded; kind = 2;
+    return true;
+  }
+  const int b = play.built ? play.resolveBody(e) : -1;
+  if (b < 0) return false;
+  const Newtoon::Rigidbody& r = play.rb[static_cast<size_t>(b)];
+  velocity[0] = r.velocity.x; velocity[1] = r.velocity.y; velocity[2] = r.velocity.z;
+  grounded = r.grounded; kind = 1;
+  return true;
 }
 
 void applyBodyShift(BodyShift& shift, int steps, float alpha, std::vector<Newtoon::Transform2D>& render) {

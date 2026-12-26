@@ -28,21 +28,23 @@ R"H(# Com Tools (sem código)
 
   {"ex_move", "Examples", "Example: walk with WASD or the stick", "Exemplo: andar com WASD ou analógico",
 R"H(# With Tools (no code)
-1. Use the Cube of a new scene. In the Physics section, tick "Freeze rotation" so it does not tumble.
+1. Use the Cube of a new scene. In the Physics section, tick X and Z in "Freeze rotation" so it does not tumble.
 2. + Add Resource > "Tool: Move". Keep X axis = moveX, Y axis = moveY and Speed = 5.
 3. Press Play. W A S D or the left stick move the cube.
 # Advanced
 - "Camera relative": forward becomes the direction the camera looks.
 - "Face direction": the object turns to where it walks.
-- With code: example 2 of "Scripts: examples (C++)".)H",
+- With code: example 2 of "Scripts: examples (C++)" reads the keys. To accept the gamepad and touch too, use self.input.axis("moveX") and self.input.axis("moveY").
+- On a phone: two Canvas buttons with the events moveX- and moveX+ move the cube.)H",
 R"H(# Com Tools (sem código)
-1. Use o Cube de uma cena nova. Na seção Física, marque "Travar rotação" para ele não tombar.
+1. Use o Cube de uma cena nova. Na seção Física, marque X e Z em "Travar rotação" para ele não tombar.
 2. + Adicionar recurso > "Tool: Move". Deixe X axis = moveX, Y axis = moveY e Velocidade = 5.
 3. Aperte Tocar. W A S D ou o analógico esquerdo movem o cubo.
 # Avançado
 - "Relativo à câmera": a frente passa a ser para onde a câmera olha.
 - "Virar para a direção": o objeto vira para onde anda.
-- Com código: exemplo 2 de "Scripts: exemplos (C++)".)H"},
+- Com código: o exemplo 2 de "Scripts: exemplos (C++)" lê as teclas. Para aceitar também controle e toque, use self.input.axis("moveX") e self.input.axis("moveY").
+- No celular: dois botões do Canvas com os eventos moveX- e moveX+ movem o cubo.)H"},
 
   {"ex_camera", "Examples", "Example: camera follows an object", "Exemplo: câmera seguindo um objeto",
 R"H(# With Tools (no code)
@@ -204,6 +206,7 @@ The next Play compiles the script again with the new value, so it takes a few se
 # Advanced: commands (ctx->function(ctx->host, ...))
 - logInfo(host, msg), logWarn(host, msg), logError(host, msg): write in the Console.
 - keyDown(host, key) / keyPressed(host, key): key held / pressed in this frame.
+- tool::Object self(ctx); self.input.pressed("jump") and self.input.axis("moveX"): actions of the Input Map. They work with keyboard, gamepad and Canvas buttons.
 - sendEvent(host, target, event): target is an object name, "tag:name" or "*" (every object).
 - setActive(host, target, on)
 - destroyObject(host, target, delaySec)
@@ -213,7 +216,7 @@ The next Play compiles the script again with the new value, so it takes a few se
 - setMaterialValue(host, target, prop, value): roughness, metallic, emissive or opacity.
 - setVelocity(host, target, x, y, z), addImpulse(host, target, x, y, z): only objects with a Dynamic body.
 # Errors
-TOOL-S001: does not compile. TOOL-S004: the key name does not exist. TOOL-S005: the object does not exist. TOOL-S006: invalid value. TOOL-S010: the object has no Dynamic body. The full list is in docs/referencia/ERROS_SCRIPT.md.)H"}),
+TOOL-S001: does not compile. TOOL-S004: the key name does not exist. TOOL-S005: the object does not exist. TOOL-S006: invalid value. TOOL-S010: the object has no Dynamic body. TOOL-S012: the action is not in the Input Map. The full list is in docs/referencia/ERROS_SCRIPT.md.)H"}),
 joinHelp({R"H(# O básico
 Um script é um arquivo C++ (Assets/Scripts/<Nome>.tool.cpp) que controla um objeto. O editor o compila (transforma em programa) e recarrega quando você salva.
 1. Selecione um objeto. Inspetor > ToolObject Script > Adicionar Script. Um arquivo é criado.
@@ -247,6 +250,7 @@ O próximo Tocar compila o script de novo com o valor novo, por isso demora algu
 # Avançado: comandos (ctx->funcao(ctx->host, ...))
 - logInfo(host, msg), logWarn(host, msg), logError(host, msg): escrevem no Console.
 - keyDown(host, tecla) / keyPressed(host, tecla): tecla mantida / apertada neste quadro.
+- tool::Object self(ctx); self.input.pressed("jump") e self.input.axis("moveX"): ações do Mapa de botões. Valem para teclado, controle e botões do Canvas.
 - sendEvent(host, alvo, evento): o alvo é o nome de um objeto, "tag:nome" ou "*" (todos os objetos).
 - setActive(host, alvo, ligado)
 - destroyObject(host, alvo, segundos)
@@ -256,7 +260,7 @@ O próximo Tocar compila o script de novo com o valor novo, por isso demora algu
 - setMaterialValue(host, alvo, propriedade, valor): roughness, metallic, emissive ou opacity.
 - setVelocity(host, alvo, x, y, z), addImpulse(host, alvo, x, y, z): só objetos com corpo Dynamic.
 # Erros
-TOOL-S001: não compila. TOOL-S004: o nome da tecla não existe. TOOL-S005: o objeto não existe. TOOL-S006: valor inválido. TOOL-S010: o objeto não tem corpo Dynamic. A lista completa está em docs/referencia/ERROS_SCRIPT.md.)H"})},
+TOOL-S001: não compila. TOOL-S004: o nome da tecla não existe. TOOL-S005: o objeto não existe. TOOL-S006: valor inválido. TOOL-S010: o objeto não tem corpo Dynamic. TOOL-S012: a ação não está no Mapa de botões. A lista completa está em docs/referencia/ERROS_SCRIPT.md.)H"})},
   };
 }
 

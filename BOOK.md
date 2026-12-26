@@ -564,6 +564,7 @@ flowchart LR
 - **Critérios de Aceitação:**
   - [x] QuickJS removido de `apps/editor/CMakeLists.txt` e `cmake/Dependencies.cmake` (0 referências a `JSValue`/`JSContext`/`JSRuntime`).
   - [x] ABI C nativo `native_script_api.hpp#39` com acesso direto a `pos/rot/scale[3]` + ponteiros nativos (`setPosition`, `setRotation`, `setColor`, `sendEvent`, `spawnCopy`, `keyDown/Pressed`, `logInfo/Warn/Error`).
+  - [x] ABI 9 (25/12/2026): scripts leem ações do Mapa de botões e toques pela camada C++ `self.input` (`script.hpp`). Vale para teclado, controle e botão do Canvas; aparelho físico não testado.
   - [x] `script_host.hpp#40` com auto-descoberta de `vcvars64.bat`, cache FNV-1a, shadow-copy DLL, isolamento de erros de compilação e hot-reload assíncrono em background.
   - [x] `EntityManager` 100% C++ nativo sem script JS obrigatório anexado.
 

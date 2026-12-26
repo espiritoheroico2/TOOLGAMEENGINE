@@ -1,16 +1,22 @@
 // Corpos de editor_scripts.hpp (scripts durante o Play).
 #include "editor_scripts.hpp"
 #include "frame_input.hpp"
+#include "physics2d_events.hpp"
+#include "play_body_active.hpp"
 #include "play_body_sync.hpp"
 
 #include <SDL3/SDL.h>
 #include "script_check.hpp"
+#include "script_package.hpp"
+#include "script_statics.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include <iterator>
+#include <set>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 
 namespace editor {
@@ -41,6 +47,76 @@ ScriptHost::Entry Editor::scriptEntryFor(tool::Entity e) {
   return en;
 }
 
+std::vector<std::string> sceneScriptSources(const Project& project) {
+  std::set<std::string> out;
+  for (const std::string& name : project.listScenes()) {
+    tool::Scene scene;
+    SceneFile info;
+    if (!loadSceneFile(project, scene, name, info)) continue;   // cena ilegivel nao abre no jogo tambem
+    scene.world().eachRead<ScriptComp>([&](tool::Entity e, const ScriptComp& sc) {
+      std::string text;
+      if (!sc.enabled || !readScript(project, sc.path, text) || text == entityManagerTemplate()) return;
+      if (const ScriptVars* sv = std::as_const(scene.world()).get<ScriptVars>(e)) text = applyScriptVars(text, *sv);
+      out.insert(std::move(text));
+    });
+  }
+  return {out.begin(), out.end()};
+}
+
+// Leituras da ABI 8: corpo, tags e variaveis do jogo.
+static void bindGameReads(Editor& ed) {
+  ScriptHost& host = ed.scriptHost;
+  host.readBody = [&ed](const std::string& n, float v[3], bool& grounded, int& kind) {
+    return readBody(ed.play, ed.findByName(n), v, grounded, kind);
+  };
+  host.readTag = [&ed](const std::string& n, const std::string& tag) {
+    const auto& w = std::as_const(ed.scene.world());
+    const auto id = ed.scene.tags().find(tag);
+    return id != tool::kInvalidIndex && w.tagMask(ed.findByName(n)).test(id);
+  };
+  host.readTagged = [&ed](const std::string& tag, int index) {
+    const auto& w = std::as_const(ed.scene.world());
+    const auto id = ed.scene.tags().find(tag);
+    std::string ref;
+    if (id == tool::kInvalidIndex) return ref;
+    w.eachEntity([&](tool::Entity e) {
+      if (ref.empty() && !w.isDormant(e) && w.tagMask(e).test(id) && index-- == 0) ref = scriptRefOf(e.index, e.generation);
+    });
+    return ref;
+  };
+  host.readVar = [&ed](const std::string& n, float& v) {
+    const auto it = ed.vars.find(n);
+    if (it == ed.vars.end()) return false;
+    v = it->second;
+    return true;
+  };
+  host.writeVar = [&ed](const std::string& n, float v) { ed.vars[n] = v; };
+  host.readAction = [&ed](const std::string& n, tool::ActionState& s) { return ed.inputMap.read(ed.input, n, s); };
+  host.actionNames = [&ed] { return ed.inputMap.names(); };
+  host.readTouch = [&ed](int i, tool::Touch& t) {
+    const auto& all = ed.screenInput.touches();
+    if (i < 0 || static_cast<std::size_t>(i) >= all.size()) return false;
+    t = all[static_cast<std::size_t>(i)];
+    return true;
+  };
+}
+
+void deliverContacts(Editor& ed, const std::vector<BodyContact>& contacts) {
+  if (contacts.empty() || !ed.scriptHost.isOpen()) return;
+  std::unordered_map<std::uint32_t, ScriptHost::Inst*> scripts;
+  for (auto& in : ed.scriptHost.instances()) if (in->fnEvent) scripts[in->entity] = in.get();
+  if (scripts.empty()) return;
+  const auto& w = std::as_const(ed.scene.world());
+  for (const BodyContact& c : contacts) {
+    const auto it = scripts.find(c.self.index);
+    if (it == scripts.end() || it->second->gen != c.self.generation || !w.alive(c.other)) continue;
+    const Name* n = w.get<Name>(c.other);
+    ed.scriptCall(*it->second, 1, 0.f, std::string(c.enter ? "enter:" : "exit:") + (n ? n->text : ""));
+  }
+  ed.applyScriptCmds();
+  ed.scriptHost.found.clear();
+}
+
 void Editor::startScripts() {
   scriptDelayed.clear();
   std::vector<ScriptHost::Entry> list;
@@ -63,7 +139,13 @@ void Editor::startScripts() {
     scriptHost.found[n] = {t.index, t.generation};
     return true;
   };
+  bindGameReads(*this);
   scriptHost.readLoose = [this](const std::string& n) { return ragdollLoose(*this, findByName(n)); };
+  scriptHost.readSprite = [this](const std::string& n) {
+    const tool::Entity t = findByName(n);
+    const SpriteRenderer* s = scene.world().alive(t) ? scene.world().get<SpriteRenderer>(t) : nullptr;
+    return s && s->animPlaying ? std::string(s->animClip) : std::string();
+  };
   scriptHost.readVehicle = [this](const std::string& n, float& speed, float& rpm, int& gear) {
     VehicleState st;
     if (!vehicleState(*this, findByName(n), st)) return false;
@@ -79,6 +161,14 @@ void Editor::startScripts() {
                            "[" + en.name + "] line " + std::to_string(is.line) + (is.col > 0 ? ", col " + std::to_string(is.col) : std::string()) + ": " + is.msg,
                            "", is.line);
     }
+  }
+  std::unordered_map<std::string, int> users;   // static que muda e de todos os objetos com o mesmo arquivo
+  for (const ScriptHost::Entry& en : list) {
+    int line = 0;
+    if (!en.enabled || en.path.empty() || ++users[en.path] != 2) continue;
+    if (const std::string var = sharedStatic(en.source, line); !var.empty())
+      tool::debug().report("TOOL-S013", tool::Severity::Warning, "[" + en.path + "] line " + std::to_string(line) + ": '" + var +
+                           "' e static: todos os objetos com este script dividem o mesmo valor. Para um valor por objeto, use tool::state<T>(ctx).", "", line);
   }
   const auto running = std::count_if(list.begin(), list.end(), [](const ScriptHost::Entry& en) { return en.enabled; });
   if (running > 0) tool::logInfo("Scripts: " + std::to_string(running) + " object(s) with a script loaded for Play.");
@@ -160,7 +250,9 @@ void Editor::scriptCall(ScriptHost::Inst& in, int what, float dt, const std::str
     if (ct && (std::memcmp(ct->pos, p, sizeof p) != 0 || std::memcmp(ct->rot, r, sizeof r) != 0 || std::memcmp(ct->scale, s, sizeof s) != 0)) {
       if (Transform* t = w.get<Transform>(e)) {
         moveBody(play, e, t->pos, t->rot, p, r);
+        const bool sized = std::memcmp(t->scale, s, sizeof s) != 0;
         std::memcpy(t->pos, p, sizeof p); std::memcpy(t->rot, r, sizeof r); std::memcpy(t->scale, s, sizeof s);
+        if (sized) resizeBody(*this, e);
       }
     }
   }
@@ -169,7 +261,7 @@ void Editor::scriptCall(ScriptHost::Inst& in, int what, float dt, const std::str
 void Editor::tickScripts(float dt) {
   if (!scriptHost.isOpen()) return;
   auto& w = scene.world();
-  scriptHost.setTime(scriptHost.now_ + static_cast<double>(dt));
+  scriptHost.setTime(playSec);   // tempo de jogo: zera a cada Play
   fillScriptInput();
   for (size_t i = 0; i < scriptDelayed.size();) {   // destroy com atraso
     scriptDelayed[i].second -= dt;
@@ -190,16 +282,12 @@ tool::Entity Editor::spawnCopy(const std::string& name, const std::string& newNa
   // "name" pode ser a referencia do proprio objeto: o Narrative recebe o nome do modelo.
   const Name* tn = std::as_const(w).get<Name>(t);
   const std::string templateName = tn ? std::string(tn->text) : name;
-  const ScriptComp* orig = w.get<ScriptComp>(t);
-  const std::string origPath = orig ? std::string(orig->path) : std::string();
-  const tool::Entity c = duplicate(t);
+  const tool::Entity c = duplicate(t, true);   // a copia usa o mesmo arquivo de script e roda em contexto proprio
+  if (w.has<Inactive>(c)) w.remove<Inactive>(c);   // o molde pode ficar desativado, escondido na cena
   if (!newName.empty()) if (Name* nm = w.get<Name>(c)) ser::copyStr(nm->text, sizeof nm->text, newName);
+  if (const Name* nm = std::as_const(w).get<Name>(c)) scriptHost.found[nm->text] = {c.index, c.generation};   // comandos seguintes: a copia, nao um xara antigo
   if (pos) if (Transform* tr = w.get<Transform>(c)) std::memcpy(tr->pos, pos, sizeof tr->pos);
-  // A copia usa o MESMO arquivo de script (sem criar arquivos novos durante o Play): o clone roda em contexto proprio.
-  if (ScriptComp* sc = w.get<ScriptComp>(c); sc && !origPath.empty()) {
-    if (std::string(sc->path) != origPath) { std::error_code ec; fs::remove(project.resolve(std::string(sc->path)), ec); }
-    ser::copyStr(sc->path, sizeof sc->path, origPath);
-  }
+  if (playing) joinAnimation(c);
   onCreated(c, templateName);
   if (scriptHost.isOpen() && w.get<ScriptComp>(c)) {
     ScriptHost::Entry en = scriptEntryFor(c);
@@ -222,6 +310,21 @@ static void applyLinkCmd(Editor& ed, const ScriptHost::Cmd& c) {
   if (!ok) ed.scriptHost.warn(nullptr, "TOOL-S011", F(what, ed.scriptHost.labelOf(c.a).c_str()));
 }
 
+// player.sprite: clipe, lado e velocidade.
+static void applySpriteCmd(Editor& ed, const ScriptHost::Cmd& c) {
+  const tool::Entity t = ed.findByName(c.a);
+  tool::World& w = ed.scene.world();
+  if (!w.alive(t)) return;
+  if (c.kind == ScriptHost::CmdKind::SpritePlay) { ed.playSprite(t, c.b, c.flag); return; }
+  SpriteRenderer* s = w.get<SpriteRenderer>(t);
+  if (!s) { ed.scriptHost.warn(nullptr, "TOOL-S011", "sprite: '" + ed.scriptHost.labelOf(c.a) + "' nao tem o componente Sprite"); return; }
+  if (c.b == "speed") { s->animSpeed = std::clamp(c.v[0], 0.f, 8.f); return; }
+  bool& side = c.b == "flipY" ? s->flipY : s->flipX;
+  if (side == (c.v[0] != 0.f)) return;
+  side = !side;
+  syncSpriteMesh(w, t);
+}
+
 // Pedidos de componente: so os tipos seguros de trocar durante o Play (corpo de fisica e luz exigem novo Play).
 void Editor::applyScriptCmds() {
   using K = ScriptHost::CmdKind;
@@ -229,6 +332,7 @@ void Editor::applyScriptCmds() {
   for (int pass = 0; pass < 8 && !scriptHost.cmds.empty(); ++pass) {
     std::vector<ScriptHost::Cmd> batch;
     batch.swap(scriptHost.cmds);
+    scriptHost.clearBorn();
     for (const ScriptHost::Cmd& c : batch) {
       switch (c.kind) {
         case K::Send: sendEvent(c.a, c.b); break;
@@ -286,14 +390,17 @@ void Editor::applyScriptCmds() {
         case K::Drive:
         case K::Ragdoll:
         case K::Fly: applyLinkCmd(*this, c); break;
+        case K::SpritePlay:
+        case K::SpriteSet: applySpriteCmd(*this, c); break;
         case K::SetVel:
         case K::AddImpulse: {
           const tool::Entity t = findByName(c.a);
           if (!w.alive(t)) break;
           const bool vel = c.kind == K::SetVel;
-          if (!(vel ? setBodyVelocity(play, t, c.v) : addBodyImpulse(play, t, c.v)))
+          const auto apply = [&] { return vel ? setBodyVelocity(play, t, c.v) : addBodyImpulse(play, t, c.v); };
+          if (!apply() && (syncPlayBodies(*this), !apply()))   // copia deste quadro: o corpo nasce aqui
             scriptHost.warn(nullptr, "TOOL-S010", std::string(vel ? "setVelocity" : "addImpulse") + ": o objeto '" + scriptHost.labelOf(c.a) +
-                "' nao tem corpo dinamico neste Play (Inspector > Physics > Dynamic; copias criadas durante o Play nao tem corpo)");
+                "' nao tem corpo dinamico neste Play (Inspector > Physics > Dynamic)");
           break;
         }
         case K::SetColor: {

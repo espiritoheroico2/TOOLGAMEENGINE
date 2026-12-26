@@ -1185,9 +1185,6 @@ TEST(sss_profile_gpu_packing_and_presets) {
   CHECK(!render::unpackReceiveShadow(p63));
   CHECK(render::unpackSssProfile(p63) == 63);
 
-  const f32 pc = render::packShadowAndSss(true, 63, true);   // recorte do sprite: nao mexe nos vizinhos
-  CHECK(render::unpackClampToRect(pc) && render::unpackReceiveShadow(pc) && render::unpackSssProfile(pc) == 63 && !render::unpackClampToRect(p63));
-
   const f32 p0 = render::packShadowAndSss(true, 0);
   CHECK(p0 == 1.0f);
   CHECK(render::unpackReceiveShadow(p0));

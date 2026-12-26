@@ -1,4 +1,5 @@
 // Implementacao de scene_view_panel.hpp (plano 12, etapa 4).
+#include "game_fullscreen.hpp"
 #include "scene_view_panel.hpp"
 
 #include "keycap.hpp"
@@ -385,6 +386,7 @@ void ScenePanel::press(Btn b, const Values& v, Requests& out) {
     case Btn::PlayStop: out.playToggle = true; break;
     case Btn::Pause: out.pauseToggle = true; break;
     case Btn::Step: out.stepOnce = true; break;
+    case Btn::Full: gameFullscreen().request(); break;
     case Btn::Grid: out.grid = !v.showGrid; break;
     case Btn::Gizmos: out.gizmos = !v.showGizmos; break;
     case Btn::Culled: out.culled = !v.showCulled; break;
@@ -392,6 +394,7 @@ void ScenePanel::press(Btn b, const Values& v, Requests& out) {
     case Btn::SelStyle: out.selectionStyle = static_cast<int>(editor::nextStyle(editor::styleAt(v.selectionStyle))); break;
     case Btn::GameMode: out.gameMode = !v.gameMode; break;
     case Btn::Colliders: out.colliders = !v.showColliders; break;
+    case Btn::Spotlight: out.spotlight = !v.spotlight; break;
     case Btn::Mode0: out.gizmoMode = 0; break;
     case Btn::Mode1: out.gizmoMode = 1; break;
     case Btn::Mode2: out.gizmoMode = 2; break;
@@ -744,6 +747,26 @@ void ScenePanel::addButton(view::ShapeList& out, float& cursor, float y, float h
   cursor += w + 4.f;
 }
 
+// Icone de camadas (tres losangos empilhados) e o nome. A folga dos dois lados guarda o lugar do icone.
+void ScenePanel::addSpotlightButton(view::ShapeList& out, float& cursor, float y, const Values& v) {
+  const float x0 = cursor;
+  addButton(out, cursor, y, kBtnH, T("Layers"), Btn::Spotlight, v.spotlight, v.spotlightReady, kLayersPad);
+  const view::Color ink = !v.spotlightReady ? kTextDim : v.spotlight ? kOnText : kText;
+  const float cx = x0 + kLayersPad * 0.5f + 1.f, cy = y + kBtnH * 0.5f;
+  for (int i = 0; i < 3; ++i) {
+    const float top = cy - 3.f + static_cast<float>(i) * 3.f;
+    if (i == 0) {
+      out.line({cx - 6.f, top}, {cx, top - 3.f}, 1.2f, ink);
+      out.line({cx, top - 3.f}, {cx + 6.f, top}, 1.2f, ink);
+    }
+    out.line({cx - 6.f, top}, {cx, top + 3.f}, 1.2f, ink);
+    out.line({cx, top + 3.f}, {cx + 6.f, top}, 1.2f, ink);
+  }
+  editor::tooltip::overflow().add(x0, y, cursor - 4.f - x0, kBtnH,
+                                  v.spotlightReady ? T("Highlight the open layer: everything outside it fades. Only here, never in the game.")
+                                                   : T("Open a layer tab in the Hierarchy to use this. \"All\" has nothing to highlight."));
+}
+
 void ScenePanel::buildToolbar(const Values& v, view::ShapeList& out) {
   buttons_.clear();
   float x = rect_.x + kPad;
@@ -753,6 +776,7 @@ void ScenePanel::buildToolbar(const Values& v, view::ShapeList& out) {
     addButton(out, x, y, kBtnH, v.paused ? T("Resume") : T("Pause"), Btn::Pause, v.paused, true, 9.f);
     if (v.paused) addButton(out, x, y, kBtnH, T("Step"), Btn::Step, false, true, 9.f);
   }
+  addButton(out, x, y, kBtnH, T("Full screen"), Btn::Full, false, true, 9.f);
   x += 8.f;   // entre grupos 12 px (4 do botao + 8); dentro do grupo 4
   addButton(out, x, y, kBtnH, T("Grid"), Btn::Grid, v.showGrid, true, 9.f);
   addButton(out, x, y, kBtnH, T("Gizmos"), Btn::Gizmos, v.showGizmos, true, 9.f);
@@ -801,6 +825,7 @@ void ScenePanel::buildFloatingBar(const Values& v, const sui::Box& img, view::Sh
   x += 8.f;
   addButton(bar, x, by, kBtnH, T("Magnet"), Btn::Magnet, v.snapOn, true, 8.f);
   addButton(bar, x, by, kBtnH, T("View collision shape"), Btn::Colliders, v.showColliders, true, 8.f);   // liga/desliga o desenho dos colisores
+  addSpotlightButton(bar, x, by, v);
   x += 8.f;
   addButton(bar, x, by, kBtnH, v.localSpace ? T("Local (Q)") : T("World (Q)"), Btn::Space, v.localSpace, true, 8.f);
   if (v.selCanvas) addButton(bar, x, by, kBtnH, T("Edit canvas"), Btn::EditCanvas, v.canvasEdit, true, 8.f);
@@ -845,6 +870,7 @@ float ScenePanel::floatingBarWidth(const Values& v) const {
   cursor += 8.f;
   addWidth(T("Magnet"), 8.f);
   addWidth(T("View collision shape"), 8.f);   // mesma regra do botao
+  addWidth(T("Layers"), kLayersPad);
   cursor += 8.f;
   addWidth(v.localSpace ? T("Local (Q)") : T("World (Q)"), 8.f);
   if (v.selCanvas) addWidth(T("Edit canvas"), 8.f);

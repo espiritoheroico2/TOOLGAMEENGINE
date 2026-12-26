@@ -45,6 +45,7 @@ inline void PhysicsWorld::StepVehicles(const StepIO& io) {
     if (!VehicleUsable(io, v) || io.rb[v.chassis].isSleeping) return;
     if (simLod.enabled && LodStepsSkipped(LodDistance2(io, v.chassis), lodStep_)) return;
     StepVehicle(io, v, EffectiveDt(io, v.chassis));
+    io.rb[v.chassis].Restrain();   // direcao e estabilidade escrevem o giro direto
   });
 }
 
@@ -156,6 +157,7 @@ inline void PhysicsWorld::PushBody(const StepIO& io, Entity e, const Vec3& point
   if (e >= io.n || !io.rb[e].IsDynamic()) return;
   io.rb[e].velocity += impulse * io.rb[e].inverseMass;
   io.rb[e].angularVelocity += InvInertiaWorldSym(io.rb[e], io.tf[e].rotation.ToMat3()) * Cross(point - io.tf[e].position, impulse);
+  io.rb[e].Restrain();
 }
 
 }  // namespace Newtoon

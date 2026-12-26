@@ -195,7 +195,7 @@ inline void checkRagdollMover(PhysicsLinkScene base, const SelfTestCheck& check)
   RagdollComp comp = DollScene::listed(false);
   comp.onHit = comp.hitScenery = true; comp.hitForce = 350.f;
   const tool::Entity root = s.doll(comp, 0.f, 0.9f, false);
-  PhysicsComp p; p.body = 1; p.mass = 70.f; p.freezeRotation = true;
+  PhysicsComp p; p.body = 1; p.mass = 70.f; p.lockedAxes = Newtoon::kLockRotation;
   w.add<PhysicsComp>(root, p);
   ed.startPlay();
   check(ed.play.links.ragdolls.size() == 1 && ed.play.links.ragdolls[0].mover >= 0, "the Physics of the ragdoll object carries the animated character");

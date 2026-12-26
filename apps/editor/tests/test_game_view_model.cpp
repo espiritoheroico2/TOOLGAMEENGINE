@@ -108,9 +108,19 @@ void TestZeroSizesAreSafe() {
   CHECK(Near(uv[2], 1.f) && Near(uv[3], 1.f));
 }
 
+void TestFitPixelsKeepsTheShape() {
+  const auto same = [](std::array<int, 2> r, int w, int h) { return r[0] == w && r[1] == h; };
+  CHECK(same(fitPixels(1280.f, 720.f, 1920.f, 1080.f), 1280, 720));
+  CHECK(same(fitPixels(3840.f, 2160.f, 1920.f, 1080.f), 1920, 1080));
+  CHECK(same(fitPixels(1080.f, 1920.f, 1920.f, 1080.f), 1080, 1920));   // em pe: antes virava 1080 x 1080
+  CHECK(same(fitPixels(3440.f, 1440.f, 1920.f, 1080.f), 1920, 804));    // ultralarga: antes virava 1920 x 1080
+  CHECK(same(fitPixels(0.f, 10.f, 1920.f, 1080.f), 32, 32));
+}
+
 }  // namespace
 
 int main() {
+  TestFitPixelsKeepsTheShape();
   TestWideImageInSquareWindowGetsTopAndBottomBars();
   TestWiderWindowGetsSideBars();
   TestLetterboxFollowsResize();

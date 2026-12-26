@@ -177,13 +177,15 @@ class PhysicsWorld {
   ColliderLodConfig collisionLod;
   SimulationLodConfig simLod;
   const std::vector<PhysicsIsland>& SolverIslands() const noexcept { return solverIslands_; }
-  void setCollisionFocus(const Vec3& pos) {
-    if (!pos.IsFinite()) return;
-    collisionFocus_ = pos;
-    hasCollisionFocus_ = true;
+  void setCollisionFocus(const Vec3& pos) { setCollisionFocus(&pos, 1); }
+  // Varios pontos (tela dividida): vale o mais perto de cada corpo. Ponto com NaN e ignorado.
+  void setCollisionFocus(const Vec3* points, size_t count) {
+    collisionFocus_.clear();
+    for (size_t i = 0; i < count; ++i)
+      if (points[i].IsFinite()) collisionFocus_.push_back(points[i]);
   }
-  void clearCollisionFocus() { hasCollisionFocus_ = false; }
-  bool hasCollisionFocus() const { return hasCollisionFocus_; }
+  void clearCollisionFocus() { collisionFocus_.clear(); }
+  bool hasCollisionFocus() const { return !collisionFocus_.empty(); }
   size_t ActiveHullPoints(Entity e) const { return e < cache_.size() && cache_[e].hull ? cache_[e].hull->points.size() : 0; }
 
   const EventRingBuffer& GetCollisionEvents() const noexcept { return events_; }
@@ -245,6 +247,9 @@ class PhysicsWorld {
   // Tira o corpo do mundo sem mudar o indice dos outros: desliga, solta as juntas e acorda quem dormia apoiado
   // nele (devolvidos em `woken`). Mesmo nome e contrato do 2D.
   void DisableBody(std::vector<Rigidbody>& rb, std::vector<Collider>& col, Entity e, std::vector<Entity>* woken = nullptr);
+  // Desliga ou religa um corpo que continua existindo: massa, velocidade e juntas ficam guardadas. Os corpos acordados
+  // (quem dormia apoiado nele, quem esta ligado por junta e ele mesmo ao voltar) saem em `woken`.
+  void SetBodyEnabled(std::vector<Rigidbody>& rb, std::vector<Collider>& col, Entity e, bool on, std::vector<Entity>* woken = nullptr);
   RaycastHit RaycastBruteForce(const Vec3& origin, const Vec3& dirIn, float maxDistance, const RaycastFilter& filter) const;
 
   // Juntas. Os ids valem ate RemoveJoint; dado invalido devolve kNoJoint (ou false) e o motivo fica em LastError().
@@ -440,7 +445,7 @@ class PhysicsWorld {
   }
   static SymMat3 InvInertiaWorldSym(const Rigidbody& r, const Mat3& R) noexcept {
     SymMat3 out{};
-    if (!r.IsDynamic() || r.freezeRotation) return out;
+    if (!r.IsDynamic() || r.freezeRotation || (r.lockedAxes & kLockRotation) == kLockRotation) return out;
     const float dx = r.inverseInertiaLocal.x, dy = r.inverseInertiaLocal.y, dz = r.inverseInertiaLocal.z;
     const Vec3& r0 = R.r[0];
     const Vec3& r1 = R.r[1];
@@ -451,6 +456,8 @@ class PhysicsWorld {
     out.m11 = r1.x * dx * r1.x + r1.y * dy * r1.y + r1.z * dz * r1.z;
     out.m12 = r1.x * dx * r2.x + r1.y * dy * r2.y + r1.z * dz * r2.z;
     out.m22 = r2.x * dx * r2.x + r2.y * dy * r2.y + r2.z * dz * r2.z;
+    if (r.lockedAxes & kLockRotation)
+      for (int k = 0; k < 3; ++k) if (r.RotationLocked(k)) out.LockAxis(k);
     return out;
   }
 
@@ -719,8 +726,8 @@ class PhysicsWorld {
   EventRingBuffer events_;
   std::string lastError_, simError_;
   float acc_ = 0.f;
-  Vec3 collisionFocus_{0.f, 0.f, 0.f};
-  bool hasCollisionFocus_ = false;
+  std::vector<Vec3> collisionFocus_;
+  size_t badColliders_ = 0;                          // medida com NaN ou infinito, contado quando as BVHs sao refeitas
 };
 
 }  // namespace Newtoon

@@ -48,6 +48,12 @@ class UndoStack {
   size_t redoCount() const { return redo_.size(); }
   const UndoState& current() const { return cur_; }
 
+  // Corrige o texto de todos os passos sem criar um novo (arquivo renomeado). `f` recebe std::string&.
+  template <class F> void rewrite(F&& f) {
+    f(cur_.data); bytes_ = cur_.data.size();
+    for (auto* list : {&undo_, &redo_}) for (UndoState& s : *list) { f(s.data); bytes_ += s.data.size(); }
+  }
+
   // Volta um passo; devolve o estado que deve ser carregado na cena (ou nullptr).
   const UndoState* undo() {
     if (undo_.empty()) return nullptr;

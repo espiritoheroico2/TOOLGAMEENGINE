@@ -8,35 +8,36 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 
 | Medida | Valor |
 |---|---:|
-| **Bugs identificados** | **331** |
-| **Bugs corrigidos** | **245** (74,0%) |
+| **Bugs identificados** | **347** |
+| **Bugs corrigidos** | **268** (77,2%) |
 | Corrigidos em parte | 8 |
-| Abertos | 66 |
+| Abertos | 59 |
 | Antigos, a reconferir | 12 |
 | Suspeitas sem prova (fora da conta) | 12 |
-| **Taxa de ocorrência por dia de trabalho** | **8,1** (41 dias com commit) |
-| **Taxa de ocorrência a cada 100 commits** | **103,4** (320 commits) |
+| **Taxa de ocorrência por dia de trabalho** | **8,5** (41 dias com commit) |
+| **Taxa de ocorrência a cada 100 commits** | **108,1** (321 commits) |
 
 ### Por área
 
 | Área | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
-| Editor e UI | 87 | 74 | 1 | 11 | 1 | 85,1% |
+| Editor e UI | 92 | 80 | 1 | 10 | 1 | 87,0% |
 | Render | 70 | 57 | 2 | 5 | 6 | 81,4% |
-| Física | 34 | 26 | 1 | 7 | 0 | 76,5% |
+| Física | 40 | 31 | 1 | 8 | 0 | 77,5% |
 | Scripts e Narrative | 34 | 13 | 0 | 21 | 0 | 38,2% |
+| Cena e arquivos | 32 | 27 | 1 | 4 | 0 | 84,4% |
 | Testes e build | 29 | 22 | 1 | 4 | 2 | 75,9% |
-| Cena e arquivos | 28 | 23 | 1 | 4 | 0 | 82,1% |
 | Light Prism e RT | 22 | 15 | 2 | 3 | 2 | 68,2% |
 | Partículas | 7 | 6 | 0 | 0 | 1 | 85,7% |
-| Sprite Editor | 4 | 0 | 0 | 4 | 0 | 0,0% |
-| Editor | 4 | 3 | 0 | 1 | 0 | 75,0% |
+| Sprite Editor | 4 | 3 | 0 | 1 | 0 | 75,0% |
+| Editor | 4 | 4 | 0 | 0 | 0 | 100,0% |
 | Exportação | 3 | 1 | 0 | 2 | 0 | 33,3% |
 | Importação | 3 | 3 | 0 | 0 | 0 | 100,0% |
-| Canvas | 2 | 1 | 0 | 1 | 0 | 50,0% |
-| Física 2D | 1 | 0 | 0 | 1 | 0 | 0,0% |
-| Animação | 1 | 0 | 0 | 1 | 0 | 0,0% |
+| Canvas | 2 | 2 | 0 | 0 | 0 | 100,0% |
+| Física 2D | 1 | 1 | 0 | 0 | 0 | 100,0% |
+| Animação | 1 | 1 | 0 | 0 | 0 | 100,0% |
 | Mesh Editor | 1 | 0 | 0 | 1 | 0 | 0,0% |
+| Jogos 2D | 1 | 1 | 0 | 0 | 0 | 100,0% |
 | Som | 1 | 1 | 0 | 0 | 0 | 100,0% |
 
 ### Por período
@@ -44,7 +45,7 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Período | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
 | Versões 0.4 a 1.0 | 98 | 82 | 5 | 0 | 11 | 83,7% |
-| 2026-12 | 233 | 163 | 3 | 66 | 1 | 70,0% |
+| 2026-12 | 249 | 186 | 3 | 59 | 1 | 74,7% |
 
 <!-- numeros: fim -->
 
@@ -95,15 +96,15 @@ python tools/docs/bugcout.py
 | BUG-314 | 2026-12-24 | Cena e arquivos | Depois do Stop, a ordem dos objetos na cena salva se inverte. Nada se perde, mas o arquivo muda sem motivo. | Aberto | [Changelog](CHANGELOG.md) |
 | BUG-316 | 2026-12-24 | Scripts e Narrative | O primeiro Play compila um script de cada vez e chama o ambiente do Visual Studio em todos: 7 scripts novos travaram o editor por 50 s. Depois ficam em cache. | Aberto | [Exemplo Plataforma2D](../../samples/Plataforma2D/LEIA-ME.md) |
 | BUG-317 | 2026-12-24 | Render | A borda de baixo de um sprite vaza como uma linha fina no topo, porque a textura sempre se repete. No exemplo, o recorte do sprite foi encolhido meio pixel. | Corrigido | [Exemplo Plataforma2D](../../samples/Plataforma2D/LEIA-ME.md) |
-| BUG-318 | 2026-12-24 | Física 2D | A Tool "On Collision" não funciona com corpos 2D: o mundo 2D gera os eventos e ninguém lê. | Aberto | [Flow](../flow/006_CRIACAO_DE_JOGOS_2D.md) |
-| BUG-319 | 2026-12-24 | Animação | Um sprite com nome de animação que não existe fica parado, sem aviso. | Aberto | [Flow](../flow/006_CRIACAO_DE_JOGOS_2D.md) |
-| BUG-320 | 2026-12-24 | Canvas | `{nome}` errado num texto mostra 0, sem aviso. | Aberto | [Flow](../flow/006_CRIACAO_DE_JOGOS_2D.md) |
+| BUG-318 | 2026-12-24 | Física 2D | A Tool "On Collision" não funciona com corpos 2D: o mundo 2D gera os eventos e ninguém lê. | Corrigido | [Flow](../flow/006_CRIACAO_DE_JOGOS_2D.md) |
+| BUG-319 | 2026-12-24 | Animação | Um sprite com nome de animação que não existe fica parado, sem aviso. | Corrigido | [Flow](../flow/006_CRIACAO_DE_JOGOS_2D.md) |
+| BUG-320 | 2026-12-24 | Canvas | `{nome}` errado num texto mostra 0, sem aviso. | Corrigido | [Flow](../flow/006_CRIACAO_DE_JOGOS_2D.md) |
 | BUG-321 | 2026-12-24 | Canvas | Texto fica preso ao topo da caixa e não pode ser alinhado: no HUD do exemplo ele fica mais baixo que o ícone. | Corrigido | [Flow](../flow/006_CRIACAO_DE_JOGOS_2D.md) |
-| BUG-322 | 2026-12-24 | Sprite Editor | Colisor, nome, grade e desfazer não são gravados no arquivo do sprite; trocar de imagem descarta. | Aberto | [Flow](../flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md) |
-| BUG-323 | 2026-12-24 | Sprite Editor | Arquivo de sprite ilegível é ignorado sem aviso, e a próxima mudança grava por cima. | Aberto | [Flow](../flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md) |
+| BUG-322 | 2026-12-24 | Sprite Editor | Colisor, nome, grade e desfazer não são gravados no arquivo do sprite; trocar de imagem descarta. | Corrigido | [Flow](../flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md) |
+| BUG-323 | 2026-12-24 | Sprite Editor | Arquivo de sprite ilegível é ignorado sem aviso, e a próxima mudança grava por cima. | Corrigido | [Flow](../flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md) |
 | BUG-324 | 2026-12-24 | Editor | Ctrl+Z e Ctrl+S no Sprite Editor ou no Mesh Editor agem também na cena. | Corrigido | [Flow](../flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md) |
-| BUG-325 | 2026-12-24 | Sprite Editor | Mudar colunas ou linhas apaga nomes, pivôs e colisores dos recortes, e as animações passam a apontar para outros quadros. | Aberto | [Flow](../flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md) |
-| BUG-326 | 2026-12-24 | Editor | O botão "?" do Sprite Editor e do Mesh Editor não faz nada. | Aberto | [Flow](../flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md) |
+| BUG-325 | 2026-12-24 | Sprite Editor | Mudar colunas ou linhas apaga nomes, pivôs e colisores dos recortes, e as animações passam a apontar para outros quadros. | Corrigido | [Flow](../flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md) |
+| BUG-326 | 2026-12-24 | Editor | O botão "?" do Sprite Editor e do Mesh Editor não faz nada. | Corrigido | [Flow](../flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md) |
 | BUG-010 | 2026-12-24 | Testes e build | Um teste do autoteste estourava o limite de tempo quando três partes rodavam ao mesmo tempo. | Aberto | [CHANGELOG](CHANGELOG.md) |
 | BUG-011 | 2026-12-24 | Render | No Bistro, com luz pontual no bar, o editor dá travadas ao andar e editar. | Aberto | [Plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) |
 | BUG-012 | 2026-12-24 | Render | A sombra por ray tracing das luzes pontuais sai clara ou escura demais, porque ignora a cor do material e tira no máximo 75% da luz. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
@@ -138,7 +139,7 @@ python tools/docs/bugcout.py
 | BUG-042 | 2026-12-23 | Física | Objeto criado por cópia durante o jogo não tem corpo físico. | Aberto | [Plano 04](../planos/04_PLANO_ECS_FISICA_E_ESCALA.md) |
 | BUG-043 | 2026-12-23 | Física | Os blocos de voxel não acompanham o movimento feito por script. | Aberto | [Plano 04](../planos/04_PLANO_ECS_FISICA_E_ESCALA.md) |
 | BUG-044 | 2026-12-23 | Editor e UI | Desfazer o Apply Transform devolve a malha, mas não a posição, rotação e escala do objeto. | Aberto | [Processo 002](../processos/002_MESH_EDITOR_FLUXO.md) |
-| BUG-045 | 2026-12-23 | Editor e UI | Se outro programa mudar a imagem enquanto há pintura guardada, salvar apaga essa mudança sem aviso. | Aberto | [Plano 09](../planos/09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) |
+| BUG-045 | 2026-12-23 | Editor e UI | Se outro programa mudar a imagem enquanto há pintura guardada, salvar apaga essa mudança sem aviso. | Corrigido | [Plano 09](../planos/09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) |
 | BUG-046 | 2026-12-23 | Cena e arquivos | Animação: o pivô gravado em cada recorte é ignorado no Play e o personagem treme. | Aberto | [Plano 10](../planos/10_PLANO_ANIMACAO.md) |
 | BUG-047 | 2026-12-23 | Exportação | Exportar o jogo trava a janela do editor. | Aberto | [Plano 05](../planos/05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) |
 | BUG-048 | 2026-12-23 | Exportação | O jogo exportado com scripts não roda em um PC sem Visual Studio. | Aberto | [Plano 05](../planos/05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) |
@@ -200,6 +201,22 @@ python tools/docs/bugcout.py
 | BUG-329 | 2026-12-24 | Mesh Editor | Exportar OBJ ou glTF grava sempre no mesmo arquivo, por cima do anterior, sem avisar. | Aberto | [Flow](../flow/008_AJUDA_2D_E_EDITORES.md) |
 | BUG-330 | 2026-12-24 | Sprite Editor | Sem um objeto Sprite selecionado, Cols, Rows e os nove pivôs não fazem nada e não avisam. | Aberto | [Flow](../flow/008_AJUDA_2D_E_EDITORES.md) |
 | BUG-331 | 2026-12-24 | Editor | A dica do botão do Canvas dizia que o clique vai para os scripts; ele vai para o Controlador Narrativo. | Corrigido | [Flow](../flow/008_AJUDA_2D_E_EDITORES.md) |
+| BUG-332 | 2026-12-24 | Editor e UI | No Sprite Editor, escolher o pivô "embaixo" punha o ponto na cabeça do boneco na cena: a folha conta de cima para baixo e a cena, ao contrário. | Corrigido | [Plano 21](../planos/21_EXECUCAO.md) |
+| BUG-333 | 2026-12-24 | Editor e UI | Renomear uma imagem na janela Assets deixava para trás o arquivo dos recortes: cortes e animações sumiam do sprite. | Corrigido | [Plano 21](../planos/21_EXECUCAO.md) |
+| BUG-334 | 2026-12-24 | Física | Objeto 2D desativado durante o jogo sumia da tela, mas continuava sólido. | Corrigido | [Plano 21](../planos/21_EXECUCAO.md) |
+| BUG-335 | 2026-12-24 | Física | Objeto 3D desativado durante o jogo some da tela, mas o corpo continua sólido e caindo. | Aberto | [Plano 21](../planos/21_EXECUCAO.md) |
+| BUG-336 | 2026-12-24 | Física | A Tool "On Collision" não funcionava em corpo 2D, e os avisos de contato 2D se acumulavam na memória. | Corrigido | [Plano 21](../planos/21_EXECUCAO.md) |
+| BUG-337 | 2026-12-24 | Editor e UI | No Sprite Editor, com a janela de 1280x720 ou menor, botões da barra de cima ficam um sobre o outro ou somem. | Corrigido | [Painter](../painter/001_SPRITE_EDITOR.md) |
+| BUG-338 | 2026-12-24 | Cena e arquivos | Duplicar um objeto perde as etiquetas, a sonda de luz, a janela de luz, o espelho plano e o ajuste de pele (SSS). | Corrigido | [Plano 22](../planos/22_PLANO_ECS.md) |
+| BUG-339 | 2026-12-24 | Cena e arquivos | Cena com mais de 100 mil objetos abre sem os últimos e sem aviso; salvar depois grava a perda. | Corrigido | [Plano 22](../planos/22_PLANO_ECS.md) |
+| BUG-341 | 2026-12-25 | Cena e arquivos | Numa cena com mais de 16 MB de texto (uns 30 mil objetos), Desfazer e Stop deixam a cena vazia: o leitor recusa o texto depois de apagar tudo. | Corrigido | [Plano 22](../planos/22_PLANO_ECS.md) |
+| BUG-342 | 2026-12-25 | Cena e arquivos | `layer.create` pelo Console e pelo MCP sempre responde "uso": o nome cai no argumento errado. | Corrigido | [Execução do plano 21](../planos/21_EXECUCAO.md) |
+| BUG-343 | 2026-12-25 | Física | Na física 2D, quem cai quica ao pousar (até 3 m/s para cima) e fica sem chão por até 35 passos, mesmo com quique zero. | Corrigido | [Execução do plano 21](../planos/21_EXECUCAO.md) |
+| BUG-344 | 2026-12-25 | Física | Na física 2D usada direto pela biblioteca, chão largo ou plataforma móvel não segura quem cai longe do centro. O editor já evitava isso no chão parado. | Corrigido | [Execução do plano 21](../planos/21_EXECUCAO.md) |
+| BUG-345 | 2026-12-25 | Física | No autoteste com scripts, os heróis 2D e 3D caíam do chão. Era o teste: outro, anterior, deixava a gravidade puxando de lado (1,5 em X e -3 em Z), e eles escorregavam pela borda. A física e o editor estavam certos. | Corrigido | [Execução do plano 21](../planos/21_EXECUCAO.md) |
+| BUG-346 | 2026-12-25 | Editor e UI | Em tela cheia ou no jogo exportado, numa tela em pé ou ultralarga, a imagem saía esticada: largura e altura eram limitadas em separado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-347 | 2026-12-25 | Editor e UI | A resolução do jogo escolhida nas configurações não ia para o jogo exportado; ela ficava só no editor. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-340 | 2026-12-25 | Jogos 2D | Duplicar um sprite, no editor ou por script, perde o componente de sprite: a cópia aparece igual, mas vira malha comum e perde folha, animação e pivô. | Corrigido | [Plano 22](../planos/22_PLANO_ECS.md) |
 | BUG-275 | 2026-12-24 | Física | O ragdoll atropelado por um corpo pesado sumia da tela, porque as velocidades iam ao infinito. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-276 | 2026-12-24 | Física | Partes finas do ragdoll atravessavam o chão depois de uma pancada forte. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-001 | 2026-12-24 | Física | Na biblioteca Newtoon 3D, em Release, empurrar um corpo que dorme não o move, e nada avisa. | Corrigido | [Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md) |

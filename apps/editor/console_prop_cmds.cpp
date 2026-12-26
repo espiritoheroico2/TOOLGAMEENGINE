@@ -155,10 +155,86 @@ Result tagEdit(Editor& ed, const Parsed& p, bool add) {
   return okText(std::string(add ? "tag.add " : "tag.remove ") + name, "{\"index\":" + std::to_string(e.index) + ",\"tags\":" + tagsJson(ed, e) + "}");
 }
 
+// ---------- Camadas da cena (abas da Hierarchy, scene_layers.hpp) ----------
+Result layerRefused(const std::string& err) { return fail("bad_arg", "TOOL-E015: " + err); }
+
+bool layerArg(Editor& ed, const std::string& text, std::uint32_t& id, std::string& err) {
+  if (scene_layers::resolve(ed.scene.world(), text, id)) return true;
+  scene_layers::refuse(err, "no such layer: " + text);
+  return false;
+}
+
+Result layerList(Editor& ed) {
+  const auto& w = std::as_const(ed.scene.world());
+  std::vector<SceneLayer> all{{0, "Default"}};
+  if (const SceneLayers* t = scene_layers::table(w)) all.insert(all.end(), t->items.begin(), t->items.end());
+  std::string json, text = "layer.list:";
+  for (const SceneLayer& l : all) {
+    std::size_t n = 0;
+    w.eachEntity([&](tool::Entity e) { n += scene_layers::layerOf(w, e) == l.id; });
+    json += std::string(json.empty() ? "" : ",") + "{\"id\":" + std::to_string(l.id) + ",\"name\":" + q(l.name) + ",\"objects\":" + std::to_string(n) + "}";
+    text += " " + l.name + " (" + std::to_string(n) + ")";
+  }
+  return okText(text, "{\"layers\":[" + json + "]}");
+}
+
+// op: 'c' cria, 'r' renomeia, 'd' apaga. Cada um e um passo de desfazer.
+Result layerEdit(Editor& ed, const Parsed& p, char op) {
+  // Criar so tem o nome: com {"layer", "name"} o texto sem rotulo cairia em "layer".
+  const std::string* first = op == 'c' ? arg(p, {"name"}, "name") : arg(p, {"layer", "name"}, "layer");
+  const std::string* name = op == 'c' ? first : arg(p, {"layer", "name"}, "name");
+  if (!first || (op == 'r' && !name)) return fail("missing_arg", op == 'c' ? "uso: layer.create <name>" : op == 'r' ? "uso: layer.rename <layer> <name>" : "uso: layer.delete <layer>");
+  if (ed.playing) return fail("denied", "pare o Play antes: o que muda no Play se perde no Stop");
+  auto& w = ed.scene.world();
+  std::uint32_t id = 0;
+  std::string err;
+  if (op != 'c' && !layerArg(ed, *first, id, err)) return layerRefused(err);
+  beginSceneEdit(ed);
+  if (op == 'c') id = scene_layers::create(w, ed.ensureEntityManager(), *name, err);
+  const bool done = op == 'c' ? id != 0 : op == 'r' ? scene_layers::rename(w, id, *name, err) : scene_layers::remove(w, id, err);
+  if (!done) return layerRefused(err);
+  commitSceneEdit(ed);
+  return okText(std::string(op == 'c' ? "layer.create " : op == 'r' ? "layer.rename " : "layer.delete ") + (name ? *name : *first), "{\"id\":" + std::to_string(id) + "}");
+}
+
+Result setSceneLayer(Editor& ed, const Parsed& p) {
+  const std::string* tg = arg(p, {"target", "layer"}, "target");
+  const std::string* ly = arg(p, {"target", "layer"}, "layer");
+  if (!tg || !ly) return fail("missing_arg", "uso: obj.set_scene_layer <target> <layer>");
+  if (ed.playing) return fail("denied", "pare o Play antes: o que muda no Play se perde no Stop");
+  tool::Entity e{};
+  std::string err;
+  if (!resolveTarget(ed, *tg, e, err)) return fail("not_found", err);
+  std::uint32_t id = 0;
+  if (!layerArg(ed, *ly, id, err)) return layerRefused(err);
+  std::vector<tool::Entity> sub;
+  ed.collectSubtree(e, sub);   // os filhos vao junto, como ao arrastar para a aba
+  beginSceneEdit(ed);
+  for (const tool::Entity t : sub) scene_layers::put(ed.scene.world(), t, id);
+  commitSceneEdit(ed);
+  return okText("obj.set_scene_layer: " + *ly, "{\"index\":" + std::to_string(e.index) + ",\"layerId\":" + std::to_string(id) + ",\"objects\":" + std::to_string(sub.size()) + "}");
+}
+
+void registerLayerCommands(console_cmd::Registry& reg, Editor& ed) {
+  Editor* E = &ed;
+  reg.add(Command{"layer.list", "layer", "lista as camadas da cena (abas da Hierarchy) e quantos objetos cada uma tem", Perm::Read, {},
+                  [E](const Parsed&) { return layerList(*E); }});
+  reg.add(Command{"layer.create", "layer", "cria uma camada da cena: name (ate 32 letras)", Perm::Edit, {Arg{"name", true, "nome da camada"}},
+                  [E](const Parsed& p) { return layerEdit(*E, p, 'c'); }});
+  reg.add(Command{"layer.rename", "layer", "renomeia uma camada da cena: layer name", Perm::Edit, {Arg{"layer", true, "id ou nome"}, Arg{"name", true, "nome novo"}},
+                  [E](const Parsed& p) { return layerEdit(*E, p, 'r'); }});
+  reg.add(Command{"layer.delete", "layer", "apaga uma camada; os objetos dela voltam para Default: layer", Perm::Edit, {Arg{"layer", true, "id ou nome"}},
+                  [E](const Parsed& p) { return layerEdit(*E, p, 'd'); }});
+  reg.add(Command{"obj.set_scene_layer", "obj", "poe o objeto e os filhos numa camada da cena: target layer (id, nome ou Default)", Perm::Edit,
+                  {Arg{"target", true, "nome ou indice"}, Arg{"layer", true, "id ou nome da camada"}},
+                  [E](const Parsed& p) { return setSceneLayer(*E, p); }});
+}
+
 }  // namespace
 
 void registerPropCommands(console_cmd::Registry& reg, Editor& ed) {
   Editor* E = &ed;
+  registerLayerCommands(reg, ed);
   reg.add(Command{"prop.get", "prop", "le as propriedades de um objeto: target [componente[.campo]] (ex.: Cubo mesh.color)", Perm::Read,
                   {Arg{"target", true, "nome ou indice"}, Arg{"path", false, "componente ou componente.campo"}},
                   [E](const Parsed& p) { return propGet(*E, p); }});

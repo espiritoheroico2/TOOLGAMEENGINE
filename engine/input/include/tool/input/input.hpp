@@ -87,6 +87,14 @@ public:
     vec2_[name] = {left, right, up, down};
   }
 
+  // Valor vindo da tela (botao segurado com o dedo). Vale so no proximo update() e soma com teclado e controle: fica o
+  // maior. A acao pode nao ter tecla nenhuma.
+  void setVirtual(const std::string& action, f32 value) {
+    bindings_.try_emplace(action);
+    f32& v = virtual_[action];
+    v = std::max(v, value);
+  }
+
   // Chamado uma vez por quadro com os dados crus do backend.
   void update(const RawInput& raw) {
     raw_ = raw;
@@ -100,6 +108,7 @@ public:
     for (auto& [name, binds] : bindings_) {
       f32 best = 0;
       for (const Binding& b : binds) best = std::max(best, std::abs(read(b)));
+      if (const auto v = virtual_.find(name); v != virtual_.end()) best = std::max(best, v->second);
       ActionState& s = actions_[name];
       const bool wasDown = s.down;
       s.value = std::min(1.f, best);
@@ -107,6 +116,7 @@ public:
       s.pressed = s.down && !wasDown;
       s.released = !s.down && wasDown;
     }
+    virtual_.clear();
   }
 
   // Estado atual da acao. Acao desconhecida devolve estado zerado.
@@ -170,6 +180,7 @@ private:
   std::unordered_map<std::string, std::vector<Binding>> bindings_;
   std::unordered_map<std::string, Vec2Names> vec2_;
   std::unordered_map<std::string, ActionState> actions_;
+  std::unordered_map<std::string, f32> virtual_;
 };
 
 } // namespace tool

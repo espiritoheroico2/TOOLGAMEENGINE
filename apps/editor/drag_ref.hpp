@@ -1,7 +1,7 @@
 // Arraste de referencia entre paineis (modelo Unity): a origem (Assets, Hierarchy) publica um payload ao apertar o
 // botao; o ponteiro passando do limiar torna o arraste ativo; ao soltar, o Inspector procura o campo sob o ponteiro.
 // Global de proposito: cada painel so ve o proprio evento (roteador de ponteiro), mas o arraste cruza paineis.
-// Tipos de payload: "asset-material", "asset-image", "asset-mesh", "asset-anim" (.toolanim), "asset-rig" (.toolrig) (data = caminho relativo) e "hier-entity" (data = nome).
+// Tipos de payload: "asset-material", "asset-image", "asset-mesh", "asset-audio", "asset-sprite", "asset-anim" (.toolanim), "asset-rig" (.toolrig) (data = caminho relativo) e "hier-entity" (data = nome).
 #pragma once
 #include <cmath>
 #include <string>

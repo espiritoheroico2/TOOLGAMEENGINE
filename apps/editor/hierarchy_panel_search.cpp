@@ -79,10 +79,10 @@ void HierarchyPanel::searchChanged() {
         for (const char* line : hf::kHelpLines) tool::logInfo(T(line));
     }
     helpShown_ = help;
-    const bool wasFiltering = model_.Filtering();
-    if (!model_.SetFilter(hf::Parse(search_.text()))) return;
+    const bool wasSearching = model_.Searching();
+    if (!applyFilter()) return;
     scrollY_ = 0.f;
-    if (!wasFiltering || model_.Filtering()) return;
+    if (!wasSearching || model_.Searching()) return;
     // Limpou: a arvore volta como estava, com o objeto selecionado a vista.
     (void)model_.SelectAndReveal(lastScenePick_);
     ensureSelectedVisible();
@@ -95,9 +95,9 @@ void HierarchyPanel::addRowTips(std::size_t row, const hm::Item& item, float loc
         const char* text = item.id == pinHiding_ ? "The selected object is inside. Click the icon to release it."
                            : pinned              ? "Pinned: stays collapsed. Click the icon to release it."
                                                  : "Click the icon to keep this object collapsed.";
-        tips.add(rect_.x + iconXOfRow(row) - 2.f, rect_.y + y, Metrics::kIcon + 4.f, rowH(), T(text));
+        tips.add(rect_.x + barW() + iconXOfRow(row) - 2.f, rect_.y + y, Metrics::kIcon + 4.f, rowH(), T(text));
     }
-    if (item.lockedByParent) tips.add(rect_.x + lockX, rect_.y + y, Metrics::kToggle, rowH(), T("Locked by the parent object"));
+    if (item.lockedByParent) tips.add(rect_.x + barW() + lockX, rect_.y + y, Metrics::kToggle, rowH(), T("Locked by the parent object"));
 }
 
 }  // namespace editor::hierarchy_panel

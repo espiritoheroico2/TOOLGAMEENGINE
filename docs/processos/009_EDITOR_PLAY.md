@@ -89,3 +89,32 @@ Fora: a biblioteca Newtoon (003 e 005), veículo e ragdoll por dentro, scripts (
 | 5 (A3 a A5) | Continuam no plano 04 | Testes de lá |
 
 **Fila:** depois do MCP de materiais e assets. Sem data: o João decide a ordem.
+
+## 13. Atualização para julgamento (25/12/2026)
+
+Estado real conferido no código vivo antes de reenviar ao Juiz:
+
+| Item | Estado real no código (25/12/2026) | Prova |
+|---|---|---|
+| D1, D2 (BUG-306, BUG-307, BUG-335) | **Parcialmente implementado (25/12)** | `apps/editor/play_body_active.hpp` e `apps/editor/play_body_active.cpp:58-76` (`syncPlayBodies`) já ativam/desativam/criam corpos físicos e voxels; falta conferir se Animator e Rig também reagem ao ligar/desligar durante o Play e se `selftest_physics_bodies.hpp` cobre os casos |
+| A2 (múltiplas câmeras) | **Parcialmente implementado** | `play.world.setCollisionFocus(eyes.data(), eyes.size())` já recebe todas as câmeras (`apps/editor/editor_play.cpp:408-414`), porém `ToolKind::Move` (`editor_play.cpp:344`) ainda lê `cams[0]` |
+| D4 (BUG-309: variáveis do jogo no Stop) | **Implementado** | `vars.clear()` em `apps/editor/editor_state.hpp:3414` (`stopPlay`); conferir se há teste específico |
+| BUG-310 (Animator ilegível) | **Implementado** | `TOOL-W173` em `apps/editor/play_animation.cpp:9,19`; conferir se há teste específico |
+| A1 (`stepPlay` > 80 linhas) | **Pendente** | `apps/editor/editor_play.cpp:310-454` ainda tem ~145 linhas (viola Lei 34) |
+
+### Plano para julgamento e execução (v2 — lacunas da sentença de 25/12 fechadas)
+
+1. **A1 (`apps/editor/editor_play.cpp:310-454`, Lei 34):** fatiar `Editor::stepPlay` (145 linhas) em funções auxiliares estáticas `<= 80` linhas no mesmo arquivo, preservando a ordem exata: entrada/`syncPlayBodies` -> Tools -> física 2D e 3D -> sincronia/interpolação -> contatos e `destroyQueue`.
+2. **A2 (`apps/editor/editor_play.cpp:344`, Lei 1):** em `ToolKind::Move` (`mode == 1`), trocar `cams[0]` por `cams[std::min(schemeOf(it.player), cams.size() - 1)]`, alinhado com a divisão de células de Game (`editor_view_panels.cpp:123-131`).
+3. **Testes obrigatórios (`apps/editor/selftest_physics_bodies.hpp`, chamados por `selftest_physics_links.hpp:106`, cada função `<= 80` linhas, Lei 47):**
+   - (a) **BUG-307 (Animator + Rig):** entidade que começa `Inactive` com `AnimatorComp` e `RigComp` não anima/deforma enquanto `Inactive`, passa a animar/deformar ao ativar no Play e congela ao desativar;
+   - (b) **A2 (2 câmeras):** duas câmeras Principais a 200 m com `simRadius = 50.f` fazem cair corpos próximos de ambas (enquanto um corpo longe das duas não cai), e `ToolKind::Move` (`mode = 1`, `player = 2`) usa o yaw de `cams[1]`;
+   - (c) **BUG-309 (D4):** variável gravada em `ed.vars` durante o Play é limpa por `ed.stopPlay()` (`ed.vars.empty()`);
+   - (d) **BUG-310:** `.toolanim` inexistente/ilegível emite `TOOL-W173` uma única vez mesmo consultado por múltiplos objetos no mesmo Play.
+4. **Arquivos liberados após `APROVADO`:** `apps/editor/editor_play.cpp`, `apps/editor/selftest_physics_bodies.hpp` (e `apps/editor/selftest_physics_links.hpp` somente se precisar chamar as novas funções de teste; NÃO crescer `apps/editor/editor_state.hpp` — Lei 13).
+5. **Leis aplicáveis:** 1, 13, 14, 34, 37, 38, 46, 47, 56, 66, 74, 136.
+6. **Critérios de aceite:** nenhuma função > 80 linhas em `editor_play.cpp` e `selftest_physics_bodies.hpp` (`python tools/leis/function_lines.py`); os 4 testes escritos; `python tools/leis/check_laws.py` sai com 0.
+7. **Não verificado:** compilação, execução de `ToolEditor --selftest`, `ctest` (`test_newtoon_toggle`) e medição de 3 rodadas do tempo de quadro na cena "3 Carro" (sem build automático neste ciclo).
+8. **Denúncia fora deste lote (registrada para processo futuro):** `editor_state.hpp:3436-3445,3459-3470` (`tickAnimators`/`tickRigs` se `enabled` mudar em runtime sem `Inactive`).
+9. **Como reverter:** desfazer somente as linhas alteradas nos arquivos liberados acima.
+

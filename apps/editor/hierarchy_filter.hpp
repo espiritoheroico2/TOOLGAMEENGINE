@@ -67,15 +67,22 @@ inline bool IsHelp(std::string_view text) {
     return t == "help" || t == "ajuda" || t == "ayuda";
 }
 
+// Aba "All" da barra de camadas: nenhuma camada escolhida.
+inline constexpr std::uint32_t kAllLayers = 0xFFFFFFFFu;   // o mesmo numero de scene_layers::kAll
+
 struct Filter {
     std::uint32_t kinds = 0;            // um bit por hm::Kind (0 = qualquer)
     bool mesh = false, script = false;
     std::vector<std::string> names;     // todos precisam estar no nome (ja em minusculas)
+    std::uint32_t layer = kAllLayers;   // aba da barra de camadas; junta com o texto da busca
 
-    [[nodiscard]] bool active() const { return kinds != 0 || mesh || script || !names.empty(); }
+    // searching: o texto da busca filtra. active: alguma linha pode sumir (busca ou aba).
+    [[nodiscard]] bool searching() const { return kinds != 0 || mesh || script || !names.empty(); }
+    [[nodiscard]] bool active() const { return searching() || layer != kAllLayers; }
     bool operator==(const Filter&) const = default;
 
     [[nodiscard]] bool matches(const hm::Item& item) const {
+        if (layer != kAllLayers && item.layer != layer) return false;
         if (kinds != 0 && !(kinds & (1u << static_cast<unsigned>(item.kind)))) return false;
         if ((mesh && !item.hasMesh) || (script && !item.hasScript)) return false;
         if (names.empty()) return true;

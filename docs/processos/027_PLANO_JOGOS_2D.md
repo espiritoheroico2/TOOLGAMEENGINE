@@ -123,3 +123,40 @@ Pergunta única: os contratos A e C corrigidos liberam o lote 1?
 **Resposta: REPROVADO** por um ponto: faltava citar o repasse em `gpu_renderer.hpp:289`. Procede; a solução do Juiz foi aplicada como ele escreveu, com a melhoria do `setProxySssProfile`.
 
 **Sentença final (24/12/2026): lote 1 APROVADO.** Não verificado pelo Juiz: se existe outro construtor de instância de sprite além dos dois citados. A coordenação confere isso no passo 1.12. Os lotes 2 a 4 voltam a julgamento antes de começar.
+
+## 14. Execução do lote 1: o que mudou em relação ao aprovado
+
+1. **Contrato B.** Vale a janela sob o ponteiro, não a última clicada: os dois editores já respondiam assim e a resposta era ignorada.
+2. **Contrato C2 (novo).** A medição do 1.11 achou uma segunda causa da linha branca, a cor dos pontos invisíveis. Corrigida ao carregar a imagem, com critério que não toca material opaco com informação sob o alfa.
+3. **Contrato D.** Margem fora do limite é ajustada, e não recusada: é a regra de todos os campos do `prop.set`. Nome desconhecido é recusado.
+4. **Além do pedido, pela mesma falha:** os recortes de uma imagem redimensionada esperam a imagem ser salva; a gravação de sprite que falhou também segura a saída do editor.
+5. **Outro construtor de instância de sprite** (dúvida que o Juiz deixou): `git grep packShadowAndSss` mostra só os dois escritores conhecidos.
+6. **Limites que ficam:** recortar a imagem (Crop), trocar de imagem e descartar a pintura deixa recortes e imagem desencontrados; depois do "Apply", fora do modo Alfa, o clique na grade escolhe a célula pelo índice (lote 2); o desfazer não devolve Cols e Rows do objeto.
+
+## 15. Quinto julgamento: lote 2
+
+Pergunta única: a seção do lote 2 está sem lacuna para começar?
+
+**Resposta: REPROVADO**, com 12 pontos. A coordenação conferiu no código os da física (CCD, física distante, correção de juntas, giro dos veículos), a dependência do editor em `sprite_slicing.hpp`, as linhas de `playerMode` e a ordem de `frameInput`: procedem. Todos entraram no texto. O F11 saiu, porque ninguém pediu e scripts podem usar a tecla.
+
+## 16. Sexto julgamento: lote 2
+
+**Resposta: REPROVADO** por dois pontos criados pelas correções: `editor_state.hpp` fora da lista do 2.4 (e faixa por número de linha no 2.5) e destino de `jsonEscape` sem nome de arquivo nem alvo de teste. Procedem e foram aplicados como o Juiz escreveu. Os 12 pontos anteriores estão fechados.
+
+**Sentença (24/12/2026, sétimo julgamento): lote 2 APROVADO.** Não verificado pelo Juiz: a troca de nome do espaço `editor::json_text` e qualquer build.
+
+## 17. Oitavo julgamento: lote 3
+
+Pergunta única: a seção do lote 3 está sem lacuna para começar?
+
+**Resposta: REPROVADO**, com nove pontos: ordem dos passos (dois dividem `components.hpp`), linhas que saem de `editor_state.hpp`, destino de cada bloco do desenho da folha, três arquivos fora do passo 3.6, `view_shapes.hpp` fora da lista, testes sem arquivo, mapa do índice 2D para objeto, dono das variáveis do jogo e caminho incompleto da ABI. A coordenação conferiu os nove no código; todos procedem e foram corrigidos.
+
+O oitavo ponto revelou um risco que o plano não via: o Narrative regrava as variáveis no fim do quadro, e isso podia apagar a escrita de um script. **Correção posterior da coordenação:** pela ordem real do quadro (Narrative na linha 3645, scripts na 3646) a escrita não se perde hoje; o contrato M foi reescrito e o teste guarda a ordem.
+
+## 18. Nono julgamento: lote 3
+
+**Resposta: REPROVADO** por quatro lacunas pequenas: entradas do desenho da folha, teste para o pivô do recorte, uma linha a mais no corte de `editor_state.hpp` e a frase sobre alvos de teste. Oito dos nove pontos anteriores fechados com prova. As quatro correções foram aplicadas como o Juiz escreveu.
+
+## 19. Décimo julgamento: lote 3
+
+**Sentença (24/12/2026): lote 3 APROVADO.** Não verificado pelo Juiz: se `pivot_follows_the_real_slice` falha antes da mudança, e qualquer build. O contrato M foi corrigido pela coordenação durante o julgamento (ordem entre Narrative e scripts); o Juiz não releu essa linha.

@@ -1,4 +1,5 @@
 #include "test.hpp"
+#include "tool/input/touch.hpp"
 #include "tool/platform/window.hpp"
 
 using namespace tool;
@@ -31,6 +32,61 @@ TEST(input_gamepad_south_binds_jump_edges) {
   r.pads[0].buttons[B(PadButton::South)] = false;
   in.update(r);
   CHECK(in.released("jump"));
+}
+
+TEST(input_virtual_joins_keyboard_and_releases) {
+  InputSystem in;
+  in.bind("jump", {DeviceKind::Key, 44, 0});
+  RawInput r;
+  in.setVirtual("jump", 1.f);
+  in.setVirtual("so na tela", 1.f);   // sem tecla nenhuma
+  in.update(r);
+  CHECK(in.pressed("jump") && in.pressed("so na tela"));
+  r.keys[44] = true;                  // o dedo sai e a tecla entra: a acao segue segurada
+  in.update(r);
+  CHECK(in.down("jump") && !in.pressed("jump") && !in.released("jump"));
+  CHECK(in.released("so na tela") && !in.down("so na tela"));
+}
+
+TEST(touch_two_fingers_are_independent) {
+  TouchState t;
+  t.begin(100, .2f, .3f);
+  t.begin(200, .8f, .9f);
+  t.step();
+  CHECK(t.touches().size() == 2 && t.touches()[0].pressed && t.touches()[1].finger == 1);
+  t.move(200, .7f, .6f);
+  t.end(100);
+  t.step();
+  CHECK(t.touches().size() == 2 && t.touches()[0].released && !t.touches()[1].released && t.touches()[1].x == .7f);
+  t.step();
+  CHECK(t.touches().size() == 1 && t.touches()[0].finger == 1 && !t.touches()[0].pressed);
+  t.begin(300, 0.f, 0.f);             // reaproveita o numero livre
+  t.step();
+  CHECK(t.touches().size() == 2 && t.touches()[1].finger == 0);
+}
+
+TEST(touch_tap_between_steps_is_seen) {
+  TouchState t;
+  t.begin(7, .5f, .5f);
+  t.end(7);
+  t.begin(7, .6f, .6f);               // o aparelho repete o numero no toque seguinte
+  t.step();
+  CHECK(t.touches().size() == 2 && t.touches()[0].pressed && !t.touches()[0].released && t.touches()[1].pressed);
+  t.step();
+  CHECK(t.touches().size() == 2 && t.touches()[0].released && !t.touches()[1].released);
+  t.step();
+  CHECK(t.touches().size() == 1 && t.touches()[0].x == .6f);
+}
+
+TEST(touch_eleventh_finger_is_ignored) {
+  TouchState t;
+  for (u64 i = 1; i <= TouchState::kMaxTouches + 1; ++i) t.begin(i, 0.f, 0.f);
+  t.step();
+  CHECK(t.touches().size() == TouchState::kMaxTouches);
+  t.endAll();
+  t.step();
+  t.step();
+  CHECK(t.touches().empty());
 }
 
 TEST(input_keyboard_and_pad_same_action) {

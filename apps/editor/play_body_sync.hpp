@@ -19,6 +19,12 @@ void placeBody(PlayRuntime& play, int body, const float* pos, const float* rot);
 bool setBodyVelocity(PlayRuntime& play, tool::Entity e, const float v[3]);
 bool addBodyImpulse(PlayRuntime& play, tool::Entity e, const float j[3]);
 
+// Massa (kg) do corpo dinamico, 3D ou 2D. 0 = o objeto nao tem corpo dinamico.
+float bodyMass(const PlayRuntime& play, tool::Entity e);
+
+// Velocidade (m/s), apoio no chao e tipo do corpo (1 = 3D, 2 = 2D). false = o objeto nao tem corpo neste Play.
+bool readBody(const PlayRuntime& play, tool::Entity e, float velocity[3], bool& grounded, int& kind);
+
 // O objeto sai da cena: todos os corpos dele (3D, 2D e colunas de voxel) saem dos mundos fisicos.
 void removeBodies(PlayRuntime& play, tool::Entity e);
 

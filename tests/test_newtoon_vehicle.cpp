@@ -217,3 +217,19 @@ TEST(newtoon_vehicle_does_not_roll_over_in_a_fast_turn) {
     CHECK(std::fabs(s.t[s.body].position.x - x) > 3.f);        // virou de verdade
   }
 }
+
+// A direcao escreve o giro direto no chassi, sem passar pela inercia: a trava tem de valer depois dela.
+TEST(frozen_axes_hold_in_vehicle) {
+  Car locked, free;
+  locked.r[locked.body].lockedAxes = kLockRotationY;
+  for (Car* s : {&locked, &free}) {
+    s->run(120);
+    s->r[s->body].velocity = {0, 0, 6.f}; s->r[s->body].WakeUp(); s->w.NotifyBodyAwake(s->body);
+    s->car().steer = 0.5f;
+    s->run(90);
+  }
+  const auto nose = [](const Car& s) { return s.t[s.body].rotation.Rotate({0, 0, 1}); };
+  CHECK(std::fabs(nose(free).x) > 0.3f);
+  CHECK(std::fabs(nose(locked).x) < 1e-3f);
+  CHECK(locked.r[locked.body].angularVelocity.y == 0.f);
+}

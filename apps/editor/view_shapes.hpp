@@ -113,6 +113,11 @@ public:
 
   // Acrescenta as formas de outra lista, no fim (ordem de pintura preservada).
   void append(const ShapeList& other) { shapes_.insert(shapes_.end(), other.shapes_.begin(), other.shapes_.end()); }
+  // Multiplica a opacidade das formas a partir de `first`.
+  void fadeFrom(std::size_t first, float f) {
+    const auto dim = [f](Color c) { return (c & 0x00FFFFFFu) | (static_cast<Color>(static_cast<float>(c >> 24) * f + 0.5f) << 24); };
+    for (std::size_t i = first; i < shapes_.size(); ++i) { shapes_[i].color = dim(shapes_[i].color); shapes_[i].edge = dim(shapes_[i].edge); }
+  }
   [[nodiscard]] const std::vector<Shape>& shapes() const { return shapes_; }
   // Esvazia mantendo a capacidade (lista reaproveitada entre quadros).
   void clear() { shapes_.clear(); }

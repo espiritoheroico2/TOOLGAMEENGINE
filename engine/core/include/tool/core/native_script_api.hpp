@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define TOOL_SCRIPT_API_VERSION 6u
+#define TOOL_SCRIPT_API_VERSION 9u
 
 #if defined(_WIN32)
   #define TOOL_SCRIPT_EXPORT __declspec(dllexport)
@@ -63,6 +63,26 @@ typedef struct ToolScriptCtx {
   bool (*vehicleState)(void* host, const char* target, float* speed, float* rpm, int* gear);
   // ABI 6. O proprio objeto como alvo: indice+geracao, nao o nome (nomes podem repetir).
   const char* selfRef;
+  // ABI 7. Animacao do Sprite: toca o clipe (o que ja toca segue, a nao ser com restart), muda "flipX", "flipY" ou "speed",
+  // e le o clipe que esta tocando ("" = nenhum; o texto vale ate a proxima leitura).
+  void (*spritePlay)(void* host, const char* target, const char* clip, bool restart);
+  void (*spriteSet)(void* host, const char* target, const char* field, float value);
+  const char* (*spriteClip)(void* host, const char* target);
+  // ABI 8. Corpo de fisica, 3D ou 2D: velocidade em m/s, se esta apoiado no chao e o tipo (0 = nao tem, 1 = 3D, 2 = 2D).
+  // Sem corpo devolve false, com tudo em zero.
+  bool (*bodyState)(void* host, const char* target, float velocity[3], bool* grounded, int* kind);
+  // Tags do Inspector. findByTag: referencia do objeto numero index com a tag ("" = acabou); o texto vale ate a proxima chamada.
+  bool (*hasTag)(void* host, const char* target, const char* tag);
+  const char* (*findByTag)(void* host, const char* tag, int index);
+  // Variaveis do jogo: as mesmas do Narrative e do texto {nome} do Canvas. A escrita vale na hora.
+  float (*varGet)(void* host, const char* name, float fallback);
+  void (*varSet)(void* host, const char* name, float value);
+  // ABI 9. Acao do Mapa de botoes: "jump" (primeiro mapa) ou "Player 2/jump". Vale para tecla, controle e botao do Canvas
+  // com esse nome. Botao: value de 0 a 1; eixo: de -1 a 1. Devolve false, com tudo em zero, se a acao nao existe.
+  bool (*actionState)(void* host, const char* action, float* value, bool* down, bool* pressed, bool* released);
+  // Toque numero index no jogo (dedo ou mouse), fora dos botoes do Canvas: posicao de 0 a 1 na imagem, a partir do canto de
+  // cima a esquerda, e o dedo (0 a 9, o mesmo ate sair). False = acabaram os toques.
+  bool (*touchState)(void* host, int index, float position[2], int* finger, bool* pressed, bool* released);
 } ToolScriptCtx;
 
 typedef void (*ToolScriptStartFn)(ToolScriptCtx* ctx);

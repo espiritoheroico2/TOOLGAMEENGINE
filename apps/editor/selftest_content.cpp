@@ -330,7 +330,8 @@ void selfTestContent(SelfTestContext& t) {
       check(ed.viewsDirtySerial_ > dirtyBefore && ed.idleFrames == 0 && ed.gameTex[0].viewSerial != ed.viewsDirtySerial_,
             "sprite inspector: choosing Image calls requestViews() and increments viewsDirtySerial_ to invalidate stale ViewTex");
       ed.gameTex[0].viewSerial = prevGameSerial;
-      const float flipXY = imageY + 5.f * (inspector_panel::Metrics::kRowH + inspector_panel::Metrics::kGap);
+      // Entre Image e Flip X: Sprite file, Create sprite file, Red, Green, Blue e Alpha.
+      const float flipXY = imageY + 7.f * (inspector_panel::Metrics::kRowH + inspector_panel::Metrics::kGap);
       insp.prepare(ctx, hooks, 360.f);
       if (swRen) insp.draw(swRen, {0.f, 0.f, 360.f, 800.f}, {0.f, 0.f, 360.f, 800.f}, true);
       sendMouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 250.f, flipXY);

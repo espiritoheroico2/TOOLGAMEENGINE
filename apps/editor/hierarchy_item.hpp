@@ -47,6 +47,7 @@ struct Item {
     bool lockedByParent = false;   // sem cadeado proprio, mas algum pai esta trancado (lock_state.hpp)
     bool hasMesh = false;          // tem malha / tem script: so para o filtro ("mesh", "script")
     bool hasScript = false;
+    std::uint32_t layer = 0;   // camada da cena (scene_layers.hpp); 0 = Default
     std::string editText;   // texto inicial do campo de renomear (vazio = usa label)
     bool startCollapsed = false;   // nasce recolhido ate o usuario abrir (grupos do World Builder, R72)
 };

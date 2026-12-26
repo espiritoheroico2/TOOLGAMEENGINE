@@ -67,6 +67,7 @@ struct Case {
   PostFx fx{};
   // Passes que ainda moram no renderizador (plano 03, etapa 1): cada um tem foto antes de sair de la.
   bool sunShadow = true, lampShadow = false, shadowCache = false, mirror = false, sky = false, deferred = false, resize = false;
+  bool horizon = false;                 // camera mais alta: sem isto o chao cobre a tela e o ceu nao aparece na foto
   bool probes = false;
   enum class Motion { Off, Still, Object, Camera } motion = Motion::Off;   // a foto e a velocidade, nao a cor
   bool rtSun = false, rtRefl = false, rtGi = false, rtAo = false, rtLamp = false, temporal = false;
@@ -103,8 +104,9 @@ std::vector<Case> cases() {
       one("sombra_pontual", [](Case& c) { c.lampShadow = true; }),
       one("sombras_do_cache", [](Case& c) { c.lampShadow = c.shadowCache = true; c.versus = "sombra_pontual"; c.same = true; }),
       one("espelho", [](Case& c) { c.mirror = true; }),
-      one("ceu", [](Case& c) { c.sky = true; }),
-      one("diferido", [](Case& c) { c.deferred = true; }),
+      one("horizonte", [](Case& c) { c.horizon = true; }),
+      one("ceu", [](Case& c) { c.horizon = c.sky = true; c.versus = "horizonte"; }),
+      one("diferido", [](Case& c) { c.deferred = true; c.same = true; }),   // o outro caminho tem de dar a mesma imagem
       one("tamanho_vai_e_volta", [](Case& c) { c.resize = true; c.same = true; }),
       one("velocidade_parada", [](Case& c) { c.motion = Case::Motion::Still; }),
       one("velocidade_objeto", [](Case& c) { c.motion = Case::Motion::Object; c.versus = "velocidade_parada"; }),
@@ -210,7 +212,7 @@ std::string shoot(rhi::IDevice& dev, Case c, Image& out) {
   }
   if (const std::string what = missing(dev, gpu, c); !what.empty()) return "nao suportado (" + what + ")";
 
-  Camera cam; cam.eye = {3.f, 2.4f, 4.6f}; cam.target = {0, 0.3f, 0};
+  Camera cam; cam.eye = {3.f, 2.4f, 4.6f}; cam.target = {0, c.horizon ? 2.2f : 0.3f, 0};
   Light sun; sun.type = LightType::Directional; sun.direction = {-0.5f, -1.f, -0.4f}; sun.intensity = 1.2f; sun.castShadow = c.sunShadow;
   Light lamp; lamp.type = LightType::Point; lamp.position = {-1.5f, 2.2f, 1.5f}; lamp.range = 10.f; lamp.intensity = 4.f; lamp.castShadow = c.lampShadow || c.rtLamp;
 
@@ -246,6 +248,14 @@ std::string shoot(rhi::IDevice& dev, Case c, Image& out) {
     rtScene.add(ground, Mat4{}, groundMat); rtScene.add(mirror, Mat4::translation({0, 0.01f, 0.6f}), mirrorMat); rtScene.add(cube, cubeW, cubeMat);
     rtScene.add(cube, Mat4::translation({0, 0.5f, -1.2f}), emMat); rtScene.add(sphere, ballW, ballMat);
     rtScene.upload(gpu);
+  }
+  if (c.probes) {   // no editor quem manda estes valores e gi_sync.cpp
+    GpuRenderer::Ddgi2Settings s;
+    s.enabled = s.hasSun = s.hasFocusPos = true;
+    s.skyZenith = {0.23f, 0.23f, 0.29f}; s.skyHorizon = {0.19f, 0.19f, 0.24f}; s.skyGround = {0.07f, 0.07f, 0.09f};
+    s.sunToLight = normalize(sun.direction) * -1.f; s.sunIrradiance = {1.2f, 1.2f, 1.2f};
+    s.focusPos = cam.eye;
+    gpu.setDdgi2Params(s);
   }
   render::mirror::Settings mirrorOn; mirrorOn.on = c.mirror; mirrorOn.resScale = 1.f;
 
@@ -285,6 +295,7 @@ std::string shoot(rhi::IDevice& dev, Case c, Image& out) {
   if (c.rtSun && c.rtBackend == 2 && !gpu.sunShadowActive()) return "FALHA: sol por raio nao ativou";
   if ((c.rtRefl || c.rtGi || c.rtAo || c.rtLamp) && gpu.rtDispatchCount() == 0u) return "FALHA: o ray tracing nao disparou";
   if (c.rtBackend == 1 && !gpu.rtLightPrismActive()) return "FALHA: ray tracing da Light Prism nao ativou";
+  if (c.deferred && debug().hasCode("TOOL-W159")) return "nao suportado (diferido)";
   if (c.probes && !gpu.ddgi2Active()) return "FALHA: sondas nao ativaram";
   if (c.motion != Case::Motion::Off) return shootMotion(dev, gpu, out) ? "" : "FALHA: sem velocidade";
 

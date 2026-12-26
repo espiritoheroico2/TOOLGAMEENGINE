@@ -181,6 +181,12 @@ struct Transform {
   Vec3 scale{1.f, 1.f, 1.f};
 };
 
+// Eixos travados do corpo (Rigidbody::lockedAxes e Rigidbody2D::lockedAxes), sempre no mundo.
+enum AxisLock : uint8_t {
+  kLockPositionX = 1, kLockPositionY = 2, kLockPositionZ = 4, kLockPosition = 7,
+  kLockRotationX = 8, kLockRotationY = 16, kLockRotationZ = 32, kLockRotation = 56
+};
+
 // Corpo rigido compactado (120 bytes exatos vs. 192 B anteriores: -37.5% de pegada por corpo).
 struct Rigidbody {
   float mass = 1.f;
@@ -207,7 +213,10 @@ struct Rigidbody {
   bool useCCD = false;
   bool isSleeping = false;
   bool grounded = false;
+  uint8_t lockedAxes = 0;   // kLock*: eixos do mundo em que o corpo nao anda ou nao gira
 
+  // Eixo 0 = X, 1 = Y, 2 = Z. `freezeRotation` vale pelos tres de rotacao.
+  bool RotationLocked(int axis) const noexcept { return freezeRotation || (lockedAxes & (kLockRotationX << axis)) != 0; }
   bool IsStatic() const noexcept { return !isKinematic && inverseMass <= 0.f; }
   bool IsDynamic() const noexcept { return !isKinematic && inverseMass > 0.f; }
 
@@ -221,6 +230,17 @@ struct Rigidbody {
     } else {
       inverseMass = 1.f / m;
     }
+  }
+
+  // Tira a velocidade dos eixos travados. O mundo chama depois de tudo que mexe na velocidade e antes de mover o corpo.
+  void Restrain() noexcept {
+    if (!IsDynamic()) return;
+    if (lockedAxes & kLockPositionX) velocity.x = 0.f;
+    if (lockedAxes & kLockPositionY) velocity.y = 0.f;
+    if (lockedAxes & kLockPositionZ) velocity.z = 0.f;
+    if (RotationLocked(0)) angularVelocity.x = 0.f;
+    if (RotationLocked(1)) angularVelocity.y = 0.f;
+    if (RotationLocked(2)) angularVelocity.z = 0.f;
   }
 
   void WakeUp() noexcept {
@@ -360,6 +380,11 @@ struct alignas(16) ContactSimdBatch4 {
   uint8_t laneCount = 0;
   uint8_t _pad[15]{};
 };
+
+// Colisor com medida NaN ou infinita nao encosta em nada: quem cria o corpo confere antes.
+inline bool HasFiniteSize(const Collider& c) noexcept {
+  return c.extents.IsFinite() && c.offset.IsFinite() && c.hullScale.IsFinite() && std::isfinite(c.radius) && std::isfinite(c.halfHeight);
+}
 
 // Calcula massa/inercia a partir da forma (caixa, cilindro ou esfera solidas).
 inline void SetMassFromShape(Rigidbody& rb, const Collider& c, float mass) noexcept {

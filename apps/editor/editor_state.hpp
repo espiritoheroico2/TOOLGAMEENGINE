@@ -16,8 +16,11 @@
 #include "device_recovery.hpp"   // decisao apos perder o dispositivo grafico
 #include "dev_flags.hpp"
 #include "drs.hpp"          // resolucao dinamica (Q-013)
+#include "layer_spotlight.hpp"
+#include "scene_components.hpp"
 #include "selection_style.hpp"
 #include "sprite_paint_store.hpp"   // pintura do Sprite Editor (camadas, undo, PNG) e pinturas nao salvas de outras imagens
+#include "sprite_library.hpp"     // arquivos de sprite em uso (jogo e Inspector)
 #include "sprite_document.hpp"    // clipes de animacao, pontos nomeados e JSON do asset do sprite (Q-213)
 #include "sprite_slicing.hpp" // recortes, pivo, colisor 2D, validacao e JSON do Sprite Editor (plano 53)
 #include "mesh_edit.hpp"      // operacoes 1.0 de malha, modificadores, UV, materiais e diagnostico (plano 53)
@@ -47,11 +50,12 @@
 #include "entity_manager_script.hpp"
 #include "script_vars.hpp"
 #include "script_host.hpp"
-#include "input_map.hpp"
+#include "game_screen_input.hpp"   // com input_map.hpp
 #include "input_sampler.hpp"
 #include "play_runtime.hpp"
 #include "theme.hpp"
 #include "undo.hpp"
+#include "scene_camera.hpp"
 #include "tool/audio/audio.hpp"
 #include "tool/particles/quads.hpp"   // particulas v2: sistema CPU + quads de billboard
 #include "tool/particles_ecs/world.hpp"
@@ -274,6 +278,7 @@ struct Editor {
   bool spritePreviewOn = false;          // timeline do Sprite Editor tocando (Player so acumula tempo com isto ligado)
   bool spriteAssignImport = false;       // proximo arquivo importado vira a imagem do sprite selecionado
   std::string spriteAssetImage;          // imagem cujo .sprite.json ja foi lido para spriteSheet/spriteClips
+  std::string spriteFreeFile;            // .toolsprite aberto pela janela Assets, sem Sprite selecionado
   std::string spriteFreeImage;           // Q-216: imagem aberta no Sprite Editor quando nenhum Sprite esta selecionado (caminho relativo)
   std::string spriteInvalidate;          // Q-216: imagem trocada/gerada: o Sprite Editor esquece cache de textura e copia de pintura
   // Mesh Editor 1.0 (plano 53): snap, wireframe, raio-X, UV checker, espelho, pivo, modificadores e slots de material.
@@ -444,11 +449,11 @@ struct Editor {
   tool::Mesh cylinder = tool::Mesh::cylinder(0.5f, 1.f), cone = tool::Mesh::cone(0.5f, 1.f), capsule = tool::Mesh::capsule(0.35f, 1.f),
            wheel = tool::Mesh::wheel(), triPrism = tool::Mesh::prism(3, 0.5f, 1.f), hexPrism = tool::Mesh::prism(6, 0.5f, 1.f); // formas extras (shape 4..9)
   ViewTex sceneTex, gameTex[2], meshTex;
-  float yaw = 0.6f, pitch = 0.35f, dist = 9.f;
-  tool::Vec3 target{0, 0.5f, 0};
+  SceneCamera view;   // camera da janela Scene (orbita e voo): scene_camera.hpp
   bool showGridScene = true, showGridGame = false, showGizmos = true;
   SelectionStyle selectionStyle = SelectionStyle::Outline;   // destaque do selecionado na Scene (barra da Scene e Settings)
   bool showPostInScene = true; // aplicar o pos-processamento GLOBAL tambem na janela Scene
+  LayerSpotlight spotlight;    // Scene: apaga o que esta fora da camada aberta na Hierarchy
   bool sceneGameMode = false;  // Scene: usar culling/layers/post-fx da camera principal do jogo (sem grade/gizmos)
   tool::render::FrameRenderStats renderFrameStats;
   // Gizmo de transformacao (Scene): 0 = mover (W), 1 = rotacionar (E), 2 = escalar (R); espaco global/local nao e usado (eixos do mundo)
@@ -465,13 +470,6 @@ struct Editor {
   float snapStep = 0.25f;    // passo da grade do ima, em metros
   // Desfazer/Refazer (undo.hpp). `interactingPrev` detecta o fim de uma interacao do usuario.
   UndoStack undoStack; bool interactingPrev = false;
-  // Navegacao livre (tecla Alt): camera em primeira pessoa na janela Scene. WASD anda, Q/E desce/sobe, Shift acelera.
-  bool freeFly = false;
-  tool::Vec3 flyPos{0, 2, 6};
-  float flyYaw = 0.f, flyPitch = 0.f;   // yaw 0 = olhando para -Z
-  float flySpeed = 6.f;                 // m/s
-  bool flyChanged = false;              // a UI pediu para entrar/sair da navegacao livre: main.cpp ajusta o mouse (modo relativo)
-  float mouseDX = 0.f, mouseDY = 0.f;   // movimento bruto do mouse acumulado no quadro (so usado na navegacao livre)
 
   // execucao (Play)
   bool playing = false;
@@ -662,6 +660,7 @@ struct Editor {
   std::uint8_t rtStructReasonLast_ = 255;                         // ultima chave que forcou a coleta: 0..16 = indice de rtSignature (makeKey); 200=malha, 201=rtMovedAll, 202=rt2RecsValid, 203=1a vez
   std::uint64_t psigCpu[2] = {0, 0}; bool psigCpuValid[2] = {false, false};   // assinatura das sombras de pontual/spot (CPU), por vista (0 = Scene, 1 = Game)
  std::vector<std::string> uiEvents;
+  ScriptNameIndex<Name, tool::Entity> nameIndex;   // findByName
   // Particulas (biblioteca tool::particles, componente ParticleFxComp): sistema CPU por entidade + quads do ultimo quadro.
   // updateFx avanca a simulacao; submitFx entrega os quads ao GpuRenderer (ver fx_particles.hpp).
   struct FxRuntime {
@@ -696,12 +695,12 @@ struct Editor {
   // Entrada (Input Map) e Play
   InputMap inputMap = InputMap::defaults();   // Project/input_map.json
   tool::InputSystem input;                    // acoes "Player 1/jump"... (preenchido por tick() durante o Play)
-  tool::RawInput rawInput;
+  tool::RawInput rawInput; GameScreenInput screenInput; bool inputRead = false;   // teclas e controle; mouse e dedos na tela do jogo; ja lido neste quadro
   InputSampler sampler;
   bool injectInput = false;                   // testes: nao ler o SDL, usar rawInput como esta
   bool uiTyping = false;                      // a UI esta recebendo texto: o jogo nao le o teclado
   PlayRuntime play;                           // fisica + estado do Play (so durante o Play)
-  void applyInputMap() { inputMap.apply(input); }
+  void applyInputMap() { inputMap.apply(input); } void readPlayInput();
   float sunRuntime = 0.f;   // horas do jogo decorridas desde o Play (o relogio do sol faz o loop em dayHours)
   // Sondas de reflexo (plano 43, escopo 2): uma entrada por LightProbeComp, com o atlas RGBA8 (3 x 2 faces) e o progresso.
   // sh = luz indireta da sonda (SH9 de irradiancia, E/pi) calculada do atlas quando a captura termina.
@@ -1003,8 +1002,6 @@ struct Editor {
     if (aaMode == 1 && apiActive == 0) { ZoneTimer zt(prof, Zone::PostFx); tool::fxaaRgba(dst.data(), w, h, aaScratch); }
     return dst.data();
   }
-  // Resolucao do jogo (janela Game): 0 = acompanha a janela x escala; 1..4 = fixa (640x360, 1280x720, 1920x1080, 2560x1440); 5 = personalizada
-  int resMode = 0, customW = 1280, customH = 720;
   bool pixelFilter = false; // ampliar a imagem com pixels nitidos (nearest) em vez de suave (linear)
   bool vsync = false;       // VSync isolado do limite de FPS (padrao: desligado)
   int fpsMode = 4;          // 1 = 30; 2 = 60; 3 = 120; 4 = sem limite (padrao)
@@ -1025,7 +1022,7 @@ struct Editor {
   bool fpsDirty = true;
   int gpuBadFrames = 0;
   // Tamanho fixo escolhido (retorna false se o modo e "acompanha a janela").
-  bool fixedRes(int& w, int& h) const { return ::editor::settings_model::FixedGameSize(resMode, customW, customH, w, h); }
+  bool fixedRes(int& w, int& h) const { const auto& s = projSettings.screen; return ::editor::settings_model::FixedGameSize(s.resMode, s.customW, s.customH, w, h, s.shape); }
   std::string apiStatus = "Software (CPU)";
   std::unique_ptr<tool::rhi::IDevice> gpuDev;
   tool::GpuRenderer gpu;
@@ -1274,7 +1271,7 @@ struct Editor {
     tool::World& w = scene.world();
     tool::Entity e = w.create();
     Name n; std::snprintf(n.text, sizeof n.text, "%s", name); w.add<Name>(e, n);
-    w.add<RenderLayerComp>(e, RenderLayerComp{kDefaultRenderLayerId});
+    w.add<RenderLayerComp>(e, RenderLayerComp{kDefaultRenderLayerId}); scene_layers::born(w, e);
     if (withTransform) w.add<Transform>(e);
     return e;   // sem script: o script ToolObject so existe quando o usuario clica em "Add Script"
   }
@@ -1292,24 +1289,9 @@ struct Editor {
   // com guarda de visitados O(1) contra qualquer ciclo corrompido em Parent.
   void collectSubtree(tool::Entity root, std::vector<tool::Entity>& order, std::vector<int>* parentIdx = nullptr, bool skipEm = false);
   // Define a RenderLayer do objeto e propaga para TODOS os descendentes (filhos) em O(K); mudar um filho NAO altera o pai.
-  void setEntityRenderLayer(tool::Entity e, std::uint32_t layerId) {
-    tool::World& w = scene.world();
-    if (!w.alive(e)) return;
-    if (!projSettings.renderLayers.findById(layerId)) layerId = kDefaultRenderLayerId;
-    std::vector<tool::Entity> sub;
-    collectSubtree(e, sub);
-    for (tool::Entity t : sub) {
-      if (auto* rl = w.get<RenderLayerComp>(t)) rl->layerId = layerId;
-      else w.add<RenderLayerComp>(t, RenderLayerComp{layerId});
-    }
-  }
+  void setEntityRenderLayer(tool::Entity e, std::uint32_t layerId);
   // Apos apagar uma camada (ou todas), realoca objetos que apontavam para camada inexistente de volta para Default (0).
-  void sanitizeDeletedRenderLayers() {
-    tool::World& w = scene.world();
-    w.each<RenderLayerComp>([&](tool::Entity, RenderLayerComp& rl) {
-      if (!projSettings.renderLayers.findById(rl.layerId)) rl.layerId = kDefaultRenderLayerId;
-    });
-  }
+  void sanitizeDeletedRenderLayers();
   // Script ToolObject: opcional. Criado sob demanda (botao "Add Script") como arquivo em Assets/Scripts.
   void attachScript(tool::Entity e) {
     tool::World& w = scene.world();
@@ -1392,7 +1374,7 @@ struct Editor {
   bool isEntityManager(tool::Entity e) { return scene.world().alive(e) && scene.world().has<EntityManagerTag>(e); }
   tool::Entity entityManager() {
     tool::Entity found{};
-    scene.world().each<EntityManagerTag>([&](tool::Entity e, EntityManagerTag&) { if (!scene.world().alive(found)) found = e; });
+    scene.world().eachRead<EntityManagerTag>([&](tool::Entity e, const EntityManagerTag&) { if (!scene.world().alive(found)) found = e; });
     return found;
   }
   // Garante UM Entity Manager na cena (cria se faltar; marcas repetidas viram objetos comuns) ligado ao EntityManagerScript.
@@ -1404,7 +1386,7 @@ struct Editor {
       w.add<EntityManagerTag>(em, EntityManagerTag{});
     }
     std::vector<tool::Entity> extra;   // copias da marca (cena editada a mao): so o primeiro vale
-    w.each<EntityManagerTag>([&](tool::Entity e, EntityManagerTag&) { if (e != em) extra.push_back(e); });
+    w.eachRead<EntityManagerTag>([&](tool::Entity e, const EntityManagerTag&) { if (e != em) extra.push_back(e); });
     for (tool::Entity e : extra) w.remove<EntityManagerTag>(e);
     linkEntityManagerScript(project, w, em);
     return em;
@@ -1440,23 +1422,6 @@ struct Editor {
   inspector_cache::IntervalGate scriptStatGate_;   // Q-210b: intervalo do stat de script
   std::unordered_map<std::uint64_t, ScriptVarsStamp> scriptVarsStamp_;   // ultima leitura do script por objeto
 
-  // Prototype Binario (DOD): clona componentes diretamente em memoria (zero JSON serialize/parse).
-  static tool::Entity cloneEntityBinary(tool::World& w, tool::Entity src) {
-    tool::Entity dst = w.create();
-    auto copy = [&](auto tag) {
-      using T = decltype(tag);
-      if (const T* p = std::as_const(w).get<T>(src)) w.add<T>(dst, *p);
-    };
-    copy(Name{}); copy(Transform{}); copy(MeshRenderer{}); copy(PartOverrides{}); copy(MeshImportFix{}); copy(MeshSlotsComp{});
-    copy(LightComp{}); copy(GlobalLight{}); copy(CameraComp{}); copy(RenderLayerComp{});
-    copy(PhysicsComp{}); copy(SolidBodyComp{}); copy(RigidBody2DComp{}); copy(ToolsComp{}); copy(ScriptComp{});
-    copy(AnimatorComp{}); copy(RigComp{}); copy(AudioSource{}); copy(Inactive{}); copy(Locked{}); copy(ScriptVars{});
-    copy(VoxelChunk{}); copy(CanvasComp{}); copy(ParticleFxComp{});
-    copy(JointComp{}); copy(VehicleEngineComp{}); copy(VehicleControllerComp{}); copy(VehicleEngineAdvancedComp{}); copy(VehicleControllerAdvancedComp{}); copy(WheelComp{}); copy(RagdollComp{});
-    if (auto* a = w.get<AudioSource>(dst)) a->voice = {};   // zera voz ativa de runtime
-    return dst;
-  }
-
   // Make Script Unique (Copy-on-Write): separa o script compartilhado criando copia propria em disco sob demanda.
   void makeScriptUnique(tool::Entity e) { cloneScript(e); }
 
@@ -1470,7 +1435,9 @@ struct Editor {
     collectSubtree(e, order, &parentIdx, true);
     const tool::Entity par = parentOf(e);
     std::vector<tool::Entity> clones(order.size());
-    for (std::size_t i = 0; i < order.size(); ++i) clones[i] = cloneEntityBinary(w, order[i]);
+    tool::TagMask principal;   // a camera principal continua sendo a original
+    for (const tool::TagId id : tagIdsFor("Principal")) principal.set(id);
+    for (std::size_t i = 0; i < order.size(); ++i) clones[i] = cloneEntity(w, order[i], principal);
     tool::Entity c = clones[0];
     if (!shareScript) cloneScript(c);
     if (auto* t = w.get<Transform>(c)) t->pos[0] += 0.5f;
@@ -1515,7 +1482,7 @@ struct Editor {
   // Perfil de cena 2D: liga a vista 2D do editor e desliga os recursos 3D pesados (sombra, SSAO, oclusao, bloom, nevoa, skybox).
   // Cameras viram ortograficas. Valores ficam em sceneInfo (gravados no salvar), como o perfil 2D do projeto.
   void applyScene2DProfile() {
-    sceneView2D = true;
+    view.sceneView2D = true;
     sceneInfo.render.lighting.shadows = false;
     sceneInfo.render.lighting.ssao = false;
     sceneInfo.render.occlusionCull = false;
@@ -1529,7 +1496,7 @@ struct Editor {
   void setSceneType2D(bool on) {
     sceneInfo.twoD = on;
     if (on) applyScene2DProfile();
-    else sceneView2D = false;
+    else view.sceneView2D = false;
     statusLine = on ? "Scene type: 2D (saved with the scene)" : "Scene type: 3D (saved with the scene)";
   }
   void createDefaultContent() {
@@ -1624,52 +1591,13 @@ struct Editor {
   }
 
   // ---------------------------------------------------------------- camera da janela Scene (orbita ou navegacao livre)
-  tool::Vec3 flyForward() const { return {std::sin(flyYaw) * std::cos(flyPitch) * -1.f, std::sin(flyPitch), -std::cos(flyYaw) * std::cos(flyPitch)}; }
   // Distancia de desenho da cena (Draw distance, em Settings): sobrescreve o Far de cada camera quando > 0.
   tool::Camera withDrawDistance(tool::Camera c) const { if (sceneInfo.render.drawDistance > 0.f) c.farZ = sceneInfo.render.drawDistance; return c; }
-  bool sceneView2D = false;   // alternancia rapida 3D <-> 2D (botao ao lado do Play; camera ortografica frontal)
   // Aplica o perfil leve quando o projeto foi criado no modo 2D (desativa recursos 3D pesados e liga camera 2D).
   // Tambem vale para cena marcada como 2D (sceneInfo.twoD), mesmo num projeto 3D.
   void applyProjectModeDefaults() {
     if (projSettings.projectMode != ProjectMode::Mode2D && !sceneInfo.twoD) return;
     applyScene2DProfile();
-  }
-  tool::Camera sceneCamera() const {
-    tool::Camera cam; cam.farZ = sceneInfo.render.drawDistance > 0.f ? sceneInfo.render.drawDistance : 8000.f;
-    if (sceneView2D) {
-      cam.ortho = true;
-      cam.orthoHeight = std::max(1.f, dist * 0.85f);
-      cam.target = {target.x, target.y, 0.f};
-      cam.eye = {target.x, target.y, 50.f};
-      cam.up = {0.f, 1.f, 0.f};
-      return cam;
-    }
-    if (freeFly) { cam.eye = flyPos; cam.target = flyPos + flyForward(); return cam; }
-    cam.target = target;
-    cam.eye = {target.x + dist * std::cos(pitch) * std::sin(yaw), target.y + dist * std::sin(pitch), target.z + dist * std::cos(pitch) * std::cos(yaw)};
-    return cam;
-  }
-  // Alt: entra/sai da navegacao livre. Ao entrar, a camera livre comeca exatamente onde a de orbita esta; ao sair, a
-  // orbita passa a girar em torno de um ponto a frente (nada "pula").
-  void toggleFreeFly() {
-    if (!freeFly) {
-      const tool::Camera c = sceneCamera(); flyPos = c.eye;
-      const tool::Vec3 f = tool::normalize(c.target - c.eye);
-      flyPitch = std::asin(std::clamp(f.y, -1.f, 1.f)); flyYaw = std::atan2(-f.x, -f.z);
-      freeFly = true;
-    } else {
-      const tool::Vec3 f = flyForward(); dist = std::max(dist, 3.f);
-      target = flyPos + f * dist;
-      yaw = std::atan2(-f.x, -f.z); pitch = std::asin(std::clamp(-f.y, -1.f, 1.f)); // eye = target - f*dist
-      freeFly = false;
-    }
-  }
-  // Navegacao livre (Alt): dx positivo (mouse para direita) gira para direita (diminui flyYaw, pois flyForward usa -sin(flyYaw)).
-  void flyLook(float dx, float dy) { flyYaw -= dx * 0.003f; flyPitch = std::clamp(flyPitch - dy * 0.003f, -1.5f, 1.5f); }
-  void flyMove(float dt, float fwd, float right, float up, bool fast) {
-    const tool::Vec3 f = flyForward(), r = tool::normalize(tool::cross(f, {0, 1, 0}));
-    const float v = flySpeed * (fast ? 3.f : 1.f) * dt;
-    flyPos = flyPos + f * (fwd * v) + r * (right * v) + tool::Vec3{0, up * v, 0};
   }
   // Duplo clique na hierarquia: leva a camera do editor ate o objeto (tamanho do objeto define a distancia).
   void focusOn(tool::Entity e) {
@@ -1677,9 +1605,7 @@ struct Editor {
     const tool::Mat4 wm = worldMat(e); float sz = 0.f; for (int c = 0; c < 3; ++c) sz = std::max(sz, std::sqrt(wm.m[c][0] * wm.m[c][0] + wm.m[c][1] * wm.m[c][1] + wm.m[c][2] * wm.m[c][2]));
     const bool big = scene.world().has<MeshRenderer>(e) && scene.world().get<MeshRenderer>(e)->shape == 2; // plano grande: nao afasta demais
     const float radius = std::clamp(big ? 3.f : sz * 0.9f, 0.5f, 30.f);
-    const tool::Vec3 p = worldPos(e);
-    dist = std::clamp(radius * 3.f, 2.5f, 80.f);
-    if (freeFly) flyPos = p - flyForward() * dist; else target = p;
+    view.focusOn(worldPos(e), radius);
   }
 
   // ---------------------------------------------------------------- renderizacao
@@ -2739,7 +2665,7 @@ private:
     // em gpuDriven_ e os lacos por objeto abaixo (oclusao e lista de desenho) as pulam, ou sao pulados por inteiro quando todas entraram.
     // Espelho planar na cena: apenas o proprio objeto espelho fica em gpuCpuList_/emCpuList_ (drawMirror), mantendo --gpu-motion e EntityManager ativos!
     tool::CpuPassScope motionCpu(gpuDev.get(), "prep:gpu motion");   // medidor do preparo (spikes.log)
-    if (gpuMotion && apiActive != 0 && gpu.persistentSupported()) {
+    if (gpuMotion && !spotlight.inView && apiActive != 0 && gpu.persistentSupported()) {
       const auto& cw = std::as_const(scene.world());
       const std::array<std::uint64_t, 8> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<PlanarMirrorComp>() * 0x9E3779B97F4A7C15ull), playing ? 0ull : cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<MoverComp>(),
                                                 cw.epochOf<Inactive>(), (static_cast<std::uint64_t>(selected.index) << 32) | selected.generation,
@@ -2795,7 +2721,7 @@ private:
     lib.pollTextures();   // texturas decodificadas em segundo plano entram aqui, antes do EM e da GI
     tool::CpuPassScope emCpu(gpuDev.get(), "prep:entity manager");
     if (apiActive != 0) {
-      if (!gpuMotion && !emFailed_ && emWantedByUser() && gpu.entityManagerSupported() && !(renderIsolated_ && scene.world().alive(isolatedRoot))) {
+      if (!gpuMotion && !spotlight.inView && !emFailed_ && emWantedByUser() && gpu.entityManagerSupported() && !(renderIsolated_ && scene.world().alive(isolatedRoot))) {
         // Vetores de movimento: um "quadro" do EM por rodada de vistas (Scene = 0 antes de Game = 1; se so uma vista desenha, cada chamada
         // e um quadro). advanceMotion vem ANTES do sync: as matrizes que mudarem agora guardam a de antes como "anterior".
         if (emStore_) { if (vi <= emMotionLastVi_) emStore_->advanceMotion(); emMotionLastVi_ = vi; }
@@ -3124,7 +3050,8 @@ private:
           tool::CpuPassScope listCpu(gpuDev.get(), "cpu:draw list");
           auto drawEntity = [&](tool::Entity e, const MeshRenderer& mr) {
             gpu.setMotionKey((static_cast<std::uint64_t>(e.generation) << 32 | e.index) + 1u);   // matriz anterior por entidade (so com consumidor de velocidade)
-            pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) { if (skipCulled(e, m, mr)) return; count(m, mat); if (const PlanarMirrorComp* pm = scene.world().get<PlanarMirrorComp>(e)) gpu.drawMirror(m, drawMat(e), mat, mirrorSettingsOf(*pm)); else gpu.draw(m, drawMat(e), mat); });
+            tool::Material dim;
+            pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& own) { if (skipCulled(e, m, mr)) return; const tool::Material& mat = spotlight.apply(e, own, dim); count(m, mat); if (const PlanarMirrorComp* pm = scene.world().get<PlanarMirrorComp>(e)) gpu.drawMirror(m, drawMat(e), mat, mirrorSettingsOf(*pm)); else gpu.draw(m, drawMat(e), mat); });
           };
           if (gpuMotionLive_) {
             // Cena persistente valendo: a CPU so percorre a lista dos que a GPU nao cobre (poucos), nao as N entidades.
@@ -3350,7 +3277,8 @@ private:
       ZoneTimer drawListTimer(prof, Zone::DrawList);
       scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
         if ((scene.world().has<Inactive>(e) || hiddenInView(e))) return;
-        pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) { if (skipCulled(e, m, mr)) return; count(m, mat); renderer.draw(m, drawMat(e), mat); });
+        tool::Material dim;
+        pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) { if (skipCulled(e, m, mr)) return; count(m, mat); renderer.draw(m, drawMat(e), spotlight.apply(e, mat, dim)); });
       });
       drawChunks(renderer);
     }
@@ -3405,7 +3333,7 @@ public:
     for (auto e : principalCameras()) if (scene.world().get<CameraComp>(e)->soundEar) { ear = e; break; }
     if (!scene.world().alive(ear)) scene.world().eachRead<CameraComp, Transform>([&](tool::Entity e, const CameraComp& c, const Transform&) { if (!scene.world().alive(ear) && c.soundEar) ear = e; });
     const bool hasEar = scene.world().alive(ear);
-    const tool::Camera ec = hasEar ? cameraFor(ear) : sceneCamera();
+    const tool::Camera ec = hasEar ? cameraFor(ear) : view.sceneCamera(sceneInfo.render.drawDistance);
     const tool::Vec3 f = tool::normalize(ec.target - ec.eye); const float n = std::sqrt(f.x * f.x + f.z * f.z);
     tool::AudioListener l; l.position = audioVec(ec.eye);
     if (n > 1e-4f) l.right = {-f.z / n, 0.f, f.x / n};
@@ -3437,18 +3365,9 @@ public:
     if (interactingPrev && !interacting && undoStack.commit(captureState())) requestViews();   // editou a cena: repinta (Q-206)
     interactingPrev = interacting;
   }
-  void restoreState(const UndoState& st) {
-    motionTeleport(); clearScene(scene, true); selected = {};   // (true = mantem a cidade WB) undo/redo/Stop: a cena volta de um salto
-    if (auto j = tool::Json::parse(st.data); j && j->isArray()) {
-      const auto ents = loadAllEntities(scene, *j);
-      if (st.selected >= 0 && static_cast<size_t>(st.selected) < ents.size()) selected = ents[static_cast<size_t>(st.selected)];
-    }
-    interactingPrev = false;
-    undoStack.rebase(captureState());
-    requestViews();
-  }
-  bool undo() { if (playing) return false; undoStack.commit(captureState()); const UndoState* s = undoStack.undo(); if (!s) return false; restoreState(*s); statusLine = "Undo"; return true; }
-  bool redo() { if (playing) return false; const UndoState* s = undoStack.redo(); if (!s) return false; restoreState(*s); statusLine = "Redo"; return true; }
+  bool restoreState(const UndoState& st);   // editor_scene_file.cpp: desfazer, refazer e Stop; falso = texto estragado, a cena fica
+  bool undo() { if (playing) return false; undoStack.commit(captureState()); const UndoState* s = undoStack.undo(); if (!s || !restoreState(*s)) return false; statusLine = "Undo"; return true; }
+  bool redo() { if (playing) return false; const UndoState* s = undoStack.redo(); if (!s || !restoreState(*s)) return false; statusLine = "Redo"; return true; }
 
   // --- Play: fisica Newtoon + Tools + Input Map (implementado em editor_play.hpp) ---
   Newtoon::Collider colliderFor(tool::Entity e);   // collider de um objeto com PhysicsComp (tamanho = escala)
@@ -3459,11 +3378,12 @@ public:
     gpu.warmUpForPlay();
     { tool::CpuPassScope cs(gpuDev.get(), "play:audio"); audio.openDevice(); }
     motionTeleport();   // o Play pode reposicionar tudo no primeiro quadro
-    play.clear(); vars.clear(); uiEvents.clear();
+    play.clear(); vars.clear(); uiEvents.clear(); screenInput.clear();
     {   // Sempre: script, Narrative, animacao, fisica e console mudam objetos no Play, e o Stop devolve a cena de antes.
       tool::CpuPassScope cs(gpuDev.get(), "play:snapshot");
       const UndoState st = captureState();
       play.snapshot = st.data; play.snapshotSel = st.selected; play.hasSnapshot = true;
+      scene.world().eachEntity([&](tool::Entity e) { play.snapshotObjects += scene.world().has<WbTransient>(e) ? 0u : 1u; });
     }
     if (scriptWatchdog) scriptWatchdog->start(sceneFileText(sceneInfo, play.snapshot), project.scenePath(sceneInfo.name + ".recovery"));
     scriptHost.watchdog = scriptWatchdog.get();
@@ -3491,9 +3411,9 @@ public:
     playing = false; paused = false; stepOnce = false; sunRuntime = 0.f;
     for (const PlayingSource& p : playingSources) audio.stop(p.voice);
     playingSources.clear();
-    scene.world().each<AudioSource>([&](tool::Entity, AudioSource& a) { a.voice = {}; });
-    audio.setBusVolume(tool::kBusMaster, 1.f);   // o volume do ouvido e do jogo: nao pode ficar na pre-visualizacao
-    if (play.hasSnapshot) { restoreState(UndoState{play.snapshot, play.snapshotSel}); statusLine = "Play stopped: scene restored"; }
+    scene.world().each<AudioSource>([&](tool::Entity, AudioSource& a) { a.voice = {}; }); audio.setBusVolume(tool::kBusMaster, 1.f);   // volume do jogo: nao fica na previa
+    vars.clear();   // o jogo acabou: o Canvas volta ao texto da cena
+    if (play.hasSnapshot) { if (restoreState(UndoState{play.snapshot, play.snapshotSel})) statusLine = "Play stopped: scene restored"; }
     wbAi.restore(scene.world());   // depois do restoreState: agentes sao WbTransient e sobrevivem, entao so o estado deles volta
     play.clear();
   }
@@ -3507,26 +3427,11 @@ public:
   // Invalida o cache de um caminho (ou tudo, com ""): chamar depois de salvar o .toolanim.
   std::string animEditRequest;   // .toolanim que o Inspector pediu para abrir no editor de nos (o main consome)
   void dropAnimGraph(const std::string& rel = {}) { if (rel.empty()) animGraphs_.clear(); else animGraphs_.erase(rel); }
-  // nullptr se o arquivo nao existe ou nao e um .toolanim valido (falha tambem fica no cache: nao relê todo quadro).
-  std::shared_ptr<const tool::anim::Graph> animGraph(const std::string& rel) {
-    if (rel.empty()) return nullptr;
-    auto it = animGraphs_.find(rel);
-    if (it == animGraphs_.end()) {
-      std::shared_ptr<const tool::anim::Graph> g;
-      std::string text;
-      if (readTextFile(project.resolve(rel), text)) if (auto parsed = tool::anim::fromText(text)) g = std::make_shared<const tool::anim::Graph>(std::move(*parsed));
-      it = animGraphs_.emplace(rel, std::move(g)).first;
-    }
-    return it->second;
-  }
-  // Play: uma instancia por entidade com Animator ativo e grafo valido.
-  void startAnimators() {
-    animGraphs_.clear(); animInsts_.clear();   // le o arquivo de novo: o usuario pode ter editado antes do Play
-    scene.world().eachRead<AnimatorComp>([&](tool::Entity e, const AnimatorComp& a) {
-      if (!a.enabled || scene.world().has<Inactive>(e)) return;
-      if (auto g = animGraph(a.graph)) animInsts_.push_back(animplay::makeInst(e, a, std::move(g)));
-    }); pauseLooseAnimators(*this);
-  }
+  // nullptr se o arquivo nao existe ou nao e um .toolanim valido: avisa uma vez (TOOL-W173) e guarda a falha no cache.
+  std::shared_ptr<const tool::anim::Graph> animGraph(const std::string& rel);
+  void deliverUiEvents(const std::vector<std::string>& evs);
+  void startAnimators();                        // Play: uma instancia por objeto com Animator (play_animation.cpp)
+  void joinAnimation(tool::Entity copy);        // objeto criado durante o Play, com os filhos
   bool hasAnimators() { bool any = false; scene.world().eachRead<AnimatorComp>([&](tool::Entity, const AnimatorComp&) { any = true; }); return any; }
   void tickAnimators(float dt) {
     tool::World& w = scene.world();
@@ -3541,35 +3446,11 @@ public:
   std::unordered_map<std::string, std::shared_ptr<const tool::anim::Graph>> animGraphs_;
 
   // --- Rig (Onda 7b): .toolrig por caminho (cache compartilhado) e skinning na CPU no Play ---
-  // nullptr se o arquivo nao existe ou nao e um .toolrig valido (falha tambem fica no cache).
-  std::shared_ptr<const tool::anim::Rig> rigFile(const std::string& rel) {
-    if (rel.empty()) return nullptr;
-    auto it = rigFiles_.find(rel);
-    if (it == rigFiles_.end()) {
-      std::shared_ptr<const tool::anim::Rig> r;
-      std::string text;
-      if (readTextFile(project.resolve(rel), text)) if (auto parsed = tool::anim::rigFromText(text)) r = std::make_shared<const tool::anim::Rig>(std::move(*parsed));
-      it = rigFiles_.emplace(rel, std::move(r)).first;
-    }
-    return it->second;
-  }
+  // nullptr se o arquivo nao existe ou nao e um .toolrig valido (idem).
+  std::shared_ptr<const tool::anim::Rig> rigFile(const std::string& rel);
   bool hasRigs() { bool any = false; scene.world().eachRead<RigComp>([&](tool::Entity, const RigComp&) { any = true; }); return any; }
-  // Play: uma instancia por objeto com Rig ativo, malha e rig compativeis. A malha original e copiada antes de o meshOf ser desviado.
-  void startRigs() {
-    rigFiles_.clear(); rigInsts_.clear();
-    std::vector<tool::Entity> todo;
-    scene.world().eachRead<RigComp>([&](tool::Entity e, const RigComp& r) { if (r.enabled && !scene.world().has<Inactive>(e)) todo.push_back(e); });
-    for (tool::Entity e : todo) {
-      MeshRenderer* mr = scene.world().get<MeshRenderer>(e);   // nao-const: sobe a epoca e o em_sync reavalia (objeto vai para o caminho de CPU)
-      const tool::Mesh* base = mr ? meshOf(*mr) : nullptr;
-      const RigComp* rc = std::as_const(scene.world()).get<RigComp>(e);
-      auto in = base && rc ? rigplay::makeInst(e, rigFile(rc->rig), *base) : nullptr;
-      if (!in) { if (rc && rc->rig[0]) statusLine = std::string("Rig skipped (missing file or vertex count differs from mesh): ") + rc->rig; continue; }
-      in->mr = mr;
-      rigInsts_.push_back(std::move(in));
-    }
-    tickRigs();
-  }
+  void startRigs();                             // Play: uma instancia por objeto com Rig, malha e rig compativeis
+  void addRig(tool::Entity e);
   void stopRigs() {
     for (auto& in : rigInsts_) if (scene.world().alive(in->e)) scene.world().get<MeshRenderer>(in->e);   // epoca: volta ao caminho normal
     rigInsts_.clear();
@@ -3593,53 +3474,15 @@ public:
   std::vector<animplay::Inst> animInsts_;
 
   // --- Animacao de sprites (Q-213) ---
-  // Asset do sprite (<imagem>.sprite.json) lido do projeto uma vez por Play; nullptr se nao existe ou nao le.
-  std::unordered_map<std::string, std::shared_ptr<sprite_anim::Asset>> spriteAssets_;
-  const sprite_anim::Asset* spriteAssetFor(const std::string& imageRel) {
-    if (imageRel.empty()) return nullptr;
-    auto it = spriteAssets_.find(imageRel);
-    if (it == spriteAssets_.end()) {
-      std::shared_ptr<sprite_anim::Asset> a;
-      std::string text;
-      if (readTextFile(project.resolve(imageRel + ".sprite.json"), text))
-        if (auto parsed = sprite_anim::parseAsset(text)) a = std::make_shared<sprite_anim::Asset>(std::move(*parsed));
-      it = spriteAssets_.emplace(imageRel, std::move(a)).first;
-    }
-    return it->second.get();
-  }
-  // Play: zera os reprodutores. So o que tem clipe e "tocar ao iniciar" anda; o resto fica parado no quadro da cena.
-  void startSpriteAnims() {
-    spriteAssets_.clear();
-    scene.world().each<SpriteRenderer>([&](tool::Entity, SpriteRenderer& s) { s.animTime = 0.f; s.animPlaying = s.animClip[0] && s.animPlayOnStart; });
-  }
-  bool hasSpriteAnims() {
-    bool any = false;
-    scene.world().eachRead<SpriteRenderer>([&](tool::Entity, const SpriteRenderer& s) { if (s.animClip[0]) any = true; });
-    return any;
-  }
-  // Cada quadro de Play: avanca o clipe e troca o retangulo de UV do sprite (refaz o MeshRenderer derivado).
-  void tickSpriteAnims(float dt) {
-    tool::World& w = scene.world();
-    std::vector<tool::Entity> todo;   // o MeshRenderer derivado e mexido depois da varredura, nunca dentro dela
-    w.eachRead<SpriteRenderer>([&](tool::Entity e, const SpriteRenderer& s) { if (s.animClip[0] && s.animPlaying && !w.has<Inactive>(e)) todo.push_back(e); });
-    for (tool::Entity e : todo) {
-      SpriteRenderer* s = w.get<SpriteRenderer>(e);
-      if (!s) continue;
-      const sprite_anim::Asset* a = spriteAssetFor(s->texturePath());
-      const sprite_anim::Clip* c = a ? sprite_anim::findClip(a->clips, s->animClip) : nullptr;
-      if (!c || c->frames.empty()) { s->animPlaying = false; continue; }
-      sprite_anim::Player p{s->animTime, true};
-      const sprite_anim::Sample smp = sprite_anim::advance(p, *c, dt, s->animSpeed);
-      s->animTime = p.time;
-      if (!p.playing) s->animPlaying = false;   // Once terminou: fica no ultimo quadro
-      float uv[4];
-      if (!sprite_anim::sliceUv(*a, c->frames[static_cast<std::size_t>(smp.frame)].slice, uv)) continue;
-      if (s->useUvRect && std::memcmp(s->uvRect, uv, sizeof uv) == 0) continue;
-      s->useUvRect = true;
-      std::memcpy(s->uvRect, uv, sizeof uv);
-      syncSpriteMesh(w, e);
-    }
-  }
+  // Uso dos arquivos de sprite: sprites (biblioteca) e, no Play, sprite_play.cpp. `recheck` relê o arquivo que mudou no disco.
+  SpriteLibrary sprites;
+  const SpriteLibrary::File* spriteFileOf(const SpriteRenderer& s, bool recheck = true);
+  void startSpriteAnims();
+  void tickSpriteAnims(float dt);
+  bool playSprite(tool::Entity e, const std::string& clip, bool restart);   // false = sem Sprite ou clipe que nao existe (avisa)
+  void setSpriteFile(const std::string& rel);   // objeto selecionado; "" = volta ao <imagem>.sprite.json
+  void openSpriteFile(const std::string& rel);  // duplo clique em Assets: abre no Sprite Editor, sem objeto
+  void createSpriteFile();                      // .toolsprite a partir da imagem do objeto selecionado
   // Troca a imagem do sprite selecionado (importar / usar asset). Zera o quadro e o recorte.
   bool assignSpriteImage(const std::string& rel) {
     tool::World& w = scene.world();
@@ -3648,11 +3491,12 @@ public:
     spriteInvalidate = rel;
     if (!s) {   // sem Sprite selecionado: o Sprite Editor abre a imagem como documento proprio
       spriteFreeImage = rel;
+      spriteFreeFile.clear();
       spriteAssetImage.clear();
       statusLine = "Sprite Editor image: " + rel;
       return true;
     }
-    s->setTexturePath(rel);
+    s->setTexturePath(rel);   // com .toolsprite: outra folha do mesmo personagem
     s->sliceCols = s->sliceRows = 1; s->sliceIndex = 0; s->useUvRect = false;
     syncSpriteMesh(w, selected);
     spriteAssetImage.clear();   // o Sprite Editor relê recortes e clipes da imagem nova
@@ -3666,7 +3510,7 @@ public:
   }
   void tickPlay(double dt) {
     if (paused) { if (!stepOnce) return; stepOnce = false; dt = 1.0 / 60.0; }
-    playSec += dt;
+    playSec += dt; readPlayInput();   // antes dos scripts: eles e os Tools veem o mesmo quadro
     { ZoneTimer aiTimer(prof, Zone::AiTick); wbAi.step(scene.world(), dt); }   // IA dos agentes: so aqui (Play e fora de pausa); Step = dt 1/60 = 1 tick
     // Relogio do sol: horas do jogo por segundo real = 1 / secondsPerHour do primeiro Global Light dinamico.
     float hoursPerSec = 0.f;
@@ -3678,6 +3522,7 @@ public:
     }
     std::vector<std::string> evs; evs.swap(uiEvents);
     tickNarrative(static_cast<float>(dt), evs);
+    deliverUiEvents(evs);   // clique do Canvas e "emit" do Narrative chegam aos scripts
     try { tool::CpuPassScope cs(gpuDev.get(), "tick:scripts"); tickScripts(static_cast<float>(dt)); }   // uma falha do sistema de scripts para os scripts, nao o editor
     catch (...) { tool::debug().report("TOOL-S009", tool::Severity::Error, "script system stopped after an internal error; the editor keeps running"); scriptHost.close(); }
     tickSpawners(static_cast<float>(dt));

@@ -1,6 +1,6 @@
 # Índice da documentação
 
-Atualizado em 2026-12-23. O que já foi feito está no [`BOOK.md`](../BOOK.md) e no [`Engine_Book.docx`](livro/Engine_Book.docx). Documentos concluídos ou sem uso ficam fora do projeto, em `C:\Notused\docs\`.
+Atualizado em 2026-12-25. O que já foi feito está no [`CHANGELOG`](referencia/CHANGELOG.md), no [`BOOK.md`](../BOOK.md) e no [`Engine_Book.docx`](livro/Engine_Book.docx). Documentos concluídos ou sem uso ficam fora do projeto, em `C:\Notused\docs\`.
 
 ## Regras
 
@@ -32,6 +32,21 @@ Atualizado em 2026-12-23. O que já foi feito está no [`BOOK.md`](../BOOK.md) e
 | [`planos/MODELO_DE_PLANO.md`](planos/MODELO_DE_PLANO.md) | Modelo que todo plano segue |
 | [`planos/16_ESTUDO_SDF.md`](planos/16_ESTUDO_SDF.md) | Estudo de SDF, espera decisões |
 | [`planos/17_PLANO_CABELOS.md`](planos/17_PLANO_CABELOS.md) | Estudo de cabelos, espera decisões |
+| [`planos/18_ESTUDO_DEFORMACAO_DE_MALHA.md`](planos/18_ESTUDO_DEFORMACAO_DE_MALHA.md) | Estudo de deformação de malha, espera decisões |
+| [`planos/19_PLANO_DIVISAO_E_LEIS.md`](planos/19_PLANO_DIVISAO_E_LEIS.md) | Divisão dos arquivos gigantes |
+| [`planos/20_IDEIAS_PROJECAO_E_SOMBRAS.md`](planos/20_IDEIAS_PROJECAO_E_SOMBRAS.md) | Ideias anotadas: Efx Area e sombra por SDF |
+| [`planos/21_PLANO_JOGOS_2D_CANVAS_E_CAMADAS.md`](planos/21_PLANO_JOGOS_2D_CANVAS_E_CAMADAS.md) | Jogos 2D, Canvas e camadas; passo a passo na [execução](planos/21_EXECUCAO.md) |
+| [`planos/22_PLANO_ECS.md`](planos/22_PLANO_ECS.md) | ECS: mapa das ligações e correções |
+| [`planos/23_PLANO_MOBILE_E_TOUCH.md`](planos/23_PLANO_MOBILE_E_TOUCH.md) | Celular: toque, controle nos scripts e exportação para Android (lista) |
+
+## Revisores
+
+| Documento | Quando consultar |
+|---|---|
+| [`processos/LISTA_DO_JUIZ.md`](processos/LISTA_DO_JUIZ.md) | O que o Juiz já julgou e o que falta |
+| [`flow/LIVRO_DO_FLOW.md`](flow/LIVRO_DO_FLOW.md) | Pareceres do Flow: uso, scripts e ajuda |
+| [`painter/LIVRO_DO_PAINTER.md`](painter/LIVRO_DO_PAINTER.md) | Pareceres do Painter: janelas e SpriteUI |
+| [`painter/MAPA_DA_UI.md`](painter/MAPA_DA_UI.md) | Como a interface do editor é montada |
 
 ## Referência
 

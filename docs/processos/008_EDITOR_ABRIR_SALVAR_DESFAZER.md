@@ -98,3 +98,31 @@ O Juiz achou quatro coisas que os autos não citavam:
 Salvar, abrir e criar cenas saíram de `editor_state.hpp` para `editor_scene_file.cpp`. O erro de gravação tem código `TOOL-E007` e o caminho. Testes: `selftest_scene_file.hpp`.
 
 **Não resolvido:** cena acima de 8 MB não abre, mas é gravada (BUG-312, por leitura); malha editada no Mesh Editor durante o Play grava o arquivo da malha, mas a cena salva não aponta para ele se o nome mudou.
+
+## 13. Atualização para julgamento de fechamento (25/12/2026)
+
+Conferência do código vivo antes de reenviar ao Juiz:
+
+| Item | Estado real encontrado no código (25/12/2026) | Prova |
+|---|---|---|
+| BUG-298 (falha ao salvar na saída) | **Implementado e com teste escrito** | `apps/editor/editor_quit.hpp:17-41` (`closeSaving`, `stepQuit`, `finishQuit`); `apps/editor/main.cpp:1247,1287,2177`; teste `runQuitChecks` em `apps/editor/selftest_scene_file.hpp:97-125` |
+| BUG-299 (`saveSettings` retorna `bool` e avisa) | **Implementado; falta teste de falha** | `apps/editor/editor_persistence.hpp:41-104` retorna `bool`, escreve `ed.statusLine` e reporta `TOOL-W174` uma vez por sequência de falhas. Os chamadores (`editor_quit.hpp:23`, `main.cpp:388,1513`) não checam o retorno, confiando no aviso interno |
+| BUG-311 (caminho longo de `narrative`) | **Implementado e com teste escrito** | `apps/editor/project.hpp:717,1065,1143` usa `std::string`; teste `runSceneRoundTripChecks` em `apps/editor/selftest_scene_file.hpp:43-48` grava e reabre caminho de 170+ chars |
+| BUG-312 (cena > 8 MB) | **Implementado e com teste escrito** | `apps/editor/selftest_scene_file.hpp:33-41,72-74` testa cena de 17 MB |
+
+### Plano de fechamento proposto ao Juiz (v2 — lacunas da sentença de 25/12 fechadas)
+
+1. **BUG-298 (`apps/editor/editor_quit.hpp:18-24`, `closeSaving`):** guardar `ed.statusLine` quando `!ok` antes de chamar `saveSettings(ed)` e restaurá-la depois, garantindo que o modal de `stepQuit` (`:35`) nunca perca o erro/caminho da cena ou do arquivo de sprite quando `saveSettings` também falha.
+   - Nota aceita pelo Juiz: ignorar o retorno de `saveSettings` quando a cena/sprite salvaram é o comportamento desejado (`editor_settings.json` é preferência local, já reporta `TOOL-W174`).
+2. **BUG-299 (`apps/editor/selftest_scene_file.hpp`):** adicionar teste obrigatório `runSaveSettingsChecks(ed, tmp, check)` em pasta temporária (salvando e restaurando `fs::current_path` com guarda RAII, bloqueando escrita com um diretório chamado `editor_settings.json`), provando:
+   - (a) 1ª falha retorna `false`, preenche `ed.statusLine` e emite `TOOL-W174`;
+   - (b) 2ª falha seguida retorna `false` sem repetir `TOOL-W174`;
+   - (c) após remover o bloqueio, `saveSettings(ed)` retorna `true` (reativando o aviso para falhas futuras).
+3. **BUG-311 e BUG-312:** já implementados e com testes em `selftest_scene_file.hpp:33-49,72-75`.
+4. **Arquivos liberados após `APROVADO`:** `apps/editor/editor_quit.hpp`, `apps/editor/selftest_scene_file.hpp` (`apps/editor/editor_persistence.hpp` somente se o teste revelar bug real; `apps/editor/main.cpp` NÃO será tocado — Lei 13).
+5. **Leis aplicáveis:** 1, 13, 14, 34, 37, 38, 47, 56, 59, 136.
+6. **Critérios de aceite:** zero lacuna nos 4 bugs; todas as funções <= 80 linhas; `python tools/leis/check_laws.py` sai com 0.
+7. **Não verificado:** compilação e execução do `ToolEditor --selftest` (proibição explícita de build automático neste ciclo; fica para o build manual pós-relatório).
+8. **Denúncias fora deste lote (registradas para processo futuro):** `apps/editor/theme.hpp:69-78` (`Theme::save` sem `.tmp + rename + flush`) e `apps/editor/editor_menu_controller.hpp:175-180` (`Command::SaveProject` ignora retorno de `ed.saveScene()`).
+9. **Como reverter:** desfazer somente as linhas alteradas em `apps/editor/editor_quit.hpp` e `apps/editor/selftest_scene_file.hpp`.
+

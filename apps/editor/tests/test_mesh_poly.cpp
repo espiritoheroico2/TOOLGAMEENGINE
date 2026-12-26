@@ -307,6 +307,20 @@ int main() {
     Check(ring.undo() && ring.cur().hash() == h0 && ring.redo() && ring.cur().f.size() == 16, "undo/redo da conversao");
   }
 
+  // 12b) Apply Transform: cada passo sabe a pose do objeto antes e depois, e um passo novo nao herda a do descartado.
+  {
+    mp::PolyRing ring;
+    ring.reset(rawTris(gridMesh(2, 2, wavy)));
+    ring.push(ring.cur());
+    mp::PolyRing::PoseStep s{true}; s.before = {0, 90, 0, 2, 2, 2};
+    ring.setCurPose(s);
+    Check(ring.poseStep(-1).has && ring.poseStep(-1).before[1] == 90.f && !ring.poseStep(1).has, "undo de Apply Transform devolve a pose");
+    ring.undo();
+    Check(ring.poseStep(1).has && ring.poseStep(1).after[3] == 1.f && !ring.poseStep(-1).has, "redo de Apply Transform repete a pose");
+    ring.push(ring.cur());
+    Check(!ring.poseStep(-1).has, "passo novo nao herda a pose do descartado");
+  }
+
   // 13) Salvar e reabrir: o OBJ guarda os quads e o fromMesh os recupera (inclusive os curvos).
   {
     mp::PolyMesh q = rawTris(gridMesh(4, 3, wavy));

@@ -137,6 +137,15 @@ Type in the field above the list. Part of a name finds objects; the icon name fi
 - mesh: has a mesh. script: has a script.
 - tri bar: lights with "bar" in the name. "tri" with quotes: always a name.
 - help: writes the rules in the Console. Esc or the X clears.
+# Layers (optional)
+Layers split a long list into tabs on the left side. Every object stays in the same scene.
+1. Right-click the list > "Show layers bar".
+2. Click "+". Pick the ready-made set (Environment, Characters, Efx, Hud) or an empty layer.
+3. Drag an object onto a tab. Its children go with it.
+4. Click a tab: the list shows only that layer, and new objects are born in it. "All" shows everything.
+- Right-click a tab to rename or delete it. Deleting a layer keeps its objects: they go back to Default.
+- "Layers" in the floating bar of the Scene fades everything outside the open tab. The game never changes.
+- These are not the render layers, which choose what each camera draws.
 # Advanced
 - F2 renames. Right-click has Focus, Edit individual, Rename, Duplicate, Delete, Hide / Show and Lock / Unlock.
 - Drag an object onto another to make it a child: it moves together with the parent.)H",
@@ -154,6 +163,15 @@ Escreva no campo acima da lista. Parte do nome acha objetos; o nome do ícone fi
 - mesh: tem malha. script: tem script.
 - tri bar: luzes com "bar" no nome. "tri" entre aspas: sempre nome.
 - help: escreve as regras no Console. Esc ou o X limpa.
+# Camadas (opcional)
+As camadas dividem uma lista grande em abas, no lado esquerdo. Todos os objetos continuam na mesma cena.
+1. Botão direito na lista > "Mostrar barra de camadas".
+2. Clique no "+". Escolha o conjunto pronto (Environment, Characters, Efx, Hud) ou uma camada vazia.
+3. Arraste um objeto para uma aba. Os filhos vão junto.
+4. Clique numa aba: a lista mostra só aquela camada, e objeto novo nasce nela. "All" mostra tudo.
+- Botão direito na aba renomeia ou apaga. Apagar a camada não apaga os objetos: eles voltam para Default.
+- "Camadas", na barra flutuante da Cena, apaga um pouco tudo o que está fora da aba aberta. O jogo nunca muda.
+- Não são as camadas de render, que escolhem o que cada câmera desenha.
 # Avançado
 - F2 renomeia. O botão direito tem Focar, Edit individual, Renomear, Duplicar, Apagar, Hide / Show e Lock / Unlock.
 - Arraste um objeto sobre outro para virar filho: ele passa a se mover junto com o pai.)H"},
@@ -164,6 +182,14 @@ Shows the scene as the player will see it, through the camera marked "Principal"
 1. Press Play. The game starts here.
 2. Press Stop to end it. Everything goes back to how it was before Play.
 The interface of the game (Canvas) appears on top.
+On a touch screen, up to 10 fingers work here at the same time. In the other windows, only one finger, as if it were the mouse.
+# Screen shape
+The button with "Free", "16:9", "16:10" or "9:16" in the bar changes the shape of the game screen. Each click goes to the next one.
+- 16:9 and 16:10 are computer screens. 9:16 is a phone held upright.
+- "Free" follows the window.
+- The same choice is in Settings > Project > Screen shape. It is saved in the project, so the exported game opens with it.
+- For 4K, choose "3840 x 2160 (4K)" in Game resolution. It has four times the pixels of Full HD, so it is much heavier.
+- Changing the shape does not rearrange the Canvas: check your texts and buttons in each shape.
 # Advanced
 With two "Principal" cameras, the screen is split in two. The direction of the split is in Settings > Project. Pause freezes the game.)H",
 R"H(# O básico
@@ -171,6 +197,14 @@ Mostra a cena como o jogador vai ver, pela câmera marcada como "Principal".
 1. Aperte Tocar (Play). O jogo começa aqui.
 2. Aperte Parar para encerrar. Tudo volta a como estava antes.
 A interface do jogo (Canvas) aparece por cima.
+Em tela de toque, até 10 dedos valem aqui ao mesmo tempo. Nas outras janelas, só um dedo, como se fosse o mouse.
+# Formato da tela
+O botão com "Livre", "16:9", "16:10" ou "9:16" na barra muda o formato da tela do jogo. Cada clique passa ao próximo.
+- 16:9 e 16:10 são telas de computador. 9:16 é um celular em pé.
+- "Livre" acompanha a janela.
+- A mesma escolha está em Configurações > Projeto > Formato da tela. Ela fica salva no projeto, então o jogo exportado abre com ela.
+- Para 4K, escolha "3840 x 2160 (4K)" em Resolução do jogo. São quatro vezes mais pixels que Full HD, então pesa bem mais.
+- Mudar o formato não reorganiza o Canvas: confira textos e botões em cada formato.
 # Avançado
 Com duas câmeras "Principal", a tela se divide em duas. A direção da divisão fica em Configurações > Projeto. Pausar congela o jogo.)H"},
 

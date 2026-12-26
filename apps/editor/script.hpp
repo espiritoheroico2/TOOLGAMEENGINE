@@ -54,6 +54,7 @@ inline std::string scriptTemplate(const std::string& objectName) {
          "// Example: ctx->rot[1] += 45.0f * dt;  // spins 45 deg/sec\n"
          "//   tool::Object self(ctx), player(ctx, \"Player\");   // this object and another one, by name\n"
          "//   player.ragdoll.trigger();   player.ragdoll.enable = false;\n"
+         "//   self.sprite.play(\"run\");   self.sprite.flip = true;   // animations of the .toolsprite file\n"
          "//   self.body.velocity(0, 5, 0);   self.send(\"open\");   self.destroy(2);\n"
          "#include \"tool/core/script.hpp\"\n"
          "\n"

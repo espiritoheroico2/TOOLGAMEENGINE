@@ -25,7 +25,7 @@ Colors::Colors() {
 }
 
 HierarchyPanel::HierarchyPanel(const sui::TextAtlasSet& text, sui::SpriteUiSdlRenderer& sdl)
-    : toolbar_{text}, list_{text}, overlay_{text}, subOverlay_{text}, chrome_{text}, sdl_{sdl} {
+    : toolbar_{text}, list_{text}, overlay_{text}, subOverlay_{text}, chrome_{text}, bar_back_{text}, tabText_{text}, sdl_{sdl} {
     // Menus (+ Create e o do botao direito) ficam acima do texto da lista. Sem isso, o texto das linhas
     // aparecia por cima do menu e as duas listas se misturavam.
     overlay_.setTextZ(Metrics::kMenuTextZ);
@@ -57,6 +57,7 @@ bool HierarchyPanel::handleEvent(const SDL_Event& e) {
                 return true;
             }
             if (!contains(e.wheel.mouse_x, e.wheel.mouse_y)) return false;
+            if (e.wheel.mouse_x - rect_.x < barW()) { scrollTabs(-e.wheel.y * Metrics::kBarW); return true; }
             scrollBy(-e.wheel.y * rowH() * Metrics::kWheelRows);
             return true;
         case SDL_EVENT_KEY_DOWN:
@@ -106,6 +107,7 @@ bool HierarchyPanel::draw(SDL_Renderer* renderer, SDL_Window* window, bool visib
         loadIcons(renderer);
     }
     if (src.pins) model_.LoadPins(*src.pins);
+    syncLayers(src);
     if (!src.unchanged) model_.Sync(std::move(src.items), src.playing);   // cena igual: a arvore atual continua valendo
     syncSelection(src.selected);
     pinHiding_ = model_.PinHiding(lastScenePick_);
@@ -120,13 +122,11 @@ bool HierarchyPanel::draw(SDL_Renderer* renderer, SDL_Window* window, bool visib
     buildToolbar();
     buildSearch();
     buildList();
+    buildBar();
     buildOverlay();
 
     const SU::Rect frameRect = frame_.rect();
-    const std::vector<SR::ClipRectGPU> clips{{rect_.x, rect_.y, rect_.x + rect_.w, rect_.y + rect_.h},
-                                             {rect_.x, rect_.y + Metrics::kHeadH, rect_.x + rect_.w, rect_.y + rect_.h},
-                                             {frameRect.position.x, frameRect.position.y, frameRect.position.x + frameRect.size.x,
-                                              frameRect.position.y + frameRect.size.y}};
+    const std::vector<SR::ClipRectGPU> clips = clipRects(frameRect);
     const sui::Box list = listBox();
     const SU::UIHandle owner = sui::handleFor(0);
     std::vector<SR::UIRenderItem> items;
@@ -134,7 +134,8 @@ bool HierarchyPanel::draw(SDL_Renderer* renderer, SDL_Window* window, bool visib
     appendFrame(items, paint, owner);
     sui::Canvas::appendBody(items, rect_.x, rect_.y, rect_.w, rect_.h, theme_.panel, 0.f, owner, 0u, paint);
     toolbar_.appendItems(items, rect_.x, rect_.y, 0.f, rect_.y, rect_.y + rect_.h, owner, 0u, paint);
-    list_.appendItems(items, rect_.x, rect_.y, 0.f, list.y + rect_.y, list.y + rect_.y + list.h, owner, 1u, paint);
+    list_.appendItems(items, rect_.x + barW(), rect_.y, 0.f, list.y + rect_.y, list.y + rect_.y + list.h, owner, 1u, paint);
+    appendBar(items, paint, owner);
     appendIcons(items, paint);
     // Menu (overlay): sai deste pacote e vai para menuItems_, desenhado por drawMenus por ultimo no quadro.
     // Sem isso, janelas desenhadas depois (ex.: Scene) cobriam o menu Create e os submenus.
@@ -155,6 +156,15 @@ bool HierarchyPanel::draw(SDL_Renderer* renderer, SDL_Window* window, bool visib
     packet_ = extractor_.Build(++frameId_, items, nullptr, clips);
     if (!SR::IsFramePacketValid(packet_)) return true;
     return sdl_.draw(renderer, packet_);
+}
+
+// Recortes: 0 janela, 1 lista (acima do rodape), 2 moldura, 3 abas de camada.
+std::vector<SR::ClipRectGPU> HierarchyPanel::clipRects(const SU::Rect& frame) const {
+    const float top = rect_.y + Metrics::kHeadH;
+    return {{rect_.x, rect_.y, rect_.x + rect_.w, rect_.y + rect_.h},
+            {rect_.x, top, rect_.x + rect_.w, top + listBox().h},
+            {frame.position.x, frame.position.y, frame.position.x + frame.size.x, frame.position.y + frame.size.y},
+            {rect_.x, top, rect_.x + barW(), rect_.y + rect_.h}};
 }
 
 bool HierarchyPanel::drawMenus(SDL_Renderer* renderer) {
@@ -183,7 +193,7 @@ void HierarchyPanel::setScaleFromX(float x) {
 }
 
 std::size_t HierarchyPanel::rowAt(float x, float y) const {
-    const float lx = x - rect_.x;
+    const float lx = x - rect_.x - barW();
     const float ly = y - rect_.y;
     if (!listBox().contains(lx, ly)) return npos;
     const std::size_t row = static_cast<std::size_t>((ly - Metrics::kHeadH + scrollY_) / rowH());
@@ -360,17 +370,18 @@ bool HierarchyPanel::onDown(float x, float y, std::uint64_t ticks) {
         return true;
     }
     if (!contains(x, y)) {
-        focused_ = false;
+        focused_ = barFocused_ = false;
         if (renaming_) commitRename();
         stopSearch();
         closeMenus();
         return false;
     }
     focused_ = true;
-    if (renaming_ && !renameField().contains(x - rect_.x, y - rect_.y)) commitRename();
+    if (renaming_ && !renameField().contains(x - rect_.x - barW(), y - rect_.y)) commitRename();
     if (searchDown(x - rect_.x, y - rect_.y)) return true;
     stopSearch();
-    if (bar_.pointerDown(x - rect_.x, y - rect_.y, scrollY_)) {   // barra de rolagem unica: polegar arrasta, trilho pagina
+    if (barDown(x - rect_.x, y - rect_.y)) return true;
+    if (bar_.pointerDown(x - rect_.x - barW(), y - rect_.y, scrollY_)) {   // barra de rolagem unica: polegar arrasta, trilho pagina
         clampScroll();
         return true;
     }
@@ -404,7 +415,7 @@ bool HierarchyPanel::onDown(float x, float y, std::uint64_t ticks) {
     const std::size_t row = rowAt(x, y);
     if (row == npos) return true;
     const hm::Id id = model_.IdOfRow(row);
-    const float lx = x - rect_.x;
+    const float lx = x - rect_.x - barW();
     const float expanderX = static_cast<float>(model_.DepthOfRow(row)) * Metrics::kIndent + Metrics::kPad;
     if (model_.RowHasChildren(row) && lx >= expanderX && lx < expanderX + Metrics::kExpander) {
         applyOutcome(model_.Toggle(id));
@@ -431,7 +442,7 @@ bool HierarchyPanel::onDown(float x, float y, std::uint64_t ticks) {
         return true;
     }
     if (doubleClick) pending_.push_back(Action{Act::Activate, id});
-    (void)drag_.PointerDown(sui::handleFor(static_cast<std::uint32_t>(row + 1)), SU::Vec2{x - rect_.x, y - rect_.y},
+    (void)drag_.PointerDown(sui::handleFor(static_cast<std::uint32_t>(row + 1)), SU::Vec2{x - rect_.x - barW(), y - rect_.y},
                             Dd::DragPayload{"hier-entity", std::to_string(id)});
     if (const hm::Item* it = model_.Find(id)) dragref::press("hier-entity", it->label, x, y);   // campos de referencia do Inspector
     return true;
@@ -448,9 +459,20 @@ bool HierarchyPanel::onRightDown(float x, float y) {
     focused_ = true;
     stopSearch();
     closeMenus();
-    if (renaming_ && !renameField().contains(x - rect_.x, y - rect_.y)) commitRename();
+    if (renaming_ && !renameField().contains(x - rect_.x - barW(), y - rect_.y)) commitRename();
+    if (barRightDown(x - rect_.x, y - rect_.y)) return true;
     const std::size_t row = rowAt(x, y);
-    if (row == npos) return true;
+    if (row == npos) {   // vazio da lista: so o item da barra de camadas
+        if (y - rect_.y < Metrics::kHeadH) return true;
+        contextTarget_ = hm::NoId;
+        contextItems_.clear();
+        addBarMenuItem();
+        contextX_ = x - rect_.x;
+        contextY_ = y - rect_.y;
+        hoverContextItem_ = -1;
+        contextOpen_ = true;
+        return true;
+    }
     contextTarget_ = model_.IdOfRow(row);
     contextX_ = x - rect_.x;
     contextY_ = y - rect_.y;
@@ -473,10 +495,11 @@ void HierarchyPanel::buildContextItems() {
                      {"Delete", kCtxDelete}, {"Hide / Show", kCtxHide}, {"Lock / Unlock", kCtxLock}};
     const hm::Item* item = model_.Find(contextTarget_);
     if (item && item->kind == hm::Kind::Canvas) contextItems_.push_back({"Add element", kCtxAddElem});
+    addBarMenuItem();
 }
 
 void HierarchyPanel::applyContextAction(int cmd) {
-    if (contextTarget_ == hm::NoId) return;
+    if (applyLayerMenu(cmd) || contextTarget_ == hm::NoId) return;
     switch (cmd) {
         case kCtxFocus: pending_.push_back(Action{Act::Activate, contextTarget_}); break;
         case kCtxEditIndividual: pending_.push_back(Action{Act::EditIndividual, contextTarget_}); break;
@@ -493,7 +516,7 @@ void HierarchyPanel::applyContextAction(int cmd) {
 
 bool HierarchyPanel::onMotion(float x, float y) {
     if (scaleDrag_) { setScaleFromX(x); return true; }   // arraste do slider de texto segue o mouse
-    if (bar_.pointerMove(x - rect_.x, y - rect_.y, scrollY_)) clampScroll();
+    if (bar_.pointerMove(x - rect_.x - barW(), y - rect_.y, scrollY_)) clampScroll();
     if (bar_.dragging()) return true;   // o arraste segue com o mouse fora da lista
     if (renameDragging_ && renaming_) {
         moveRenameCaret(x, y);
@@ -510,7 +533,7 @@ bool HierarchyPanel::onMotion(float x, float y) {
     }
     if (subOpen_ != 0) hoverSub_ = subItemAt(x, y);
     const bool dragging = drag_.Phase() != Dd::DragPhase::Idle;
-    if (dragging) (void)drag_.PointerMove(SU::Vec2{x - rect_.x, y - rect_.y}, buildTargets());
+    if (dragging) (void)drag_.PointerMove(SU::Vec2{x - rect_.x - barW(), y - rect_.y}, buildTargets());
     // Q-208: sem hover de linha fora da lista nem sob menu aberto (so o menu reage ao mouse).
     hoverRow_ = contains(x, y) && !(menuOpen_ || contextOpen_ || subOpen_ != 0) ? rowAt(x, y) : npos;
     hoverButton_ = buttonAt(x, y);
@@ -531,7 +554,7 @@ bool HierarchyPanel::onUp(float x, float y) {
         return true;
     }
     if (drag_.Phase() == Dd::DragPhase::Idle) return contains(x, y) || inAnyMenu(x, y);
-    const auto result = drag_.PointerUp(SU::Vec2{x - rect_.x, y - rect_.y}, buildTargets());
+    const auto result = drag_.PointerUp(SU::Vec2{x - rect_.x - barW(), y - rect_.y}, buildTargets());
     if (result) dropOn(*result);
     return true;
 }
@@ -540,6 +563,12 @@ void HierarchyPanel::dropOn(const Dd::DropResult& result) {
     const hm::Id child = std::stoull(result.payload.data);
     if (result.target.index == 0) {
         pending_.push_back(Action{Act::Detach, child});
+        return;
+    }
+    if (result.target.index >= kTabHandle) {   // soltou numa aba: muda o objeto e os filhos de camada
+        const std::vector<Tab> list = tabs();
+        const std::size_t tab = result.target.index - kTabHandle;
+        if (tab < list.size()) pending_.push_back(Action{Act::SetLayer, child, list[tab].id});
         return;
     }
     const hm::Id parent = model_.IdOfRow(result.target.index - 1);
@@ -554,6 +583,7 @@ std::vector<Dd::DropTarget> HierarchyPanel::buildTargets() const {
     for (std::size_t row = range.first; row < range.first + range.count; ++row) {
         targets.push_back({sui::handleFor(static_cast<std::uint32_t>(row + 1)), {{0.f, rowTop(row)}, {list.w, rowH()}}, "hier-entity"});
     }
+    tabTargets(targets);
     return targets;
 }
 
@@ -594,6 +624,10 @@ bool HierarchyPanel::onKey(SDL_Keycode key, SDL_Keymod mod) {
         return true;
     }
     if (!focused_) return false;
+    if (barFocused_ && (key == SDLK_UP || key == SDLK_DOWN || key == SDLK_LEFT || key == SDLK_RIGHT)) {
+        stepTab(key == SDLK_UP || key == SDLK_LEFT ? -1 : 1);
+        return true;
+    }
     switch (key) {
         case SDLK_UP: return navigate(Dd::TreeKey::Up);
         case SDLK_DOWN: return navigate(Dd::TreeKey::Down);
@@ -621,7 +655,7 @@ void HierarchyPanel::beginRename(hm::Id id) {
     if (!item) return;
     stopSearch();
     renaming_ = true;
-    renameDragging_ = false;
+    renameDragging_ = renameLayer_ = false;
     renameId_ = id;
     rename_.setText(hm::IsElemId(id) ? item->editText : item->label);
     if (window_) SDL_StartTextInput(window_);
@@ -629,7 +663,7 @@ void HierarchyPanel::beginRename(hm::Id id) {
 
 void HierarchyPanel::stopRename() {
     renaming_ = false;
-    renameDragging_ = false;
+    renameDragging_ = renameLayer_ = false;
     rename_.clear();
     if (window_) SDL_StopTextInput(window_);
 }
@@ -679,12 +713,13 @@ void HierarchyPanel::editKey(cm::LineEdit& field, SDL_Keycode key, SDL_Keymod mo
 void HierarchyPanel::moveRenameCaret(float x, float y) {
     const sui::Box field = renameField();
     const ST::TextLayoutResult layout = list_.layout(rename_.text(), listFont());
-    const std::size_t caret = ST::FindInsertionOffset(layout, {std::max(0.f, x - rect_.x - field.x),
+    const std::size_t caret = ST::FindInsertionOffset(layout, {std::max(0.f, x - rect_.x - barW() - field.x),
                                                               std::max(0.f, y - rect_.y - field.y)});
     rename_.moveCaretTo(caret, renameDragging_);
 }
 
 sui::Box HierarchyPanel::renameField() const {
+    if (renameLayer_) return {4.f, Metrics::kHeadH + 4.f, std::min(150.f, listBox().w - 8.f), editor::ui_type::kControlH};
     const std::size_t row = findRow(renameId_);
     if (row == npos) return {};
     const float x = static_cast<float>(model_.DepthOfRow(row)) * Metrics::kIndent + Metrics::kPad + labelOffset();
@@ -714,7 +749,7 @@ void HierarchyPanel::appendIcons(std::vector<SR::UIRenderItem>& out, std::uint64
         sprite.atlasId = sui::kIconSlice;
         sprite.uvRect = {static_cast<float>(d.cell * kIconCell) / kAtlasW, 0.f, static_cast<float>(kIconCell) / kAtlasW, 1.f};
         sprite.sizePixels = {d.size, d.size};
-        const float cx = rect_.x + d.x + d.size * 0.5f;
+        const float cx = rect_.x + barW() + d.x + d.size * 0.5f;
         const float cy = rect_.y + d.y + d.size * 0.5f;
         const auto item = SR::MakeSpriteItem(owner, sprite, {cx, cy}, 0.f, 1u, 0.3f, paint++);
         if (!item) continue;
@@ -801,8 +836,15 @@ void HierarchyPanel::buildList() {
     const sui::Box list = listBox();
     const auto range = visibleRange();
     for (std::size_t row = range.first; row < range.first + range.count; ++row) addRow(row, list);
+    if (renaming_ && renameLayer_) {   // campo do nome da camada, por cima da lista, ao lado das abas
+        const sui::Box field = renameField();
+        list_.addSolid(field.x, field.y, field.w, field.h, colors_.field, 0.3f);
+        drawEdit(list_, {field.x + 4.f, field.y, field.w - 4.f, field.h}, rename_, listFont(), true);
+    }
     // Cena sem objetos: diz o que fazer em vez de deixar a lista em branco.
-    if (const char* hint = editor::usability::HierarchyEmptyHint(model_.RowCount(), model_.Filtering())) {
+    const bool emptyTab = tab_ != kAllTab && !model_.Searching() && model_.RowCount() == 0;
+    if (const char* hint = emptyTab ? "No objects in this layer. Create one, or drag objects onto its tab."
+                                    : editor::usability::HierarchyEmptyHint(model_.RowCount(), model_.Searching())) {
         list_.addParagraph(Metrics::kPad, Metrics::kHeadH + Metrics::kPad, T(hint), Metrics::kFont, theme_.textDim, list.w - 2.f * Metrics::kPad);
     }
     addScrollThumb(list);
@@ -828,7 +870,7 @@ void HierarchyPanel::addRow(std::size_t row, const sui::Box& list) {
     const float textY = y + (rowH() - list_.lineHeight(listFont())) * 0.5f;
     const float expanderX = rowX + Metrics::kPad;
     const bool pinned = model_.Pinned(id), onlyPath = model_.OnlyPath(*item);
-    const bool canToggle = !pinned && !model_.Filtering();
+    const bool canToggle = !pinned && !model_.Searching();
     if (model_.RowHasChildren(row)) {
         list_.addText(expanderX, textY, model_.RowExpanded(row) ? "-" : "+", listFont(), canToggle ? theme_.text : theme_.textDim, Metrics::kExpander);
     }
@@ -839,8 +881,8 @@ void HierarchyPanel::addRow(std::size_t row, const sui::Box& list) {
     const float lockX = list.w - Metrics::kToggle - Metrics::kPad;
     const bool isElem = item->kind == hm::Kind::Element;   // linha de acesso a elemento de UI: sem olho nem cadeado
     const float labelW = (isElem ? list.w - Metrics::kPad : lockX - Metrics::kToggleGap - Metrics::kToggle - Metrics::kPad) - labelX;
-    const bool editing = renaming_ && id == renameId_;
-    if (!editing) list_.addTextTip(labelX, textY, item->label, listFont(), pinned ? colors_.pinned : item->hidden || onlyPath ? theme_.textDim : theme_.text, labelW, rect_.x, rect_.y);   // cortado: dica com o nome inteiro
+    const bool editing = renaming_ && !renameLayer_ && id == renameId_;
+    if (!editing) list_.addTextTip(labelX, textY, item->label, listFont(), pinned ? colors_.pinned : item->hidden || onlyPath ? theme_.textDim : theme_.text, labelW, rect_.x + barW(), rect_.y);   // cortado: dica com o nome inteiro
     if (editing) addRenameText(labelX, y);
     if (isElem) return;
     const float toggleY = y + (rowH() - Metrics::kToggle) * 0.5f;

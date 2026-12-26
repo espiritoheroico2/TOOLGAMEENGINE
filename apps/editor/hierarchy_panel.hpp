@@ -27,6 +27,7 @@
 #include "console_model.hpp"   // LineEdit: o campo de renomear usa o mesmo editor de linha do Console
 #include "editor_create_registry.hpp"
 #include "hierarchy_model.hpp"
+#include "scene_layers.hpp"
 #include "hierarchy_text_scale.hpp"
 #include "ui_scrollbar.hpp"
 #include "i18n.hpp"
@@ -67,7 +68,10 @@ namespace wf = editor::window_frame;
 // AddElem: id = canvas alvo (NoId = o canvas selecionado), kind = tipo do elemento (indice em hm::kElemKindNames).
 enum class Act : std::uint8_t { Select, Activate, Reparent, Detach, ToggleHidden, ToggleLocked, Rename, Duplicate, Delete, Create,
                                 MoveUp, MoveDown, AddElem, EditIndividual,   // EditIndividual: isola o objeto na janela Node
-                                SavePins };                                  // SavePins: grava os objetos presos (pins) da cena
+                                SavePins,                                    // SavePins: grava os objetos presos (pins) da cena
+                                // Camadas da cena. SetLayer: id = objeto, parent = camada. ShowLayer: parent = aba aberta.
+                                // AddLayer: kind 0 = uma vazia, 1 = o conjunto pronto. Rename/DeleteLayer: id = camada.
+                                SetLayer, ShowLayer, AddLayer, RenameLayer, DeleteLayer };
 
 // Pedido da janela ao Editor (selecionar, renomear, apagar, criar...); o main.cpp aplica.
 struct Action {
@@ -93,6 +97,8 @@ struct Source {
     // "UI draw" ia de 2,9 para 21 ms (medido 2026-11-28), mesmo com so ~20 linhas visiveis.
     bool unchanged = false;
     bool playing = false;                             // Play: o caminho dos presos nao acompanha o jogo
+    std::vector<editor::SceneLayer> layers;           // camadas da cena (so valem junto com `items`)
+    std::uint32_t activeLayer = editor::scene_layers::kAll;                    // aba que a cena conhece (objeto novo nasce nela)
     std::optional<std::vector<hm::PinPath>> pins;     // cena recem-aberta: objetos presos gravados no projeto
 };
 
@@ -119,10 +125,13 @@ struct Metrics {
     static constexpr float kToggle = 18.f;        // olho V (visivel) e cadeado L (travado), em px
     static constexpr float kToggleGap = 4.f;
     static constexpr float kScrollLane = 10.f;    // faixa da barra de rolagem a direita
+    static constexpr float kBarW = 26.f;          // barra de camadas a esquerda (abas deitadas)
+    static constexpr float kFooterH = 18.f;       // rodape "N escondidos" numa aba de camada
     static constexpr float kBtnPad = 12.f;
     static constexpr float kBtnGap = editor::ui_type::kGapIn;
     static constexpr float kMenuW = 200.f;
     static constexpr float kContextMenuW = 190.f;
+    static constexpr float kLayerMenuW = 260.f;   // menu da barra de camadas
     static constexpr float kSubMenuW = 150.f;     // submenu "Add element" (tipos de elemento de UI)
     static constexpr int kMenuVisibleRows = 10;   // linhas visiveis do menu Create; o resto rola com a barra
     static constexpr float kMenuScrollW = ui_scrollbar::kWidth;   // largura da barra de rolagem do menu Create (padrao unico)
@@ -163,6 +172,23 @@ inline constexpr int kAtlasW = kIconCell * kIconCellCount;
 enum IconCell : int { kDotCell, kEyeCell, kLockCell, kSquareCell, kTriangleCell, kRingCell, kDiamondCell, kDotsCell };
 inline constexpr const char* kEyePath = "assets/icons/eye.png";
 inline constexpr const char* kLockPath = "assets/icons/lock.png";
+
+// Barra de camadas: aba de texto deitado. tabLength = altura da aba para um texto de textW pixels.
+inline constexpr std::uint32_t kAllTab = editor::hierarchy_filter::kAllLayers;
+static_assert(kAllTab == editor::scene_layers::kAll);
+inline constexpr std::uint32_t kPlusTab = kAllTab - 1u;          // o "+" do fim da barra
+inline constexpr std::uint32_t kTabHandle = 1u << 20;            // alvos de soltar das abas (as linhas usam 1 + linha)
+[[nodiscard]] inline float tabLength(float textW) { return std::clamp(textW + 16.f, 36.f, 120.f); }
+// Deita os itens [from, fim): gira -90 graus em volta de pivot, e o texto passa a ser lido de baixo para cima.
+inline void rotateTabText(std::vector<SR::UIRenderItem>& items, std::size_t from, SU::Vec2 pivot) {
+    for (std::size_t i = from; i < items.size(); ++i) {
+        SR::UIRenderItem& it = items[i];
+        const SU::Vec2 size = it.layout.resolvedSize, own{it.transform.pivot.x * size.x, it.transform.pivot.y * size.y};
+        const float dx = it.layout.resolvedPosition.x + own.x - pivot.x, dy = it.layout.resolvedPosition.y + own.y - pivot.y;
+        it.layout.resolvedPosition = {pivot.x + dy - own.x, pivot.y - dx - own.y};
+        it.transform.rotationRadians = -1.57079632679f;
+    }
+}
 
 // Janela Hierarchy: arvore de objetos da cena com selecao, arrastar para reparentar, renomear, olho/cadeado, menu "+ Create" e menu de contexto. Mostra so as linhas visiveis.
 class HierarchyPanel {
@@ -220,14 +246,15 @@ class HierarchyPanel {
     // true se o mouse esta sobre o campo de renomear (cursor de texto).
     [[nodiscard]] bool wantsTextCursor(float x, float y) const {
         if (!visible_) return false;
-        if (renaming_) return renameDragging_ || renameField().contains(x - rect_.x, y - rect_.y);
+        if (renaming_) return renameDragging_ || renameField().contains(x - rect_.x - barW(), y - rect_.y);
         return searchDragging_ || searchTextBox().contains(x - rect_.x, y - rect_.y);
     }
 
  private:
     // ---------- Geometria (coordenadas locais da janela: origem no canto da janela) ----------
+    // As coordenadas da lista comecam depois da barra de camadas: x da lista = x da janela - barW().
     [[nodiscard]] sui::Box listBox() const {
-        return {0.f, Metrics::kHeadH, rect_.w - Metrics::kScrollLane, rect_.h - Metrics::kHeadH};
+        return {0.f, Metrics::kHeadH, rect_.w - barW() - Metrics::kScrollLane, rect_.h - Metrics::kHeadH - footerH()};
     }
     // Y da linha na janela, ja descontada a rolagem.
     // Altura da linha e fonte da lista: escaladas pelo slider da barra do topo (1.0 = Metrics).
@@ -294,8 +321,8 @@ class HierarchyPanel {
     // Caixa do menu de contexto (clique direito), presa dentro da janela.
     [[nodiscard]] sui::Box contextMenuBox() const {
         const float h = Metrics::kRowH * static_cast<float>(contextItems_.size());
-        return {std::clamp(contextX_, 0.f, std::max(0.f, rect_.w - Metrics::kContextMenuW)),
-                std::clamp(contextY_, 0.f, std::max(0.f, rect_.h - h)), Metrics::kContextMenuW, h};
+        const float w = contextTarget_ == hm::NoId ? Metrics::kLayerMenuW : Metrics::kContextMenuW;   // o conjunto pronto e um texto longo
+        return {std::clamp(contextX_, 0.f, std::max(0.f, rect_.w - w)), std::clamp(contextY_, 0.f, std::max(0.f, rect_.h - h)), w, h};
     }
 
     // Caixas V e L no lado direito de uma linha. Retorna o indice da caixa (0 = V, 1 = L) ou -1.
@@ -355,7 +382,7 @@ class HierarchyPanel {
     // Confirma a renomeacao (se o nome nao ficou vazio) e sai do modo.
     void commitRename() {
         if (!renaming_) return;
-        if (!rename_.empty()) pending_.push_back(Action{Act::Rename, renameId_, hm::NoId, 0, rename_.text()});
+        if (!rename_.empty()) pending_.push_back(Action{renameLayer_ ? Act::RenameLayer : Act::Rename, renameId_, hm::NoId, 0, rename_.text()});
         stopRename();
     }
 
@@ -368,6 +395,35 @@ class HierarchyPanel {
     static void editKey(cm::LineEdit& field, SDL_Keycode key, SDL_Keymod mod);
     // Texto, selecao e cursor de um campo, na linha `box`.
     void drawEdit(sui::Canvas& canvas, const sui::Box& box, const cm::LineEdit& field, float font, bool caret);
+
+    // ---------- Barra de camadas (hierarchy_layers_bar.cpp) ----------
+    // Escondida em cena sem camadas, ate o usuario ligar pelo menu do botao direito.
+    [[nodiscard]] bool barVisible() const { return barChoice_.value_or(!layers_.empty()); }
+    [[nodiscard]] float barW() const { return barVisible() ? Metrics::kBarW : 0.f; }
+    [[nodiscard]] std::size_t hiddenCount() const;   // objetos que a aba aberta esconde
+    [[nodiscard]] float footerH() const { return tab_ != kAllTab && hiddenCount() > 0 ? Metrics::kFooterH : 0.f; }
+    struct Tab {
+        std::uint32_t id;
+        std::string label;
+        float y, h;   // coordenadas da janela, ja roladas
+    };
+    [[nodiscard]] std::vector<Tab> tabs() const;
+    [[nodiscard]] const Tab* tabAt(const std::vector<Tab>& list, float lx, float ly) const;
+    void syncLayers(Source& src);       // recebe a lista do quadro e avisa a cena da aba aberta
+    bool applyFilter();                 // busca + aba; true se as linhas mudaram
+    void selectTab(std::uint32_t id);
+    void stepTab(int delta);            // setas com a barra em foco
+    void scrollTabs(float dy);
+    bool barDown(float lx, float ly);   // true: o clique foi na barra
+    bool barRightDown(float lx, float ly);
+    void buildBar();
+    void appendBar(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, SU::UIHandle owner);
+    [[nodiscard]] std::vector<SR::ClipRectGPU> clipRects(const SU::Rect& frame) const;
+    void appendTabText(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, SU::UIHandle owner);
+    void tabTargets(std::vector<Dd::DropTarget>& out) const;
+    bool applyLayerMenu(int cmd);       // true: o comando do menu era da barra ou das camadas
+    void addBarMenuItem();
+    void beginLayerRename(std::uint32_t id);
 
     // ---------- Busca (hierarchy_panel_search.cpp) ----------
     [[nodiscard]] sui::Box searchBox() const {
@@ -475,7 +531,8 @@ class HierarchyPanel {
     void buildOverlay();
 
     // Comandos do menu de contexto (a lista muda conforme o alvo: objeto, canvas ou elemento de UI).
-    enum Ctx : int { kCtxFocus, kCtxRename, kCtxDuplicate, kCtxDelete, kCtxHide, kCtxLock, kCtxMoveUp, kCtxMoveDown, kCtxAddElem, kCtxEditIndividual };
+    enum Ctx : int { kCtxFocus, kCtxRename, kCtxDuplicate, kCtxDelete, kCtxHide, kCtxLock, kCtxMoveUp, kCtxMoveDown, kCtxAddElem, kCtxEditIndividual,
+                     kCtxBar, kCtxLayerSet, kCtxLayerEmpty, kCtxLayerRename, kCtxLayerDelete };
     // Item do menu de contexto: texto e comando.
     struct CtxItem {
         const char* label;
@@ -489,6 +546,16 @@ class HierarchyPanel {
     sui::Canvas overlay_;
     sui::Canvas subOverlay_;   // submenu de tipos de UI, acima do overlay_
     sui::Canvas chrome_;   // titulo da moldura
+    sui::Canvas bar_back_;   // fundo das abas de camada e rodape
+    sui::Canvas tabText_;    // texto de uma aba por vez (cada um gira em volta do seu centro)
+    std::vector<editor::SceneLayer> layers_;
+    std::vector<std::uint32_t> objectLayers_;   // camada de cada objeto, para contar os escondidos
+    std::optional<bool> barChoice_;             // o que o usuario pediu no menu (vazio = automatico)
+    std::uint32_t tab_ = kAllTab;
+    std::uint32_t menuLayer_ = 0;               // camada do menu do botao direito
+    float tabScroll_ = 0.f;
+    bool barFocused_ = false;
+    bool renameLayer_ = false;                  // o campo de renomear edita uma camada
     sui::SpriteUiSdlRenderer& sdl_;
     sui::Theme theme_;
     Colors colors_;

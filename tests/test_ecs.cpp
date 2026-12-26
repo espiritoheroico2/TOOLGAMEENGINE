@@ -327,6 +327,16 @@ TEST(ecs_change_tracking_parallel_marks_are_complete) {
   CHECK(!ok || got.size() == 1000);                            // ou enumera tudo (sem duplicata) ou pede varredura completa
 }
 
+TEST(ecs_recreated_objects_keep_their_order) {
+  World w;
+  std::vector<Entity> es;
+  for (int i = 0; i < 6; ++i) es.push_back(w.create());
+  w.destroy(es[1]);                                       // buraco antigo no meio
+  for (int i : {0, 2, 3, 4, 5}) w.destroy(es[static_cast<size_t>(i)]);
+  w.reuseInOrder();
+  for (u32 i = 0; i < 7; ++i) CHECK(w.create().index == i);
+}
+
 TEST(audit_ecs_renew_invalid_handle_no_alloc_and_nested_parallel) {
   World w;
   const u64 ep0 = w.structuralEpoch();

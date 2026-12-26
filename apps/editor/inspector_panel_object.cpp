@@ -660,6 +660,22 @@ void InspectorPanel::lightProbeSection() {
     endSection();
 }
 
+// Animacao do Sprite: lista das que o arquivo tem. Sem arquivo ou sem animacao, campo de texto.
+void InspectorPanel::spriteAnimRow(const SpriteRenderer& s, std::function<void(const std::string&)> set) {
+    if (ctx_.spriteClips.empty()) { textRowVal(T("Animation clip"), s.animClip, std::move(set)); return; }
+    std::vector<std::string> names{T("(none)")};
+    names.insert(names.end(), ctx_.spriteClips.begin(), ctx_.spriteClips.end());
+    std::size_t cur = 0;
+    for (std::size_t i = 1; i < names.size() && !cur && s.animClip[0]; ++i) if (names[i] == s.animClip) cur = i;
+    const bool missing = s.animClip[0] && !cur;
+    if (missing) { cur = names.size(); names.push_back(s.animClip); }   // nome errado continua a vista
+    std::vector<std::string> shown = names;
+    if (missing) shown.back() += std::string(" ") + T("(missing)");
+    drop(T("Animation clip"), std::move(shown), cur, [names = std::move(names), set = std::move(set)](std::size_t i) {
+        set(i == 0 || i >= names.size() ? std::string() : names[i]);
+    });
+}
+
 void InspectorPanel::spriteSection() {
     const SpriteRenderer& s = *ctx_.sprite;
     if (!beginSection(im::Section::SpriteRenderer, T("Sprite"))) return;
@@ -677,6 +693,11 @@ void InspectorPanel::spriteSection() {
             sync();
         }
     });
+    assetRowStr(T("Sprite file"), editor::AssetKind::Sprite, s.spriteFile(), [this](const std::string& rel) { if (hooks_.setSpriteFile) hooks_.setSpriteFile(rel); });
+    if (!s.hasSpriteFile() && s.textureId) {
+        button(ctrlX_, T("Create sprite file"), [this] { if (hooks_.createSpriteFile) hooks_.createSpriteFile(); }, Metrics::kButtonW + 60.f);
+        nextRow();
+    }
     sliderVal(T("Red"), s.color[0], {0.f, 1.f}, [spritePtr, sync](float v) {
         if (SpriteRenderer* sp = spritePtr()) { sp->color[0] = v; sync(); }
     });
@@ -728,8 +749,7 @@ void InspectorPanel::spriteSection() {
                       sync();
                   }
               });
-    // Animacao (Q-213): nome do clipe criado no Sprite Editor; o Play anima o sprite com o clipe do <imagem>.sprite.json.
-    textRowVal(T("Animation clip"), s.animClip, [spritePtr, sync](const std::string& v) {
+    spriteAnimRow(s, [spritePtr, sync](const std::string& v) {
         if (SpriteRenderer* sp = spritePtr()) {
             std::snprintf(sp->animClip, sizeof sp->animClip, "%s", v.c_str());
             sync();
@@ -741,6 +761,8 @@ void InspectorPanel::spriteSection() {
     sliderVal(T("Animation speed"), s.animSpeed, {0.f, 4.f}, [spritePtr, sync](float v) {
         if (SpriteRenderer* sp = spritePtr()) { sp->animSpeed = v; sync(); }
     });
+    check(T("Use frame pivot"), s.framePivot, [spritePtr](bool on) { if (SpriteRenderer* sp = spritePtr()) sp->framePivot = on; });
+    check(T("Use frame collider"), s.frameCollider, [spritePtr](bool on) { if (SpriteRenderer* sp = spritePtr()) sp->frameCollider = on; });
     button(ctrlX_, T("Generate image"), [this] { if (hooks_.generateSpriteImage) hooks_.generateSpriteImage(); }, Metrics::kButtonW + 40.f);
     nextRow();
     endSection();

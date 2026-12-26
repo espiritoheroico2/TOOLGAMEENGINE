@@ -2,8 +2,10 @@
 
 // Cores derivadas da paleta em uso (Configuracoes > Appearance) para janelas e barras. Um lugar so: o painel
 // refaz as suas cores a partir daqui a cada quadro, entao trocar o tema repinta tudo (antes cada painel tinha
-// cores fixas e so as molduras mudavam). Sem dependencia de SpriteUI, para o teste rodar sem janela.
+// cores fixas e so as molduras mudavam). Da SpriteUI so o cabecalho ColorContrast.hpp, para o teste rodar sem janela.
 #include "sui_palette.hpp"
+
+#include "SpriteUi/Core/ColorContrast.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -36,20 +38,15 @@ inline Rgb WithAlpha(Rgb c, float a) {
   return c;
 }
 
-// Luminancia relativa (WCAG) de uma cor sRGB e razao de contraste entre duas cores (1..21).
-inline float Luminance(const Rgb& c) {
-  auto lin = [](float v) { return v <= 0.03928f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
-  return 0.2126f * lin(c.r) + 0.7152f * lin(c.g) + 0.0722f * lin(c.b);
-}
-inline float Contrast(const Rgb& a, const Rgb& b) {
-  const float la = Luminance(a), lb = Luminance(b);
-  return (std::max(la, lb) + 0.05f) / (std::min(la, lb) + 0.05f);
-}
+// Contraste WCAG: a conta mora na SpriteUI (ColorContrast.hpp); aqui so a troca de tipo.
+inline ToolEngine::SpriteUi::Vec4 ToVec4(const Rgb& c) { return {c.r, c.g, c.b, c.a}; }
+inline float Luminance(const Rgb& c) { return ToolEngine::SpriteUi::RelativeLuminance(ToVec4(c)); }
+inline float Contrast(const Rgb& a, const Rgb& b) { return ToolEngine::SpriteUi::ContrastRatio(ToVec4(a), ToVec4(b)); }
 
 // Puxa `fg` para `toward` (em passos) ate o contraste com `bg` chegar a `minRatio`; sem ajuste se ja cumpre.
-inline Rgb EnsureContrast(Rgb fg, const Rgb& bg, const Rgb& toward, float minRatio) {
-  for (int i = 0; i < 12 && Contrast(fg, bg) < minRatio; ++i) fg = palette::mixRgb(fg, toward, 0.25f);
-  return fg;
+inline Rgb EnsureContrast(const Rgb& fg, const Rgb& bg, const Rgb& toward, float minRatio) {
+  const ToolEngine::SpriteUi::Vec4 v = ToolEngine::SpriteUi::EnsureContrast(ToVec4(fg), ToVec4(bg), ToVec4(toward), minRatio);
+  return Rgb{v.x, v.y, v.z, v.w};
 }
 
 // Deriva todas as cores da paleta `p` misturando painel, superficie, texto e destaque em proporcoes fixas.

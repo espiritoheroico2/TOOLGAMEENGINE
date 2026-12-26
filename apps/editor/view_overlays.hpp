@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -170,7 +171,7 @@ inline void buildParticles(Editor& ed, const tool::Camera& cam, sui::Box area, t
 
 // UI do jogo de uma camera: desenha os Canvas que pertencem a camEnt dentro da celula. Cada canvas se posiciona na
 // area da camera (ancora e tamanho do layout); os elementos sao fracoes do canvas. Os botoes viram acertos na
-// celula (com a cor de hover/pressionado vinda de hoverIdx/pressedIdx, indices de botao da celula).
+// celula (com a cor de hover/pressionado vinda de hoverIdx/pressed, indices de botao da celula).
 // Liga o decodificador de imagens do editor (image_io, PNG/JPEG via stb) ao cache de texturas do pintor, uma vez.
 // O aviso de arquivo ausente sai no log uma unica vez por arquivo (o cache lembra a falha).
 inline void bindCanvasImageLoader() {
@@ -199,7 +200,7 @@ inline std::string canvasImagePath(Editor& ed, const UiElem& it) { return canvas
 
 // Um canvas no retangulo r (pixels de janela): fundo, borda e elementos (fracoes do canvas). Os botoes viram acertos
 // em cell.hits quando interactive; a previa da Scene desenha sem acertos.
-inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool interactive, int hoverIdx, int pressedIdx,
+inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool interactive, int hoverIdx, std::span<const int> pressed,
                        gp::Cell& cell) {
   view::ShapeList& out = cell.overlay;
   bindCanvasImageLoader();
@@ -268,7 +269,7 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
       case UiKind::Button: {
         const int k2 = static_cast<int>(cell.hits.size());
         cell.hits.push_back({a, b, it.action});
-        const bool hov = interactive && hoverIdx == k2, down = interactive && pressedIdx == k2;
+        const bool hov = interactive && hoverIdx == k2, down = interactive && std::find(pressed.begin(), pressed.end(), k2) != pressed.end();
         const float m = down ? 0.7f : hov ? 1.15f : 1.f;
         const float tint[4] = {std::min(1.f, it.color[0] * m), std::min(1.f, it.color[1] * m), std::min(1.f, it.color[2] * m), it.color[3]};
         if (!imgPath.empty()) {   // imagem de fundo no lugar da forma (sem raio: o recorte do SDL e so retangular)
@@ -290,7 +291,7 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
 
 // UI do jogo de uma camera: os Canvas visiveis no jogo que pertencem a camEnt. Cada canvas se posiciona na area da
 // camera (ancora e tamanho do layout, com cache); os elementos sao fracoes do canvas.
-inline void buildUi(Editor& ed, tool::Entity camEnt, sui::Box area, bool interactive, int hoverIdx, int pressedIdx, gp::Cell& cell) {
+inline void buildUi(Editor& ed, tool::Entity camEnt, sui::Box area, bool interactive, int hoverIdx, std::span<const int> pressed, gp::Cell& cell) {
   tool::World& w = ed.scene.world();
   const auto* cn = w.get<Name>(camEnt);
   w.each<CanvasComp>([&](tool::Entity ce, CanvasComp& cv) {
@@ -303,7 +304,7 @@ inline void buildUi(Editor& ed, tool::Entity camEnt, sui::Box area, bool interac
     // O canvas se calcula na area da camera; refaz so quando o layout ou a area mudam (cache).
     tool::canvas::Refresh(cv.cache, cv.layout, {area.w, area.h}, kDesignRef);
     const tool::canvas::Rect& r = cv.cache.rect;
-    drawCanvas(ed, cv, {area.x + r.x, area.y + r.y, r.w, r.h}, interactive, hoverIdx, pressedIdx, cell);
+    drawCanvas(ed, cv, {area.x + r.x, area.y + r.y, r.w, r.h}, interactive, hoverIdx, pressed, cell);
   });
 }
 
@@ -315,7 +316,9 @@ inline void buildCanvasPreview(Editor& ed, sui::Box area, view::ShapeList& out) 
   w.each<CanvasComp>([&](tool::Entity ce, CanvasComp& cv) {
     if (!cv.showInScene || w.has<Inactive>(ce)) return;   // olho desligado: some da previa da Scene tambem
     const canvas_edit::Box b = canvas_edit::boxFor(cv.layout, area.w, area.h, kDesignRef);
-    drawCanvas(ed, cv, {area.x + b.x, area.y + b.y, b.w, b.h}, false, -1, -1, scratch);
+    const std::size_t first = scratch.overlay.shapes().size();
+    drawCanvas(ed, cv, {area.x + b.x, area.y + b.y, b.w, b.h}, false, -1, {}, scratch);
+    if (const float f = ed.spotlight.factor(w, ce); f < 1.f) scratch.overlay.fadeFrom(first, f);
   });
   out.append(scratch.overlay);
 }
@@ -519,7 +522,7 @@ inline void buildPhysics(Editor& ed, const vm::Projection& proj, view::ShapeList
   constexpr float kCellSize = 8.f;
   constexpr int kMaxIndividual = 512;
   const float maxDistSq = totalPhys > 512 ? (60.f * 60.f) : (250.f * 250.f);
-  const tool::Vec3 eye = ed.sceneCamera().eye;
+  const tool::Vec3 eye = ed.view.sceneCamera(ed.sceneInfo.render.drawDistance).eye;
 
   struct GroupBox { float minX, minY, minZ, maxX, maxY, maxZ; };
   std::unordered_map<std::uint64_t, GroupBox> staticGroups;

@@ -2,6 +2,8 @@
 
 > Reestruturado em 23/12/2026 no [modelo de plano](MODELO_DE_PLANO.md). Este plano é o dono do assunto animação. A ordem entre planos fica no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O diagnóstico e o desenho antigos (timeline, skinning na GPU, API de script) estão na [versão antiga](../finalizados/planos_antes_2026-12-23/10_PLANO_ANIMACAO.md). Conferido lendo o código; nada foi compilado nem visto na tela.
 
+> **Transferido em 24/12/2026:** as animações de **sprite** (vários clipes no mesmo objeto, comandos de script, arquivo único) estão no [plano 21](21_PLANO_JOGOS_2D_CANVAS_E_CAMADAS.md). Aqui fica a animação de ossos.
+
 ## 1. Objetivo
 
 Importar um personagem glTF com esqueleto e vê-lo animado no Play. Depois, e só depois, ganhar ferramentas de autoria.
@@ -20,7 +22,7 @@ Importar um personagem glTF com esqueleto e vê-lo animado no Play. Depois, e s�
 
 | Item | Situação | Onde |
 |---|---|---|
-| Animação de sprite por quadros | Funciona no Play | `sprite_anim.hpp`, `Editor::tickSpriteAnims` |
+| Animação de sprite por quadros | Funciona no Play | `sprite_play.cpp`, `Editor::tickSpriteAnims`; vários clipes e folhas no `.toolsprite` |
 | Animator Graph (estados e blend) | Funciona no Play, só em `pos`, `rot` e `scale` | `engine/anim/runtime.hpp`, `anim_play.hpp`, `animator_graph_panel.hpp` |
 | Rig com skinning na CPU | Funciona no Play; ossos giram por parâmetros `bone:<i>.rx/ry/rz` | `engine/anim/rig.hpp`, `rig_play.hpp` |
 | Keyframes (`.toolanim`) | Há runtime; não há editor de chaves | `clip.hpp` |
@@ -45,7 +47,7 @@ A1 a A5 são a etapa H6 do plano 14 (ordem 9 da fila). A0 não depende de nada.
 
 | Ordem | Etapa | Situação | Tam. | Libera |
 |---:|---|---|---|---|
-| 1 | A0. Pivô do recorte no Play | Não feito | P | Sprite sem tremor |
+| 1 | A0. Pivô do recorte no Play | Feito em 24/12, pela opção "Usar pivô do quadro" do objeto ([plano 21](21_EXECUCAO.md)) | P | Sprite sem tremor |
 | 2 | A1. Ler esqueleto e pesos do glTF | Não feito | M | A2 |
 | 3 | A2. Ler animações e usar quaternion | Não feito | M | A3 |
 | 4 | A3. Clipe mexe osso | Não feito | M | A4 |

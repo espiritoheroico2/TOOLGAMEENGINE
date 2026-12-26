@@ -1,5 +1,6 @@
 // Teste do atributo //[visible] (script_vars.hpp): leitura das declaracoes, tipos, sincronizacao com o Inspector,
 // troca do literal no texto do script e ida e volta no JSON da cena. Sem janela. Roda como Editor.ScriptVars.
+#include "scene_components_cases.hpp"
 #include "script_vars.hpp"
 
 #include <cmath>
@@ -103,6 +104,10 @@ int main() {
   ScriptVars rv; (void)syncScriptVars(rv, rd);
   std::snprintf(rv.items[0].text, sizeof rv.items[0].text, "%s", "Player");
   check(applyScriptVars(rsrc, rv).find("let target = \"Player\";") != std::string::npos, "dropped reference reaches the script as a string");
+
+  scene_components_cases::everyComponentIsClassified(check);
+  scene_components_cases::duplicateKeepsEverySavedComponent([](tool::World& w, tool::Entity e, const tool::TagMask& skip) { return cloneEntity(w, e, skip); }, check);
+  scene_components_cases::sceneFileIsIdentical(check);
 
   if (g_fail == 0) std::printf("OK: script_vars\n");
   return g_fail == 0 ? 0 : 1;

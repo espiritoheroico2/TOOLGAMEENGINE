@@ -81,10 +81,22 @@ inline constexpr float kTextScaleMax = 1.6f;
     return softwareApi ? 0.5f : 1.0f;
 }
 
-// Modo "Game resolution": 0 acompanha a janela; 1 a 4 sao tamanhos fixos; 5 e personalizado.
-inline constexpr int kResolutionCustom = 5;
-inline constexpr int kFixedSizeCount = 4;
-inline constexpr int kFixedSizes[kFixedSizeCount][2] = {{640, 360}, {1280, 720}, {1920, 1080}, {2560, 1440}};
+// Modo "Game resolution": 0 acompanha a janela; 1 a 5 sao tamanhos fixos; 6 e personalizado.
+inline constexpr int kResolutionCustom = 6;
+inline constexpr int kFixedSizeCount = 5;
+inline constexpr int kFixedSizes[kFixedSizeCount][2] = {{640, 360}, {1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+inline constexpr const char* kFixedSizeNames[kFixedSizeCount] = {"", " (HD)", " (Full HD)", " (QHD)", " (4K)"};
+
+// Formato da tela do jogo. 0 = livre (o da janela).
+inline constexpr int kScreenShapeCount = 4;
+inline constexpr int kScreenShapes[kScreenShapeCount][2] = {{0, 0}, {16, 9}, {16, 10}, {9, 16}};
+inline constexpr const char* kScreenShapeNames[kScreenShapeCount] = {"Free", "16:9", "16:10", "9:16"};
+
+// Tela do jogo: vai no project.json, entao o jogo exportado abre com o mesmo formato.
+struct GameScreen {
+    int shape = 0;
+    int resMode = 0, customW = 1280, customH = 720;
+};
 
 // Tamanho personalizado prendido em 160 a 3840 (largura) e 90 a 2160 (altura).
 inline constexpr int kCustomWidthMin = 160;
@@ -93,10 +105,16 @@ inline constexpr int kCustomHeightMin = 90;
 inline constexpr int kCustomHeightMax = 2160;
 
 // Tamanho fixo escolhido. Devolve false quando o modo acompanha a janela (nesse caso w e h nao mudam).
-[[nodiscard]] inline bool FixedGameSize(int mode, int customWidth, int customHeight, int& width, int& height) noexcept {
+// O lado maior vem da lista e o menor vem do formato: Full HD em 9:16 e 1080 x 1920, em 16:10 e 1920 x 1200.
+[[nodiscard]] inline bool FixedGameSize(int mode, int customWidth, int customHeight, int& width, int& height, int shape = 0) noexcept {
     if (mode >= 1 && mode <= kFixedSizeCount) {
         width = kFixedSizes[mode - 1][0];
         height = kFixedSizes[mode - 1][1];
+        if (shape > 0 && shape < kScreenShapeCount) {
+            const int a = kScreenShapes[shape][0], b = kScreenShapes[shape][1], side = width;
+            width = a >= b ? side : side * a / b;
+            height = a >= b ? side * b / a : side;
+        }
         return true;
     }
     if (mode == kResolutionCustom) {
@@ -105,6 +123,14 @@ inline constexpr int kCustomHeightMax = 2160;
         return true;
     }
     return false;
+}
+
+// Formato que recorta a area do jogo. false: livre, ou tamanho personalizado (que ja traz o proprio formato).
+[[nodiscard]] inline bool ScreenShape(const GameScreen& s, float& w, float& h) noexcept {
+    if (s.shape <= 0 || s.shape >= kScreenShapeCount || s.resMode == kResolutionCustom) return false;
+    w = static_cast<float>(kScreenShapes[s.shape][0]);
+    h = static_cast<float>(kScreenShapes[s.shape][1]);
+    return true;
 }
 
 // Qualidade de sombra: 0 = 512, 1 = 1024, 2 = 2048, 3 = 4096. Resolucao fora dos degraus cai no degrau de cima.

@@ -2,7 +2,9 @@
 #include "editor_play.hpp"
 #include "follow_target_cache.hpp"
 #include "editor_hier.hpp"
+#include "physics2d_events.hpp"
 #include "physics_links_internal.hpp"
+#include "play_body_active.hpp"
 #include "play_body_sync.hpp"
 
 #include <cstring>
@@ -111,6 +113,8 @@ void Editor::pushVoxelChunkPhysics(tool::Entity e, const VoxelChunk& chunk, cons
                   (first + count * 0.5f) * cell * t.scale[1],
                   (z + 0.5f) * cell * t.scale[2]};
       play.ents.push_back(e); play.tf.push_back(baseNt); play.rb.push_back(staticRb); play.col.push_back(c);
+      play.dead.push_back(0); play.culled.push_back(0); play.wasSleeping.push_back(0);
+      play.voxelOwners.insert(e.index);
     }
   }
 }
@@ -123,8 +127,14 @@ void buildPhysics2D(tool::World& w, Physics2DRuntime& p2, const PhysicsSettings&
   p2.world->gravity = {ps.gravity[0], ps.gravity[1]};
   p2.world->fixedDt = 1.f / static_cast<float>(ps.stepHz);
   p2.world->solverIterations = ps.solverIterations;
-  w.each<RigidBody2DComp, Transform>([&](tool::Entity e, RigidBody2DComp& r, Transform& t) {
+  addBodies2D(w, p2);
+  p2.built = ps.enabled && !p2.ents.empty();
+}
+
+void addBodies2D(const tool::World& w, Physics2DRuntime& p2) {
+  w.eachRead<RigidBody2DComp, Transform>([&](tool::Entity e, const RigidBody2DComp& r, const Transform& t) {
     if (w.has<Inactive>(e)) return;
+    if (const auto had = p2.indexOf.find(e.index); had != p2.indexOf.end() && p2.ents[had->second] == e) return;
     Newtoon::Transform2D tf;
     tf.position = {t.pos[0], t.pos[1]};
     tf.rotation = t.rot[2] * kDeg2Rad;                       // rot[2] e o giro em torno do Z (graus), igual a tela 2D
@@ -133,19 +143,35 @@ void buildPhysics2D(tool::World& w, Physics2DRuntime& p2, const PhysicsSettings&
     c.type = r.shape == 1 ? Newtoon::ShapeType2D::Circle : Newtoon::ShapeType2D::Box;
     c.halfExtents = {r.halfExtents[0], r.halfExtents[1]};
     c.radius = r.radius;
+    c.isTrigger = r.sensor;
     Newtoon::Rigidbody2D b;
     Newtoon::SetMassFromShape2D(b, c, r.mass);               // mass 0 = estatico (inverseMass 0)
-    b.gravityScale = r.gravityScale; b.linearDamping = r.linearDamping; b.freezeRotation = r.freezeRotation;
+    b.gravityScale = r.gravityScale; b.linearDamping = r.linearDamping; b.lockedAxes = r.lockedAxes;
     p2.indexOf[e.index] = static_cast<uint32_t>(p2.ents.size());
     p2.ents.push_back(e); p2.tf.push_back(tf); p2.rb.push_back(b); p2.col.push_back(c);
   });
-  p2.built = ps.enabled && !p2.ents.empty();
 }
 
 // Passo 2D do quadro: simula no passo fixo e grava a pose de render (interpolada) nos Transforms (x, y e giro Z).
 // O Z do objeto nao muda: a fisica 2D so atua no plano XY.
+// Objeto desativado sai da fisica (nao colide nem cai) e volta de onde parou quando e ligado.
+static void syncActive2D(const tool::World& w, Physics2DRuntime& p2) {
+  bool changed = false;
+  for (size_t i = 0; i < p2.ents.size(); ++i) {
+    const bool on = w.alive(p2.ents[i]) && !w.has<Inactive>(p2.ents[i]);
+    changed |= on != p2.col[i].enabled;
+    p2.col[i].enabled = on;
+  }
+  // Quem dormia em cima do que sumiu tem de cair; quem voltou tem de andar.
+  for (size_t i = 0; i < p2.ents.size(); ++i) {
+    if (!p2.col[i].enabled) p2.rb[i].isSleeping = true;
+    else if (changed) p2.rb[i].WakeUp();
+  }
+}
+
 void stepPhysics2D(tool::World& w, Physics2DRuntime& p2, float dt) {
   if (!p2.built || !p2.world) return;
+  syncActive2D(w, p2);
   p2.world->Simulate(p2.tf, p2.rb, p2.col, dt);
   p2.world->GetInterpolatedTransforms(p2.tf, p2.renderTf);
   applyBodyShift(p2.shift, p2.world->stats.steps, p2.world->Alpha(), p2.renderTf);
@@ -174,6 +200,7 @@ uint16_t bodyMaterial(Newtoon::PhysicsWorld& world, float friction, float bounci
 void pushBody(PlayRuntime& play, tool::Entity e, const Newtoon::Transform& pose, const Newtoon::Rigidbody& r, const Newtoon::Collider& c) {
   play.registerBodyHandle(e, static_cast<uint32_t>(play.ents.size()));
   play.ents.push_back(e); play.tf.push_back(pose); play.rb.push_back(r); play.col.push_back(c);
+  play.dead.push_back(0); play.culled.push_back(0); play.wasSleeping.push_back(0);
 }
 }  // namespace
 
@@ -183,7 +210,15 @@ void addPhysicsBody(PlayRuntime& play, tool::Entity e, const PhysicsComp& p, con
   Newtoon::Rigidbody r;
   if (p.body == 1) Newtoon::SetMassFromShape(r, c, p.mass); else { r.inverseMass = 0.f; r.inverseInertiaLocal = {0, 0, 0}; r.isKinematic = (p.body == 2); }
   r.useGravity = p.useGravity; r.gravityScale = p.gravityScale; r.linearDamping = p.linearDamping; r.angularDamping = p.angularDamping;
-  r.freezeRotation = p.freezeRotation; r.useCCD = p.ccd; r.overrideGravity = p.overrideGravity; r.gravity = {p.gravity[0], p.gravity[1], p.gravity[2]};
+  r.lockedAxes = p.lockedAxes; r.useCCD = p.ccd; r.overrideGravity = p.overrideGravity; r.gravity = {p.gravity[0], p.gravity[1], p.gravity[2]};
+  pushBody(play, e, pose, r, c);
+}
+
+void addSolidBody(PlayRuntime& play, tool::Entity e, const SolidBodyComp& sb, const Newtoon::Transform& pose, Newtoon::Collider c) {
+  c.isTrigger = sb.trigger;
+  c.materialId = bodyMaterial(play.world, sb.friction, sb.bounciness);
+  Newtoon::Rigidbody r;
+  r.inverseMass = 0.f; r.inverseInertiaLocal = {0, 0, 0}; r.useGravity = false;
   pushBody(play, e, pose, r, c);
 }
 
@@ -217,14 +252,11 @@ void Editor::startPhysics() {
     if (w.has<Inactive>(e) || physics_links::isRagdollMember(play, e)) return;
     addPhysicsBody(play, e, p, {{t.pos[0], t.pos[1], t.pos[2]}, eulerToQuat(t.rot)}, colliderFor(e));
   });
-  physics_links::addRagdollBodies(*this);
+  for (const auto& doll : play.links.ragdolls) physics_links::addRagdollBodies(*this, doll);
   // Corpos solidos estaticos leves (SolidBodyComp): entram direto na BVH4 estatica (inverseMass = 0, sem simulacao dinamica).
   w.each<SolidBodyComp, Transform>([&](tool::Entity e, SolidBodyComp& sb, Transform&) {
     if (w.has<Inactive>(e) || w.has<PhysicsComp>(e) || play.resolveBody(e) >= 0) return;
-    Newtoon::Collider c = colliderFor(e); c.isTrigger = sb.trigger;
-    c.materialId = bodyMaterial(play.world, sb.friction, sb.bounciness);
-    Newtoon::Rigidbody staticRb; staticRb.inverseMass = 0.f; staticRb.inverseInertiaLocal = {0, 0, 0}; staticRb.useGravity = false;
-    pushBody(play, e, physics_links::poseOf(*this, e), staticRb, c);
+    addSolidBody(play, e, sb, physics_links::poseOf(*this, e), colliderFor(e));
   });
   // Cada coluna vertical de blocos solidos vira uma caixa estatica. Isso conserva os vazios do chunk sem criar
   // um corpo por bloco; os indices duplicados em `play.ents` apontam de volta para o chunk dono.
@@ -232,176 +264,200 @@ void Editor::startPhysics() {
     if (w.has<Inactive>(e) || chunk.cell <= 0.f) return;
     pushVoxelChunkPhysics(e, chunk, t);
   });
-  play.dead.assign(play.ents.size(), 0);
-  play.culled.assign(play.ents.size(), 0);
-  play.wasSleeping.assign(play.ents.size(), 0);
   play.culledCount = 0;
   if (!play.ents.empty() && ps.enabled) { play.world.Rebuild(play.tf, play.rb, play.col); play.built = true; }
   buildPhysicsLinks(*this);
   buildPhysics2D(w, play.phys2d, ps);
+  markPlayBodiesSynced(*this);
 }
 
-void Editor::stepPlay(float dt) {
-  auto& w = scene.world();
-  dt = std::clamp(dt, 0.f, 0.1f);
-  // 1) entrada
-  if (!injectInput) sampler.sample(rawInput, !uiTyping);   // injectInput: os testes escrevem rawInput direto
-  input.update(rawInput);
-  auto schemeOf = [&](int player) { return static_cast<size_t>(std::clamp(player, 1, 8) - 1); };
-  auto bodyOf = [&](tool::Entity e) -> int { return play.resolveBody(e); };
-  // 2) Tools
+namespace {
+void runCollisionTool(Editor& ed, const ToolItem& it, tool::Entity self, tool::Entity other) {
+  const auto& cw = std::as_const(ed.scene.world());
+  if (it.target[0]) {   // filtro por tag
+    const auto tag = ed.scene.tags().find(it.target);
+    if (tag == tool::kInvalidIndex || !cw.tagMask(other).test(tag)) return;
+  }
+  const Name* ns = cw.get<Name>(self); const Name* no = cw.get<Name>(other);
+  if (it.mode == 0) tool::logInfo(std::string("Collision: ") + (ns ? ns->text : "?") + " hit " + (no ? no->text : "?"));
+  else if (it.mode == 1) ed.play.destroyQueue.push_back(other);
+  else if (it.mode == 2) ed.play.destroyQueue.push_back(self);
+  else if (it.mode == 3) {   // quica: a = velocidade vertical (m/s)
+    const float up[3] = {0.f, (it.a > 0.f ? it.a : 5.f) * bodyMass(ed.play, self), 0.f};
+    addBodyImpulse(ed.play, self, up);
+  } else if (it.mode == 4) ed.narrPending.push_back(std::string("enter:") + (no ? no->text : "?"));   // gatilho do Narrative
+}
+
+// Tool "On Collision" dos dois mundos. Objeto apagado neste mesmo quadro e pulado dos dois lados.
+void runCollisionTools(Editor& ed, const std::vector<BodyContact>& contacts) {
+  const auto& cw = std::as_const(ed.scene.world());
+  for (const BodyContact& c : contacts) {
+    if (!c.enter || !cw.alive(c.self) || !cw.alive(c.other)) continue;
+    const auto* tools = cw.get<ToolsComp>(c.self);
+    for (int i = 0; tools && i < tools->count; ++i)
+      if (tools->items[i].enabled && tools->items[i].kind == static_cast<int>(ToolKind::OnCollision)) runCollisionTool(ed, tools->items[i], c.self, c.other);
+  }
+}
+
+void applyEntityTool(Editor& ed, tool::Entity e, const ToolItem& it, const std::vector<tool::Entity>& cams, float dt,
+                     Newtoon::Rigidbody* rb, int bi, const Transform& ct0, Transform& nt) {
+  auto& w = ed.scene.world();
   const auto& cw = std::as_const(w);
-  const auto cams = principalCameras();
+  auto& play = ed.play;
+  const size_t scheme = static_cast<size_t>(std::clamp(it.player, 1, 8) - 1);
+  const bool dyn = rb && rb->IsDynamic();
+  switch (static_cast<ToolKind>(it.kind)) {
+    case ToolKind::Jump: { // a = altura do pulo (m), b = 1 permite pular no ar
+      if (!dyn || !ed.inputMap.pressed(ed.input, scheme, it.action)) break;
+      if (it.b == 0.f && !rb->grounded) break;
+      const Newtoon::Vec3 g = rb->overrideGravity ? rb->gravity : play.world.gravity; const float gm = std::max(0.1f, g.Magnitude());
+      const Newtoon::Vec3 up = gm > 0.01f ? Newtoon::Vec3{-g.x / gm, -g.y / gm, -g.z / gm} : Newtoon::Vec3{0, 1, 0};
+      const float h = it.a > 0.f ? it.a : 1.5f, v = std::sqrt(2.f * gm * h);
+      const float cancel = Newtoon::Dot(rb->velocity, up); if (cancel < 0.f) rb->velocity -= up * cancel; // pulo sempre sai com a mesma altura
+      rb->AddImpulse(up * (v / rb->inverseMass)); rb->grounded = false;
+      if (bi >= 0) { play.wasSleeping[static_cast<size_t>(bi)] = 0; play.world.NotifyBodyAwake(static_cast<Newtoon::Entity>(bi)); }
+    } break;
+    case ToolKind::Move: { // action = eixo X, target = eixo Y (frente), a = velocidade (m/s), b = 1 vira para a direcao, mode 1 = relativo a camera
+      const float ax = ed.inputMap.axis(ed.input, scheme, it.action), ay = ed.inputMap.axis(ed.input, scheme, it.target);
+      float mx = ax, mz = -ay; const float len = std::sqrt(mx * mx + mz * mz); if (len > 1.f) { mx /= len; mz /= len; }
+      if (it.mode == 1 && !cams.empty()) {
+        const tool::Entity cam = cams[std::min(scheme, cams.size() - 1)];   // split-screen: cada jogador usa a sua camera
+        if (const auto* ct = cw.get<Transform>(cam)) { const float camYaw = ct->rot[1] * kDeg2Rad, cs = std::cos(camYaw), sn = std::sin(camYaw); const float rx = mx * cs + mz * sn, rz = -mx * sn + mz * cs; mx = rx; mz = rz; }
+      }
+      const float speed = it.a > 0.f ? it.a : 5.f;
+      if (dyn) { const float k = std::min(1.f, 12.f * dt); rb->velocity.x += (mx * speed - rb->velocity.x) * k; rb->velocity.z += (mz * speed - rb->velocity.z) * k; if (len > 0.01f) { rb->WakeUp(); play.wasSleeping[static_cast<size_t>(bi)] = 0; play.world.NotifyBodyAwake(static_cast<Newtoon::Entity>(bi)); } }
+      else {
+        const float dx = mx * speed * dt, dz = mz * speed * dt;
+        if (dx != 0.f || dz != 0.f) {
+          nt.pos[0] += dx; nt.pos[2] += dz;
+          if (bi >= 0) placeBody(play, bi, nt.pos, nullptr);
+        }
+      }
+      if (it.b != 0.f && len > 0.1f) nt.rot[1] = std::atan2(-mx, -mz) / kDeg2Rad;
+      if (it.b != 0.f && dyn && len > 0.1f) { rb->angularVelocity = {}; placeBody(play, bi, nullptr, nt.rot); }
+    } break;
+    case ToolKind::FollowTarget: { // target = nome do objeto; (a,b,c) = deslocamento; d = suavizacao (0 = grude); mode 1 = tambem olha para o alvo
+      const tool::Entity tgt = followTargetNameCache().resolve(cw, e, follow_detail::boundedNameView(it.target));
+      const Transform* tt = w.alive(tgt) ? cw.get<Transform>(tgt) : nullptr; if (!tt) break;
+      const float want[3] = {tt->pos[0] + it.a, tt->pos[1] + it.b, tt->pos[2] + it.c};
+      const float k = it.d > 0.f ? 1.f - std::exp(-it.d * dt) : 1.f;
+      for (int a = 0; a < 3; ++a) nt.pos[a] += (want[a] - nt.pos[a]) * k;
+      if (it.mode == 1) { const tool::Vec3 d = tool::normalize(tool::Vec3{tt->pos[0] - nt.pos[0], tt->pos[1] - nt.pos[1], tt->pos[2] - nt.pos[2]});
+        nt.rot[0] = std::asin(std::clamp(d.y, -1.f, 1.f)) / kDeg2Rad; nt.rot[1] = std::atan2(-d.x, -d.z) / kDeg2Rad; nt.rot[2] = 0.f; }
+      if (bi >= 0 && !dyn && (std::memcmp(nt.pos, ct0.pos, sizeof nt.pos) != 0 || std::memcmp(nt.rot, ct0.rot, sizeof nt.rot) != 0)) placeBody(play, bi, nt.pos, nt.rot);
+    } break;
+    case ToolKind::Spin: { // (a,b,c) = graus por segundo em X/Y/Z
+      if (dyn) { rb->angularVelocity = {it.a * kDeg2Rad, it.b * kDeg2Rad, it.c * kDeg2Rad}; rb->WakeUp(); if (bi >= 0) { play.wasSleeping[static_cast<size_t>(bi)] = 0; play.world.NotifyBodyAwake(static_cast<Newtoon::Entity>(bi)); } }
+      else if (it.a != 0.f || it.b != 0.f || it.c != 0.f) {
+        nt.rot[0] += it.a * dt; nt.rot[1] += it.b * dt; nt.rot[2] += it.c * dt;
+        if (bi >= 0) placeBody(play, bi, nullptr, nt.rot);
+      }
+    } break;
+    default: break; // OnCollision (abaixo, apos a fisica)
+  }
+}
+
+void stepPlayTools(Editor& ed, const std::vector<tool::Entity>& cams, float dt) {
+  auto& w = ed.scene.world();
+  const auto& cw = std::as_const(w);
+  syncPlayBodies(ed);
   w.eachRead<ToolsComp>([&](tool::Entity e, const ToolsComp& tl) {
     if (w.has<Inactive>(e) || !w.isSimulating(e)) return; // fora da simulacao (culling): nao acorda o corpo nem move
     const Transform* ct0 = cw.get<Transform>(e);
     if (!ct0) return;
     Transform nt = *ct0;
-    const int bi = bodyOf(e); Newtoon::Rigidbody* rb = bi >= 0 ? &play.rb[static_cast<size_t>(bi)] : nullptr;
-    const bool dyn = rb && rb->IsDynamic();
-    for (int i = 0; i < tl.count; ++i) {
-      const ToolItem& it = tl.items[i]; if (!it.enabled) continue;
-      switch (static_cast<ToolKind>(it.kind)) {
-        case ToolKind::Jump: { // a = altura do pulo (m), b = 1 permite pular no ar
-          if (!dyn || !inputMap.pressed(input, schemeOf(it.player), it.action)) break;
-          if (it.b == 0.f && !rb->grounded) break;
-          const Newtoon::Vec3 g = rb->overrideGravity ? rb->gravity : play.world.gravity; const float gm = std::max(0.1f, g.Magnitude());
-          const Newtoon::Vec3 up = gm > 0.01f ? Newtoon::Vec3{-g.x / gm, -g.y / gm, -g.z / gm} : Newtoon::Vec3{0, 1, 0};
-          const float h = it.a > 0.f ? it.a : 1.5f, v = std::sqrt(2.f * gm * h);
-          const float cancel = Newtoon::Dot(rb->velocity, up); if (cancel < 0.f) rb->velocity -= up * cancel; // pulo sempre sai com a mesma altura
-          rb->AddImpulse(up * (v / rb->inverseMass)); rb->grounded = false;
-          if (bi >= 0) { play.wasSleeping[static_cast<size_t>(bi)] = 0; play.world.NotifyBodyAwake(static_cast<Newtoon::Entity>(bi)); }
-        } break;
-        case ToolKind::Move: { // action = eixo X, target = eixo Y (frente), a = velocidade (m/s), b = 1 vira para a direcao, mode 1 = relativo a camera
-          const float ax = inputMap.axis(input, schemeOf(it.player), it.action), ay = inputMap.axis(input, schemeOf(it.player), it.target);
-          float mx = ax, mz = -ay; const float len = std::sqrt(mx * mx + mz * mz); if (len > 1.f) { mx /= len; mz /= len; }
-          if (it.mode == 1 && !cams.empty()) { if (const auto* ct = cw.get<Transform>(cams[0])) { const float camYaw = ct->rot[1] * kDeg2Rad, cs = std::cos(camYaw), sn = std::sin(camYaw); const float rx = mx * cs + mz * sn, rz = -mx * sn + mz * cs; mx = rx; mz = rz; } }
-          const float speed = it.a > 0.f ? it.a : 5.f;
-          if (dyn) { const float k = std::min(1.f, 12.f * dt); rb->velocity.x += (mx * speed - rb->velocity.x) * k; rb->velocity.z += (mz * speed - rb->velocity.z) * k; if (len > 0.01f) { rb->WakeUp(); play.wasSleeping[static_cast<size_t>(bi)] = 0; play.world.NotifyBodyAwake(static_cast<Newtoon::Entity>(bi)); } }
-          else {
-            const float dx = mx * speed * dt, dz = mz * speed * dt;
-            if (dx != 0.f || dz != 0.f) {
-              nt.pos[0] += dx; nt.pos[2] += dz;
-              if (bi >= 0) placeBody(play, bi, nt.pos, nullptr);
-            }
-          }
-          if (it.b != 0.f && len > 0.1f) nt.rot[1] = std::atan2(-mx, -mz) / kDeg2Rad;
-          if (it.b != 0.f && dyn && len > 0.1f) { rb->angularVelocity = {}; placeBody(play, bi, nullptr, nt.rot); }
-        } break;
-        case ToolKind::FollowTarget: { // target = nome do objeto; (a,b,c) = deslocamento; d = suavizacao (0 = grude); mode 1 = tambem olha para o alvo
-          const tool::Entity tgt = followTargetNameCache().resolve(
-              cw, e, follow_detail::boundedNameView(it.target));
-          const Transform* tt = w.alive(tgt) ? cw.get<Transform>(tgt) : nullptr; if (!tt) break;
-          const float want[3] = {tt->pos[0] + it.a, tt->pos[1] + it.b, tt->pos[2] + it.c};
-          const float k = it.d > 0.f ? 1.f - std::exp(-it.d * dt) : 1.f;
-          for (int a = 0; a < 3; ++a) nt.pos[a] += (want[a] - nt.pos[a]) * k;
-          if (it.mode == 1) { const tool::Vec3 d = tool::normalize(tool::Vec3{tt->pos[0] - nt.pos[0], tt->pos[1] - nt.pos[1], tt->pos[2] - nt.pos[2]});
-            nt.rot[0] = std::asin(std::clamp(d.y, -1.f, 1.f)) / kDeg2Rad; nt.rot[1] = std::atan2(-d.x, -d.z) / kDeg2Rad; nt.rot[2] = 0.f; }
-          if (bi >= 0 && !dyn && (std::memcmp(nt.pos, ct0->pos, sizeof nt.pos) != 0 || std::memcmp(nt.rot, ct0->rot, sizeof nt.rot) != 0)) placeBody(play, bi, nt.pos, nt.rot);
-        } break;
-        case ToolKind::Spin: { // (a,b,c) = graus por segundo em X/Y/Z
-          if (dyn) { rb->angularVelocity = {it.a * kDeg2Rad, it.b * kDeg2Rad, it.c * kDeg2Rad}; rb->WakeUp(); if (bi >= 0) { play.wasSleeping[static_cast<size_t>(bi)] = 0; play.world.NotifyBodyAwake(static_cast<Newtoon::Entity>(bi)); } }
-          else if (it.a != 0.f || it.b != 0.f || it.c != 0.f) {
-            nt.rot[0] += it.a * dt; nt.rot[1] += it.b * dt; nt.rot[2] += it.c * dt;
-            if (bi >= 0) placeBody(play, bi, nullptr, nt.rot);
-          }
-        } break;
-        default: break; // OnCollision (abaixo, apos a fisica)
-      }
-    }
+    const int bi = ed.play.resolveBody(e);
+    Newtoon::Rigidbody* rb = bi >= 0 ? &ed.play.rb[static_cast<size_t>(bi)] : nullptr;
+    for (int i = 0; i < tl.count; ++i)
+      if (tl.items[i].enabled) applyEntityTool(ed, e, tl.items[i], cams, dt, rb, bi, *ct0, nt);
     if (std::memcmp(nt.pos, ct0->pos, sizeof nt.pos) != 0 ||
         std::memcmp(nt.rot, ct0->rot, sizeof nt.rot) != 0 ||
         std::memcmp(nt.scale, ct0->scale, sizeof nt.scale) != 0) {
       if (Transform* t = w.get<Transform>(e)) *t = nt;
     }
   });
-  // 3) fisica (2D primeiro: corpos RigidBody2DComp; depois o mundo 3D)
+}
+
+void stepPlayPhysics3D(Editor& ed, const std::vector<tool::Entity>& cams, float dt, std::vector<BodyContact>& contacts) {
+  auto& play = ed.play;
+  if (!play.built) return;
+  auto& w = ed.scene.world();
+  const auto& cw = std::as_const(w);
+  stepPhysicsLinks(ed, dt);
+  // Apenas corpos cinematicos precisam acompanhar continuamente o Transform do editor;
+  // corpos estaticos puros (incluindo colunas de VoxelChunk) nao mudam de pose por quadro.
+  for (size_t i = 0; i < play.ents.size(); ++i) {
+    if (play.dead[i] || !play.rb[i].isKinematic || !w.alive(play.ents[i])) continue;
+    const Transform* t = cw.getByIndex<Transform>(play.ents[i].index);
+    if (!t) continue;
+    Newtoon::Transform want{{t->pos[0], t->pos[1], t->pos[2]}, eulerToQuat(t->rot)};
+    if (cw.has<Parent>(play.ents[i])) want = physics_links::poseOf(ed, play.ents[i]);   // membro de boneco animado
+    want.position += play.centerOffset(i, want.rotation);
+    if (play.col[i].enabled) play.world.MoveKinematic(play.tf, play.rb, static_cast<Newtoon::Entity>(i), want.position, want.rotation, dt);
+    else play.tf[i] = want;                                                              // fora da simulacao: so a pose
+  }
+  // Culling de simulacao em paralelo (Settings > Physics > Simulation radius)
+  std::vector<Newtoon::Vec3> eyes;   // uma por jogador na tela dividida
+  for (tool::Entity cam : cams) { const tool::Vec3 p = ed.worldPos(cam); eyes.push_back({p.x, p.y, p.z}); }
+  const float R = ed.sceneInfo.physics.simRadius;
+  if (R > 0.f || play.culledCount > 0) play.updateSimulationRadiusParallel(w, R, eyes);
+  // LOD de colisao dos cascos: vale a camera mais perto (sem camera, casco mais detalhado).
+  play.world.setCollisionFocus(eyes.data(), eyes.size());
+  {
+    ZoneTimer physicsTimer(ed.prof, Zone::Physics);
+    play.world.Simulate(play.tf, play.rb, play.col, dt);
+  }
+  reportPhysicsError(play);
+  {
+    const auto& st = play.world.stats;
+    ed.prof.add(Zone::PhysicsIntegrate, st.integrateMs); ed.prof.add(Zone::PhysicsPrepare, st.prepareMs);
+    ed.prof.add(Zone::PhysicsBroadphase, st.broadphaseMs); ed.prof.add(Zone::PhysicsNarrowphase, st.narrowphaseMs);
+    ed.prof.add(Zone::PhysicsSolver, st.solverMs); ed.prof.add(Zone::PhysicsCCD, st.ccdMs); ed.prof.add(Zone::PhysicsFinish, st.finishMs);
+  }
+  // Sincroniza em paralelo (somente corpos dinamicos acordados ou recem-adormecidos) + interpolacao de render.
+  if (play.world.enableInterpolation) {
+    play.world.GetInterpolatedTransforms(play.tf, play.renderTf);
+    applyBodyShift(play.shift, play.world.stats.steps, play.world.Alpha(), play.tf, play.renderTf);
+    play.shift.ready = true;
+    play.syncPhysicsToEcsParallel(w, 1.f, &play.renderTf);
+  } else if (play.world.stats.steps > 0) {
+    play.syncPhysicsToEcsParallel(w, 1.f);
+  }
+  const auto contacts3D = bodyContacts(play.world.GetCollisionEvents(), play.ents);
+  contacts.insert(contacts.end(), contacts3D.begin(), contacts3D.end());
+  syncPhysicsLinks(ed);
+  play.world.ClearEvents();
+}
+}  // namespace
+
+void Editor::readPlayInput() {
+  if (!injectInput) sampler.sample(rawInput, !uiTyping);   // injectInput: os testes escrevem rawInput direto
+  screenInput.step(inputMap, input);
+  input.update(rawInput);
+  inputRead = true;
+}
+
+void Editor::stepPlay(float dt) {
+  auto& w = scene.world();
+  dt = std::clamp(dt, 0.f, 0.1f);
+  // 1) entrada: tickPlay ja leu; os testes chamam stepPlay direto
+  if (!std::exchange(inputRead, false)) { readPlayInput(); inputRead = false; }
+  // 2) Tools
+  const auto cams = principalCameras();
+  stepPlayTools(*this, cams, dt);
+  // 3) fisica (2D primeiro: corpos RigidBody2DComp; depois o mundo 3D e sincronia 4)
   // dt da simulacao limitado a ~33 ms (2 passos de 60 Hz): o excedente de um quadro de 55 ms e descartado, nao acumulado.
-  // Tools acima seguem com o dt cheio (movimento por tempo real).
   dt = std::min(dt, 1.f / 30.f);
   stepPhysics2D(w, play.phys2d, dt);
-  if (play.built) {
-    stepPhysicsLinks(*this, dt);
-    // Apenas corpos cinematicos precisam acompanhar continuamente o Transform do editor;
-    // corpos estaticos puros (incluindo colunas de VoxelChunk) nao mudam de pose por quadro.
-    for (size_t i = 0; i < play.ents.size(); ++i) {
-      if (play.dead[i] || !play.rb[i].isKinematic || !w.alive(play.ents[i])) continue;
-      const Transform* t = cw.getByIndex<Transform>(play.ents[i].index);
-      if (!t) continue;
-      Newtoon::Transform want{{t->pos[0], t->pos[1], t->pos[2]}, eulerToQuat(t->rot)};
-      if (cw.has<Parent>(play.ents[i])) want = physics_links::poseOf(*this, play.ents[i]);   // membro de boneco animado
-      want.position += play.centerOffset(i, want.rotation);
-      if (play.col[i].enabled) play.world.MoveKinematic(play.tf, play.rb, static_cast<Newtoon::Entity>(i), want.position, want.rotation, dt);
-      else play.tf[i] = want;                                                                // fora da simulacao: so a pose
-    }
-    // Culling de simulacao em paralelo (Settings > Physics > Simulation radius)
-    const float R = sceneInfo.physics.simRadius;
-    if (R > 0.f && !cams.empty()) {
-      if (const Transform* ct = cw.get<Transform>(cams[0])) {
-        play.updateSimulationRadiusParallel(w, R, ct->pos[0], ct->pos[1], ct->pos[2]);
-      }
-    } else if (play.culledCount > 0) {
-      play.updateSimulationRadiusParallel(w, 0.f, 0.f, 0.f, 0.f);
-    }
-    // LOD de colisao dos cascos: o foco e a posicao da camera principal do jogo (sem camera, LOD desligado = casco
-    // mais detalhado). Barato: so guarda um vetor; a troca de nivel acontece no proximo passo fixo do mundo.
-    {
-      const Transform* focusT = cams.empty() ? nullptr : cw.get<Transform>(cams[0]);
-      if (focusT) play.world.setCollisionFocus({focusT->pos[0], focusT->pos[1], focusT->pos[2]});
-      else play.world.clearCollisionFocus();
-    }
-    {
-      ZoneTimer physicsTimer(prof, Zone::Physics);
-      play.world.Simulate(play.tf, play.rb, play.col, dt);
-    }
-    // Fases da fisica (ms do quadro, somadas nos passos): mesmo FrameProfiler::add das outras zonas, sem API nova.
-    {
-      const auto& st = play.world.stats;
-      prof.add(Zone::PhysicsIntegrate, st.integrateMs); prof.add(Zone::PhysicsPrepare, st.prepareMs);
-      prof.add(Zone::PhysicsBroadphase, st.broadphaseMs); prof.add(Zone::PhysicsNarrowphase, st.narrowphaseMs);
-      prof.add(Zone::PhysicsSolver, st.solverMs); prof.add(Zone::PhysicsCCD, st.ccdMs); prof.add(Zone::PhysicsFinish, st.finishMs);
-    }
-    // 4) sincroniza em paralelo (somente corpos dinamicos acordados ou recem-adormecidos)
-    // Interpolacao de render: com enableInterpolation o proprio mundo Newtoon entrega as poses entre o passo anterior e o
-    // atual (GetInterpolatedTransforms + Alpha). Os vetores sao membros do PlayRuntime (sem alocar por quadro).
-    // O ECS recebe a pose interpolada so para desenhar: a fisica continua a usar play.tf (pose real do passo).
-    if (play.world.enableInterpolation) {
-      play.world.GetInterpolatedTransforms(play.tf, play.renderTf);
-      applyBodyShift(play.shift, play.world.stats.steps, play.world.Alpha(), play.tf, play.renderTf);
-      play.shift.ready = true;
-      play.syncPhysicsToEcsParallel(w, 1.f, &play.renderTf);
-    } else if (play.world.stats.steps > 0) {
-      play.syncPhysicsToEcsParallel(w, 1.f);
-    }
-
-    // 5) eventos de colisao -> Tool OnCollision
-    if (w.storageCount<ToolsComp>() > 0 && !play.world.GetCollisionEvents().empty()) {
-      for (const auto& ev : play.world.GetCollisionEvents()) {
-        if (ev.type != Newtoon::CollisionType::Enter || ev.entityA >= play.ents.size() || ev.entityB >= play.ents.size()) continue;
-        for (int side = 0; side < 2; ++side) {
-          const size_t self = side ? ev.entityB : ev.entityA, other = side ? ev.entityA : ev.entityB;
-          const tool::Entity es = play.ents[self], eo = play.ents[other]; if (!w.alive(es) || !w.alive(eo)) continue;
-          const auto* tl = cw.get<ToolsComp>(es); if (!tl) continue;
-          for (int i = 0; i < tl->count; ++i) {
-            const ToolItem& it = tl->items[i]; if (!it.enabled || it.kind != static_cast<int>(ToolKind::OnCollision)) continue;
-            if (it.target[0] && !(scene.tags().find(it.target) != tool::kInvalidIndex && w.tagMask(eo).test(scene.tags().find(it.target)))) continue; // filtro por tag
-            const Name* ns = cw.get<Name>(es); const Name* no = cw.get<Name>(eo);
-            if (it.mode == 0) tool::logInfo(std::string("Collision: ") + (ns ? ns->text : "?") + " hit " + (no ? no->text : "?"));
-            else if (it.mode == 1) play.destroyQueue.push_back(eo);
-            else if (it.mode == 2) play.destroyQueue.push_back(es);
-            else if (it.mode == 3 && play.rb[self].IsDynamic()) {
-              play.rb[self].AddImpulse({0.f, (it.a > 0.f ? it.a : 5.f) / play.rb[self].inverseMass, 0.f}); // quica: a = velocidade vertical (m/s)
-              play.wasSleeping[self] = 0;
-              play.world.NotifyBodyAwake(static_cast<Newtoon::Entity>(self));
-            }
-          }
-        }
-      }
-    }
-    syncPhysicsLinks(*this);
-    play.world.ClearEvents();
+  std::vector<BodyContact> contacts;
+  if (play.phys2d.built) {
+    contacts = bodyContacts(play.phys2d.world->GetCollisionEvents(), play.phys2d.ents);
+    play.phys2d.world->ClearEvents();
   }
-  // destroy tambem tira os corpos do objeto e dos filhos
+  stepPlayPhysics3D(*this, cams, dt, contacts);
+  // 5) contatos dos dois mundos -> Tool OnCollision e scripts. Aqui, com os mundos parados: um script pode apagar objetos.
+  runCollisionTools(*this, contacts);
+  deliverContacts(*this, contacts);
   for (tool::Entity d : play.destroyQueue) {
     if (w.alive(d)) destroy(d);
   }

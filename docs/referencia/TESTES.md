@@ -37,7 +37,7 @@ Histórico: `out/test_history.json` (fora do git), 10 últimas execuções por t
 
 ## Roteiro de cliques para capturas
 
-`ToolEditor.exe --script arquivo.txt --frames N --screenshot saida.ppm` repete entradas por quadro. Cada linha: `<quadro> move|down|up <x> <y>` ou `<quadro> key <tecla>` (nome da SDL, como `Delete`, `F1`, `Return`). Use uma cópia do projeto.
+`ToolEditor.exe --script arquivo.txt --frames N --screenshot saida.ppm` repete entradas por quadro. Cada linha: `<quadro> move|down|up <x> <y>` `<quadro> fdown|fmove|fup <dedo> <x> <y>` (dedo a partir de 1, para testar vários ao mesmo tempo) ou `<quadro> key <tecla>` (nome da SDL, como `Delete`, `F1`, `Return`). O dedo do roteiro entra direto na fila da SDL: não prova a tela de toque nem o Windows. Use uma cópia do projeto.
 
 ## Limites
 

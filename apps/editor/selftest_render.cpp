@@ -310,7 +310,7 @@ void selfTestRender(SelfTestContext& t) {
     ed.stopPlay();
     check(ed.emGrass_.empty(), "test terrain2: stopPlay clears GPU grass proxies cleanly");
   }
-  // Escopo 08: ProjectMode (3D/2D/Hybrid) round-trip + botao 3D/2D ao lado do Play + perfil leve 2D
+  // Escopo 08: ProjectMode (3D/2D/Hybrid) round-trip + barra Play, tela cheia e 3D/2D + perfil leve 2D
   {
     ProjectSettings ps;
     ps.projectMode = ProjectMode::Mode2D;
@@ -321,24 +321,25 @@ void selfTestRender(SelfTestContext& t) {
     auto btns3d = mainmenu::barButtons(ms, [](const char* s) { return s; });
     ms.scene2D = true;
     auto btns2d = mainmenu::barButtons(ms, [](const char* s) { return s; });
-    check(btns3d.size() == 2 && btns3d[1].label == "3D" && btns2d.size() == 2 && btns2d[1].label == "2D",
-          "scope08: 3D/2D toggle button sits next to Play and flips label cleanly");
+    check(btns3d.size() == 3 && btns3d[1].command == mainmenu::Command::Fullscreen && btns3d[2].label == "3D" &&
+              btns2d.size() == 3 && btns2d[1].command == mainmenu::Command::Fullscreen && btns2d[2].label == "2D",
+          "scope08: Play, Full screen and 3D/2D sit in this order and the toggle flips its label");
     const auto savedMode = ed.projSettings.projectMode;
-    const bool saved2d = ed.sceneView2D;
+    const bool saved2d = ed.view.sceneView2D;
     const auto savedRender = ed.sceneInfo.render;
     ed.projSettings.projectMode = ProjectMode::Mode2D;
     ed.applyProjectModeDefaults();
-    check(ed.sceneView2D && !ed.sceneInfo.render.lighting.shadows && !ed.sceneInfo.render.lighting.ssao && ed.sceneCamera().ortho,
+    check(ed.view.sceneView2D && !ed.sceneInfo.render.lighting.shadows && !ed.sceneInfo.render.lighting.ssao && ed.view.sceneCamera(ed.sceneInfo.render.drawDistance).ortho,
           "scope08: 2D project mode disables heavy 3D features and switches Scene camera to orthographic 2D");
     ed.projSettings.projectMode = savedMode;
-    ed.sceneView2D = saved2d;
+    ed.view.sceneView2D = saved2d;
     ed.sceneInfo.render = savedRender;
   }
   // Escopo 8 (plano 43): a cena 2D tem grade no plano XY, e a projecao do overlay e ortografica (acompanha a imagem).
   {
-    const bool saved2d = ed.sceneView2D;
-    ed.sceneView2D = true;
-    const tool::Camera c2 = ed.sceneCamera();
+    const bool saved2d = ed.view.sceneView2D;
+    ed.view.sceneView2D = true;
+    const tool::Camera c2 = ed.view.sceneCamera(ed.sceneInfo.render.drawDistance);
     const editor::scene_view_model::Projection p2 = editor::scene_view_model::Projection::make(c2, {0.f, 0.f, 800.f, 600.f});
     editor::view::ShapeList g2;
     editor::view_overlays::buildGrid2D(c2, p2, g2);
@@ -346,7 +347,7 @@ void selfTestRender(SelfTestContext& t) {
     editor::scene_view_model::Pixel q0{}, q1{};
     const bool onScreen = p2.segment({c2.target.x - 1.f, c2.target.y, 0.f}, {c2.target.x + 1.f, c2.target.y, 0.f}, q0, q1);
     check(onScreen && std::fabs((q0.x + q1.x) * 0.5f - 400.f) < 2.f, "escopo 8: projecao ortografica centraliza o alvo na tela");
-    ed.sceneView2D = saved2d;
+    ed.view.sceneView2D = saved2d;
   }
 
   // Escopo 09: Materiais Principled BSDF misturaveis (Clearcoat + Transmission + ShaderMode + BlendMode) no packShaderInfo e JSON

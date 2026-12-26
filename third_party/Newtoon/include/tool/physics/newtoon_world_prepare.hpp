@@ -40,7 +40,11 @@ inline const ConvexHull* PhysicsWorld::PickHull(const Transform& t, const Collid
   if (c.type != ShapeType::CustomConvex) return nullptr;
   const ConvexHull* h = c.hull;
   if (c.hullLods) {
-    if (hasCollisionFocus_) h = c.hullLods->Pick(chooseColliderLod((t.position - collisionFocus_).Magnitude(), collisionLod));
+    if (!collisionFocus_.empty()) {
+      float d2 = (t.position - collisionFocus_[0]).SqrMagnitude();
+      for (size_t i = 1; i < collisionFocus_.size(); ++i) d2 = std::min(d2, (t.position - collisionFocus_[i]).SqrMagnitude());
+      h = c.hullLods->Pick(chooseColliderLod(std::sqrt(d2), collisionLod));
+    }
     else if (!h) h = c.hullLods->Max();
   }
   return h && h->Solid() ? h : nullptr;
@@ -187,6 +191,7 @@ inline void PhysicsWorld::RebuildAllBodies(const std::vector<Transform>& tf, con
   bodyFlags_.resize(n, 0);
   wasActive_.assign(n, 1);
   valid_.assign(n, 1);
+  badColliders_ = static_cast<size_t>(std::count_if(col.begin(), col.end(), [](const Collider& c) { return !HasFiniteSize(c); }));
   JobSystem::Get().ParallelFor(n, kPrepGrain, [&](size_t b, size_t e) {
     for (size_t i = b; i < e; ++i) {
       cache_[i] = MakeShape(tf[i], col[i], rb[i], true, PickHull(tf[i], col[i]), boxes_[i]);

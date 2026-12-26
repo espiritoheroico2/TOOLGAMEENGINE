@@ -56,11 +56,14 @@ struct PhysicsLinks {
   std::vector<JointLink> joints;
   std::vector<VehicleLink> vehicles;
   std::vector<RagdollLink> ragdolls;
+  std::vector<tool::Entity> triedDolls;       // ja lidos neste Play, mesmo os recusados (o aviso sai uma vez)
 };
 
 // Le a hierarquia (rodas do carro, partes do boneco) e solta dos pais tudo que a fisica move.
 void collectPhysicsLinks(Editor& ed);
 void buildPhysicsLinks(Editor& ed);
+// Objetos que chegam com o Play andando (copia, objeto ativado, componente novo): corpos, carro, boneco e juntas deles.
+void joinPhysics(Editor& ed, const std::vector<tool::Entity>& born);
 void stepPhysicsLinks(Editor& ed, float dt);
 void syncPhysicsLinks(Editor& ed);
 

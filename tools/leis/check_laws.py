@@ -20,7 +20,7 @@ CODE = {".hpp", ".cpp", ".h", ".hlsl", ".hlsli", ".py"}
 CPP = {".hpp", ".cpp", ".h"}
 FOREIGN = {"third_party", "external", "vendor", "extern", "build", "out", "__pycache__"}  # codigo que nao e nosso
 # Um modulo so inclui modulos de numero menor. Modulo novo precisa entrar aqui.
-LAYER = {"core": 0, "canvas": 1, "debug": 1, "input": 1, "math": 1, "physics": 1, "particles": 1,
+LAYER = {"core": 0, "canvas": 1, "debug": 1, "input": 1, "math": 1, "physics": 1, "particles": 1, "sprite": 1,
          "ecs": 2, "events": 2, "rhi": 2, "mod": 2, "narrative": 2, "net": 2, "pack": 2, "platform": 2, "audio": 2,
          "anim": 2, "fidelityfx": 2, "scene": 3, "ai": 3, "particles_ecs": 3, "rhi_diligent": 3, "render": 4, "assets": 5}
 BACKENDS = {"Diligent": re.compile(r"\bDiligent::|#include\s*[<\"](?:Diligent|Graphics/)"), "SDL": re.compile(r"#include\s*[<\"]SDL3/")}

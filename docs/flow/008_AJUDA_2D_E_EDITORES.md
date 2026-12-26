@@ -29,3 +29,10 @@ Tudo num arquivo novo, `apps/editor/help/help_2d.hpp`, ligado em `help_content.h
 ## Fica para depois
 
 Ligar o "?" das duas janelas (plano 21, passo 1.9, com os ids `sprite_editor` e `mesh_editor`) e revisar os tópicos quando os lotes 2 e 3 mudarem o fluxo (etapa E12).
+
+## Entrega (24/12/2026)
+
+- Cinco tópicos em inglês e português em `help_2d.hpp`, ligados no fim de cada grupo. Teste da ajuda: 1.184 verificações, sem falha.
+- Os dois scripts do tutorial compilam. **Não conferido:** o tutorial jogado do zero, na tela. Não há versão em espanhol.
+- A coordenação atualizou o texto ao fechar o lote 1 do plano 21: alinhamento no Canvas, gravação automática dos recortes, arquivo estragado, "Apply" do Alfa e Ctrl+Z.
+- Defeitos achados: a dica do botão do Canvas (BUG-331, corrigido), o menu de contexto da Hierarchy em inglês (corrigido), exportar malha por cima da anterior (BUG-329, aberto) e Cols/Rows sem Sprite selecionado (BUG-330, aberto).

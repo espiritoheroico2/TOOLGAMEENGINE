@@ -81,9 +81,7 @@ struct Values {
     int api = 0;
     std::array<bool, sb::kApiCount> apiBuilt{};
     std::string apiStatus;
-    int resMode = 0;
-    int customW = 1280;
-    int customH = 720;
+    sm::GameScreen screen;    // formato e resolucao do jogo
     bool fixedSize = false;   // o Game tem tamanho fixo (mostra a linha "renders at")
     int fixedW = 0;
     int fixedH = 0;
@@ -364,7 +362,7 @@ class SettingsPanel {
     void syncElements(const Values& v);
 
     // Opcoes do combo de resolucao do jogo.
-    static std::vector<std::string> resolutionOptions();
+    static std::vector<std::string> resolutionOptions(int shape);
 
     // ---------- Linhas genericas (settings_form.hpp) ----------
     // Cada secao tem um pool de controles, um por linha, criado de novo quando o numero de linhas muda. Os controles

@@ -98,7 +98,7 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
   v.playing = ed.playing;
   v.canvasElementSelected = ed.selectedUiElem.index >= 0;
   v.paused = ed.paused;
-  v.freeFly = ed.freeFly;
+  v.freeFly = ed.view.freeFly;
   v.ctrlDown = editor::frameInput().ctrl;
   v.showGrid = ed.showGridScene && !ed.sceneGameMode;
   v.showGizmos = ed.showGizmos && !ed.sceneGameMode;
@@ -107,6 +107,8 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
   v.selectionStyle = static_cast<int>(ed.selectionStyle);
   v.altHeld = gAlt.active();
   v.gameMode = ed.sceneGameMode;
+  v.spotlightReady = editor::LayerSpotlight::openLayer(ed.scene.world()) != editor::scene_layers::kAll;
+  v.spotlight = ed.spotlight.on && v.spotlightReady;
   v.showColliders = ed.sceneInfo.physics.drawColliders;   // botao "Ver collision shape" da barra flutuante
   v.gizmoMode = ed.gizmoMode;
   v.localSpace = ed.gizmoLocal;
@@ -143,7 +145,7 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
   vo::buildParticles(ed, cam, img, ed.selected, v.below);
   if (!ed.sceneGameMode) {
     if (ed.showGridScene) {   // cena 2D: grade no plano XY; 3D: grade no chao (XZ)
-      if (ed.sceneView2D || cam.ortho) vo::buildGrid2D(cam, proj, v.grid);   // camera ortografica 2D (nao so a vista 2D do editor)
+      if (ed.view.sceneView2D || cam.ortho) vo::buildGrid2D(cam, proj, v.grid);   // camera ortografica 2D (nao so a vista 2D do editor)
       else vo::buildGrid(cam, proj, v.grid);
     }
     if (!ed.playing) vo::buildSelection(ed, cam, proj, img, v.above);
@@ -157,7 +159,7 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
     }
     float gmx = 0.f, gmy = 0.f;
     SDL_GetMouseState(&gmx, &gmy);
-    vo::buildCameraGizmo(cam, img, ed.sceneView2D, {gmx, gmy}, v.above);
+    vo::buildCameraGizmo(cam, img, ed.view.sceneView2D, {gmx, gmy}, v.above);
   }
   gSceneValues = std::move(v);
 }
@@ -202,6 +204,7 @@ void applySceneRequests(Editor& ed, const scene_panel::Requests& r) {
   if (r.culled) ed.showCulled = *r.culled;
   if (r.postFx) ed.showPostInScene = *r.postFx;
   if (r.gameMode) { ed.sceneGameMode = *r.gameMode; ed.sceneTex.w = 0; }
+  if (r.spotlight) { ed.spotlight.on = *r.spotlight; ed.requestViews(); }
   if (r.colliders) { ed.sceneInfo.physics.drawColliders = *r.colliders; ed.settingsDirty = true; }   // marca a cena como modificada
   if (r.gizmoMode) (ed.meshSceneEdit ? ed.meshGizmoMode : ed.gizmoMode) = *r.gizmoMode;   // modo malha: Move/Rotate/Scale mudam o gizmo da malha
   if (r.meshEditMode) applySceneMeshMode(ed, *r.meshEditMode);
@@ -273,9 +276,9 @@ void applySceneRequests(Editor& ed, const scene_panel::Requests& r) {
       for (std::size_t i = 0; i < 3; ++i) {
         // Cena 2D: o gizmo trabalha no plano XY. Move e escala nao mexem em Z (a profundidade fica);
         // rotacao so muda Z (gira o sprite no plano, em volta do eixo perpendicular a tela).
-        if (r.pos && !(ed.sceneView2D && i == 2)) t->pos[i] = (*r.pos)[i];
-        if (r.rot && (!ed.sceneView2D || i == 2)) t->rot[i] = (*r.rot)[i];
-        if (r.scale && !(ed.sceneView2D && i == 2)) t->scale[i] = (*r.scale)[i];
+        if (r.pos && !(ed.view.sceneView2D && i == 2)) t->pos[i] = (*r.pos)[i];
+        if (r.rot && (!ed.view.sceneView2D || i == 2)) t->rot[i] = (*r.rot)[i];
+        if (r.scale && !(ed.view.sceneView2D && i == 2)) t->scale[i] = (*r.scale)[i];
       }
     }
   }
@@ -300,18 +303,18 @@ void sceneMenuKeys(Editor& ed) {
 // Alt sobre a Scene: toque liga ou desliga a navegacao livre; segurar olha em volta ate soltar (alt_gesture.hpp).
 void sceneAltKey(Editor& ed, bool hovered) {
   const editor::FrameInput& in = editor::frameInput();
-  const auto flip = [&ed] { ed.toggleFreeFly(); ed.flyChanged = true; };
+  const auto flip = [&ed] { ed.view.toggleFreeFly(); ed.view.flyChanged = true; };
   const double now = static_cast<double>(SDL_GetTicksNS()) * 1e-9;
-  if (gAlt.active() && !ed.freeFly) gAlt.cancel();   // saiu por outro caminho (gizmo da camera, Console)
-  if (!in.typing && editor::alt_gesture::canPress(hovered, ed.freeFly) && in.pressed[SDL_SCANCODE_LALT] && !gAlt.active()) {
-    if (!ed.freeFly) gAlt.press(now);
+  if (gAlt.active() && !ed.view.freeFly) gAlt.cancel();   // saiu por outro caminho (gizmo da camera, Console)
+  if (!in.typing && editor::alt_gesture::canPress(hovered, ed.view.freeFly) && in.pressed[SDL_SCANCODE_LALT] && !gAlt.active()) {
+    if (!ed.view.freeFly) gAlt.press(now);
     flip();
     return;
   }
   if (!gAlt.active()) return;
   bool used = in.clicked[0] || in.clicked[1] || in.clicked[2] || in.wheel != 0.f;
   for (int k = 0; k < SDL_SCANCODE_COUNT; ++k) used = used || (k != SDL_SCANCODE_LALT && in.pressed[k]);
-  const auto done = gAlt.frame(now, ed.mouseDX, ed.mouseDY, used, in.down(SDL_SCANCODE_LALT), SDL_GetKeyboardFocus() != nullptr);
+  const auto done = gAlt.frame(now, ed.view.mouseDX, ed.view.mouseDY, used, in.down(SDL_SCANCODE_LALT), SDL_GetKeyboardFocus() != nullptr);
   if (done == editor::alt_gesture::Result::StopLooking) flip();
   ed.requestFrame();
 }
@@ -331,28 +334,28 @@ void sceneKeysAndNavigation(Editor& ed, bool hovered, const tool::Camera& cam, e
     if (snap != vo::CameraAxisSnap::None) {
       constexpr float kHalfPi = 1.5707963f;
       constexpr float kPi = 3.14159265f;
-      if (ed.freeFly) { ed.toggleFreeFly(); ed.flyChanged = true; }
+      if (ed.view.freeFly) { ed.view.toggleFreeFly(); ed.view.flyChanged = true; }
       switch (snap) {
-        case vo::CameraAxisSnap::PosX: ed.sceneView2D = false; ed.yaw =  kHalfPi; ed.pitch =  0.f;   break;
-        case vo::CameraAxisSnap::NegX: ed.sceneView2D = false; ed.yaw = -kHalfPi; ed.pitch =  0.f;   break;
-        case vo::CameraAxisSnap::PosY: ed.sceneView2D = false; ed.yaw =  0.f;     ed.pitch =  1.48f; break;
-        case vo::CameraAxisSnap::NegY: ed.sceneView2D = false; ed.yaw =  0.f;     ed.pitch = -1.48f; break;
-        case vo::CameraAxisSnap::PosZ: ed.sceneView2D = false; ed.yaw =  0.f;     ed.pitch =  0.f;   break;
-        case vo::CameraAxisSnap::NegZ: ed.sceneView2D = false; ed.yaw =  kPi;     ed.pitch =  0.f;   break;
-        case vo::CameraAxisSnap::Toggle2D: ed.sceneView2D = !ed.sceneView2D; break;
+        case vo::CameraAxisSnap::PosX: ed.view.sceneView2D = false; ed.view.yaw =  kHalfPi; ed.view.pitch =  0.f;   break;
+        case vo::CameraAxisSnap::NegX: ed.view.sceneView2D = false; ed.view.yaw = -kHalfPi; ed.view.pitch =  0.f;   break;
+        case vo::CameraAxisSnap::PosY: ed.view.sceneView2D = false; ed.view.yaw =  0.f;     ed.view.pitch =  1.48f; break;
+        case vo::CameraAxisSnap::NegY: ed.view.sceneView2D = false; ed.view.yaw =  0.f;     ed.view.pitch = -1.48f; break;
+        case vo::CameraAxisSnap::PosZ: ed.view.sceneView2D = false; ed.view.yaw =  0.f;     ed.view.pitch =  0.f;   break;
+        case vo::CameraAxisSnap::NegZ: ed.view.sceneView2D = false; ed.view.yaw =  kPi;     ed.view.pitch =  0.f;   break;
+        case vo::CameraAxisSnap::Toggle2D: ed.view.sceneView2D = !ed.view.sceneView2D; break;
         default: break;
       }
       ed.requestFrame();
       return;
     }
   }
-  if (ed.freeFly) {
-    if (in.pressed[SDL_SCANCODE_ESCAPE]) { ed.toggleFreeFly(); ed.flyChanged = true; return; }
-    ed.flyLook(ed.mouseDX, ed.mouseDY);
-    ed.mouseDX = ed.mouseDY = 0.f;
+  if (ed.view.freeFly) {
+    if (in.pressed[SDL_SCANCODE_ESCAPE]) { ed.view.toggleFreeFly(); ed.view.flyChanged = true; return; }
+    ed.view.flyLook(ed.view.mouseDX, ed.view.mouseDY);
+    ed.view.mouseDX = ed.view.mouseDY = 0.f;
     auto key = [&in](SDL_Scancode k) { return in.down(k) ? 1.f : 0.f; };
-    ed.flyMove(in.dt, key(SDL_SCANCODE_W) - key(SDL_SCANCODE_S), key(SDL_SCANCODE_D) - key(SDL_SCANCODE_A), key(SDL_SCANCODE_E) - key(SDL_SCANCODE_Q), in.shift);
-    if (in.wheel != 0.f) ed.flySpeed = std::clamp(ed.flySpeed * (1.f + in.wheel * 0.15f), 0.5f, 500.f);
+    ed.view.flyMove(in.dt, key(SDL_SCANCODE_W) - key(SDL_SCANCODE_S), key(SDL_SCANCODE_D) - key(SDL_SCANCODE_A), key(SDL_SCANCODE_E) - key(SDL_SCANCODE_Q), in.shift);
+    if (in.wheel != 0.f) ed.view.flySpeed = std::clamp(ed.view.flySpeed * (1.f + in.wheel * 0.15f), 0.5f, 500.f);
     return;
   }
   if (!typing && focused && !ed.meshSceneEdit) sceneMenuKeys(ed);   // modo malha: W/E/R/Q dao lugar aos atalhos do Mesh Editor (E = extrude)
@@ -365,17 +368,17 @@ void sceneKeysAndNavigation(Editor& ed, bool hovered, const tool::Camera& cam, e
   if (!in.held[1]) navMid = false;
   if (!hovered || gScenePanel->dragging()) return;
   if (navRight && in.held[2]) {
-    ed.yaw -= in.mdx * 0.008f;
-    ed.pitch = std::clamp(ed.pitch + in.mdy * 0.008f, -1.5f, 1.5f);
+    ed.view.yaw -= in.mdx * 0.008f;
+    ed.view.pitch = std::clamp(ed.view.pitch + in.mdy * 0.008f, -1.5f, 1.5f);
   }
   if (navMid && in.held[1]) {
-    const tool::Camera sceneCam = ed.sceneCamera();
+    const tool::Camera sceneCam = ed.view.sceneCamera(ed.sceneInfo.render.drawDistance);
     const tool::Vec3 f = tool::normalize(sceneCam.target - sceneCam.eye), r = tool::normalize(tool::cross(f, {0, 1, 0})), u = tool::cross(r, f);
-    const float k = ed.dist * 0.0016f;
-    ed.target = ed.target - r * (in.mdx * k) + u * (in.mdy * k);
+    const float k = ed.view.dist * 0.0016f;
+    ed.view.target = ed.view.target - r * (in.mdx * k) + u * (in.mdy * k);
   }
   // [AI-PARAM] Limite de afastamento da camera da Scene: 5000m (antes 200m impedia navegar terrenos grandes).
-  ed.dist = std::clamp(ed.dist - in.wheel * ed.dist * 0.1f, 0.5f, 5000.f);
+  ed.view.dist = std::clamp(ed.view.dist - in.wheel * ed.view.dist * 0.1f, 0.5f, 5000.f);
 }
 
 // Textura da Scene: renderiza (ou reusa, com a cena ociosa) no tamanho da imagem.
@@ -410,7 +413,11 @@ editor::sui::ViewImage updateSceneTexture(Editor& ed, SDL_Renderer* sdl, const t
       }
       fxPtr = &gameFx;
     }
-    const tool::u8* raw = ed.renderView(useCam, rw, rh, editor::Zone::SceneRender, fxPtr, 0, layerMask);
+    const tool::u8* raw = nullptr;
+    {
+      const auto lit = ed.spotlight.view(ed.scene.world(), !ed.sceneGameMode);   // so esta vista
+      raw = ed.renderView(useCam, rw, rh, editor::Zone::SceneRender, fxPtr, 0, layerMask);
+    }
     ed.fsrOutW = ed.fsrOutH = 0;
     if (!raw && !ed.lastGpuViewTex.isNull()) {
       ed.attachView(ed.sceneTex, 0);
@@ -432,7 +439,7 @@ void drawSceneSui(Editor& ed, SDL_Renderer* sdl) {
   gSceneFrame = true;
   gSceneRect = gScenePanel->prepare(static_cast<float>(winW), static_cast<float>(winH));
   const editor::sui::Box img = scene_panel::imageArea(gSceneRect);
-  const tool::Camera cam = ed.sceneCamera();
+  const tool::Camera cam = ed.view.sceneCamera(ed.sceneInfo.render.drawDistance);
   // A Scene so e "sob o mouse" se nenhuma outra janela solta cobre o ponteiro. Sem isso, rolar uma barra de uma janela
   // por cima da cena tambem dava zoom na camera (a roda ficava acumulada para a navegacao da Scene).
   float mouseX = 0.f, mouseY = 0.f;

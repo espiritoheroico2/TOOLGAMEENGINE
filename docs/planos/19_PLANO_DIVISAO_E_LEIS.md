@@ -10,8 +10,8 @@ Mexer numa parte da engine sem abrir um arquivo de milhares de linhas, e saber, 
 
 | Prova (medida em 24/12) | Consequência |
 |---|---|
-| `gpu_renderer.hpp`: **5.021** linhas. O pedido citava 6.132, um número antigo | Risco em toda mudança de imagem |
-| `editor_state.hpp`: **3.753** linhas. O pedido citava mais de 4.000 | Quase todo `.cpp` do editor recompila |
+| `gpu_renderer.hpp`: **5.020** linhas em 25/12. O pedido citava 6.132, um número antigo | Risco em toda mudança de imagem |
+| `editor_state.hpp`: **3.579** linhas em 25/12 (eram 3.753). O pedido citava mais de 4.000 | Quase todo `.cpp` do editor recompila |
 | Dez funções acima de 80 linhas no renderizador somam 2.350 linhas; só `end` tem 891 e `init`, 459 | Dividir por passes resolve quase metade |
 | Uma função só, `renderScene`, tem 1.298 linhas no editor | É a maior função do projeto |
 | **O plano 01, inteiro, tira cerca de 1.450 linhas e deixa o arquivo com uns 2.300** | O plano atual **não cumpre** a lei 13; faltava a onda 3 abaixo |

@@ -5,7 +5,7 @@ target_link_libraries(tool_editor_engine INTERFACE tool::scene tool::canvas tool
 
 # Metodos do Editor que sairam dos cabecalhos (plano 14, lote E1). Os defines e links sao PUBLIC de proposito: o layout de
 # Editor muda com TOOL_EDITOR_GPU, entao quem liga esta biblioteca tem de compilar igual a ela.
-add_library(tool_editor_state STATIC editor_scene_file.cpp editor_hier.cpp em_sync.cpp editor_play.cpp play_body_sync.cpp physics_links.cpp physics_vehicle.cpp physics_ragdoll.cpp scene_logic.cpp editor_scripts.cpp ecs_test.cpp gi_sync.cpp
+add_library(tool_editor_state STATIC editor_scene_file.cpp editor_hier.cpp em_sync.cpp editor_play.cpp play_body_sync.cpp play_body_active.cpp play_animation.cpp physics_links.cpp physics_vehicle.cpp physics_ragdoll.cpp scene_logic.cpp sprite_play.cpp editor_scripts.cpp ecs_test.cpp gi_sync.cpp
   console_scene_cmds.cpp console_host_cmds.cpp console_host_mcp.cpp console_script_cmds.cpp console_diag_cmds.cpp console_prop_cmds.cpp console_asset_cmds.cpp   # ecs_test.cpp usa o ConsoleHost
   editor_state_api.cpp editor_state_view.cpp editor_state_light.cpp editor_state_rt.cpp editor_state_sss.cpp fx_particles.cpp
   image_io.cpp)   # editor_state.hpp chama loadImageFile. Sem estes a biblioteca nao liga sozinha
@@ -43,9 +43,9 @@ endif()
 target_include_directories(tool_editor PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
 target_link_libraries(tool_editor PRIVATE tool_editor_state)
 # Implementacao dos paineis que saiu dos cabecalhos (plano 12, etapa 4). Direto no alvo: mesmos defines do main.cpp.
-target_sources(tool_editor PRIVATE hierarchy_panel.cpp hierarchy_panel_search.cpp hierarchy_icons.cpp scene_view_panel.cpp assets_spriteui.cpp
+target_sources(tool_editor PRIVATE hierarchy_panel.cpp hierarchy_panel_search.cpp hierarchy_layers_bar.cpp hierarchy_icons.cpp scene_view_panel.cpp assets_spriteui.cpp
   editor_settings_controller.cpp editor_settings_rows.cpp editor_settings_requests.cpp
-  editor_workspace_panels.cpp editor_workspace_hierarchy.cpp editor_workspace_assets.cpp editor_workspace_inspector.cpp
+  editor_workspace_panels.cpp editor_workspace_hierarchy.cpp editor_workspace_assets.cpp asset_refs.cpp editor_workspace_inspector.cpp
   editor_view_panels.cpp editor_view_scene.cpp editor_view_mesh.cpp editor_view_sprite.cpp)
 target_precompile_headers(tool_editor PRIVATE editor_state.hpp)
 if(MSVC)
@@ -83,6 +83,12 @@ if(TOOL_WITH_SPRITEUI)
   target_compile_definitions(editor_sui_text_cache_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
   target_link_libraries(editor_sui_text_cache_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
   add_test(NAME Editor.SuiTextCache COMMAND editor_sui_text_cache_tests)
+  # Eixos travados na cena: ida e volta e cena antiga. Sem janela.
+  add_executable(editor_physics_axes_tests tests/test_physics_axes.cpp)
+  target_include_directories(editor_physics_axes_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_physics_axes_tests PRIVATE tool_editor_engine)
+  add_test(NAME Editor.PhysicsAxes COMMAND editor_physics_axes_tests)
+
   # Texto na caixa de um elemento do Canvas (meio, margem, cena antiga). Sem janela.
   add_executable(editor_canvas_text_place_tests tests/test_canvas_text_place.cpp)
   target_include_directories(editor_canvas_text_place_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -230,11 +236,29 @@ if(TOOL_WITH_SPRITEUI)
   target_link_libraries(editor_material_asset_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
   add_test(NAME Editor.MaterialAsset COMMAND editor_material_asset_tests)
 
+  # Renomear e duplicar arquivos sem soltar quem aponta para eles (asset_refs.hpp). Sem janela.
+  add_executable(editor_asset_refs_tests tests/test_asset_refs.cpp)
+  target_include_directories(editor_asset_refs_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_asset_refs_tests PRIVATE tool::core)
+  add_test(NAME Editor.AssetRefs COMMAND editor_asset_refs_tests)
+
   # Clipes de animacao, pontos nomeados e JSON do sprite (sprite_anim.hpp, Q-213). Sem janela.
   add_executable(editor_sprite_anim_tests tests/test_sprite_anim.cpp)
   target_include_directories(editor_sprite_anim_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_sprite_anim_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
   add_test(NAME Editor.SpriteAnim COMMAND editor_sprite_anim_tests)
+
+  # Varias animacoes no mesmo objeto (sprite_play.hpp) e o leitor dos arquivos (sprite_library.hpp). Sem janela.
+  add_executable(editor_sprite_play_tests tests/test_sprite_play.cpp)
+  target_include_directories(editor_sprite_play_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_sprite_play_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
+  add_test(NAME Editor.SpritePlay COMMAND editor_sprite_play_tests)
+
+  # Sprite Editor com .toolsprite: uma folha por vez sem perder as outras (sprite_document.hpp). Sem janela.
+  add_executable(editor_sprite_sheets_tests tests/test_sprite_sheets.cpp)
+  target_include_directories(editor_sprite_sheets_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_sprite_sheets_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
+  add_test(NAME Editor.SpriteSheets COMMAND editor_sprite_sheets_tests)
 
   # Miniatura de material (material_preview.hpp): 128x128 em CPU, cache por mtime, limite por quadro. Sem janela.
   add_executable(editor_material_preview_tests tests/test_material_preview.cpp)
@@ -271,7 +295,26 @@ if(TOOL_WITH_SPRITEUI)
   # Fatiamento por alfa do Sprite Editor (sprite_slicing.hpp): funcao pura, sem SDL nem janela.
   add_executable(editor_sprite_slicing_tests tests/test_sprite_slicing.cpp)
   target_include_directories(editor_sprite_slicing_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_sprite_slicing_tests PRIVATE tool::sprite)
   add_test(NAME Editor.SpriteSlicing COMMAND editor_sprite_slicing_tests)
+
+  # Divisoes da folha de sprites (sprite_sheet_overlay.hpp): contorno, numero, faixas e grade.
+  add_executable(editor_sprite_sheet_overlay_tests tests/test_sprite_sheet_overlay.cpp)
+  target_include_directories(editor_sprite_sheet_overlay_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_sprite_sheet_overlay_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
+  add_test(NAME Editor.SpriteSheetOverlay COMMAND editor_sprite_sheet_overlay_tests)
+
+  # Camadas da cena (scene_layers.hpp), o filtro por aba da Hierarchy e o texto deitado das abas. Sem janela.
+  add_executable(editor_scene_layers_tests tests/test_scene_layers.cpp)
+  target_include_directories(editor_scene_layers_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_scene_layers_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
+  add_test(NAME Editor.SceneLayers COMMAND editor_scene_layers_tests)
+
+  # Camera da janela Scene (scene_camera.hpp): orbita, voo, 2D e enquadrar.
+  add_executable(editor_scene_camera_tests tests/test_scene_camera.cpp)
+  target_include_directories(editor_scene_camera_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_scene_camera_tests PRIVATE tool_editor_engine)
+  add_test(NAME Editor.SceneCamera COMMAND editor_scene_camera_tests)
 
   # Casca 4-zonas, registro unico de ferramentas e UndoStack (tool_editor_shell.hpp, plano 53).
   add_executable(editor_tool_shell_tests tests/test_tool_editor_shell.cpp)
@@ -281,6 +324,7 @@ if(TOOL_WITH_SPRITEUI)
   # Sprite Editor 1.0 (sprite_slicing.hpp + sprite_paint.hpp, plano 53): fatiamento, pivo, colisor, pintura, camadas e Undo.
   add_executable(editor_sprite_editor_10_tests tests/test_sprite_editor_10.cpp)
   target_include_directories(editor_sprite_editor_10_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_sprite_editor_10_tests PRIVATE tool::sprite)
   add_test(NAME Editor.SpriteEditor10 COMMAND editor_sprite_editor_10_tests)
 
   # Mesh Editor 1.0 (mesh_edit.hpp + mesh_editor_panel.hpp, plano 53): selecao, topologia, modificadores, UV, materiais e IO.
@@ -310,6 +354,14 @@ if(TOOL_WITH_SPRITEUI)
   target_compile_definitions(editor_q216_q217_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
   target_link_libraries(editor_q216_q217_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
   add_test(NAME Editor.Q216Q217 COMMAND editor_q216_q217_tests)
+
+  # Layout do Sprite Editor: contraste, barra de cima, lista da direita, faixa de pincel e traducao. Desenha sem janela.
+  add_executable(editor_sprite_editor_layout_tests tests/test_sprite_editor_layout.cpp)
+  target_include_directories(editor_sprite_editor_layout_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_compile_definitions(editor_sprite_editor_layout_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf"
+    EDITOR_LANG_DIR="${CMAKE_SOURCE_DIR}/assets/lang")
+  target_link_libraries(editor_sprite_editor_layout_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
+  add_test(NAME Editor.SpriteEditorLayout COMMAND editor_sprite_editor_layout_tests)
 
   # Q-219/Q-221: hash de pacote da UI, cache retido (acerto/erro) e pre-aquecimento dos atlas de texto. Sem GPU.
   add_executable(editor_ui_retained_cache_tests tests/test_ui_retained_cache.cpp)
@@ -473,6 +525,17 @@ target_include_directories(editor_mainmenu_model_tests PRIVATE ${CMAKE_CURRENT_S
 target_link_libraries(editor_mainmenu_model_tests PRIVATE tool::core)
 add_test(NAME Editor.MainMenuModel COMMAND editor_mainmenu_model_tests)
 
+# Mouse e varios dedos na tela do jogo (game_pointers.hpp): botoes do Canvas ao mesmo tempo e toques soltos. Sem SDL.
+add_executable(editor_game_pointers_tests tests/test_game_pointers.cpp)
+target_include_directories(editor_game_pointers_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(editor_game_pointers_tests PRIVATE tool::input)
+add_test(NAME Editor.GamePointers COMMAND editor_game_pointers_tests)
+
+# Estado da tela cheia do jogo (game_fullscreen.hpp): entrar, sair, tamanho anterior e barra do topo. Sem SDL.
+add_executable(editor_game_fullscreen_tests tests/test_game_fullscreen.cpp)
+target_include_directories(editor_game_fullscreen_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.GameFullscreen COMMAND editor_game_fullscreen_tests)
+
 # Widget numerico de arraste (drag_number.hpp): sobe/desce, limites, passo fino/grosso, clique sem arraste. Sem janela.
 add_executable(editor_drag_number_tests tests/test_drag_number.cpp)
 target_include_directories(editor_drag_number_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -548,6 +611,7 @@ add_test(NAME Editor.FreeValues COMMAND editor_free_values_tests)
 # Cores de janelas e barras derivadas da paleta em uso (theme_colors.hpp): trocar o tema muda todas.
 add_executable(editor_theme_colors_tests tests/test_theme_colors.cpp)
 target_include_directories(editor_theme_colors_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(editor_theme_colors_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)   # ColorContrast.hpp; theme.hpp le JSON
 add_test(NAME Editor.ThemeColors COMMAND editor_theme_colors_tests)
 
 # World Builder puro (world_builder_types.hpp, world_builder_bezier.hpp): PCG32, validate, LUT, fita e intersecao. Sem GPU nem ECS.
@@ -644,7 +708,7 @@ add_test(NAME Editor.PlayBodySync COMMAND editor_play_body_sync_tests)
 if(WIN32)
   add_executable(editor_script_cleanup_tests tests/test_script_cleanup.cpp)
   target_include_directories(editor_script_cleanup_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-  target_link_libraries(editor_script_cleanup_tests PRIVATE tool::core tool::debug)
+  target_link_libraries(editor_script_cleanup_tests PRIVATE tool::core tool::debug tool::input)
   add_test(NAME Editor.ScriptCleanup COMMAND editor_script_cleanup_tests)
 endif()
 
@@ -656,6 +720,16 @@ add_test(NAME Editor.SssProfileSlots COMMAND editor_sss_profile_slots_tests)
 # Vigia de script preso (TOOL-E005) e tamanho de sprite digitado (TOOL-W162). Sem janela.
 add_executable(editor_script_watchdog_tests tests/test_script_watchdog.cpp)
 add_test(NAME Editor.ScriptWatchdog COMMAND editor_script_watchdog_tests)
+if(WIN32)   # compilam scripts de verdade
+  foreach(name script_interrupt script_compiler)
+    add_executable(editor_${name}_tests tests/test_${name}.cpp)
+    target_include_directories(editor_${name}_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(editor_${name}_tests PRIVATE TOOL_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+    target_link_libraries(editor_${name}_tests PRIVATE tool::core tool::debug tool::input)
+  endforeach()
+  add_test(NAME Editor.ScriptInterrupt COMMAND editor_script_interrupt_tests)
+  add_test(NAME Editor.ScriptCompiler COMMAND editor_script_compiler_tests)
+endif()
 add_executable(editor_sprite_side_tests tests/test_sprite_side.cpp)
 target_link_libraries(editor_sprite_side_tests PRIVATE tool::core tool::debug)
 add_test(NAME Editor.SpriteSide COMMAND editor_sprite_side_tests)

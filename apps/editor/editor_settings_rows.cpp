@@ -14,6 +14,14 @@ void addGameRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   for (const char* n : editor::kSelectionStyleNames) styles.emplace_back(T(n));
   rows.push_back(Drop(kGameSelOutline, T("Selected object in the Scene"), styles, static_cast<int>(ed.selectionStyle)));
   rows.push_back(Dim(T("The grid is an editor aid: it only appears in the Game window if you turn it on here.")));
+  rows.push_back(Head(T("Game screen")));
+  namespace gs = ::editor::settings_model;
+  std::vector<std::string> shapes;
+  for (const char* n : gs::kScreenShapeNames) shapes.emplace_back(T(n));
+  rows.push_back(Drop(kGameShape, T("Screen shape"), shapes, ed.projSettings.screen.shape));
+  rows.push_back(Dim(T(ed.projSettings.screen.resMode == gs::kResolutionCustom
+      ? "The custom resolution sets the shape. Pick another Game resolution to use this option."
+      : "16:9 and 16:10 are computer screens; 9:16 is a phone held upright. Saved with the project, so the exported game uses it too.")));
   rows.push_back(Head(T("Split screen")));
   rows.push_back(Drop(kGameSplit, T("Split screen"),
                       {std::string(T("Vertical split (side by side)")), std::string(T("Horizontal split (top / bottom)"))},

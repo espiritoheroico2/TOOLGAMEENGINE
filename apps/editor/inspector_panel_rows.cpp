@@ -198,6 +198,26 @@ void InspectorPanel::check(const char* text, bool value, std::function<void(bool
     nextRow();
 }
 
+void InspectorPanel::lockRow(const char* text, std::uint8_t* locks, std::uint8_t shown) {
+    label(y_, text);
+    tipRow(text);   // dica da linha
+    const float step = ctrlW_ / 3.f;
+    float x = ctrlX_;
+    for (int i = 0; i < 6; ++i) {
+        const auto bit = static_cast<std::uint8_t>(1u << i);
+        if (!(shown & bit)) continue;
+        const char axis = static_cast<char>('X' + i % 3);
+        Control& c = add(Kind::Check, rect(x, y_, step, Metrics::kRowH), nextKey());
+        c.disabled = disabled_;
+        c.checked = (*locks & bit) != 0;
+        c.setB = [locks, bit](bool on) { *locks = static_cast<std::uint8_t>(on ? *locks | bit : *locks & ~bit); };
+        canvas_.addText(x + Metrics::kCheckBox + Metrics::kCheckGap, y_ + 5.f, std::string(1, axis), Metrics::kFont, axisColor(axis),
+                        step - Metrics::kCheckBox - Metrics::kCheckGap);
+        x += step;
+    }
+    nextRow();
+}
+
 void InspectorPanel::drop(const char* text, std::vector<std::string> options, std::size_t index, std::function<void(std::size_t)> set, bool enabled) {
     label(y_, text);
     tipRow(text);   // dica da linha
@@ -262,30 +282,16 @@ void InspectorPanel::assetRowStr(const char* text, editor::AssetKind kind, const
         selected = options.size() - 1;
     }
     const std::vector<std::string> list = options;
-    drop(text, std::move(options), selected, [this, kind, set = std::move(set), list](std::size_t i) {
-        const std::string chosen = i == 0 || i >= list.size() ? std::string() : list[i];
+    const auto choose = [this, kind, set = std::move(set)](const std::string& chosen) {
         set(chosen);
         if (hooks_.assetChosen) hooks_.assetChosen(kind, chosen);
-    });
+    };
+    dropZone(rect(ctrlX_, y_, ctrlW_, Metrics::kRowH), editor::assetDragType(kind), choose);   // arquivo solto da janela Assets
+    drop(text, std::move(options), selected, [choose, list](std::size_t i) { choose(i == 0 || i >= list.size() ? std::string() : list[i]); });
 }
 
 void InspectorPanel::assetRow(const char* text, editor::AssetKind kind, char* buf, std::size_t cap) {
-    std::vector<std::string> options{T("(none)")};
-    std::size_t selected = 0;
-    for (const std::string& rel : hooks_.assets(kind)) {
-        if (rel == buf) selected = options.size();
-        options.push_back(rel);
-    }
-    if (buf[0] && selected == 0) {   // arquivo fora da pasta de Assets: mostra o nome mesmo assim
-        options.push_back(buf);
-        selected = options.size() - 1;
-    }
-    const std::vector<std::string> list = options;
-    drop(text, std::move(options), selected, [this, kind, buf, cap, list](std::size_t i) {
-        const std::string chosen = i == 0 || i >= list.size() ? std::string() : list[i];
-        std::snprintf(buf, cap, "%s", chosen.c_str());
-        hooks_.assetChosen(kind, chosen);
-    });
+    assetRowStr(text, kind, buf, [buf, cap](const std::string& s) { std::snprintf(buf, cap, "%s", s.c_str()); });
 }
 
 SU::Vec4 InspectorPanel::axisColor(char axis) const {

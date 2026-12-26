@@ -18,14 +18,16 @@ A lightweight multi-API 3D engine in C++20, with a full editor drawn entirely wi
 - **Principia Sound System:** our own mixer and decoders for WAV, MP3, FLAC, Ogg Vorbis and the audio of MKV/WebM.
 - **Native C++ scripts** (`.tool.cpp`) with DLL reload. A script crash is contained. If a script hangs, the editor saves a recovery scene and asks whether to wait or close.
 - **PBR materials**, Shader Nodes, particles, 2D, 3D and hybrid modes, and a node-based Narrative Controller.
+- **2D games:** one object holds all of a character's animations in a single `.toolsprite` file. There are per-axis position and rotation locks, 2D sensors, optional Hierarchy layers and a full-screen Play button. The sample in [`samples/Plataforma2D`](samples/Plataforma2D/LEIA-ME.md) was rebuilt on 2026-12-24 and has not been played to the end since.
 - **Console and MCP bridge** (`ToolEditor.exe --mcp`), so external tools can edit the project next to you.
-- **Tests:** in the Release build of 2026-12-23, the editor self-test ran 1,176 checks with no failures and `ctest` passed 169 of 170; `window_api_switch` fails when another window covers the test window, and passed in the previous build. Earlier that day, the core passed under AddressSanitizer.
+- **Tests:** in the Release build of 2026-12-25, 173 of 173 CPU tests, 18 of 18 GPU tests and 48 of 48 SpriteUI tests passed. The editor self-test ran 1,543 checks with no failures. AddressSanitizer passed on the core on 2026-12-23 and was not repeated.
 
 ## Weaknesses
 
+- **Mobile and touch:** the game accepts up to 10 fingers and on-screen buttons, and scripts read actions (keyboard, gamepad and touch) through `self.input`. Not yet tested on a real touch screen or gamepad; there is no on-screen stick and no Android export. See [plan 23](docs/planos/23_PLANO_MOBILE_E_TOUCH.md) (in Portuguese).
 - **NTBC is disabled:** our own compression looked worse than a plain BC1. Textures now use native BC7, BC4 and BC1, compressed in the background and cached on disk.
 - **Vulkan memory:** the nearly empty editor uses 359 MB of RAM, against 251 MB on Direct3D 12. It was 874 MB: FSR 4 was set up at startup even when turned off.
-- **Huge files:** `gpu_renderer.hpp` and `editor_state.hpp` have more than 4,000 lines each. A checker keeps them from growing while they are split.
+- **Huge files:** `gpu_renderer.hpp` has 5,020 lines and `editor_state.hpp` has 3,579. A checker keeps them from growing while they are split.
 - **Skeletal animation:** the glTF importer ignores bones and animations, skinning runs on the CPU and there is no timeline.
 - **OpenGL is a compatibility mode:** no ray tracing, no GPU-driven Entity Manager, no GPU timings, and slower than Vulkan and D3D12.
 - **The CPU renderer is only a fallback:** about 2 fps in the test scene, and it ignores normal maps.

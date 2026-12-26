@@ -35,6 +35,13 @@ editor::hierarchy_model::Kind hierarchyKindOf(tool::World& w, tool::Entity e) {
   return K::Object;
 }
 
+// Linhas dos elementos de um Canvas, na camada dele.
+void appendElemRows(std::vector<editor::hierarchy_model::Item>& items, editor::hierarchy_model::Id canvas, const ed_::CanvasComp& cv, std::uint32_t layer) {
+  const std::size_t first = items.size();
+  editor::canvas_elems::AppendRows(items, canvas, cv);
+  for (std::size_t i = first; i < items.size(); ++i) items[i].layer = layer;   // elemento de UI fica na aba do Canvas
+}
+
 // Canvas dono de uma linha de elemento de UI (pelo id de linha), ou entidade vazia se nao existe mais.
 tool::Entity canvasOfRow(Editor& ed, editor::hierarchy_model::Id rowId) {
   tool::Entity found{};
@@ -72,21 +79,24 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
       for (const char* p = c.items[i].name; *p; ++p) mix(static_cast<unsigned char>(*p));
     }
   });
-  const std::array<std::uint64_t, 15> key{
+  const std::array<std::uint64_t, 17> key{
       w.structuralEpoch(), w.epochOf<ed_::Parent>(), w.epochOf<ed_::Name>(), w.epochOf<ed_::Inactive>(),
       w.epochOf<ed_::Locked>(), canvasHash,
       static_cast<std::uint64_t>(std::as_const(w).count<ed_::CameraComp>()), static_cast<std::uint64_t>(std::as_const(w).count<ed_::GlobalLight>()),
       static_cast<std::uint64_t>(std::as_const(w).count<ed_::LightComp>()), static_cast<std::uint64_t>(std::as_const(w).count<ed_::AudioSource>()),
       static_cast<std::uint64_t>(std::as_const(w).count<ed_::ParticleFxComp>()), static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(T("(unnamed)"))),
       static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&w)),   // cena trocada (outro World)
-      static_cast<std::uint64_t>(std::as_const(w).count<ed_::MeshRenderer>()), static_cast<std::uint64_t>(std::as_const(w).count<ed_::ScriptComp>())};   // filtro "mesh" e "script"
-  static std::array<std::uint64_t, 15> lastKey{};
+      static_cast<std::uint64_t>(std::as_const(w).count<ed_::MeshRenderer>()), static_cast<std::uint64_t>(std::as_const(w).count<ed_::ScriptComp>()),   // filtro "mesh" e "script"
+      w.epochOf<ed_::SceneLayers>(), w.epochOf<ed_::SceneLayerComp>()};   // barra de camadas
+  static std::array<std::uint64_t, 17> lastKey{};
   static bool haveKey = false;
   static std::uint64_t lastLargeRebuildMs = 0;
   static editor::hierarchy_model::Id lastSelected = editor::hierarchy_model::NoId;
   src.selected = w.alive(ed.selected) ? hierarchyKey(ed.selected) : editor::hierarchy_model::NoId;
   if (ed.selectedUiElem.index >= 0 && w.alive(ed.selected)) src.selected = editor::canvas_elems::RowId(hierarchyKey(ed.selected), ed.selectedUiElem.index);
   src.playing = ed.playing;
+  const ed_::SceneLayers* layers = editor::scene_layers::table(w);
+  src.activeLayer = layers ? layers->active : editor::scene_layers::kAll;
   static std::string pinsOf;   // projeto e cena cujos presos ja foram lidos
   if (const std::string scene = ed.project.root.string() + "|" + ed.sceneInfo.name; scene != pinsOf) {
     pinsOf = scene;
@@ -103,6 +113,7 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
     return src;
   }
   lastKey = key; haveKey = true; lastLargeRebuildMs = nowMs; lastSelected = src.selected;
+  if (layers) src.layers = layers->items;
   src.items.reserve(std::as_const(w).liveCount());
   w.eachEntity([&](tool::Entity e) {
     editor::hierarchy_model::Item item;
@@ -119,8 +130,11 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
     item.hasMesh = w.has<ed_::MeshRenderer>(e);
     item.hasScript = w.has<ed_::ScriptComp>(e);
     item.startCollapsed = w.has<ed_::WbTransient>(e) && !w.has<ed_::MeshRenderer>(e) && w.alive(par);   // grupos da cidade nascem recolhidos, raiz aberta (R72)
+    const auto* layer = std::as_const(w).get<ed_::SceneLayerComp>(e);
+    item.layer = layer ? layer->id : 0u;
+    const std::uint32_t own = item.layer;
     src.items.push_back(std::move(item));
-    if (const auto* cv = std::as_const(w).get<ed_::CanvasComp>(e)) editor::canvas_elems::AppendRows(src.items, hierarchyKey(e), *cv);
+    if (const auto* cv = std::as_const(w).get<ed_::CanvasComp>(e)) appendElemRows(src.items, hierarchyKey(e), *cv, own);
   });
   return src;
 }
@@ -212,12 +226,50 @@ void addUiElemFromHierarchy(Editor& ed, editor::hierarchy_model::Id id, int kind
   ed.selectedUiElem = ed_::UiElemSel{canvas, index};
 }
 
+// Pedidos da barra de camadas. false: o pedido nao e de camada. Cada mudanca e um passo de desfazer.
+bool applyLayerRequest(Editor& ed, const editor::hierarchy_panel::Action& a) {
+  using A = editor::hierarchy_panel::Act;
+  namespace sl = editor::scene_layers;
+  tool::World& w = ed.scene.world();
+  const std::uint32_t layer = static_cast<std::uint32_t>(a.act == A::SetLayer || a.act == A::ShowLayer ? a.parent : a.id);
+  if (a.act == A::ShowLayer) { sl::setActive(w, layer); ed.requestViews(); return true; }   // nao vai para o arquivo nem para o desfazer
+  if (a.act != A::SetLayer && a.act != A::AddLayer && a.act != A::RenameLayer && a.act != A::DeleteLayer) return false;
+  const tool::Entity e = a.act == A::SetLayer ? hierarchyEntity(a.id) : tool::Entity{};
+  if (a.act == A::SetLayer && (!w.alive(e) || editor::isLocked(w, e))) {
+    ed.statusLine = T("Object is locked: unlock it (padlock) before moving it in the tree.");
+    return true;
+  }
+  std::string err;
+  ed.undoTick(true);
+  if (a.act == A::SetLayer) {
+    std::vector<tool::Entity> sub;
+    ed.collectSubtree(e, sub);   // os filhos vao junto
+    for (const tool::Entity t : sub) if (!sl::assign(w, t, layer, err)) break;
+  } else if (a.act == A::RenameLayer) {
+    (void)sl::rename(w, layer, a.text, err);
+  } else if (a.act == A::DeleteLayer) {
+    (void)sl::remove(w, layer, err);
+  } else if (a.kind == 1) {
+    for (const char* name : {"Environment", "Characters", "Efx", "Hud"})
+      if (std::uint32_t id = 0; !sl::resolve(w, name, id)) (void)sl::create(w, ed.ensureEntityManager(), name, err);
+  } else {
+    int n = 1;
+    for (std::uint32_t id = 0; sl::resolve(w, "Layer " + std::to_string(n), id); ++n) {}
+    (void)sl::create(w, ed.ensureEntityManager(), "Layer " + std::to_string(n), err);
+  }
+  ed.undoTick(false);
+  ed.requestViews();   // o destaque de camada na Scene depende disto
+  if (!err.empty()) { err.insert(0, "TOOL-E015: "); ed.statusLine = err; }
+  return true;
+}
+
 }  // namespace
 
 void applyHierarchyRequests(Editor& ed, const editor::hierarchy_panel::Requests& reqs) {
   using A = editor::hierarchy_panel::Act;
   tool::World& w = ed.scene.world();
   for (const editor::hierarchy_panel::Action& a : reqs) {
+    if (applyLayerRequest(ed, a)) continue;
     if (a.act == A::AddElem) { addUiElemFromHierarchy(ed, a.id, a.kind); continue; }
     if (editor::hierarchy_model::IsElemId(a.id)) { applyUiElemRequest(ed, a); continue; }
     if (a.act == A::MoveUp || a.act == A::MoveDown) continue;   // so valem para elementos de UI

@@ -67,6 +67,7 @@ inline constexpr float kPad = sui::kPanelPadding;
 inline constexpr float kFont = editor::ui_type::kBody;
 inline constexpr float kTitleFont = editor::ui_type::kTitle;   // titulo da janela (negrito por duas passadas)
 inline constexpr float kBtnH = editor::ui_type::kControlH;
+inline constexpr float kLayersPad = 24.f;   // folga do botao Layers: o icone fica na da esquerda
 inline constexpr float kFloatH = editor::ui_type::kBarH;
 inline constexpr float kFloatMargin = 12.f;
 inline constexpr float kSliderW = 110.f;
@@ -126,6 +127,8 @@ struct Values {
   int selectionStyle = 0;       // SelectionStyle: 0 contorno, 1 caixa, 2 nada
   bool altHeld = false;         // Alt seguro: a camera olha em volta ate soltar
   bool gameMode = false;        // barra flutuante: camera da Scene usa recursos da camera de jogo (layers, culling, post-fx)
+  bool spotlight = false;       // barra flutuante: so a camada aberta na Hierarchy em evidencia
+  bool spotlightReady = false;  // ha uma camada aberta (em "All" o botao fica desligado)
   bool showColliders = false;   // barra flutuante: "Ver collision shape" (sceneInfo.physics.drawColliders)
   int gizmoMode = 0;
   bool localSpace = false;   // Q: gizmo e arrasto seguem os eixos do objeto (false = eixos do mundo)
@@ -167,6 +170,7 @@ struct Values {
 struct Requests {
   bool playToggle = false, pauseToggle = false, stepOnce = false, snapToContact = false;
   std::optional<bool> grid, gizmos, culled, postFx, snapOn, localSpace, gameMode;
+  std::optional<bool> spotlight;
   std::optional<bool> colliders;   // novo valor de "Ver collision shape" (barra flutuante)
   std::optional<int> gizmoMode;
   std::optional<int> selectionStyle;   // proximo estilo do destaque
@@ -264,7 +268,7 @@ private:
   };
 
   // Botoes da barra e da barra flutuante. O id diz o que o clique faz.
-  enum class Btn : std::uint8_t { PlayStop, Pause, Step, Grid, Gizmos, Culled, PostFx, SelStyle, GameMode, Colliders, Mode0, Mode1, Mode2, Magnet, Space, SnapContact, EditCanvas, AddPoint, RemovePoint, AddLine, DottedLine, RemoveLine, MeshObj, MeshVert, MeshEdge, MeshFace };
+  enum class Btn : std::uint8_t { PlayStop, Pause, Full, Step, Grid, Gizmos, Culled, PostFx, SelStyle, GameMode, Colliders, Spotlight, Mode0, Mode1, Mode2, Magnet, Space, SnapContact, EditCanvas, AddPoint, RemovePoint, AddLine, DottedLine, RemoveLine, MeshObj, MeshVert, MeshEdge, MeshFace };
   // Botao da barra: caixa, acao e se esta habilitado.
   struct Button {
     sui::Box box;
@@ -388,6 +392,7 @@ private:
 
   // Botao: fundo neutro; ligado = um degrau de superficie com texto na cor do destaque (nao preenche com o destaque).
   // Hover e liga/desliga andam pelo mesmo ui_anim (mesma curva em todo o editor). Largura pelo texto + margem.
+  void addSpotlightButton(view::ShapeList& out, float& cursor, float y, const Values& v);
   void addButton(view::ShapeList& out, float& cursor, float y, float h, const std::string& full, Btn id, bool active, bool enabled, float pad);
 
   // Monta a barra fixa do topo (Play/Stop, Pause, Step, grade, gizmos, modos...).

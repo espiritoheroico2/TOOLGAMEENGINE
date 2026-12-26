@@ -3,6 +3,24 @@
 
 namespace editor {
 
+void Editor::setEntityRenderLayer(tool::Entity e, std::uint32_t layerId) {
+  tool::World& w = scene.world();
+  if (!w.alive(e)) return;
+  if (!projSettings.renderLayers.findById(layerId)) layerId = kDefaultRenderLayerId;
+  std::vector<tool::Entity> sub;
+  collectSubtree(e, sub);
+  for (tool::Entity t : sub) {
+    if (auto* rl = w.get<RenderLayerComp>(t)) rl->layerId = layerId;
+    else w.add<RenderLayerComp>(t, RenderLayerComp{layerId});
+  }
+}
+
+void Editor::sanitizeDeletedRenderLayers() {
+  scene.world().each<RenderLayerComp>([&](tool::Entity, RenderLayerComp& rl) {
+    if (!projSettings.renderLayers.findById(rl.layerId)) rl.layerId = kDefaultRenderLayerId;
+  });
+}
+
 const tool::u8* Editor::renderView(const tool::Camera& cam, int w, int h, Zone zone,
                            const tool::PostFx* fx, std::size_t gameGridSlot, std::uint64_t layerMask) {
   gpuOutOwner = nullptr;   // esta vista vai sobrescrever gpu.out_

@@ -32,7 +32,7 @@ target_link_libraries(tool_physics_boxes_bench PRIVATE tool::physics)
 add_executable(tool_physics_tests main.cpp test_newtoon_jobs.cpp test_newtoon_bvh.cpp test_newtoon_advanced.cpp
   test_newtoon_2d.cpp test_newtoon_module_smoke.cpp test_newtoon_hull.cpp test_newtoon_convex.cpp
   test_newtoon_raycast.cpp test_newtoon_cylinder.cpp test_newtoon_sleep_interp.cpp test_newtoon_determinism.cpp
-  test_newtoon_impact.cpp test_newtoon_kinematic.cpp test_newtoon_joints.cpp test_newtoon_vehicle.cpp test_newtoon_drive.cpp test_newtoon_handling.cpp test_newtoon_ragdoll.cpp test_newtoon_contract.cpp)
+  test_newtoon_impact.cpp test_newtoon_kinematic.cpp test_newtoon_joints.cpp test_newtoon_vehicle.cpp test_newtoon_drive.cpp test_newtoon_handling.cpp test_newtoon_ragdoll.cpp test_newtoon_contract.cpp test_newtoon_axis_locks.cpp test_newtoon_toggle.cpp)
 target_link_libraries(tool_physics_tests PRIVATE tool::physics)
 add_test(NAME tool_physics_tests COMMAND tool_physics_tests)
 
@@ -40,6 +40,11 @@ add_test(NAME tool_physics_tests COMMAND tool_physics_tests)
 add_executable(tool_canvas_tests main.cpp test_canvas.cpp)
 target_link_libraries(tool_canvas_tests PRIVATE tool::canvas)
 add_test(NAME tool_canvas_tests COMMAND tool_canvas_tests)
+
+# Arquivo .toolsprite (engine/sprite): executavel proprio, so depende do core.
+add_executable(sprite_file_tests main.cpp test_sprite_file.cpp)
+target_link_libraries(sprite_file_tests PRIVATE tool::sprite tool::debug)
+add_test(NAME sprite_file_tests COMMAND sprite_file_tests)
 
 # Robustez e matematica (fila doc 62, Q-034/Q-035/C): executaveis proprios com main simples.
 add_executable(tool_json_nonfinite_tests test_json_nonfinite.cpp)

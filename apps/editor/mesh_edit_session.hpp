@@ -4,6 +4,7 @@
 // selftest alcancar. Incluido SO no fim de editor_state.hpp (precisa do Editor completo); nao inclui nada de volta.
 // Regra: o que muda faces passa por meshPolyApply; o que so move pontos ou UV passa por meshPointsApply ou pelo gizmo.
 
+#include "material_asset.hpp"
 #include "mesh_poly_cut.hpp"
 #include "mesh_poly_ops.hpp"
 #include "mesh_poly_select.hpp"
@@ -14,6 +15,19 @@ tool::Mat4 inverseAffine(const tool::Mat4& a);   // corpo em editor_hier.cpp
 // Caminho relativo do passo `n` do historico do objeto `e`.
 inline std::string meshEditRel(tool::Entity e, std::size_t n) {
   return "Meshes/edit/e" + std::to_string(e.index) + "g" + std::to_string(e.generation) + "_" + std::to_string(n) + ".obj";
+}
+
+// Exporta para Meshes/<nome do objeto>.ext; se ja existe, _2, _3...: nunca grava por cima de uma exportacao anterior.
+inline std::string meshExport(Editor& ed, tool::Entity e, const std::string& ext, const std::string& text) {
+  const auto* n = ed.scene.world().get<Name>(e);
+  const std::string base = "Meshes/" + material_asset::sanitizeName(n && n->text[0] ? n->text : "mesh");
+  std::string rel = base + ext;
+  std::error_code ec;
+  for (int i = 2; std::filesystem::exists(ed.project.resolve(rel), ec); ++i) rel = base + "_" + std::to_string(i) + ext;
+  if (writeTextFile(ed.project.resolve(rel), text)) { ed.statusLine = "Mesh Editor: exported: " + rel; return rel; }
+  ed.statusLine = "Mesh Editor: export failed: " + rel;
+  tool::logError("Mesh Editor: could not write " + rel);
+  return {};
 }
 
 // Aponta o MeshRenderer para um OBJ do historico (modelo importado).
@@ -400,7 +414,12 @@ inline bool meshPolyStep(Editor& ed, int dir) {
   if (ed.meshOp.kind || ed.meshRing.empty() || !(ed.meshRingOwner == ed.selected)) return false;
   if (dir < 0 && !ed.meshRing.canUndo()) { ed.meshRing.clear(); ed.polyLiveOn = false; return false; }
   if (dir > 0 && !ed.meshRing.canRedo()) return false;
+  const mesh_poly::PolyRing::PoseStep step = ed.meshRing.poseStep(dir);   // Apply Transform: o objeto volta junto com a malha
   meshKeepSel(ed, ed.selected, [&] { if (dir < 0) ed.meshRing.undo(); else ed.meshRing.redo(); polyShowRing(ed, ed.selected); });
+  if (auto* tr = step.has ? ed.scene.world().get<Transform>(ed.selected) : nullptr) {
+    const auto& p = dir < 0 ? step.before : step.after;
+    for (int i = 0; i < 3; ++i) { tr->rot[i] = p[static_cast<std::size_t>(i)]; tr->scale[i] = p[static_cast<std::size_t>(i) + 3]; }
+  }
   return true;
 }
 

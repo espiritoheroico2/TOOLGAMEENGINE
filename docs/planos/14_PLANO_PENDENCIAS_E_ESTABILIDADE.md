@@ -36,6 +36,8 @@ Build de 23/12, 18:20: autoteste com 1.221 verificações e 0 falhas; `ctest` 17
 
 **Parte do trabalho de 23/12 foi olhada na tela** (etapa T1, abaixo). Build das 21:04, com os testes corrigidos: 1.230 verificações e 0 falhas; `ctest` 177 de 177. O commit `a0d1326` tem um defeito no Mesh Editor, corrigido no commit `8fe18fb` (24/12, 01:52).
 
+**Último build: 35 (25/12).** Processador 173 de 173; placa de vídeo 18 de 18; SpriteUI 48 de 48; autoteste com 1.543 verificações e 0 falhas. `Editor.ScriptWatchdog` falhou uma vez rodando junto com os testes do SpriteUI; depois passou 15 vezes sozinho e na suíte completa. Ele mede tempo, então pode falhar com a máquina ocupada. FPS, Bistro e imagens de referência não foram conferidos nesse build.
+
 ## 4. Fila
 
 ### 4.1 Pedidos do João em 24/12: vêm antes da tabela de baixo
@@ -49,17 +51,20 @@ A ordem é proposta de quem coordena; o João pode trocar.
 | A3 | Fechar as sentenças do Juiz: resto da Newtoon ([005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md), seção 13) e Light Prism ([007](../processos/007_LIGHT_PRISM.md), segunda versão do plano). Data alvo proposta: 31/01/2027 | 005 e 007 | M | As duas **REPROVADAS**. O passo 3 da Light Prism depende de o João decidir sobre o `ProbeGrid` |
 | A4 | Defeitos do MCP achados no teste prático (BUG-281 a 287) | [11](11_PLANO_MCP_FERRAMENTAS.md), seção 3.1 | M | **Pronto em 24/12:** os sete corrigidos. Aberto, BUG-288: fora do MCP, a janela de script do objeto e o início do Play com script novo ainda travam por alguns segundos |
 | A5 | Comandos que faltavam no MCP para montar um jogo | [11](11_PLANO_MCP_FERRAMENTAS.md), seção 3.3 | M | **Pronto em 24/12:** 16 comandos, mais 11 de materiais e assets (seção 3.4). Faltam importar de fora do projeto, teclas e o que mais a seção lista |
-| A6 | Perda de trabalho no editor, achada no processo 008 | [008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) | M | BUG-292 a 297 corrigidos em 24/12. Abertos: BUG-298 (falha ao salvar na saída), BUG-299 (configurações) e BUG-312 (cena acima de 8 MB não abre) |
+| A6 | Perda de trabalho no editor, achada no processo 008 | [008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) | M | BUG-292 a 297 corrigidos em 24/12. Abertos: BUG-298 (falha ao salvar na saída), e BUG-299 (configurações). O BUG-312 (cena acima de 8 MB não abre) foi corrigido |
 | A7 | Defeitos do Play achados no processo 009 | [009](../processos/009_EDITOR_PLAY.md) | M | BUG-306 a 310, abertos. Plano novo escrito, a julgar |
 | A8 | Copiar, renomear e apagar assets | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) | M | BUG-300 a 305, abertos. Fase 2 em 6 etapas, à espera do João |
-| A9 | Jogos 2D, Canvas e camadas na Hierarchy (pedido de 24/12) | [21](21_PLANO_JOGOS_2D_CANVAS_E_CAMADAS.md) | G | Plano com 12 etapas, em julgamento ([processo 027](../processos/027_PLANO_JOGOS_2D.md)). Traz os BUG-317 a 326 |
+| A9 | Jogos 2D, Canvas e camadas na Hierarchy (pedido de 24/12) | [21](21_PLANO_JOGOS_2D_CANVAS_E_CAMADAS.md) | G | Lotes 1 a 3 no código e com testes (build 33). Faltam: conferir na tela, FPS e o lote 4 (exemplo jogado até a bandeira) |
+| A10 | ECS: duplicar sem perder nada e cena grande sem perda (pedido de 24/12) | [22](22_PLANO_ECS.md) | M | Etapas 1, 2 e 5 no build 33; BUG-338 a 341 corrigidos. Faltam: medir o custo e as etapas 3 e 4 |
+| A11 | Janelas revistas pelo Painter, uma por vez (pedido de 24/12) | [Painter](../painter/LIVRO_DO_PAINTER.md) | G | Sprite Editor entregue em 25/12, falta o Juiz julgar e ver na tela. Assets: [plano](../painter/002_ASSETS.md) aprovado, nada executado |
+| A12 | Celular: toque, controle nos scripts e exportação (pedido de 25/12) | [23](23_PLANO_MOBILE_E_TOUCH.md) | G | Formato de tela, toque no jogo e ações nos scripts escritos; falta analógico na tela e o Android |
 | B | Hierarchy e Scene: cadeado para os filhos, destaque do selecionado, ícone que prende, Alt | [05](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md), etapas 12, 13, 14 e 16 | P cada | **Pronto em 24/12:** testado e visto na tela. Falta usar o Alt com mouse real, o tema claro e medir o contorno no Bistro |
 | C | Busca e filtro na Hierarchy | [05](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md), etapa 15 | M | **Pronto em 24/12:** testado e visto na tela |
 | D | **G4. Travadas no Bistro com luz pontual no bar** | 14, ficha abaixo | M | Causa provável lida no código; não medida |
 | E | Sombra de luz pontual por ray tracing | [03](03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md), etapa 10 | M | Já há uma opção, mas é uma aproximação com defeitos |
 | F | Scripts: `tool::Object` e estado por objeto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md), etapas 1 a 5 | G | Etapa 1 pronta em 24/12; faltam as etapas 2 a 5 |
 | G | **H7. Interromper script preso** sem fechar o editor | 14, ficha abaixo | M | Hoje a única saída é fechar |
-| H | Fatiar `gpu_renderer.hpp` (5.021 linhas) e `editor_state.hpp` (3.753) e revisar as leis | [19](19_PLANO_DIVISAO_E_LEIS.md) | G | Plano escrito; reúne as ordens 5, 6, 7 e 13 de baixo |
+| H | Fatiar `gpu_renderer.hpp` (5.020 linhas) e `editor_state.hpp` (3.579) e revisar as leis | [19](19_PLANO_DIVISAO_E_LEIS.md), [017](../processos/017_EDITOR_STATE.md) e [018](../processos/018_GPU_RENDERER.md) | G | Câmera da Scene separada (017, 1a). Faltam 017 (1b, 2, 3) e 018, com o plano aprovado; reúne as ordens 5, 6, 7 e 13 de baixo |
 | I | Ossos e animações do glTF | H6 e [10](10_PLANO_ANIMACAO.md), A1 a A5 | G | O importador ignora os dois |
 
 As ideias da Efx Area (antes "projection") e da sombra por SDF para luzes pequenas estão só anotadas, no [20](20_IDEIAS_PROJECAO_E_SOMBRAS.md).

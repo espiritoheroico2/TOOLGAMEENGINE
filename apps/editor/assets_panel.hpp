@@ -1,6 +1,7 @@
 // Estado e pedidos do host da janela Assets: importacao, renomear, apagar, cenas e fila de importacao.
 // O desenho e a janela SpriteUI: assets_spriteui.hpp. Regras puras: assets_model.hpp. Eventos: assets_sprite_panel.hpp.
 #pragma once
+#include "asset_refs.hpp"
 #include "editor_state.hpp"
 #include "extra_ui.hpp"
 #include "i18n.hpp"
@@ -35,36 +36,8 @@ inline AssetsUi& ui() { static AssetsUi u; return u; }
 inline const char* kindLabel(AssetKind k) {
   switch (k) {
     case AssetKind::Folder: return "Folder"; case AssetKind::Model: return "Model"; case AssetKind::Audio: return "Audio";
-    case AssetKind::Scene: return "Scene"; case AssetKind::Image: return "Image"; case AssetKind::Text: return "Text"; default: return "File";
+    case AssetKind::Scene: return "Scene"; case AssetKind::Image: return "Image"; case AssetKind::Sprite: return "Sprite"; case AssetKind::Text: return "Text"; default: return "File";
   }
-}
-
-// Troca "antigo" por "novo" (arquivo ou prefixo de pasta) em todo texto de cena guardado em disco e na cena aberta.
-inline void updateReferences(Editor& ed, const std::string& oldRel, const std::string& newRel) {
-  auto fix = [&](std::string& s) {
-    if (s == oldRel) s = newRel;
-    else if (s.size() > oldRel.size() && s.compare(0, oldRel.size(), oldRel) == 0 && s[oldRel.size()] == '/') s = newRel + s.substr(oldRel.size());
-  };
-  ed.scene.world().each<MeshRenderer>([&](tool::Entity, MeshRenderer& m) {
-    std::string s = m.modelPath(); fix(s); m.setModelPath(s);
-    s = m.texturePath(); fix(s); m.setTexturePath(s);
-  });
-  ed.scene.world().each<SpriteRenderer>([&](tool::Entity, SpriteRenderer& sp) { std::string s = sp.texturePath(); fix(s); sp.setTexturePath(s); });
-  fix(ed.spriteFreeImage);
-  sprite_paint::renamePath(ed.spritePaint, ed.spritePaintShelf, oldRel, newRel);   // a pintura nao salva acompanha o nome novo
-  ed.scene.world().each<AudioSource>([&](tool::Entity, AudioSource& a) { std::string s = a.clip; fix(s); ser::copyStr(a.clip, sizeof a.clip, s); });
-  for (auto& a : ed.sceneInfo.assets) fix(a);
-  // outras cenas (texto): troca "<antigo>" e "<antigo>/..." entre aspas
-  for (auto& name : ed.project.listScenes()) {
-    if (name == ed.sceneInfo.name) continue;
-    const fs::path p = ed.project.scenePath(name); std::string text;
-    if (!readTextFile(p, text)) continue;
-    auto replaceAll = [&](const std::string& from, const std::string& to) { size_t pos = 0; bool ch = false; while ((pos = text.find(from, pos)) != std::string::npos) { text.replace(pos, from.size(), to); pos += to.size(); ch = true; } return ch; };
-    bool changed = replaceAll("\"" + oldRel + "\"", "\"" + newRel + "\"");
-    changed = replaceAll("\"" + oldRel + "/", "\"" + newRel + "/") || changed;
-    if (changed) writeTextFile(p, text);
-  }
-  ed.lib.clear();
 }
 
 inline bool insideDir(const fs::path& p, const fs::path& dir) {
@@ -88,11 +61,18 @@ inline std::string renameAsset(Editor& ed, const std::string& relOld, const std:
   if (fs::exists(newp, ec)) return "A file with that name already exists";
   fs::rename(oldp, newp, ec);
   if (ec) return "Rename failed: " + ec.message();
+  // Os recortes e animacoes da imagem moram em <imagem>.sprite.json: vao junto, senao a imagem renomeada os perde.
+  fs::path cuts = oldp, cutsNew = newp;
+  cuts += ".sprite.json"; cutsNew += ".sprite.json";
+  if (fs::exists(cuts, ec) && !fs::exists(cutsNew, ec)) {
+    fs::rename(cuts, cutsNew, ec);
+    if (ec) tool::logError("Rename: the slices file stayed with the old name: " + cuts.string());
+  }
   touchAssets();
   const std::string nr = ed.project.relative(newp);
-  updateReferences(ed, relOld, nr);
+  const int failed = asset_refs::renameEverywhere(ed, relOld, nr);
   ed.saveScene();
-  ed.statusLine = "Renamed to: " + nr;
+  ed.statusLine = "Renamed to: " + nr + (failed ? " (" + std::to_string(failed) + " file(s) still use the old name, see the Console)" : "");
   return "";
 }
 
@@ -125,8 +105,9 @@ inline void instantiateAsset(Editor& ed, const std::string& rel, bool atTarget =
   tool::Entity e;
   if (k == AssetKind::Model) e = ed.makeModel(rel);
   else if (k == AssetKind::Audio) { e = ed.makeAudio(rel); ed.assignAsset(rel); }
+  else if (k == AssetKind::Sprite) { e = ed.makeSprite(fs::path(rel).stem().string().c_str(), 0.f, 0.f, 0.f); ed.selected = e; ed.setSpriteFile(rel); }
   else return;
-  if (atTarget) if (auto* t = ed.scene.world().get<Transform>(e)) { t->pos[0] = ed.target.x; t->pos[1] = ed.target.y - 0.5f; t->pos[2] = ed.target.z; }
+  if (atTarget) if (auto* t = ed.scene.world().get<Transform>(e)) { t->pos[0] = ed.view.target.x; t->pos[1] = ed.view.target.y - 0.5f; t->pos[2] = ed.view.target.z; }
   ed.selected = e;
 }
 

@@ -4,6 +4,7 @@
 //   <quadro> down <x> <y>     aperta o botao esquerdo
 //   <quadro> move <x> <y>     move o ponteiro (com o botao apertado, se houve down sem up)
 //   <quadro> up <x> <y>      solta o botao esquerdo
+//   <quadro> fdown|fmove|fup <dedo> <x> <y>   um dedo na tela (numero a partir de 1), sem o mouse que o SDL criaria
 //   <quadro> key <nome>       aperta e solta uma tecla (nome do SDL: Delete, F1, E...)
 // Linhas vazias e as que comecam com '#' sao ignoradas. Os eventos entram na fila do SDL no inicio do quadro,
 // como se o usuario os tivesse feito. Serve para reproduzir cliques, arrastes e travamentos sem tocar no mouse.
@@ -39,8 +40,11 @@ class Player {
         if (s.key != SDLK_UNKNOWN) steps_.push_back(s);
         continue;
       }
+      const bool finger = kind == "fdown" || kind == "fmove" || kind == "fup";
+      if (finger && !(ss >> s.finger)) continue;
       if (!(ss >> s.x >> s.y)) continue;
-      if (kind == "down") s.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+      if (finger) s.type = kind == "fdown" ? SDL_EVENT_FINGER_DOWN : kind == "fup" ? SDL_EVENT_FINGER_UP : SDL_EVENT_FINGER_MOTION;
+      else if (kind == "down") s.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
       else if (kind == "up") s.type = SDL_EVENT_MOUSE_BUTTON_UP;
       else if (kind == "move") s.type = SDL_EVENT_MOUSE_MOTION;
       else continue;
@@ -62,6 +66,18 @@ class Player {
         SDL_PushEvent(&e);
         e.type = SDL_EVENT_KEY_UP;
         e.key.down = false;
+        SDL_PushEvent(&e);
+        continue;
+      }
+      if (s.finger > 0) {
+        int w = 1, h = 1;
+        SDL_GetWindowSize(SDL_GetWindowFromID(windowId), &w, &h);
+        e.type = s.type;
+        e.tfinger.windowID = windowId;
+        e.tfinger.touchID = 1;
+        e.tfinger.fingerID = static_cast<SDL_FingerID>(s.finger);
+        e.tfinger.x = s.x / static_cast<float>(w);
+        e.tfinger.y = s.y / static_cast<float>(h);
         SDL_PushEvent(&e);
         continue;
       }
@@ -95,6 +111,7 @@ class Player {
  private:
   struct Step {
     int frame = 0;
+    int finger = 0;   // 0 = mouse
     SDL_EventType type = SDL_EVENT_MOUSE_MOTION;
     float x = 0.f, y = 0.f;
     SDL_Keycode key = SDLK_UNKNOWN;

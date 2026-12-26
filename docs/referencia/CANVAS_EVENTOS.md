@@ -1,6 +1,6 @@
 # Canvas e eventos (referência)
 
-Status (conferido em 22/12/2026): **parcialmente implementado**. No editor já existem as divisões e regiões do canvas e, em cada elemento, id, região e ordem Z (`apps/editor/components.hpp`, `UiElem`; testes `Editor.CanvasDivision` e `Editor.CanvasRegions`). A API de script descrita abaixo (`CreateElement` e eventos) **não existe**: não está em `engine/core/include/tool/core/native_script_api.hpp`. A sintaxe em JavaScript é a do projeto original; os scripts hoje são C++ (`.tool.cpp`).
+Status (conferido em 25/12/2026): **parcialmente implementado**. No editor já existem as divisões e regiões do canvas e, em cada elemento, id, região e ordem Z (`apps/editor/components.hpp`, `UiElem`; testes `Editor.CanvasDivision` e `Editor.CanvasRegions`). A API de script descrita abaixo (`CreateElement` e eventos) **não existe**: não está em `engine/core/include/tool/core/native_script_api.hpp`. A sintaxe em JavaScript é a do projeto original; os scripts hoje são C++ (`.tool.cpp`).
 
 ## Ideia geral
 
@@ -88,6 +88,22 @@ As regiões vêm do editor e são salvas com o canvas. Os scripts conseguem usar
 1. Tipo do argumento de `trigger`: texto livre (como `"cena game"`) ou objeto com campos (como `{ cena: "game" }`).
 2. Operações por região: mostrar, esconder, adicionar e remover elementos pelo número da região.
 3. Ids carregados de arquivo: hoje, ids repetidos num arquivo editado à mão não são corrigidos. Só ids vazios ou fora do formato são trocados.
+
+## O que um botão faz hoje
+
+O campo do Inspector é **Nome do evento (ao clicar)** (`action`, em `UiElem`).
+
+| Texto do campo | Efeito | Quando |
+|---|---|---|
+| Qualquer nome | Manda o evento ao Narrative Controller | Ao soltar em cima do botão |
+| `add_x`, `sub_x`, `reset_x` | Muda a variável `x` | Ao soltar em cima do botão |
+| Ação do Mapa de botões: `jump`, `Player 2/jump` | Aperta a ação para Tools e scripts, além do evento | Enquanto está segurado; toque rápido vale um quadro |
+| Lado de um eixo: `moveX-`, `moveX+` | Leva o eixo para -1 ou 1, além do evento | Enquanto está segurado |
+
+- Cada dedo segura o seu botão, até 10 ao mesmo tempo. O mouse vale como um dedo.
+- Dedo que começa num botão não aparece em `self.input.touch(i)`.
+- Janela escondida, foco perdido ou toque cancelado soltam o botão sem clique.
+- Código: `game_pointers.hpp`, `game_screen_input.hpp`, `InputMap::screenKey`.
 
 ## Relação com o sistema antigo
 

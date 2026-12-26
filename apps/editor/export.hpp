@@ -5,6 +5,7 @@
 //   *.dll                          bibliotecas que estiverem ao lado do editor (SDL3 etc.)
 //   assets/                        shaders, idiomas e temas que a engine carrega do disco
 //   Data/Project/                  cenas, objetos, scripts e mapa de botoes em texto (JSON): pode ser editado
+//   Data/Scripts/                  os scripts da cena ja compilados: o jogo roda em PC sem Visual Studio
 //   export.json                    dados do "Editor info" + tamanho do pacote (e o marcador desta pasta)
 //   Play.bat / play.sh             atalho para abrir o jogo
 //
@@ -12,12 +13,14 @@
 #pragma once
 #include "project.hpp"
 #include "project_settings.hpp"
+#include "script_compiler.hpp"
 
 #include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <ctime>
 #include <string>
+#include <vector>
 
 namespace editor {
 namespace xp {
@@ -57,9 +60,10 @@ inline bool copyTree(const fs::path& from, const fs::path& to, std::string& err,
 }
 
 // Exporta. `editorDir` = pasta onde estao o executavel do editor, assets/ e as DLLs. `outRoot` = pasta de saida.
+// `scripts` = textos dos scripts das cenas (sceneScriptSources). Nao toca no editor: roda em outra thread (ExportJob).
 // Falha (sem criar nada) se as informacoes do "Editor info" estiverem incompletas ou a plataforma nao existir aqui.
 inline Result exportGame(const Project& proj, const ProjectSettings& s, int platform, const fs::path& editorDir,
-                         const std::string& editorExe, const fs::path& outRoot) {
+                         const std::string& editorExe, const fs::path& outRoot, const std::vector<std::string>& scripts = {}) {
   Result r;
   if (platform < 0 || platform >= static_cast<int>(kExportPlatforms.size()) || !platformAvailable(platform)) { r.err = "This platform is not available in this build."; return r; }
   if (const auto miss = s.missingInfo(); !miss.empty()) {
@@ -93,6 +97,8 @@ inline Result exportGame(const Project& proj, const ProjectSettings& s, int plat
   }
   if (!copyTree(editorDir / "assets", folder / "assets", r.err, r.bytes, r.files)) return r;
   if (!copyTree(proj.root, folder / "Data" / "Project", r.err, r.bytes, r.files)) return r;
+
+  if (win && !native_script_detail::packScripts(scripts, folder / "Data" / "Scripts", r.err)) return r;
 
   // "Compress on export": o pacote leva os caches e o modo que os le; desligado, o jogo usa as imagens como estao.
   {

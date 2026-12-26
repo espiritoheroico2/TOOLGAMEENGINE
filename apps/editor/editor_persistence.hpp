@@ -1,6 +1,7 @@
 #pragma once
 
 // Persistencia de configuracoes e tema do editor (editor_settings.json e editor_theme.json) e localizacao da pasta de trabalho.
+#include "sprite_sheet_overlay.hpp"
 #include "components.hpp"
 #include "editor_state.hpp"
 #include "free_values.hpp"
@@ -36,12 +37,13 @@ inline void syncThemeBaseFrom(Editor& ed) {
 }
 
 // --- persistencia (editor_settings.json + editor_theme.json) ---------------------------------------------------
-inline void saveSettings(Editor& ed) {
+// Falso = o disco recusou; o motivo sai no Console uma vez por sequencia de falhas (TOOL-W174), nao a cada tentativa.
+inline bool saveSettings(Editor& ed) {
   tool::Json j = tool::Json::object();
   j.set("language", editor::I18n::get().code());
   j.set("showGridScene", ed.showGridScene); j.set("showGridGame", ed.showGridGame); j.set("showGizmos", ed.showGizmos); j.set("selectionStyle", kSelectionStyleIds[static_cast<int>(ed.selectionStyle)]);
   j.set("graphicsApi", ed.apiRequested);
-  j.set("resMode", ed.resMode); j.set("customW", ed.customW); j.set("customH", ed.customH); j.set("pixelFilter", ed.pixelFilter);
+  j.set("screen", editor::screenJson(ed.projSettings.screen)); j.set("pixelFilter", ed.pixelFilter);
   j.set("vsync", ed.vsync);
   j.set("fpsMode", (ed.fpsMode >= 1 && ed.fpsMode <= 3) ? ed.fpsMode : 4);
   j.set("upscaleMode", ed.upscaleMode); j.set("aaMode", ed.aaMode);
@@ -56,12 +58,14 @@ inline void saveSettings(Editor& ed) {
     j.set("paletteCustom", pc); }
   j.set("lockInterface", ed.lockInterface); j.set("dockWithShift", ed.dockWithShift);
   j.set("autoStartConsoleServer", ed.autoStartConsoleServer);
+  { const auto& v = editor::sprite_sheet_overlay::sheetView(); j.set("spriteDivisions", v.divs); j.set("spriteLightSheet", v.lightBg); }
   j.set("hierarchyTextScale", static_cast<double>(ed.hierarchyTextScale));   // slider de texto da Hierarchy
   j.set("codeFontSize", static_cast<double>(ed.codeFontSize)); j.set("listFontSize", static_cast<double>(ed.listFontSize));   // Coding
   j.set("dockLockV2", true); j.set("dockLockV3", true);
   j.set("renderScaleSet", ed.renderScaleSet); if (ed.renderScaleSet) j.set("renderScale", static_cast<double>(ed.renderScale));
   j.set("drsOn", ed.drsOn); j.set("drsTargetMs", static_cast<double>(ed.drs.config().targetMs));   // DRS (Q-013)
   j.set("lastScene", ed.sceneInfo.name);
+  bool saved = false;
   { std::error_code ec; j.set("lastProject", std::filesystem::absolute(ed.project.root, ec).string()); }
   {
     namespace fs = std::filesystem;
@@ -80,12 +84,22 @@ inline void saveSettings(Editor& ed) {
     std::error_code ec;
     if (wroteOk) {
       fs::rename(tmpPath, dstPath, ec);
-      if (ec) fs::remove(tmpPath, ec);
+      if (ec) { wroteOk = false; std::error_code drop; fs::remove(tmpPath, drop); }
     } else {
       fs::remove(tmpPath, ec);
     }
+    saved = wroteOk;
   }
-  ed.theme.save("editor_theme.json", ed.theme.current);
+  saved = ed.theme.save("editor_theme.json", ed.theme.current) && saved;
+  static bool warned = false;
+  if (!saved && !warned) {
+    ed.statusLine = "Editor settings were not saved (is the folder read-only?)";
+    std::error_code ec;
+    tool::debug().report("TOOL-W174", tool::Severity::Warning,
+                         "editor_settings.json / editor_theme.json could not be written in " + std::filesystem::current_path(ec).string());
+  }
+  warned = !saved;
+  return saved;
 }
 
 // Retorna a API grafica salva (0 = CPU), ou -1 se nada foi salvo (primeira execucao: o chamador escolhe a GPU sozinho).
@@ -99,8 +113,13 @@ inline int loadSettings(Editor& ed, std::string& lastScene, std::string& lastPro
     if (auto j = tool::Json::parse(ss.str())) {
       editor::I18n::get().selectOrDefault((*j)["language"].asString());   // sem idioma salvo: ingles
       ed.showGridScene = editor::ser::flag(*j, "showGridScene", true); ed.showGridGame = editor::ser::flag(*j, "showGridGame", false); ed.showGizmos = editor::ser::flag(*j, "showGizmos", true); ed.selectionStyle = styleFrom((*j)["selectionStyle"].asString(), editor::ser::flag(*j, "showSelectionOutline", true));
-      ed.resMode = std::clamp(static_cast<int>(editor::ser::num(*j, "resMode", 0.f)), 0, 5);
-      ed.customW = static_cast<int>(editor::ser::num(*j, "customW", 1280.f)); ed.customH = static_cast<int>(editor::ser::num(*j, "customH", 720.f));
+      if ((*j)["screen"].isObject()) ed.projSettings.screen = editor::screenFromJson((*j)["screen"]);
+      else {   // arquivo de antes do 4K: "resMode" 5 era o personalizado
+        auto& s = ed.projSettings.screen;
+        s = editor::screenFromJson(*j);
+        const int old = std::clamp(static_cast<int>(editor::ser::num(*j, "resMode", 0.f)), 0, 5);
+        s.resMode = old == 5 ? editor::settings_model::kResolutionCustom : old;
+      }
       ed.pixelFilter = editor::ser::flag(*j, "pixelFilter", false);
       const int rawFps = std::clamp(static_cast<int>(editor::ser::num(*j, "fpsMode", 4.f)), 0, 4);
       if (j->has("vsync")) {
@@ -113,6 +132,7 @@ inline int loadSettings(Editor& ed, std::string& lastScene, std::string& lastPro
       ed.upscaleMode = std::clamp(static_cast<int>(editor::ser::num(*j, "upscaleMode", 2.f)), 0, 3); ed.aaMode = std::clamp(static_cast<int>(editor::ser::num(*j, "aaMode", 0.f)), 0, 1);
       ed.chunkCacheMax = ::editor::settings_model::ClampChunkCacheSize(static_cast<int>(editor::ser::num(*j, "chunkCacheMax", 8192.f)));
       ed.idleRendering = editor::ser::flag(*j, "idleRendering", true);
+      { auto& v = editor::sprite_sheet_overlay::sheetView(); v.divs = editor::ser::flag(*j, "spriteDivisions", true); v.lightBg = editor::ser::flag(*j, "spriteLightSheet", false); }
       editor::uianim::setEnabled(editor::ser::flag(*j, "uiAnimations", true));
       ed.simplifyFar = editor::ser::flag(*j, "simplifyFar", false);
       ed.simplifyDistance = ::editor::settings_model::ClampSimplifyDistance(editor::ser::num(*j, "simplifyDistance", 60.f));

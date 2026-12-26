@@ -69,16 +69,7 @@ std::uint64_t inspectorSignature(Editor& ed, float width, float scrollY) {
   const tool::World& cw = ed.scene.world();
   editor::inspector_cache::Sig s;
   s.add(ed.selected.index).add(ed.selected.generation).add(cw.structuralEpoch());
-  s.add(cw.epochOf<ed_::Name>()).add(cw.epochOf<ed_::Inactive>()).add(cw.epochOf<ed_::Locked>()).add(cw.epochOf<ed_::ScriptVars>())
-      .add(cw.epochOf<ed_::ScriptComp>()).add(cw.epochOf<ed_::CanvasComp>()).add(cw.epochOf<ed_::Transform>()).add(cw.epochOf<ed_::MeshRenderer>())
-      .add(cw.epochOf<ed_::PartOverrides>()).add(cw.epochOf<ed_::MeshImportFix>()).add(cw.epochOf<ed_::MeshSlotsComp>()).add(cw.epochOf<ed_::LightComp>())
-      .add(cw.epochOf<ed_::LightProbeComp>()).add(cw.epochOf<ed_::LightWindowComp>()).add(cw.epochOf<ed_::PlanarMirrorComp>()).add(cw.epochOf<ed_::SpriteRenderer>())
-      .add(cw.epochOf<ed_::GlobalLight>()).add(cw.epochOf<ed_::CameraComp>()).add(cw.epochOf<ed_::AudioSource>()).add(cw.epochOf<ed_::AnimatorComp>()).add(cw.epochOf<ed_::RigComp>()).add(cw.epochOf<ed_::ToolsComp>())
-      .add(cw.epochOf<ed_::PhysicsComp>()).add(cw.epochOf<ed_::SolidBodyComp>()).add(cw.epochOf<ed_::RigidBody2DComp>()).add(cw.epochOf<ed_::VoxelChunk>())
-      .add(cw.epochOf<ed_::JointComp>()).add(cw.epochOf<ed_::VehicleEngineComp>())
-      .add(cw.epochOf<ed_::VehicleControllerComp>()).add(cw.epochOf<ed_::VehicleEngineAdvancedComp>()).add(cw.epochOf<ed_::VehicleControllerAdvancedComp>())
-      .add(cw.epochOf<ed_::WheelComp>()).add(cw.epochOf<ed_::RagdollComp>())
-      .add(cw.epochOf<ed_::ParticleFxComp>()).add(cw.epochOf<ed_::RenderLayerComp>()).add(cw.epochOf<ed_::SssLocalComp>()).add(cw.epochOf<ed_::Parent>());
+  ed_::forEachSceneComponent([&](const auto& c) { s.add(cw.epochOf<typename std::decay_t<decltype(c)>::Type>()); });
   const auto bits = [](float f) { std::uint32_t u; std::memcpy(&u, &f, sizeof u); return static_cast<std::uint64_t>(u); };
   s.add(static_cast<std::uint64_t>(ed.selectedUiElem.index + 1)).add(ed.materials.serial()).add(ed.lib.serial()).add(static_cast<std::uint64_t>(gCompClip.id + 2))
       .add(editor::theme_colors::Signature()).add(bits(editor::ui_style::textScale())).add(bits(editor::ui_style::buttonRadius()))
@@ -155,6 +146,8 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   c.lightWindow = w.get<ed_::LightWindowComp>(e);
   c.planarMirror = w.get<ed_::PlanarMirrorComp>(e);
   c.sprite = w.get<ed_::SpriteRenderer>(e);
+  c.spriteClips.clear();
+  if (c.sprite) if (const auto* f = ed.spriteFileOf(*c.sprite)) for (const auto& clip : f->clips) c.spriteClips.push_back(clip.name);
   if (c.sprite) c.mesh = nullptr;   // sprite: o MeshRenderer derivado nao aparece como malha no Inspector
   c.global = w.get<ed_::GlobalLight>(e);
   c.camera = w.get<ed_::CameraComp>(e);
@@ -187,7 +180,7 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   c.scriptRuntime = ed_::ScriptHost::compiledIn();
   // Ferramentas prontas do objeto e se ele tem fisica (algumas ferramentas precisam).
   c.tools = w.get<ed_::ToolsComp>(e);
-  c.hasPhysics = w.has<ed_::PhysicsComp>(e);
+  c.hasPhysics = w.has<ed_::PhysicsComp>(e) || w.has<ed_::RigidBody2DComp>(e);
   // Voxel: os blocos do objeto e quantos estao preenchidos.
   c.voxel = w.get<ed_::VoxelChunk>(e);
   if (c.voxel) c.voxelSolid = editor::solidCount(*c.voxel);
@@ -424,6 +417,8 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       doDelete();
     }
   };
+  h.setSpriteFile = [&ed](const std::string& rel) { ed.setSpriteFile(rel); };
+  h.createSpriteFile = [&ed] { ed.createSpriteFile(); };
   h.generateSpriteImage = [&ed] { openSpriteImagePrompts(ed); };
   h.generateNormalMap = [&ed] {
     tool::World& w = ed.scene.world();

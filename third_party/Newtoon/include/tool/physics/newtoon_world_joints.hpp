@@ -440,7 +440,9 @@ inline bool PhysicsWorld::CorrectJoint(const StepIO& io, JointSolve& s) const {
   for (int k = 0; k < 2; ++k) {
     if (invMass[k] <= 0.f) continue;
     const float sign = k == 0 ? -1.f : 1.f;
-    io.tf[ents[k]].position += push * (sign * invMass[k]);
+    const uint8_t locks = io.rb[ents[k]].lockedAxes;
+    const Vec3 move{locks & kLockPositionX ? 0.f : push.x, locks & kLockPositionY ? 0.f : push.y, locks & kLockPositionZ ? 0.f : push.z};
+    io.tf[ents[k]].position += move * (sign * invMass[k]);
     Rotate(io.tf[ents[k]].rotation, inertia[k] * ((Cross(k == 0 ? l.ra : l.rb, push) + turn) * sign));
     SanitizePose(io.tf[ents[k]]);
   }

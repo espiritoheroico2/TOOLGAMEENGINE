@@ -66,6 +66,7 @@ enum class Command : std::uint8_t {
   Stop,
   Pause,
   ToggleScene2D,
+  Fullscreen,
 };
 
 struct Request {
@@ -284,11 +285,12 @@ inline Request requestAt(std::size_t menu, std::size_t item) {
   return Request{def.command, def.tab};
 }
 
-// Botoes da faixa, depois dos menus: Play (ou Parar), Pausa (se rodando) e troca rapida 3D/2D da cena.
+// Botoes da faixa, depois dos menus: Play (ou Parar), Pausa (se rodando), Tela cheia e troca rapida 3D/2D da cena.
 inline std::vector<BarButton> barButtons(const MenuState& state, Translate tr) {
   std::vector<BarButton> out;
   out.push_back(BarButton{state.playing ? Command::Stop : Command::Play, tr(state.playing ? "Stop" : "Play")});
   if (state.playing) out.push_back(BarButton{Command::Pause, tr(state.paused ? "Resume" : "Pause")});
+  out.push_back(BarButton{Command::Fullscreen, tr("Full screen")});
   out.push_back(BarButton{Command::ToggleScene2D, state.scene2D ? "2D" : "3D"});
   return out;
 }

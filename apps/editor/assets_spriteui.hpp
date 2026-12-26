@@ -396,7 +396,7 @@ class View {
     // na lista de 16px fica o bloco simples como antes. Animacao vem da extensao porque o AssetKind nao a distingue.
     if (!it.dir && r.size.x >= 40.f) {
       if (it.kind == AssetKind::Audio) { drawAudioIcon(solid, owner, r); return; }
-      if (isAnimExt(it.rel)) { drawAnimIcon(solid, owner, r); return; }
+      if (it.kind == AssetKind::Sprite || isAnimExt(it.rel)) { drawAnimIcon(solid, owner, r); return; }
     }
     drawIcon(solid, text, owner, r, it.kind, it.dir, withTag);
   }

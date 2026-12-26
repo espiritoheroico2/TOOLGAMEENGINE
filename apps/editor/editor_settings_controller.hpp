@@ -11,6 +11,7 @@
 #include "editor_persistence.hpp"
 #include "editor_state.hpp"
 #include "free_values.hpp"
+#include "game_screen_save.hpp"
 #include "i18n.hpp"
 #include "ntbc_import.hpp"
 #include "panel_router.hpp"
@@ -119,9 +120,10 @@ struct SettingsEditorTarget {
   // Aplica um arquivo de tema da lista: as cores-base vem do arquivo, a paleta vira Custom.
   void setThemeFile(int i);
   void applyApi(int api) { ed.requestApi(api); ed.settingsDirty = true; }   // pedido: a troca acontece no inicio do proximo quadro
-  void setResMode(int i) { ed.resMode = i; ed.settingsDirty = true; }
-  void setCustomW(int w) { ed.customW = w; ed.settingsDirty = true; }
-  void setCustomH(int h) { ed.customH = h; ed.settingsDirty = true; }
+  void setResMode(int i) { ed.projSettings.screen.resMode = i; saveScreen(); }
+  void setCustomW(int w) { ed.projSettings.screen.customW = w; saveScreen(); }
+  void setCustomH(int h) { ed.projSettings.screen.customH = h; saveScreen(); }
+  void saveScreen() { saveGameScreen(ed); }
   void setRenderScale(float s) { ed.renderScale = s; ed.renderScaleSet = true; ed.settingsDirty = true; }
   void setUpscale(int i) { ed.upscaleMode = i; ed.settingsDirty = true; }
   void setAa(int i) { ed.aaMode = i; ed.settingsDirty = true; }

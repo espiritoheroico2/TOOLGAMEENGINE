@@ -153,9 +153,8 @@ std::pair<std::string, std::string> View::dragPayloadAt(float x, float y) const 
         return {"asset-shadergraph", it.rel};
       if (it.rel.size() > 9 && it.rel.compare(it.rel.size() - 9, 9, ".toolanim") == 0) return {"asset-anim", it.rel};
       if (it.rel.size() > 8 && it.rel.compare(it.rel.size() - 8, 8, ".toolrig") == 0) return {"asset-rig", it.rel};
-      if (it.kind == AssetKind::Image) return {"asset-image", it.rel};
-      if (it.kind == AssetKind::Model) return {"asset-mesh", it.rel};
-      return {};
+      const char* type = editor::assetDragType(it.kind);
+      return type[0] ? std::pair<std::string, std::string>{type, it.rel} : std::pair<std::string, std::string>{};
     }
   }
   return {};
@@ -928,6 +927,7 @@ const char* View::kindLabel(AssetKind k) {
     case AssetKind::Audio: return "Audio";
     case AssetKind::Scene: return "Scene";
     case AssetKind::Image: return "Image";
+    case AssetKind::Sprite: return "Sprite";
     case AssetKind::Text: return "Text";
     default: return "File";
   }

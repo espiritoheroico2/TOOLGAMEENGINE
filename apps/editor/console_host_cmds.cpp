@@ -259,10 +259,10 @@ void ConsoleHost::registerControlCommands() {
       return okText("camera.move (Game): " + jn(v[0]) + " " + jn(v[1]) + " " + jn(v[2]),
                     "{\"view\":\"game\",\"pos\":[" + jn(v[0]) + "," + jn(v[1]) + "," + jn(v[2]) + "],\"yaw\":" + jn(yaw) + ",\"pitch\":" + jn(pitch) + "}");
     }
-    if (!ed_.freeFly) ed_.toggleFreeFly();   // comeca de onde a camera orbital esta
-    ed_.flyPos = {static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])};
-    if (haveYaw) ed_.flyYaw = static_cast<float>(yaw * 0.017453292519943295);
-    if (havePitch) ed_.flyPitch = static_cast<float>(pitch * 0.017453292519943295);
+    if (!ed_.view.freeFly) ed_.view.toggleFreeFly();   // comeca de onde a camera orbital esta
+    ed_.view.flyPos = {static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])};
+    if (haveYaw) ed_.view.flyYaw = static_cast<float>(yaw * 0.017453292519943295);
+    if (havePitch) ed_.view.flyPitch = static_cast<float>(pitch * 0.017453292519943295);
     ed_.requestFrame();
     return okText("camera.move (Scene): " + jn(v[0]) + " " + jn(v[1]) + " " + jn(v[2]),
                   "{\"view\":\"scene\",\"pos\":[" + jn(v[0]) + "," + jn(v[1]) + "," + jn(v[2]) + "]}");

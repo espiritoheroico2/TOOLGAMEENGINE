@@ -630,7 +630,7 @@ void selfTestRt(SelfTestContext& t) {
     {
       editor::ConsoleHost& host = editor::consoleHostOf(ed);
       auto run = [&](const std::string& line) { return host.runNow(line); };
-      const bool prevFreeFly = ed.freeFly;
+      const bool prevFreeFly = ed.view.freeFly;
       const auto prevShadows = ed.sceneInfo.render.lighting.shadows;
       const auto prevBackend = ed.sceneInfo.render.lighting.rtBackend;
       tool::Entity madeCam{};
@@ -741,20 +741,20 @@ void selfTestRt(SelfTestContext& t) {
       const Transform camRestored = camRestoredPtr ? *camRestoredPtr : Transform{};
       check(camRestoredPtr != nullptr && std::fabs(camRestored.pos[0] - camBefore.pos[0]) < 1e-4f && std::fabs(camRestored.pos[1] - camBefore.pos[1]) < 1e-4f &&
                 std::fabs(camRestored.rot[1] - camBefore.rot[1]) < 1e-4f, "console: ao parar o Play a camera volta onde estava");
-      check(run("camera.move 3 4 5").ok && ed.freeFly && std::fabs(ed.flyPos.x - 3.f) < 1e-4f && std::fabs(ed.flyPos.z - 5.f) < 1e-4f, "console: fora do Play, camera.move posiciona a camera da Scene");
+      check(run("camera.move 3 4 5").ok && ed.view.freeFly && std::fabs(ed.view.flyPos.x - 3.f) < 1e-4f && std::fabs(ed.view.flyPos.z - 5.f) < 1e-4f, "console: fora do Play, camera.move posiciona a camera da Scene");
 
       // fila: wait segura so a origem do painel; orbit gira um passo por quadro
-      ed.freeFly = false;
+      ed.view.freeFly = false;
       host.submitPanel("wait 2");
       host.submitPanel("echo selftest_pos_wait_9");
       host.tick();
       check(!host.deliveredText("selftest_pos_wait_9"), "console: wait segura o proximo comando da fila");
       host.tick(); host.tick(); host.tick();
       check(host.deliveredText("selftest_pos_wait_9"), "console: depois de N quadros a fila segue");
-      const float yaw0 = ed.yaw;
+      const float yaw0 = ed.view.yaw;
       host.submitPanel("camera.orbit 5 10");
       for (int i = 0; i < 4; ++i) host.tick();
-      check(std::fabs(ed.yaw - yaw0) > 0.05f, "console: camera.orbit gira a camera a cada quadro");
+      check(std::fabs(ed.view.yaw - yaw0) > 0.05f, "console: camera.orbit gira a camera a cada quadro");
       for (int i = 0; i < 14; ++i) host.tick();
       check(!host.busy(), "console: orbit termina depois dos quadros pedidos");
       check(run("camera.orbit 1 0").code == "bad_arg" && run("camera.orbit 1 3601").code == "bad_arg" && run("wait 0").code == "bad_arg", "console: quadros fora de 1..3600 = bad_arg");
@@ -806,7 +806,7 @@ void selfTestRt(SelfTestContext& t) {
 
       if (ed.playing) ed.stopPlay();
       if (ed.scene.world().alive(madeCam)) ed.scene.world().destroy(madeCam);
-      ed.freeFly = prevFreeFly;
+      ed.view.freeFly = prevFreeFly;
     }
   }
 }

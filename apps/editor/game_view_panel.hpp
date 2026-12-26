@@ -13,7 +13,10 @@
 // Como funciona:
 //   draw:        desenha o fundo, cada celula (imagem, sobreposicao) e a barra (se nao e o modo --player).
 //   handleEvent: guarda o mouse e os cliques para o proximo draw (sem consumir nada).
+//   touch:       o mesmo para os dedos, cada um com o seu numero (quem aperta o que: game_pointers.hpp).
 
+#include "game_fullscreen.hpp"
+#include "game_pointers.hpp"
 #include "window_palette.hpp"
 #include "theme_colors.hpp"
 #include "game_view_model.hpp"
@@ -28,6 +31,8 @@
 
 #include "SpriteUi/Elements/Image.hpp"
 #include "SpriteUi/Rendering/DrawList.hpp"
+
+#include "tool/debug/debug.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -82,6 +87,7 @@ struct UiHit {
 // Uma camera principal: retangulo da celula, textura, modo de ajuste e as formas e botoes dela.
 struct Cell {
   gm::Rect box{};
+  gm::Rect image{};         // onde a imagem aparece, sem as faixas pretas (area da UI e dos toques)
   sui::ViewImage texture;   // imagem da camera (vazia: erro); SDL_Texture ou textura do Diligent
   float texW = 1.f, texH = 1.f;
   Elm::ImageFit fit = Elm::ImageFit::Stretch;
@@ -95,14 +101,16 @@ struct Values {
   bool player = false;      // --player: janela cheia, sem barra
   bool playing = false, paused = false;
   std::string cameraLabel;  // texto pronto da barra ("Principal cameras: 2 (vertical split)")
+  std::string shapeLabel;   // formato da tela ("9:16"); o botao passa ao proximo
   std::string message;      // sem camera principal: aviso no centro
   std::vector<Cell> cells;
 };
 
 // Pedidos que o painel devolve ao host (Play/Pause/Step, acoes da UI do jogo, fechar, ajuda).
 struct Requests {
-  bool playToggle = false, pauseToggle = false, stepOnce = false;
-  std::vector<std::string> uiActions;   // cliques nos botoes da UI do jogo (so durante o Play)
+  bool playToggle = false, pauseToggle = false, stepOnce = false, nextShape = false;
+  game_pointers::Out screen;              // cliques nos botoes da UI do jogo e toques (so durante o Play)
+  std::vector<std::string> heldActions;   // botoes da UI do jogo segurados agora (so durante o Play)
   bool close = false, help = false;     // X e "?" da moldura (o host fecha ou abre a Help)
 };
 
@@ -117,24 +125,33 @@ public:
 
   // Eventos do SDL. A moldura (X, "?", minimizar, grip) e tratada aqui; o resto vai para a fila do jogo.
   // Devolve true quando o evento foi da moldura.
+  // O SDL cria um mouse a partir do primeiro dedo: ele vale para a moldura e para saber onde o ponteiro esta, mas o
+  // corpo ja recebe o dedo por touch(), e um toque nao pode contar duas vezes.
   bool handleEvent(const SDL_Event& e) {
     switch (e.type) {
       case SDL_EVENT_MOUSE_MOTION:
-        queue_.push_back({In::Kind::Move, 0, e.motion.x, e.motion.y});
+        if (e.motion.which == SDL_TOUCH_MOUSEID) mouse_ = {e.motion.x, e.motion.y};
+        else queue_.push_back({In::Kind::Move, 0, e.motion.x, e.motion.y});
         break;
       case SDL_EVENT_MOUSE_BUTTON_DOWN:
         if (e.button.button == SDL_BUTTON_LEFT) {
-          if (frameDown(e.button.x, e.button.y)) return true;
-          queue_.push_back({In::Kind::Down, 0, e.button.x, e.button.y});
+          if (!bare_ && frameDown(e.button.x, e.button.y)) return true;   // sem moldura, o lugar antigo dela e do jogo
+          if (e.button.which != SDL_TOUCH_MOUSEID) queue_.push_back({In::Kind::Down, 0, e.button.x, e.button.y});
         }
         break;
       case SDL_EVENT_MOUSE_BUTTON_UP:
-        if (e.button.button == SDL_BUTTON_LEFT) queue_.push_back({In::Kind::Up, 0, e.button.x, e.button.y});
+        if (e.button.button == SDL_BUTTON_LEFT && e.button.which != SDL_TOUCH_MOUSEID) queue_.push_back({In::Kind::Up, 0, e.button.x, e.button.y});
         break;
       default: break;
     }
     return false;
   }
+
+  // Um dedo na janela, em pixels. O chamador so entrega o comeco se o jogo e o que esta por cima no ponto.
+  void touch(const game_pointers::Event& e) { queue_.push_back(e); }
+  // Solta tudo sem clicar (a janela perdeu o foco).
+  void cancelPointers() { cancel_ = true; }
+  [[nodiscard]] bool containsPoint(float x, float y) const { return visible_ && rect_.contains(x, y); }
 
   // Area dada pelo dock (folha, sem a faixa de abas). nullopt: a janela flutua na posicao em que estava.
   void setDock(std::optional<ToolEngine::SpriteUi::Rect> dock) { dock_ = dock; }
@@ -153,12 +170,16 @@ public:
   // Monta a moldura na janela (winW x winH) e devolve o corpo (abaixo do cabecalho, com a barra). Minimizada,
   // o corpo some (area vazia). O modo --player nao usa isto: o chamador passa a janela inteira com setBody.
   sui::Box prepare(float winW, float winH) {
+    bare_ = false;
     frame_.placeIn(winW, winH, dock_, std::max(320.f, winW * 0.6f), std::max(240.f, winH * 0.6f));
     const ToolEngine::SpriteUi::Rect c = frame_.content();
     rect_ = frame_.minimized() ? sui::Box{} : sui::Box{c.position.x, c.position.y, c.size.x, c.size.y};
     return rect_;
   }
-  void setBody(sui::Box body) { rect_ = body; }
+  void setBody(sui::Box body) {
+    rect_ = body;
+    bare_ = true;
+  }
   [[nodiscard]] bool hovered() const { return visible_ && rect_.contains(mouse_.x, mouse_.y); }   // ponteiro sobre o painel (foco do RT)
 
   // Desenha a moldura (fora do --player) e o corpo na area `rect_`. Os cliques de UI saem em `out`.
@@ -170,12 +191,18 @@ public:
     visible_ = v.shown;
     if (!visible_) {
       queue_.clear();
-      pressed_.reset();
+      pointers_.cancelAll(out.screen);
       frame_.reset();
       return true;
     }
     for (const In& ev : queue_) process(ev, v, out);
     queue_.clear();
+    if (std::exchange(cancel_, false)) pointers_.cancelAll(out.screen);
+    out.heldActions = pointers_.held(v.cells);
+    if (!v.playing) {   // fora do Play o botao so muda de cor
+      out.screen = {};
+      out.heldActions.clear();
+    }
 
     const sui::Box rect = rect_;
     const bool framed = !v.player && frame_.placed();
@@ -206,7 +233,9 @@ public:
       painter_.append(c.overlay, clip, list);
     }
     view::ShapeList chrome;
+    buttons_.clear();   // sem barra, nenhum botao antigo continua clicavel
     if (!v.player) buildToolbar(v, bar, chrome);
+    else if (gameFullscreen().barVisible()) buildFullscreenBar(v, rect, chrome);
     if (v.cells.empty() && !v.message.empty()) {
       chrome.text({rect.x + rect.w * 0.5f, rect.y + rect.h * 0.5f - 8.f}, v.message, kFont, kTextDim, true, rect.w - 24.f);
     }
@@ -215,39 +244,22 @@ public:
     return view::drawPaintList(renderer, sdl_, extractor_, packet_, frameId_, clips, list);
   }
 
-  // Indice do botao de UI sob o mouse na celula `cell`, durante o Play (ou -1). Para pintar o estado do botao.
+  // Botao de UI sob o mouse (ou -1) e botoes apertados na celula `cell`. Para pintar o estado do botao.
   [[nodiscard]] int hoverHit(std::size_t cell) const { return cell == hoverCell_ ? hoverIndex_ : -1; }
-  [[nodiscard]] int pressedHit(std::size_t cell) const { return pressed_ && pressed_->first == cell ? static_cast<int>(pressed_->second) : -1; }
+  [[nodiscard]] std::vector<int> pressedHits(std::size_t cell) const { return pointers_.pressedIn(cell); }
 
 private:
-  // Evento de mouse enfileirado (movimento, apertar, soltar) com a posicao em pixels.
-  struct In {
-    enum class Kind : std::uint8_t { Move, Down, Up };
-    Kind kind = Kind::Move;
-    int button = 0;
-    float x = 0.f, y = 0.f;
-  };
+  using In = game_pointers::Event;   // mouse ou dedo, com a posicao em pixels
 
-  // Trata um evento da fila: movimento atualiza o hover; apertar/soltar acionam botoes da barra e da UI do jogo.
+  // Trata um evento da fila: o movimento do mouse atualiza o hover; apertar aciona a barra ou a UI do jogo.
   void process(const In& ev, const Values& v, Requests& out) {
     const vm::Pixel p{ev.x, ev.y};
-    mouse_ = p;
-    if (ev.kind == In::Kind::Move) {
-      updateHover(v, p);
-      return;
+    if (ev.id == game_pointers::kMouse) {
+      mouse_ = p;
+      if (ev.kind == In::Kind::Move) updateHover(v, p);
     }
-    if (ev.kind == In::Kind::Down) {
-      if (buttonAt(p, out)) return;
-      // Pressionado vale fora do Play (feedback visual do botao); a acao so dispara durante o Play (abaixo).
-      if (const auto hit = hitAt(v, p)) pressed_ = hit;
-      return;
-    }
-    // Up: clique completo = soltar dentro do mesmo botao que foi apertado.
-    if (pressed_) {
-      const auto hit = hitAt(v, p);
-      if (v.playing && hit && *hit == *pressed_) out.uiActions.push_back(v.cells[pressed_->first].hits[pressed_->second].action);
-      pressed_.reset();
-    }
+    if (ev.kind == In::Kind::Down && buttonAt(p, out)) return;
+    pointers_.handle(ev, v.cells, out.screen);
   }
 
   // Botoes da barra. Devolve true se o clique foi num deles.
@@ -258,31 +270,23 @@ private:
         case Btn::PlayStop: out.playToggle = true; break;
         case Btn::Pause: out.pauseToggle = true; break;
         case Btn::Step: out.stepOnce = true; break;
+        case Btn::Shape: out.nextShape = true; break;
+        case Btn::Full: gameFullscreen().request(); break;
+        case Btn::ExitFull: gameFullscreen().requestExit(); break;
       }
       return true;
     }
-    return false;
-  }
-
-  // Botao da UI do jogo sob o ponto: (celula, indice). Na ordem de desenho: o ultimo (por cima) vence.
-  [[nodiscard]] std::optional<std::pair<std::size_t, std::size_t>> hitAt(const Values& v, vm::Pixel p) const {
-    for (std::size_t c = v.cells.size(); c-- > 0;) {
-      const auto& hits = v.cells[c].hits;
-      for (std::size_t i = hits.size(); i-- > 0;) {
-        const UiHit& h = hits[i];
-        if (p.x >= h.a.x && p.x < h.b.x && p.y >= h.a.y && p.y < h.b.y) return std::make_pair(c, i);
-      }
-    }
-    return std::nullopt;
+    // O fundo da barra da tela cheia tambem segura o clique: nao chega ao botao do jogo por baixo.
+    return bare_ && gameFullscreen().barVisible() && p.y < rect_.y + kToolbarH;
   }
 
   // Atualiza qual elemento da UI do jogo esta sob o mouse. Vale tambem fora do Play (cor de hover do botao).
   void updateHover(const Values& v, vm::Pixel p) {
     hoverCell_ = static_cast<std::size_t>(-1);
     hoverIndex_ = -1;
-    if (const auto hit = hitAt(v, p)) {
-      hoverCell_ = hit->first;
-      hoverIndex_ = static_cast<int>(hit->second);
+    if (const auto hit = game_pointers::hitAt(v.cells, p.x, p.y)) {
+      hoverCell_ = hit->cell;
+      hoverIndex_ = static_cast<int>(hit->index);
     }
   }
 
@@ -309,7 +313,7 @@ private:
   }
 
   // Barra: Play/Stop, Pause/Resume, Step (com o jogo pausado) e o texto das cameras.
-  enum class Btn : std::uint8_t { PlayStop, Pause, Step };
+  enum class Btn : std::uint8_t { PlayStop, Pause, Step, Shape, Full, ExitFull };
   // Botao da barra: caixa na tela e qual acao ele dispara.
   struct Button {
     sui::Box box;
@@ -348,14 +352,24 @@ private:
 
   // Monta a barra: Play/Stop, Pause/Resume (so jogando), Step (so pausado) e o texto das cameras.
   void buildToolbar(const Values& v, const sui::Box& bar, view::ShapeList& out) {
-    buttons_.clear();
     float x = bar.x + kPad;
     const float y = bar.y + (bar.h - kBtnH) * 0.5f;
     addButton(out, x, y, v.playing ? T("Stop") : T("Play"), Btn::PlayStop, v.playing);
     if (v.playing) addButton(out, x, y, v.paused ? T("Resume") : T("Pause"), Btn::Pause, v.paused);
+    addButton(out, x, y, T("Full screen"), Btn::Full, false);
+    addButton(out, x, y, v.shapeLabel, Btn::Shape, false);
     if (v.playing && v.paused) addButton(out, x, y, T("Step"), Btn::Step, false);
     x += 10.f;
     out.text({x, bar.y + (bar.h - kFont) * 0.5f}, v.cameraLabel, kFont, kTextDim);
+  }
+
+  // Barra da tela cheia, por cima do jogo: so Pausar e Sair.
+  void buildFullscreenBar(const Values& v, const sui::Box& rect, view::ShapeList& out) {
+    out.rectFilled({rect.x, rect.y}, {rect.x + rect.w, rect.y + kToolbarH}, kPanelFill);
+    float x = rect.x + kPad;
+    const float y = rect.y + (kToolbarH - kBtnH) * 0.5f;
+    addButton(out, x, y, v.paused ? T("Resume") : T("Pause"), Btn::Pause, v.paused);
+    addButton(out, x, y, T("Exit full screen"), Btn::ExitFull, false);
   }
 
   // Desenha um botao com largura do texto, registra a caixa para o clique e avanca o cursor.
@@ -370,6 +384,7 @@ private:
 
   sui::Box rect_{};
   bool visible_ = false;
+  bool bare_ = false;   // corpo na janela inteira (jogo exportado ou tela cheia)
   window_frame::Frame frame_;
   ToolEngine::SpriteUi::Widgets::WindowFrameColors frameColors_{};
   std::optional<ToolEngine::SpriteUi::Rect> dock_;
@@ -377,7 +392,8 @@ private:
   bool helpRequested_ = false;
   std::vector<In> queue_;
   vm::Pixel mouse_{};
-  std::optional<std::pair<std::size_t, std::size_t>> pressed_;
+  game_pointers::Pointers pointers_;   // botoes e toques em andamento, um dono por ponteiro
+  bool cancel_ = false;
   std::size_t hoverCell_ = static_cast<std::size_t>(-1);
   int hoverIndex_ = -1;
   std::vector<Button> buttons_;
@@ -390,3 +406,66 @@ private:
 };
 
 }  // namespace editor::game_view_panel
+
+namespace editor {
+
+// --- Tela cheia: a ligacao com a SDL (o estado esta em game_fullscreen.hpp) ---
+inline FullscreenWindow sdlFullscreenWindow(SDL_Window* w) {
+  return {[w](bool on) {
+            if (!SDL_SetWindowFullscreen(w, on)) return false;
+            SDL_SyncWindow(w);   // a troca e assincrona: o estado e o tamanho so valem depois
+            return true;
+          },
+          [w] { return (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN) != 0; },
+          [w](int& width, int& height, bool& maximized) {
+            SDL_GetWindowSize(w, &width, &height);
+            maximized = (SDL_GetWindowFlags(w) & SDL_WINDOW_MAXIMIZED) != 0;
+          },
+          [w](int width, int height) { SDL_SetWindowSize(w, width, height); }};
+}
+
+// Uma vez por quadro, depois do tick e antes das vistas. Ed: o Editor (template para nao puxar editor_state.hpp).
+template <class Ed>
+inline void stepFullscreen(Ed& ed, SDL_Window* w) {
+  GameFullscreen& fs = gameFullscreen();
+  static std::size_t errorsSeen = 0;
+  const std::size_t errors = tool::debug().count(tool::Severity::Error);
+  bool scriptError = false;
+  if (fs.on() && errors > errorsSeen) {   // erro novo de script (TOOL-S... ou TOOL-C...) sai da tela cheia
+    const auto history = tool::debug().history();
+    std::size_t left = errors - errorsSeen;
+    for (auto it = history.rbegin(); it != history.rend() && left > 0; ++it) {
+      if (it->severity != tool::Severity::Error) continue;
+      --left;
+      scriptError = scriptError || it->code.starts_with("TOOL-S") || it->code.starts_with("TOOL-C");
+    }
+  }
+  errorsSeen = errors;
+  if (fs.state() == GameFullscreen::State::Off) return;
+  float mx = 0.f, my = -1.f;
+  if (SDL_GetMouseFocus() == w) SDL_GetMouseState(&mx, &my);
+  const bool wasOn = fs.on();
+  const FullscreenAction action = fs.update(sdlFullscreenWindow(w), {ed.playing, ed.sceneLoads, scriptError, my, static_cast<double>(SDL_GetTicksNS()) * 1e-9});
+  if (action == FullscreenAction::StartPlay) ed.startPlay();
+  if (action == FullscreenAction::Failed) {
+    ed.statusLine = std::string(T("Full screen failed: ")) + SDL_GetError();
+    tool::debug().report("TOOL-E014", tool::Severity::Error, ed.statusLine);
+  }
+  if (fs.on() && !wasOn) SDL_StopTextInput(w);   // um campo do editor em foco nao pode engolir o teclado do jogo
+  if (fs.on()) ed.viewPolicyViews = 0;   // o jogo sozinho usa a resolucao cheia
+  if (fs.on() != wasOn || action != FullscreenAction::None) ed.requestFrame();
+}
+
+// Antes de qualquer consumidor do evento: o Esc que sai da tela cheia nao chega ao jogo nem aos atalhos.
+inline bool fullscreenEscape(const SDL_Event& e) {
+  if (e.type != SDL_EVENT_KEY_DOWN || e.key.key != SDLK_ESCAPE || !gameFullscreen().consumeEsc()) return false;
+  SDL_ResetKeyboard();   // o script tambem le a tecla mantida
+  return true;
+}
+
+// Em tela cheia, teclado e mouse sao so do jogo: os paineis escondidos nao os recebem.
+inline bool fullscreenInput(const SDL_Event& e) {
+  return gameFullscreen().on() && e.type >= SDL_EVENT_KEY_DOWN && e.type <= SDL_EVENT_MOUSE_WHEEL;
+}
+
+}  // namespace editor

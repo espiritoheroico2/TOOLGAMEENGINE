@@ -2,6 +2,7 @@
 #include "test.hpp"
 #include "tool/core/script.hpp"
 #include "../apps/editor/script_check.hpp"
+#include "../apps/editor/script_statics.hpp"
 #include "../apps/editor/script_targets.hpp"
 #include "tool/ecs/world.hpp"
 
@@ -38,6 +39,28 @@ ToolScriptCtx fakeCtx(Log& log) {
   c.drive = [](void* h, const char* t, float a, float s, float b) { logOf(h).push_back(line("drive", t, a, s, b)); };
   c.setRagdoll = [](void* h, const char* t, bool on) { logOf(h).push_back(line("ragdoll", t, on)); };
   c.fly = [](void* h, const char* t, float a, float p, float r, float y) { logOf(h).push_back(line("fly", t, a, p, r, y)); };
+  c.spritePlay = [](void* h, const char* t, const char* clip, bool again) { logOf(h).push_back(line("clip", t, again) + " " + clip); };
+  c.spriteSet = [](void* h, const char* t, const char* field, float v) { logOf(h).push_back(line("sprite", t, v) + " " + field); };
+  c.spriteClip = [](void*, const char* t) { return std::string(t) == "Heroi" ? "pulo" : ""; };
+  c.bodyState = [](void*, const char* t, float v[3], bool* ground, int* kind) {
+    if (std::string(t) != "Heroi") return false;
+    v[0] = 3.f; v[1] = -2.f; v[2] = 1.f; *ground = true; *kind = 2;
+    return true;
+  };
+  c.hasTag = [](void*, const char* t, const char* tag) { return std::string(t) == "Heroi" && std::string(tag) == "Player"; };
+  c.findByTag = [](void*, const char* tag, int i) { return std::string(tag) == "Player" && i == 0 ? "Heroi" : ""; };
+  c.varGet = [](void*, const char* n, float d) { return std::string(n) == "moedas" ? 2.f : d; };
+  c.varSet = [](void* h, const char* n, float v) { logOf(h).push_back(line("var", n, v)); };
+  c.actionState = [](void*, const char* a, float* v, bool* down, bool* pressed, bool* released) {
+    if (std::string(a) != "moveX") return false;
+    *v = -0.5f; *down = true; *pressed = true; *released = false;
+    return true;
+  };
+  c.touchState = [](void*, int i, float p[2], int* finger, bool* pressed, bool* released) {
+    if (i < 0 || i > 1) return false;
+    p[0] = 0.25f; p[1] = 0.75f; *finger = i + 3; *pressed = i == 0; *released = i == 1;
+    return true;
+  };
   c.ragdollLoose = [](void*, const char* t) { return std::string(t) == "Solto"; };
   c.vehicleState = [](void*, const char* t, float* s, float* r, int* g) {
     if (std::string(t) != "Carro") return false;
@@ -109,6 +132,88 @@ TEST(script_object_keeps_its_own_name) {
   CHECK(log == (Log{"error", line("motor", "", 1)}));   // avisa e nao acerta um objeto de nome cortado
 }
 
+TEST(script_object_plays_sprite_animations) {
+  Log log;
+  ToolScriptCtx ctx = fakeCtx(log);
+  tool::Object hero(&ctx, "Heroi"), box(&ctx, "Caixa");
+  hero.sprite.play("correndo");
+  hero.sprite.restart("pulo");
+  hero.sprite.flip = true;
+  hero.sprite.flipY = false;
+  hero.sprite.speed = 1.5f;
+  hero.sprite.play(nullptr);
+  CHECK(log == (Log{line("clip", "Heroi", 0) + " correndo", line("clip", "Heroi", 1) + " pulo", line("sprite", "Heroi", 1) + " flipX",
+                    line("sprite", "Heroi", 0) + " flipY", line("sprite", "Heroi", 1.5f) + " speed"}));
+  CHECK(hero.sprite.playing("pulo") && !hero.sprite.playing("correndo") && !box.sprite.playing("pulo"));
+}
+
+TEST(abi6_script_ignores_sprite) {
+  Log log;
+  ToolScriptCtx ctx = fakeCtx(log);
+  ctx.apiVersion = 6;
+  tool::Object hero(&ctx, "Heroi");
+  hero.sprite.play("correndo");
+  hero.sprite.flip = true;
+  CHECK(!hero.sprite.playing("pulo") && log.empty());
+}
+
+TEST(script_reads_velocity_and_ground) {
+  Log log;
+  ToolScriptCtx ctx = fakeCtx(log);
+  tool::Object hero(&ctx, "Heroi"), box(&ctx, "Caixa");
+  CHECK(hero.body.velocityX() == 3.f && hero.body.velocityY() == -2.f && hero.body.velocityZ() == 1.f && hero.body.grounded());
+  CHECK(box.body.velocityX() == 0.f && box.body.velocityY() == 0.f && !box.body.grounded());
+}
+
+TEST(script_uses_tags_and_game_variables) {
+  Log log;
+  ToolScriptCtx ctx = fakeCtx(log);
+  tool::Object self(&ctx);
+  int found = 0;
+  for (int i = 0; auto o = tool::Object::withTag(&ctx, "Player", i); ++i) found += o.hasTag("Player");
+  CHECK(found == 1);
+  CHECK(!tool::Object::withTag(&ctx, "Nada") && !self.hasTag("Player"));
+  CHECK(self.game.get("moedas") == 2.f && self.game.get("vidas", 3.f) == 3.f);
+  self.game.set("vidas", 1);
+  self.game.add("moedas", 5);
+  CHECK(log == (Log{line("var", "vidas", 1), line("var", "moedas", 7)}));
+}
+
+TEST(script_contact_event_names_the_other) {
+  CHECK(std::string(tool::entered("enter:Moeda")) == "Moeda" && !tool::left("enter:Moeda"));
+  CHECK(std::string(tool::left("exit:Chao")) == "Chao" && !tool::entered("exit:Chao"));
+  CHECK(!tool::entered("entrou") && !tool::entered(nullptr) && !tool::left(nullptr));
+}
+
+TEST(abi7_script_ignores_contact) {
+  Log log;
+  ToolScriptCtx ctx = fakeCtx(log);
+  ctx.apiVersion = 7;
+  tool::Object hero(&ctx, "Heroi");
+  hero.game.set("vidas", 1);
+  CHECK(!hero.body.grounded() && hero.body.velocityX() == 0.f && !hero.hasTag("Player"));
+  CHECK(hero.game.get("moedas", 9.f) == 9.f && !tool::Object::withTag(&ctx, "Player") && log.empty());
+}
+
+TEST(script_object_reads_actions_and_touches) {
+  Log log;
+  ToolScriptCtx ctx = fakeCtx(log);
+  tool::Object self(&ctx);
+  CHECK(self.input.axis("moveX") == -0.5f && self.input.down("moveX") && self.input.pressed("moveX") && !self.input.released("moveX"));
+  CHECK(!self.input.down("nada") && self.input.axis("nada") == 0.f && !self.input.down(nullptr));
+  int n = 0;
+  for (int i = 0; auto t = self.input.touch(i); ++i) n += t.finger;
+  CHECK(n == 7 && self.input.touch().x == 0.25f && self.input.touch().y == 0.75f && self.input.touch(1).released && !self.input.touch(-1));
+}
+
+TEST(abi8_script_ignores_input) {
+  Log log;
+  ToolScriptCtx ctx = fakeCtx(log);
+  ctx.apiVersion = 8;
+  tool::Object self(&ctx);
+  CHECK(!self.input.down("moveX") && self.input.axis("moveX") == 0.f && !self.input.touch());
+}
+
 TEST(script_object_never_reads_past_an_old_host) {
   Log log;
   ToolScriptCtx ctx = fakeCtx(log);
@@ -174,7 +279,8 @@ tool::Entity named(tool::World& w, const char* n) {
   return e;
 }
 tool::Entity target(tool::World& w, const std::string& n, const editor::ScriptFound& found = {}) {
-  return editor::findScriptTarget<TName, tool::Entity>(w, n, found);
+  editor::ScriptNameIndex<TName, tool::Entity> index;
+  return editor::findScriptTarget<TName, tool::Entity>(w, n, found, index);
 }
 }  // namespace
 
@@ -186,6 +292,41 @@ TEST(script_target_by_name_is_a_const_read) {
   CHECK(target(w, "Enemy") == first);
   CHECK(w.epochOf<TName>() == epoch);   // Hierarchy e Inspector usam esta versao como chave
   CHECK(!w.alive(target(w, "Nada")));
+}
+
+TEST(script_name_index_follows_the_scene) {
+  tool::World w;
+  editor::ScriptNameIndex<TName, tool::Entity> index;
+  const tool::Entity a = named(w, "Enemy"), b = named(w, "Enemy");
+  CHECK(index.find(w, "Enemy") == a);
+  w.setDormant(a, true);
+  CHECK(index.find(w, "Enemy") == b);
+  w.setDormant(a, false);
+  CHECK(index.find(w, "Enemy") == a);
+  std::snprintf(w.get<TName>(a)->text, 40, "Boss");
+  CHECK(index.find(w, "Boss") == a && index.find(w, "Enemy") == b);
+  w.destroy(b);
+  CHECK(!w.alive(index.find(w, "Enemy")));
+  const tool::Entity c = named(w, "Enemy");
+  CHECK(index.find(w, "Enemy") == c);
+}
+
+TEST(script_state_is_one_per_object) {
+  struct Life { float hp = 30.f; };
+  ToolScriptCtx a{}, b{}, other{};
+  a.entityIndex = 1; b.entityIndex = 2; other.entityIndex = 257;   // 257 & 255 == 1: no array dos exemplos antigos os dois dividiam a vida
+  a.entityGen = b.entityGen = other.entityGen = 1;
+  tool::state<Life>(&a).hp -= 10.f;
+  CHECK(tool::state<Life>(&a).hp == 20.f && tool::state<Life>(&b).hp == 30.f && tool::state<Life>(&other).hp == 30.f);
+  a.entityGen = 2;   // outro objeto no lugar do apagado
+  CHECK(tool::state<Life>(&a).hp == 30.f);
+}
+
+TEST(script_static_that_changes_is_found) {
+  int line = 0;
+  CHECK(editor::sharedStatic("#include <x>\n  static float vida = 3.0f;\n", line) == "vida" && line == 2);
+  CHECK(editor::sharedStatic("static Look look[256];", line) == "look");
+  CHECK(editor::sharedStatic("static const float k = 1;\nstatic constexpr int n = 2;\nstatic void anda(int x) {\n}\n// static int z = 1;\n", line).empty() && line == 0);
 }
 
 TEST(script_target_reuses_what_the_check_found) {
@@ -216,6 +357,29 @@ const char* kSelf =
     "  tool::Object(ctx, \"Enemy\").joint.motor(1.0f);\n"
     "  ctx->spawnCopy(ctx->host, ctx->name, 0, 0);\n"
     "}\n";
+}
+
+// BUG-021 e BUG-023: a copia pedida neste quadro aceita comando; nome errado em destroy e em spawn avisa e nao vira comando.
+TEST(script_commands_reach_the_copy_and_wrong_names_stop) {
+  editor::ScriptHost host;
+  host.exists = [](const std::string& n) { return n == "Bala"; };
+  editor::ScriptHost::Entry en;
+  en.name = "Torre";
+  en.source =
+      "#include \"tool/core/script.hpp\"\n"
+      "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) {\n"
+      "  ctx->spawnCopy(ctx->host, \"Bala\", \"Tiro\", 0);\n"
+      "  tool::Object(ctx, \"Tiro\").body.velocity(0.0f, 0.0f, -20.0f);\n"
+      "  ctx->spawnCopy(ctx->host, \"Bla\", \"Outro\", 0);\n"
+      "  ctx->destroyObject(ctx->host, \"Inimgo\", 0.0f);\n"
+      "}\n";
+  host.open({en});
+  CHECK(!host.instances().empty() && !host.instances()[0]->failed);
+  if (host.instances().empty() || host.instances()[0]->failed) return;
+  host.callUpdate(*host.instances()[0], 0.016f);
+  CHECK(host.cmds.size() == 2);
+  if (host.cmds.size() != 2) return;
+  CHECK(host.cmds[0].b == "Tiro" && host.cmds[1].a == "Tiro" && host.cmds[1].v[2] == -20.f);
 }
 
 TEST(script_self_commands_hit_itself_among_equal_names) {

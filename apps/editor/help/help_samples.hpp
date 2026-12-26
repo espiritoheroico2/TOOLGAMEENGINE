@@ -38,15 +38,14 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float d
 }
 ```)H";
 static const char* const kHelpSample04 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 #include <cmath>
 
-// Yaw and pitch are kept per object (see the note about entityIndex below).
+// Yaw and pitch are kept per object (tool::state gives each object its own copy).
 struct Look { float yaw = 0.0f, pitch = 0.0f; };
-static Look look[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {
-  Look& L = look[ctx->entityIndex & 255];
+  Look& L = tool::state<Look>(ctx);
   L.yaw -= ctx->mouseDx * 0.2f;                                         // moving the mouse sideways turns
   L.pitch -= ctx->mouseDy * 0.2f;                                       // moving the mouse up looks up
   if (L.pitch > 80.0f) L.pitch = 80.0f;
@@ -66,14 +65,13 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float d
 }
 ```)H";
 static const char* const kHelpSample05 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 #include <cmath>
 
 struct Orbit { float yaw = 0.0f; };
-static Orbit orbit[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {
-  Orbit& O = orbit[ctx->entityIndex & 255];
+  Orbit& O = tool::state<Orbit>(ctx);
   O.yaw -= ctx->mouseDx * 0.3f;                          // dragging the mouse orbits the camera
   ctx->rot[1] = O.yaw;
   const float r = O.yaw * 3.14159265f / 180.0f;
@@ -241,12 +239,11 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) 
 }
 ```)H";
 static const char* const kHelpSample20 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 struct Toggle { bool on = true; };
-static Toggle toggle[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) {
-  Toggle& T = toggle[ctx->entityIndex & 255];
+  Toggle& T = tool::state<Toggle>(ctx);
   if (ctx->keyPressed(ctx->host, "Space")) {               // only on the frame the key goes down
     T.on = !T.on;
     const float v = T.on ? 1.0f : 0.1f;                    // white when on, dark gray when off
@@ -263,16 +260,15 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) 
 }
 ```)H";
 static const char* const kHelpSample22 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 struct Countdown { float left = 10.0f; };
-static Countdown countdown[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Start(ToolScriptCtx* ctx) {
-  countdown[ctx->entityIndex & 255].left = 10.0f;          // restart on every Play
+  tool::state<Countdown>(ctx).left = 10.0f;          // restart on every Play
 }
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {
-  Countdown& C = countdown[ctx->entityIndex & 255];
+  Countdown& C = tool::state<Countdown>(ctx);
   if (C.left <= 0.0f) return;                              // already finished
   C.left -= dt;                                            // subtract the frame time
   if (C.left <= 0.0f) {
@@ -282,18 +278,17 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float d
 }
 ```)H";
 static const char* const kHelpSample23 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 #include <cstdio>
 
 struct Spawner { double next = 0.0; int count = 0; };
-static Spawner spawner[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Start(ToolScriptCtx* ctx) {
-  spawner[ctx->entityIndex & 255] = Spawner{};
+  tool::state<Spawner>(ctx) = Spawner{};
 }
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) {
-  Spawner& S = spawner[ctx->entityIndex & 255];
+  Spawner& S = tool::state<Spawner>(ctx);
   if (ctx->timeNow < S.next) return;                       // not time yet
   S.next = ctx->timeNow + 2.0;                             // next copy in 2 seconds
   char name[64];
@@ -304,14 +299,13 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) 
 }
 ```)H";
 static const char* const kHelpSample24 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 #include <cstring>
 
 struct Points { int value = 0; };
-static Points points[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_OnEvent(ToolScriptCtx* ctx, const char* name) {
-  Points& P = points[ctx->entityIndex & 255];
+  Points& P = tool::state<Points>(ctx);
   if (std::strcmp(name, "moeda") == 0) {                   // sent by a coin
     P.value += 1;
     ctx->logInfo(ctx->host, "coin collected");
@@ -334,15 +328,14 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) 
 }
 ```)H";
 static const char* const kHelpSample26 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 #include <cmath>
 
 static const float waypoints[4][3] = {{-3, 0, 0}, {3, 0, 0}, {3, 0, 3}, {-3, 0, 3}};
 struct Patrol { int target = 0; };
-static Patrol patrol[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {
-  Patrol& P = patrol[ctx->entityIndex & 255];
+  Patrol& P = tool::state<Patrol>(ctx);
   const float* w = waypoints[P.target];
   const float dx = w[0] - ctx->pos[0], dy = w[1] - ctx->pos[1], dz = w[2] - ctx->pos[2];
   const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
@@ -381,12 +374,11 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float d
 }
 ```)H";
 static const char* const kHelpSample29 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 struct Zig { float dir = 1.0f, x = 0.0f, z = 0.0f; };
-static Zig zig[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {
-  Zig& Z = zig[ctx->entityIndex & 255];
+  Zig& Z = tool::state<Zig>(ctx);
   Z.x += Z.dir * 3.0f * dt;
   if (Z.x > 3.0f) { Z.x = 3.0f; Z.dir = -1.0f; Z.z += 1.0f; }   // right side: turn back, step forward on Z
   if (Z.x < -3.0f) { Z.x = -3.0f; Z.dir = 1.0f; Z.z += 1.0f; }  // left side: turn back, step forward on Z
@@ -395,17 +387,16 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float d
 }
 ```)H";
 static const char* const kHelpSample30 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 enum class Phase { Idle, Move, Return };
 struct Machine { Phase phase = Phase::Idle; float timer = 0.0f; };
-static Machine machine[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Start(ToolScriptCtx* ctx) {
-  machine[ctx->entityIndex & 255] = Machine{};
+  tool::state<Machine>(ctx) = Machine{};
 }
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {
-  Machine& M = machine[ctx->entityIndex & 255];
+  Machine& M = tool::state<Machine>(ctx);
   M.timer += dt;
   if (M.phase == Phase::Idle && M.timer > 1.0f) { M.phase = Phase::Move; M.timer = 0.0f; }   // wait 1 s, then go
   else if (M.phase == Phase::Move) {
@@ -418,14 +409,13 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float d
 }
 ```)H";
 static const char* const kHelpSample31 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 #include <cstdio>
 
 struct Logger { int last = -1; };
-static Logger logger[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) {
-  Logger& L = logger[ctx->entityIndex & 255];
+  Logger& L = tool::state<Logger>(ctx);
   const int sec = static_cast<int>(ctx->timeNow);          // whole seconds since Play
   if (sec == L.last) return;                               // same second as before: stay quiet
   L.last = sec;
@@ -458,15 +448,14 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) 
 }
 ```)H";
 static const char* const kHelpSample34 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 #include <cmath>
 #include <cstdio>
 
 struct Warn { bool warned = false; };
-static Warn warn[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) {
-  Warn& W = warn[ctx->entityIndex & 255];
+  Warn& W = tool::state<Warn>(ctx);
   float t[3];
   if (!ctx->lookupPos(ctx->host, "Alvo", t)) return;
   const float dx = t[0] - ctx->pos[0], dy = t[1] - ctx->pos[1], dz = t[2] - ctx->pos[2];
@@ -481,18 +470,17 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) 
 }
 ```)H";
 static const char* const kHelpSample35 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 #include <cmath>
 
 struct Ease { float t = 0.0f; };
-static Ease ease[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Start(ToolScriptCtx* ctx) {
-  ease[ctx->entityIndex & 255] = Ease{};
+  tool::state<Ease>(ctx) = Ease{};
 }
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {
-  Ease& E = ease[ctx->entityIndex & 255];
+  Ease& E = tool::state<Ease>(ctx);
   if (E.t >= 1.0f) return;                                 // animation finished
   E.t = std::fmin(1.0f, E.t + dt * 0.5f);                  // takes 2 seconds
   const float e = 1.0f - std::pow(1.0f - E.t, 3.0f);       // fast at the start, slow at the end
@@ -511,12 +499,11 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) 
 }
 ```)H";
 static const char* const kHelpSample37 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 struct Jump { float vy = 0.0f; };
-static Jump jump[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {
-  Jump& J = jump[ctx->entityIndex & 255];
+  Jump& J = tool::state<Jump>(ctx);
   const float floorY = 0.5f;                               // height of the ground
   if (ctx->keyPressed(ctx->host, "Space") && ctx->pos[1] <= floorY + 0.01f) J.vy = 6.0f;  // jump speed
   J.vy -= 15.0f * dt;                                      // gravity pulls down
@@ -525,18 +512,17 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float d
 }
 ```)H";
 static const char* const kHelpSample38 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 struct Start0 { float pos[3] = {0, 0, 0}; };
-static Start0 start0[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Start(ToolScriptCtx* ctx) {
-  Start0& S = start0[ctx->entityIndex & 255];              // remember where it started
+  Start0& S = tool::state<Start0>(ctx);              // remember where it started
   for (int i = 0; i < 3; i++) S.pos[i] = ctx->pos[i];
 }
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) {
   if (!ctx->keyPressed(ctx->host, "R")) return;
-  const Start0& S = start0[ctx->entityIndex & 255];
+  const Start0& S = tool::state<Start0>(ctx);
   for (int i = 0; i < 3; i++) { ctx->pos[i] = S.pos[i]; ctx->rot[i] = 0.0f; }   // back to the start
 }
 ```)H";
@@ -552,14 +538,13 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) 
 }
 ```)H";
 static const char* const kHelpSample40 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 #include <cmath>
 
 struct Zone { bool inside = false; };
-static Zone zone[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) {
-  Zone& Z = zone[ctx->entityIndex & 255];
+  Zone& Z = tool::state<Zone>(ctx);
   float p[3];
   if (!ctx->lookupPos(ctx->host, "Jogador", p)) return;
   const bool now = std::fabs(p[0] - ctx->pos[0]) < 1.0f && std::fabs(p[2] - ctx->pos[2]) < 1.0f;  // 2 x 2 m box
@@ -606,12 +591,11 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) 
 }
 ```)H";
 static const char* const kHelpSample44 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 struct Pause { bool paused = false; };
-static Pause pause[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {
-  Pause& P = pause[ctx->entityIndex & 255];
+  Pause& P = tool::state<Pause>(ctx);
   if (ctx->keyPressed(ctx->host, "Escape")) P.paused = !P.paused;   // Escape toggles the pause
   if (P.paused) return;                                    // paused: skip the rotation below
   ctx->rot[1] += 90.0f * dt;
@@ -668,12 +652,11 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_OnEvent(ToolScriptCtx* ctx, const 
 }
 ```)H";
 static const char* const kHelpSample50 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 struct Cycle { int index = 0; };
-static Cycle cycle[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) {
-  Cycle& C = cycle[ctx->entityIndex & 255];
+  Cycle& C = tool::state<Cycle>(ctx);
   if (!ctx->keyPressed(ctx->host, "R")) return;           // one press
   static const float colors[3][3] = {{1.0f, 0.2f, 0.2f}, {0.2f, 1.0f, 0.2f}, {0.2f, 0.4f, 1.0f}};
   C.index = (C.index + 1) % 3;                             // next color in the list
@@ -681,14 +664,13 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) 
 }
 ```)H";
 static const char* const kHelpSample51 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 #include <cmath>
 
 struct Spin { float speed = 30.0f; };
-static Spin spin[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {
-  Spin& S = spin[ctx->entityIndex & 255];
+  Spin& S = tool::state<Spin>(ctx);
   const float target = ctx->keyDown(ctx->host, "Space") ? 360.0f : 30.0f;   // fast while Space is held
   S.speed += (target - S.speed) * std::fmin(1.0f, 4.0f * dt);               // eases toward the target
   ctx->rot[1] += S.speed * dt;
@@ -708,16 +690,15 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) 
 }
 ```)H";
 static const char* const kHelpSample53 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 struct Timer { double next = 3.0; };
-static Timer timer[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Start(ToolScriptCtx* ctx) {
-  timer[ctx->entityIndex & 255] = Timer{};
+  tool::state<Timer>(ctx) = Timer{};
 }
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) {
-  Timer& T = timer[ctx->entityIndex & 255];
+  Timer& T = tool::state<Timer>(ctx);
   if (ctx->timeNow < T.next) return;
   T.next = ctx->timeNow + 3.0;                             // every 3 seconds
   ctx->sendEvent(ctx->host, "Luz", "blink");
@@ -735,17 +716,16 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) 
 }
 ```)H";
 static const char* const kHelpSample55 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 #include <cmath>
 #include <cstdio>
 
 // First-person player: look with the mouse, walk with WASD, shoot with F.
 struct Look { float yaw = 0.0f, pitch = 0.0f, cooldown = 0.0f; };
-static Look look[256];
 static int shots = 0;
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {
-  Look& L = look[ctx->entityIndex & 255];
+  Look& L = tool::state<Look>(ctx);
   void* h = ctx->host;
   // 1. look with the mouse
   L.yaw -= ctx->mouseDx * 0.2f;
@@ -833,23 +813,22 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float d
 }
 ```)H";
 static const char* const kHelpSample59 = R"H(```
-#include "tool/core/native_script_api.hpp"
+#include "tool/core/script.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 
 // Door: press E near "Jogador" (under 2.5 m) to open it. The event "abrir" opens it too.
 struct Door { bool open = false, ready = false; float closedY = 0.0f; };
-static Door door[256];
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Start(ToolScriptCtx* ctx) {
-  Door& D = door[ctx->entityIndex & 255];
+  Door& D = tool::state<Door>(ctx);
   D.closedY = ctx->pos[1];
   D.ready = true;
 }
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {
-  Door& D = door[ctx->entityIndex & 255];
+  Door& D = tool::state<Door>(ctx);
   if (!D.ready) return;
   if (!D.open && ctx->keyPressed(ctx->host, "E")) {
     float p[3];
@@ -870,7 +849,7 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float d
 }
 
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_OnEvent(ToolScriptCtx* ctx, const char* name) {
-  if (std::strcmp(name, "abrir") == 0) door[ctx->entityIndex & 255].open = true;
+  if (std::strcmp(name, "abrir") == 0) tool::state<Door>(ctx).open = true;
 }
 ```)H";
 static const char* const kHelpSample60 = R"H(```

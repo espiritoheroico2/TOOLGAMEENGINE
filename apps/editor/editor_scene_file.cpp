@@ -11,7 +11,7 @@ bool Editor::saveScene() {
   ensureSceneCode(); openSceneNarrative();
   if (!sceneInfo.narrative.empty() && narrative.path() == project.resolve(sceneInfo.narrative).string()) narrative.save();
   // No Play os objetos estao onde o jogo os deixou, e rodas e corpos estao soltos do pai: grava a cena de antes do Play.
-  const bool written = playing && play.hasSnapshot ? writeSceneText(project.scenePath(sceneInfo.name), sceneFileText(sceneInfo, play.snapshot))
+  const bool written = playing && play.hasSnapshot ? writeSceneEntities(project, sceneInfo, play.snapshot, play.snapshotObjects)
                                                    : saveSceneFile(project, scene, sceneInfo);
   const bool ok = written && meshOk;
   if (!written) {
@@ -79,6 +79,23 @@ bool Editor::newScene(const std::string& name, bool twoD) {
   if (!sceneInfo.name.empty() && !saveScene()) return false;
   startNewScene(name, twoD);
   return saveScene();
+}
+
+// Le o texto ANTES de apagar a cena: com texto estragado, a cena de agora fica como esta.
+bool Editor::restoreState(const UndoState& st) {
+  const auto j = parseSessionEntities(st.data);
+  if (!j) {
+    statusLine = "The scene could not be restored; nothing was changed.";
+    tool::debug().report("TOOL-E018", tool::Severity::Error, "undo or Stop: the saved copy of the scene is not valid (" + std::to_string(st.data.size()) + " bytes)");
+    return false;
+  }
+  motionTeleport(); clearScene(scene, true); selected = {};   // (true = mantem a cidade WB) undo/redo/Stop: a cena volta de um salto
+  const auto ents = loadAllEntities(scene, *j);
+  if (st.selected >= 0 && static_cast<size_t>(st.selected) < ents.size()) selected = ents[static_cast<size_t>(st.selected)];
+  interactingPrev = false;
+  undoStack.rebase(captureState());
+  requestViews();
+  return true;
 }
 
 void Editor::startNewScene(const std::string& name, bool twoD) {

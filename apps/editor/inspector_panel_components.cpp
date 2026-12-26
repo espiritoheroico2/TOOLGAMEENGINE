@@ -17,7 +17,8 @@ void InspectorPanel::physics() {
         slider(T("Linear drag"), &p.linearDamping, {0.f, 5.f});
         slider(T("Angular drag"), &p.angularDamping, {0.f, 5.f});
         checkField(T("Use gravity"), &p.useGravity);
-        checkField(T("Freeze rotation"), &p.freezeRotation);
+        lockRow(T("Freeze position"), &p.lockedAxes, Newtoon::kLockPosition);
+        lockRow(T("Freeze rotation"), &p.lockedAxes, Newtoon::kLockRotation);
         checkField(T("CCD (fast small objects cannot pass through walls)"), &p.ccd);
     }
     slider(T("Friction"), &p.friction, {0.f, 2.f});
@@ -84,7 +85,9 @@ void InspectorPanel::rigidBody2dSection() {
     slider(T("Mass (0 = static)"), &r.mass, {0.f, 100.f});
     slider(T("Gravity scale"), &r.gravityScale, {-2.f, 3.f});
     slider(T("Linear damping"), &r.linearDamping, {0.f, 2.f});
-    checkField(T("Freeze rotation"), &r.freezeRotation);
+    lockRow(T("Freeze position"), &r.lockedAxes, Newtoon::kLockPositionX | Newtoon::kLockPositionY);
+    lockRow(T("Freeze rotation"), &r.lockedAxes, Newtoon::kLockRotationZ);
+    checkField(T("Trigger (detects, does not push)"), &r.sensor);
     button(ctrlX_, T("Remove Rigidbody 2D"), [this] { if (hooks_.removeResource) hooks_.removeResource(static_cast<int>(im::Resource::RigidBody2D)); }, Metrics::kRemoveW);
     nextRow();
     endSection();
@@ -697,8 +700,8 @@ void InspectorPanel::tools() {
             case ToolKind::OnCollision:
                 textRow(T("Only objects with tag"), it.target, sizeof it.target);
                 tipKey_ = "Collision action";   // "Action" tambem existe na ferramenta Jump
-                drop(T("Action"), tr({"Log to Console", "Destroy the other object", "Destroy this object", "Bounce this object"}),
-                     static_cast<std::size_t>(std::clamp(it.mode, 0, 3)), [&it](std::size_t m) { it.mode = static_cast<int>(m); });
+                drop(T("Action"), tr({"Log to Console", "Destroy the other object", "Destroy this object", "Bounce this object", "Tell the Narrative"}),
+                     static_cast<std::size_t>(std::clamp(it.mode, 0, 4)), [&it](std::size_t m) { it.mode = static_cast<int>(m); });
                 if (it.mode == 3) numberRow(T("Bounce speed (m/s)"), &it.a, 1, {0.1f, 100.f});
                 if (!ctx_.hasPhysics) {
                     canvas_.addText(innerX_, y_, T("This tool needs a Physics component on the object."), Metrics::kSmallFont + 1.f,

@@ -5,6 +5,7 @@
 #include "editor_state.hpp"
 #include "help_state.hpp"
 #include "i18n.hpp"
+#include "game_fullscreen.hpp"
 #include "mainmenu_model.hpp"
 #include "project_settings.hpp"
 
@@ -25,7 +26,7 @@ inline editor::mainmenu::MenuState menuStateOf(Editor& ed) {
   editor::mainmenu::MenuState s;
   s.playing = ed.playing;
   s.paused = ed.paused;
-  s.scene2D = ed.sceneView2D;
+  s.scene2D = ed.view.sceneView2D;
   s.canUndo = ed.undoStack.canUndo();
   s.canRedo = ed.undoStack.canRedo();
   s.hierarchy = ed.showHierarchy;
@@ -112,6 +113,8 @@ inline void switchProject(Editor& ed, const std::string& folder) {
   ed.spritePaint = {};
   ed.spritePaintShelf = {};
   ed.spriteFreeImage.clear();
+  ed.spriteFreeFile.clear();
+  ed.sprites.clear();
   ed.project.ensure();
   ed.projSettings.load(ed.project);
   ed.showNarrative = ed.projSettings.enableNarrative;
@@ -233,7 +236,8 @@ inline void applyMenuRequest(Editor& ed, bool& quit, SDL_Window* win, bool allow
     case C::Play: ed.startPlay(); break;
     case C::Stop: ed.stopPlay(); break;
     case C::Pause: ed.paused = !ed.paused; break;
-    case C::ToggleScene2D: ed.setSceneType2D(!ed.sceneView2D); ed.saveScene(); ed.requestFrame(); break;   // o botao 2D/3D troca o TIPO da cena e grava no arquivo
+    case C::Fullscreen: gameFullscreen().request(); ed.requestFrame(); break;
+    case C::ToggleScene2D: ed.setSceneType2D(!ed.view.sceneView2D); ed.saveScene(); ed.requestFrame(); break;   // o botao 2D/3D troca o TIPO da cena e grava no arquivo
     default: break;
   }
 }

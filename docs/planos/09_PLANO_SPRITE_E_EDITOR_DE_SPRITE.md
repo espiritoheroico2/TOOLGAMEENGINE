@@ -2,6 +2,8 @@
 
 > Reestruturado em 23/12/2026 no [modelo de plano](MODELO_DE_PLANO.md). A ordem entre planos fica no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O diagnóstico e o desenho antigos estão na [versão antiga](../finalizados/planos_antes_2026-12-23/09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md). Tudo aqui foi conferido lendo o código. Nada foi compilado nem visto na tela.
 
+> **Transferido em 24/12/2026:** gravação dos recortes, desfazer de clipes, grade sem perder nomes, divisões da folha e o arquivo único de animações passaram para o [plano 21](21_PLANO_JOGOS_2D_CANVAS_E_CAMADAS.md) (etapas E4, E5 e E6). Aqui ficam a pintura e a vista.
+
 ## 1. Objetivo
 
 Pintar e recortar sprites sem perder trabalho. Ter as ferramentas comuns de pixel art. Usar os controles do SpriteUI, e não controles feitos à mão.

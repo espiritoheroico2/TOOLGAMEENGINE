@@ -7,6 +7,7 @@
 #include "console_scene_util.hpp"
 #include "ecs_test.hpp"      // worldToParentLocal
 #include "editor_hier.hpp"   // decomposeTRS
+#include "play_body_active.hpp"
 #include "scenes_ops.hpp"
 
 #include <algorithm>
@@ -243,9 +244,11 @@ static void registerObjectCommands(console_cmd::Registry& reg, Editor& ed) {
     if (const std::string* sh = arg(p, {"name", "shape", "x", "y", "z", "parent"}, "shape")) shape = lower(trim(*sh));
 
     double xyz[3] = {0.0, 0.0, 0.0};
+    bool placed = false;   // sem posicao, camera e luz nascem onde o menu Criar as poe
     const char* axes[3] = {"x", "y", "z"};
     for (int i = 0; i < 3; ++i) {
       if (const std::string* s = arg(p, {"name", "shape", "x", "y", "z", "parent"}, axes[i])) {
+        placed = true;
         if (!parseNum(*s, xyz[i])) return fail("bad_arg", std::string(axes[i]) + ": numero invalido ou grande demais");
       }
     }
@@ -288,9 +291,8 @@ static void registerObjectCommands(console_cmd::Registry& reg, Editor& ed) {
       case 5: e = E->makeMesh(cleanName.c_str(), 5, fx, fy, fz); break;
       case 6: e = E->makeMesh(cleanName.c_str(), 6, fx, fy, fz); break;
       case 7: {
-        e = E->make(cleanName.c_str());
-        tool::Light l; l.type = tool::LightType::Point; l.range = 12.f; l.intensity = 18.f; l.color = {1.f, 0.7f, 0.4f}; l.castShadow = true;
-        E->scene.world().add<LightComp>(e, LightComp{l});
+        e = E->makePointLight();
+        ser::copyStr(E->scene.world().get<Name>(e)->text, sizeof(Name::text), cleanName);
         break;
       }
       case 8: {
@@ -311,8 +313,8 @@ static void registerObjectCommands(console_cmd::Registry& reg, Editor& ed) {
       default: break;
     }
 
-    if (auto* t = E->scene.world().get<Transform>(e)) { t->pos[0] = fx; t->pos[1] = fy; t->pos[2] = fz; }
-    if (E->scene.world().alive(parent)) E->setParent(e, parent, false);
+    if (auto* t = E->scene.world().get<Transform>(e); t && (placed || (kind != 7 && kind != 8))) { t->pos[0] = fx; t->pos[1] = fy; t->pos[2] = fz; }
+    if (tool::World& w = E->scene.world(); w.alive(parent)) { E->setParent(e, parent, false); scene_layers::put(w, e, scene_layers::layerOf(w, parent)); }   // filho nasce na camada do pai
     E->selected = e;
     commitSceneEdit(*E);
 
@@ -692,6 +694,7 @@ static void registerTransformCommands(console_cmd::Registry& reg, Editor& ed) {
 
     beginSceneEdit(*E);
     t->scale[0] = static_cast<float>(x); t->scale[1] = static_cast<float>(y); t->scale[2] = static_cast<float>(z);
+    resizeBody(*E, e);
     commitSceneEdit(*E);
     return okText("transform.set_scale: " + v3Json(t->scale),
                   "{\"index\":" + std::to_string(e.index) + ",\"scale\":" + v3Json(t->scale) + "}");

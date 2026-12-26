@@ -470,15 +470,15 @@ float SettingsPanel::layoutQuality(const Values& v, float y) {
     y += Metrics::kHeadingH;
     controlRow(resolution_, y, T("Game resolution"), "Size of the image the game renders. 'Match window' follows the window size.");
     y += Metrics::kRowH + Metrics::kGap;
-    if (v.resMode == sm::kResolutionCustom) {
-        stepper(y, T("Width"), sc::Field::CustomW, v.customW, sm::kCustomWidthMin, sm::kCustomWidthMax);
+    if (v.screen.resMode == sm::kResolutionCustom) {
+        stepper(y, T("Width"), sc::Field::CustomW, v.screen.customW, sm::kCustomWidthMin, sm::kCustomWidthMax);
         y += Metrics::kRowH + Metrics::kGap;
-        stepper(y, T("Height"), sc::Field::CustomH, v.customH, sm::kCustomHeightMin, sm::kCustomHeightMax);
+        stepper(y, T("Height"), sc::Field::CustomH, v.screen.customH, sm::kCustomHeightMin, sm::kCustomHeightMax);
         y += Metrics::kRowH + Metrics::kGap;
     }
     scale_.border = rectOf(Metrics::kPad + labelW_, y, controlW_ - Metrics::kValueW, Metrics::kRowH);
     // Com o FSR ligado o slider fica apagado e mostra a escala derivada do modo de qualidade (1 / fator).
-    const bool scaleOff = v.scaleLocked || v.resMode != 0;
+    const bool scaleOff = v.scaleLocked || v.screen.resMode != 0;
     const SU::Vec4 scaleInk = scaleOff ? theme_.textDim : theme_.text;
     rowLabel(y + 6.f, std::string(v.scaleLocked ? T("Render scale (set by FSR)") : T("Render scale")), scaleInk, 6.f);
     tip(Metrics::kPad, y, textWidth(), Metrics::kRowH,
@@ -680,7 +680,7 @@ void SettingsPanel::syncTabs(const Values& v) {
 
 void SettingsPanel::syncElements(const Values& v) {
     sb::SyncApiRadio(apis_, v.apiBuilt, v.api);
-    sb::SyncDropdown(resolution_, resolutionOptions(), v.resMode);
+    sb::SyncDropdown(resolution_, resolutionOptions(v.screen.shape), v.screen.resMode);
     sb::SyncDropdown(upscale_, {T("Off (SDL linear)"), T("Bilinear"), T("Bicubic (Catmull-Rom)"), T("Lanczos2")}, v.upscale);
     sb::SyncDropdown(aa_, {T("Off"), T("FXAA")}, v.aa);
     sb::SyncDropdown(textureFilter_, {T("Nearest (pixel art)"), T("Bilinear"), T("Trilinear"), T("Anisotropic 2x"), T("Anisotropic 4x"), T("Anisotropic 8x"), T("Anisotropic 16x")}, v.textureFilter);
@@ -690,13 +690,19 @@ void SettingsPanel::syncElements(const Values& v) {
     sb::SyncRenderScale(scale_, v.renderScale);
     sb::SyncCheckbox(pixel_, v.pixelFilter);
     sb::SyncCheckbox(shadows_, v.shadows);
-    scaleEnabled_ = v.resMode == 0 && !v.scaleLocked;   // so vale com a resolucao de janela e sem FSR mandando na escala
+    scaleEnabled_ = v.screen.resMode == 0 && !v.scaleLocked;   // so vale com a resolucao de janela e sem FSR mandando na escala
     scale_.states.disabled = !scaleEnabled_;
 }
 
-std::vector<std::string> SettingsPanel::resolutionOptions() {
-    return {T("Match window size (x render scale)"), "640 x 360", "1280 x 720 (HD)", "1920 x 1080 (Full HD)",
-            "2560 x 1440 (QHD)", T("Custom")};
+std::vector<std::string> SettingsPanel::resolutionOptions(int shape) {
+    std::vector<std::string> out{T("Match window size (x render scale)")};
+    for (int i = 1; i <= sm::kFixedSizeCount; ++i) {
+        int w = 0, h = 0;
+        (void)sm::FixedGameSize(i, 0, 0, w, h, shape);
+        out.push_back(std::to_string(w) + " x " + std::to_string(h) + sm::kFixedSizeNames[i - 1]);
+    }
+    out.push_back(T("Custom"));
+    return out;
 }
 
 }  // namespace editor::settings_panel

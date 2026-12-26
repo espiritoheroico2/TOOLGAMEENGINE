@@ -2,11 +2,12 @@
 
 // Janela "Export game" em SpriteUI.
 // Moldura padrao do editor (framed::Chrome: titulo, "?", X, grip e dock) com o corpo rolavel por dentro: lista de plataformas (as indisponiveis ficam apagadas e nao clicam), a pasta de
-// saida, os campos faltantes do Editor info, o botao "Export game" e o resultado. A exportacao em si fica em runExport
-// (mesmos passos de antes: para a cena se estiver tocando, salva a cena, grava o projeto e chama xp::exportGame).
+// saida, os campos faltantes do Editor info, o botao "Export game" e o resultado. A exportacao em si fica em startExport
+// (para a cena se estiver tocando, salva a cena, grava o projeto e chama xp::exportGame em outra thread).
 #include "editor_state.hpp"
 #include "framed_window.hpp"
 #include "export.hpp"
+#include "script_package.hpp"
 #include "i18n.hpp"
 #include "project_settings.hpp"
 #include "sui_panel.hpp"
@@ -19,7 +20,9 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
+#include <future>
 #include <string>
 #include <vector>
 
@@ -80,14 +83,20 @@ struct Colors {
   }
 };
 
-// Runs the export with the current settings. Stops the play first, as the scene is saved as it is.
-inline Outcome runExport(Editor& ed) {
+// Para o Play e grava a cena; a copia dos arquivos e a compilacao ficam em outra thread, com copias do que precisam.
+inline std::future<xp::Result> startExport(Editor& ed) {
   auto& ex = ed.projSettings.exportPreset;
   if (ed.playing) ed.stopPlay();   // exporta a cena parada, como esta salva
   ed.saveScene();
   ed.projSettings.save(ed.project);
   const fs::path outRoot = editorFolder() / "Export";
-  const xp::Result r = xp::exportGame(ed.project, ed.projSettings, ex.platform, editorFolder(), editorExeName(), outRoot);
+  return std::async(std::launch::async, [proj = ed.project, s = ed.projSettings, platform = ex.platform, dir = editorFolder(), outRoot,
+                                         scripts = sceneScriptSources(ed.project)] {
+    return xp::exportGame(proj, s, platform, dir, editorExeName(), outRoot, scripts);
+  });
+}
+
+inline Outcome describe(const xp::Result& r) {
   Outcome out;
   out.ok = r.ok;
   if (r.ok) out.text = F("Exported %zu files (%.1f MB) to %s", r.files, static_cast<double>(r.bytes) / 1048576.0, r.folder.string().c_str());
@@ -106,8 +115,15 @@ class Panel {
   // Moldura padrao (titulo, "?", X, grip, dock). O host registra no dock e le consumeClose()/consumeHelp().
   framed::Chrome& chrome() { return chrome_; }
 
-  // Resultado da ultima exportacao (o host chama depois de runExport).
-  void setResult(const Outcome& out) {
+  // Uma vez por quadro: comeca a exportacao pedida e mostra o resultado quando ela acaba.
+  void update(Editor& ed, bool requested) {
+    if (requested && !job_.valid()) {
+      job_ = startExport(ed);
+      result_ = T("Exporting... You can keep using the editor.");
+      resultOk_ = true;
+    }
+    if (!job_.valid() || job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    const Outcome out = describe(job_.get());
     result_ = out.text;
     resultOk_ = out.ok;
   }
@@ -159,7 +175,7 @@ class Panel {
     theme_ = sui::Theme{};   // paleta em uso (Configuracoes > Appearance)
     colors_ = Colors{};
     const float w = body.w;
-    std::string key = std::to_string(editor::theme_colors::Signature()) + "#" + std::to_string(platform) + "|" + language + "|" + std::to_string(w) + "|" + result_ + (resultOk_ ? "1" : "0");
+    std::string key = std::to_string(editor::theme_colors::Signature()) + "#" + std::to_string(platform) + "|" + language + "|" + std::to_string(w) + "|" + result_ + (resultOk_ ? "1" : "0") + (job_.valid() ? "e" : "");
     for (const std::string& m : missing) key += "|" + m;
     if (!built_ || key != builtKey_) rebuild(platform, missing, language, w, key);
     scroll_ = ui_scrollbar::clampScroll(scroll_, contentH_, body_.h);
@@ -238,7 +254,7 @@ class Panel {
       y += canvas_.addParagraph(kPad, y, std::string(T("Fill in the Editor info first (File > Editor info). Missing:")) + " " + list, kFont, colors_.warning, width) + kGap;
     }
 
-    buttonEnabled_ = missing.empty() && platformAvailable(platform);
+    buttonEnabled_ = missing.empty() && platformAvailable(platform) && !job_.valid();
     y += kGap;
     button_ = {kPad, y};
     canvas_.addSolid(kPad, y, width, kButtonH, buttonEnabled_ ? colors_.button : colors_.buttonOff, 0.3f);
@@ -306,6 +322,7 @@ class Panel {
   std::string builtKey_;
   std::string result_;
   bool resultOk_ = false;
+  std::future<xp::Result> job_;   // fechar o editor espera ela acabar: a pasta nao fica pela metade
 };
 
 }  // namespace exportui

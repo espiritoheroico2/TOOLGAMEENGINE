@@ -267,9 +267,7 @@ editor::settings_panel::Values settingsValues(editor::Editor& ed,
   if (need(smod::kTabExport)) v.form[smod::kTabExport] = [&] { editor::settings_form::Rows rows; addExportRows(ed, rows); return rows; }();
   if (need(smod::kTabPlatform)) v.form[smod::kTabPlatform] = [&] { editor::settings_form::Rows rows; addPlatformRows(ed, rows); return rows; }();
   if (need(smod::kTabRaytracing)) v.form[smod::kTabRaytracing] = [&] { editor::settings_form::Rows rows; addRaytracingRows(ed, rows); return rows; }();
-  v.resMode = ed.resMode;
-  v.customW = ed.customW;
-  v.customH = ed.customH;
+  v.screen = ed.projSettings.screen;
   int fw = 0, fh = 0;
   v.fixedSize = ed.fixedRes(fw, fh);
   v.fixedW = fw;

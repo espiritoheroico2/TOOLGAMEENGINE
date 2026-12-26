@@ -16,7 +16,7 @@ Render estável em várias APIs, editor utilizável e escala comprovada. O que n
 | [04 — ECS e física](04_PLANO_ECS_FISICA_E_ESCALA.md) | Escala, colisões e junções | Na fila |
 | [05 — Ferramentas](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) | Mesh Editor, prefabs, exportação | Na fila |
 | [08 — GI](08_PLANO_GI_LIGHTPRISM_V2.md) | Iluminação global | GI antigo da CPU removido em 23/12, falta ver na tela; resto na fila |
-| [09 — Sprite](09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) | Sprite e Sprite Editor | Perda de pintura corrigida no código em 23/12, falta ver na tela; resto depois |
+| [09 — Sprite](09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) | Pintura e vista do Sprite Editor | Recortes e animações passaram para o 21; a barra, as abas e o contraste foram refeitos em 25/12 pelo [Painter](../painter/001_SPRITE_EDITOR.md), falta ver na tela |
 | [10 — Animação](10_PLANO_ANIMACAO.md) | Linha do tempo, esqueleto e API de script | Pivô do sprite e leitura do glTF (14, H6) liberados; o resto parado pela lei 5 |
 | [11 — MCP](11_PLANO_MCP_FERRAMENTAS.md) | Comandos para agentes externos | 39 dos 131 comandos do catálogo; resto na fila |
 | [12 — Arquitetura](12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) | Registro das 10 etapas e das medições de base | Consulta; o trabalho aberto está em 01, 03, 08 e 14 |
@@ -24,9 +24,11 @@ Render estável em várias APIs, editor utilizável e escala comprovada. O que n
 | [16 — SDF](16_ESTUDO_SDF.md) | Estudo | Colisão de partículas com decisão de 24/12 (opção do sistema atual); o resto espera o usuário |
 | [17 — Cabelos](17_PLANO_CABELOS.md) | Estudo | Espera o usuário |
 | [18 — Deformação de malha](18_ESTUDO_DEFORMACAO_DE_MALHA.md) | Deformação de malha como componente opcional por objeto, nunca nativo de toda malha (decisão de 24/12) | Estudo pronto (24/12), com microteste fora da engine; nada implementado. Faltam seis decisões do usuário |
-| [19 — Divisão e leis](19_PLANO_DIVISAO_E_LEIS.md) | Fatiar os arquivos gigantes e medir as leis; junta o 01 e o 03 | Plano escrito em 24/12; nada começou |
+| [19 — Divisão e leis](19_PLANO_DIVISAO_E_LEIS.md) | Fatiar os arquivos gigantes e medir as leis; junta o 01 e o 03 | Começou em 24/12 pelos processos [017](../processos/017_EDITOR_STATE.md) (câmera da Scene separada) e [018](../processos/018_GPU_RENDERER.md) (plano do renderizador aprovado) |
 | [20 — Ideias](20_IDEIAS_PROJECAO_E_SOMBRAS.md) | Efx Area (áreas de efeito) e sombra por SDF para lanternas e luzes pequenas | Só anotado, para discutir |
-| [21 — Jogos 2D](21_PLANO_JOGOS_2D_CANVAS_E_CAMADAS.md) | Sprite, animações num arquivo só, Canvas alinhado, trava por eixo, tela cheia e camadas na Hierarchy | Escrito em 24/12; em julgamento ([processo 027](../processos/027_PLANO_JOGOS_2D.md)) |
+| [21 — Jogos 2D](21_PLANO_JOGOS_2D_CANVAS_E_CAMADAS.md) | Sprite, animações num arquivo só, Canvas alinhado, trava por eixo, tela cheia e camadas na Hierarchy | Lotes 1 a 3 no código e com testes (build 33, 25/12); falta conferir na tela e o lote 4 (jogar o exemplo até o fim) |
+| [22 — ECS](22_PLANO_ECS.md) | Mapa de tudo o que se liga ao ECS; cópia completa, cena grande sem perda, laço seguro e avisos | Etapas 1, 2 e 5 no build 33 (25/12), falta medir o custo; 3 e 4 na fila ([processo 022](../processos/022_ECS.md)) |
+| [23 — Celular](23_PLANO_MOBILE_E_TOUCH.md) | Toque, controle nos scripts e exportação para Android | Lista de recursos de 25/12. Escritos: formato de tela, toque no jogo e ações nos scripts. Falta o analógico na tela e tudo do Android |
 
 Arquivados em 23/12, com aceite do usuário: [02](../finalizados/02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md), [07](../finalizados/07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md) e [15](../finalizados/15_PLANO_PASSES_DO_RENDERIZADOR.md).
 

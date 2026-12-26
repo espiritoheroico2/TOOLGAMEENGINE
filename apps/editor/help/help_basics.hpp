@@ -265,6 +265,7 @@ R"H(# Building blocks
 - Collider: the invisible shape used for collisions.
 - Trigger: a collider that only detects, without pushing.
 - Input Map: the table that says which key or button does each action.
+- Action: what the player wants to do, such as jump. A key, a gamepad button or a button on the screen can do the same action.
 # Performance and delivery
 - Frame: one picture of the game.
 - FPS: frames per second. More is smoother.
@@ -302,6 +303,7 @@ R"H(# Peças básicas
 - Colisor (collider): a forma invisível usada nas colisões.
 - Gatilho (trigger): um colisor que só detecta, sem empurrar.
 - Mapa de botões (Input Map): a tabela que diz qual tecla ou botão faz cada ação.
+- Ação: o que o jogador quer fazer, como pular. Uma tecla, um botão do controle ou um botão na tela podem fazer a mesma ação.
 # Desempenho e entrega
 - Quadro (frame): uma imagem do jogo.
 - FPS: quadros por segundo. Quanto mais, mais suave.

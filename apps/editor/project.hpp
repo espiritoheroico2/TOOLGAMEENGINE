@@ -12,6 +12,7 @@
 #include "image_io.hpp"
 #include "texture_cache.hpp"
 #include "project_paths.hpp"
+#include "scene_limits.hpp"
 #include "settings_model.hpp"
 #include "skybox.hpp"
 #include "tool/assets/import.hpp"
@@ -49,7 +50,7 @@ inline std::string lowerExt(const fs::path& p) {
 }
 
 // Tipo de um item da aba Assets, decidido so pela extensao/nome.
-enum class AssetKind { Folder, Model, Audio, Scene, Image, Text, Other };
+enum class AssetKind { Folder, Model, Audio, Scene, Image, Sprite, Text, Other };
 // Classifica um caminho em AssetKind; ".scene.json" e testado antes de ".json" para nao virar Text.
 inline AssetKind kindOf(const fs::path& p, bool isDir) {
   if (isDir) return AssetKind::Folder;
@@ -58,8 +59,20 @@ inline AssetKind kindOf(const fs::path& p, bool isDir) {
   if (tool::assets::isModelExtension(p.filename().string())) return AssetKind::Model;
   if (tool::isAudioExtension(e)) return AssetKind::Audio;
   if (e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".bmp" || e == ".tga" || e == ".dds") return AssetKind::Image;
+  if (e == ".toolsprite") return AssetKind::Sprite;
   if (e == ".txt" || e == ".json" || e == ".md" || e == ".hlsl" || e == ".glsl" || e == ".csv" || e == ".ini" || e == ".lua" || e == ".js") return AssetKind::Text;
   return AssetKind::Other;
+}
+
+// Tipo do arraste (drag_ref.hpp) que leva um arquivo desta especie; vazio = nenhum campo o recebe.
+inline const char* assetDragType(AssetKind k) {
+  switch (k) {
+    case AssetKind::Image: return "asset-image";
+    case AssetKind::Model: return "asset-mesh";
+    case AssetKind::Audio: return "asset-audio";
+    case AssetKind::Sprite: return "asset-sprite";
+    default: return "";
+  }
 }
 
 // Nome de arquivo/pasta valido: sem separadores, sem "..", sem caracteres proibidos no Windows, nao vazio.
@@ -1065,8 +1078,16 @@ inline std::string sceneFileText(const SceneFile& info, const std::string& entit
   return t.replace(t.find(kSlot) + kSlot.size() - 4, 4, entities);
 }
 
-inline bool saveSceneFile(const Project& proj, tool::Scene& sc, const SceneFile& info) {
-  return writeSceneText(proj.scenePath(info.name), sceneFileText(info, saveAllEntities(sc).dump()));
+// `entities` ja em texto, com `objects` objetos: os de agora ou os do instantaneo do Play. Recusa sem tocar no arquivo.
+inline bool writeSceneEntities(const Project& proj, const SceneFile& info, const std::string& entities, size_t objects, size_t limit = kMaxSceneObjects) {
+  const std::string problem = sceneCountProblem(objects, limit);
+  if (problem.empty()) return writeSceneText(proj.scenePath(info.name), sceneFileText(info, entities));
+  tool::debug().report("TOOL-E016", tool::Severity::Error, "scene not saved: " + info.name + ": " + problem);
+  return false;
+}
+inline bool saveSceneFile(const Project& proj, tool::Scene& sc, const SceneFile& info, size_t limit = kMaxSceneObjects) {
+  const tool::Json entities = saveAllEntities(sc);
+  return writeSceneEntities(proj, info, entities.dump(), entities.items().size(), limit);
 }
 
 // Apaga TODOS os objetos da cena atual (usado ao trocar de cena).
@@ -1076,10 +1097,12 @@ inline void clearScene(tool::Scene& sc, bool keepTransient = false) {
   sc.world().eachEntity([&](tool::Entity e) { if (!(keepTransient && sc.world().has<WbTransient>(e))) all.push_back(e); });
   for (auto e : all) sc.world().destroy(e);
   sc.flushPool();
+  sc.world().reuseInOrder();   // sem isto, desfazer e Stop recriavam a lista de tras para a frente
 }
 
 // Carrega uma cena: valida a versao do schema antes de limpar a atual, migra v1->v2 se necessario e recria as entidades.
-inline bool loadSceneFile(const Project& proj, tool::Scene& sc, const std::string& name, SceneFile& info, std::string* err = nullptr) {
+inline bool loadSceneFile(const Project& proj, tool::Scene& sc, const std::string& name, SceneFile& info, std::string* err = nullptr,
+                          size_t limit = kMaxSceneObjects) {
   auto j = readSceneJson(proj.scenePath(name), err);
   if (!j) return false;
   int version = 1;
@@ -1101,6 +1124,12 @@ inline bool loadSceneFile(const Project& proj, tool::Scene& sc, const std::strin
     }
     version = static_cast<int>(vd);
   }
+  if (const std::string problem = sceneEntitiesProblem((*j)["entities"], limit); !problem.empty()) {   // antes do clearScene: a cena aberta fica
+    const std::string msg = "scene not opened: " + name + ": " + problem;
+    if (err) *err = msg;
+    tool::debug().report("TOOL-E016", tool::Severity::Error, msg);
+    return false;
+  }
   if (version < kSceneSchemaVersion) upgradeSceneSchemaV1ToV2(*j);
   clearScene(sc);
   info = SceneFile{};
@@ -1118,6 +1147,7 @@ inline bool loadSceneFile(const Project& proj, tool::Scene& sc, const std::strin
   if (j->has("background")) ser::readVec((*j)["background"], info.background, 3);
   else if (info.twoD) info.background[0] = info.background[1] = info.background[2] = 1.f;
   loadAllEntities(sc, (*j)["entities"]);
+  scene_layers::sanitize(sc.world());   // camada que nao existe no arquivo vira Default, com aviso
   return true;
 }
 

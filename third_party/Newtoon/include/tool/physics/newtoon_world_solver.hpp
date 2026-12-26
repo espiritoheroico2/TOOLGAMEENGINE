@@ -526,6 +526,7 @@ inline void PhysicsWorld::FlushSimdImpulsesAndBodies(std::vector<Rigidbody>& rb,
       const Entity id = solverStorage_.entityIndex[s];
       rb[id].velocity = solverStorage_.linearVelocity[s];
       rb[id].angularVelocity = solverStorage_.angularVelocity[s];
+      rb[id].Restrain();
     }
   });
 }

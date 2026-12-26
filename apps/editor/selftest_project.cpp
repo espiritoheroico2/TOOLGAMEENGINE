@@ -23,6 +23,7 @@
 #include "help_content.hpp"
 #include "export.hpp"
 #include "spriteui_diagnostics.hpp"
+#include "selftest_duplicate.hpp"
 #include "selftest_mcp_scene.hpp"
 #include "selftest_scene_file.hpp"
 #include <algorithm>
@@ -297,6 +298,16 @@ void selfTestProject(SelfTestContext& t) {
   check(ed.openScene("Main", false) && !ed.sceneInfo.splitVertical, "split orientation persists in the scene file");
   check(ed.principalCameras().size() == 2, "Principal tags persist after reload");
   { // split preenchendo + skybox: salvos na cena e lidos de volta
+    {   // tela do jogo: volta igual do project.json; projeto antigo, sem o bloco, fica com a ultima escolhida
+      ProjectSettings saved, opened;
+      saved.screen = {3, 5, 800, 600};
+      opened.fromJson(saved.toJson());
+      check(opened.screen.shape == 3 && opened.screen.resMode == 5 && opened.screen.customW == 800 && opened.screen.customH == 600, "game screen: shape and resolution round trip in project.json");
+      ProjectSettings old;
+      old.screen.shape = 2;
+      old.fromJson(tool::Json::object());
+      check(old.screen.shape == 2, "game screen: a project without the block keeps the last one used");
+    }
     ed.sceneInfo.splitFill = true; ed.sceneInfo.sky.enabled = true; std::snprintf(ed.sceneInfo.sky.face[0], sizeof ed.sceneInfo.sky.face[0], "%s", "ceu_frente.png"); ed.sceneInfo.sky.solid[1] = 0.5f;
     check(ed.saveScene() && ed.openScene("Main", false), "save and reload the scene with split fill and skybox");
     check(ed.sceneInfo.splitFill && ed.sceneInfo.sky.enabled && std::string(ed.sceneInfo.sky.face[0]) == "ceu_frente.png" && std::fabs(ed.sceneInfo.sky.solid[1] - 0.5f) < 1e-4f,
@@ -430,19 +441,19 @@ void selfTestProject(SelfTestContext& t) {
     const CameraComp* c2 = ed.scene.world().get<CameraComp>(cam2d);
     check(c2 && c2->ortho2D, "Camera 2D: created with ortho2D set");
   }
-  check(ed.sceneInfo.twoD && ed.sceneView2D && ed.sceneCamera().ortho, "2D scene: type flag, 2D view and orthographic camera");
+  check(ed.sceneInfo.twoD && ed.view.sceneView2D && ed.view.sceneCamera(ed.sceneInfo.render.drawDistance).ortho, "2D scene: type flag, 2D view and orthographic camera");
   {
     bool has3dGround = false;
     ed.scene.world().eachEntity([&](tool::Entity e) { auto* n = ed.scene.world().get<Name>(e); if (n && std::string(n->text) == "Ground") has3dGround = true; });
     check(!has3dGround && !ed.sceneInfo.sky.enabled && !ed.sceneInfo.render.lighting.shadows, "2D scene: no 3D ground, no skybox, no shadows");
   }
   check(ed.openScene("Main") && ed.openScene("Scene2D"), "2D scene survives save and reopen");
-  check(ed.sceneInfo.twoD && ed.sceneView2D, "2D scene type is read back from Scenes/*.scene.json (sceneType 2d)");
+  check(ed.sceneInfo.twoD && ed.view.sceneView2D, "2D scene type is read back from Scenes/*.scene.json (sceneType 2d)");
   ed.setSceneType2D(false);
   ed.saveScene();
   check(ed.openScene("Main") && ed.openScene("Scene2D") && !ed.sceneInfo.twoD, "switching the type back to 3D is saved with the scene");
   ed.setSceneType2D(true);
-  check(ed.sceneInfo.twoD && ed.sceneView2D && ed.sceneCamera().ortho, "toggling 2D on applies the 2D profile again");
+  check(ed.sceneInfo.twoD && ed.view.sceneView2D && ed.view.sceneCamera(ed.sceneInfo.render.drawDistance).ortho, "toggling 2D on applies the 2D profile again");
   ed.openScene("Main");
 
   runSceneFileChecks(ed, tmp, check);
@@ -740,6 +751,7 @@ void selfTestProject(SelfTestContext& t) {
   tool::Entity dupDst = ed.duplicate(dupSrc);
   check(ed.scene.world().alive(dupDst) && ed.scene.world().liveCount() == before + 1, "duplicate object (and its subtree)");
   ed.destroy(dupDst); ed.destroy(dupSrc);
+  runDuplicateChecks(ed, check);
 
   // --- v0.4: scripts ToolObject, sombras por objeto, render da cena, tags ligadas, pos-processamento
   tool::Entity sc = ed.makeMesh("Script Cube", 0, 0, 0.5f, 0);

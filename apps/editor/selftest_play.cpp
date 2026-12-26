@@ -29,6 +29,12 @@
 #include "selftest_scripts.hpp"
 #include "selftest_script_targets.hpp"
 #include "selftest_editor_usability.hpp"
+#include "selftest_fullscreen.hpp"
+#include "selftest_sprite_play.hpp"
+#include "selftest_game_2d.hpp"
+#include "selftest_input_actions.hpp"
+#include "selftest_layer_spotlight.hpp"
+#include "selftest_scene_layers.hpp"
 #include "selftest_mcp_scene.hpp"
 #include "selftest_mcp_assets.hpp"
 #include <algorithm>
@@ -82,7 +88,7 @@ void selfTestPlay(SelfTestContext& t) {
     ed.scene.world().each<Name>([&](tool::Entity e, Name& n) { if (std::string(n.text) == "Caixa2D") yDepois = ed.scene.world().get<Transform>(e)->pos[1]; });
     check(std::fabs(yDepois - 3.f) < 1e-4f, "2D rigidbody: stopping Play restores the box position");
     ed.injectInput = false; }
-  { // Escopo B: duplicar um objeto com corpo 2D copia os valores do componente (cloneEntityBinary).
+  { // Escopo B: duplicar um objeto com corpo 2D copia os valores do componente (cloneEntity).
     auto& w = ed.scene.world();
     const tool::Entity orig = ed.makeMesh("Dup2D", 0, 0.f, 0.f, 0.f);
     { RigidBody2DComp rc; rc.mass = 2.f; rc.halfExtents[0] = 1.f; rc.halfExtents[1] = 2.f; rc.shape = 1; rc.radius = 0.75f; w.add<RigidBody2DComp>(orig, rc); }
@@ -181,8 +187,10 @@ void selfTestPlay(SelfTestContext& t) {
     im.schemes.push_back(im.schemes[0]); std::snprintf(im.schemes[1].name, sizeof im.schemes[1].name, "Player 2"); im.schemes[1].pad = 1; im.apply(in);
     raw = tool::RawInput{}; raw.pads[1].connected = true; raw.pads[1].buttons[0] = true; in.update(raw);
     check(im.down(in, 1, "jump") && !im.down(in, 0, "jump"), "input map: each controller map reads its own gamepad"); }
-  { ed.sceneInfo.physics.gravity[0] = 1.5f; ed.sceneInfo.physics.gravity[2] = -3.f; ed.saveScene(); ed.openScene("Main", false);
-    check(ed.sceneInfo.physics.gravity[0] == 1.5f && ed.sceneInfo.physics.gravity[2] == -3.f, "world gravity on any axis persists in the scene"); }
+  { const auto straight = ed.sceneInfo.physics;   // devolvida no fim: gravidade de lado empurrava os corpos dos testes seguintes (BUG-345)
+    ed.sceneInfo.physics.gravity[0] = 1.5f; ed.sceneInfo.physics.gravity[2] = -3.f; ed.saveScene(); ed.openScene("Main", false);
+    check(ed.sceneInfo.physics.gravity[0] == 1.5f && ed.sceneInfo.physics.gravity[2] == -3.f, "world gravity on any axis persists in the scene");
+    ed.sceneInfo.physics = straight; ed.saveScene(); }
 
   { tool::Entity ca = ed.makeCamera(false); ed.setPrincipal(ca, true); ed.scene.world().removeTag(ca, ed.scene.tag("Principal")); ed.scene.world().addTag(ca, ed.scene.tag("camPrincipal"));
     ed.projSettings.link("camPrincipal", "Principal");
@@ -193,8 +201,8 @@ void selfTestPlay(SelfTestContext& t) {
     pf.add(Zone::Present, 5.f); pf.addWait(7.f); pf.beginFrame();
     check(pf.workMs[static_cast<size_t>(pf.head - 1)] >= 6.f && pf.workMs[static_cast<size_t>(pf.head - 1)] <= 12.f,
           "profiler excludes frame limiter, idle wait and present from CPU work"); }
-  ed.toggleFreeFly(); const tool::Vec3 p0 = ed.flyPos; ed.flyMove(1.f, 1.f, 0.f, 0.f, false);
-  check(tool::length(ed.flyPos - p0) > 1.f, "free navigation moves the camera"); ed.toggleFreeFly(); check(!ed.freeFly, "free navigation toggles off");
+  ed.view.toggleFreeFly(); const tool::Vec3 p0 = ed.view.flyPos; ed.view.flyMove(1.f, 1.f, 0.f, 0.f, false);
+  check(tool::length(ed.view.flyPos - p0) > 1.f, "free navigation moves the camera"); ed.view.toggleFreeFly(); check(!ed.view.freeFly, "free navigation toggles off");
 
   { // hierarquia
     tool::World& w = ed.scene.world();
@@ -752,10 +760,16 @@ void selfTestPlay(SelfTestContext& t) {
   }
   runScriptChecks(ed, check);
   runScriptPlayChecks(ed, check);
+  runInputActionChecks(ed, check);
   runScriptTargetChecks(ed, check);
   runEditorUsabilityChecks(ed, check);
   selfTestPhysicsLinks(t);
   runPlayRestoreChecks(ed, check);
+  runFullscreenChecks(ed, check);
+  runSpritePlayChecks(ed, check);
+  runGame2DChecks(ed, check);
+  runSceneLayerChecks(ed, check);
+  runLayerSpotlightChecks(ed, check);
   runMcpScriptChecks(ed, check);
   runMcpCommandChecks(ed, check);
   runMcpAssetChecks(ed, t.samplesDir, check);

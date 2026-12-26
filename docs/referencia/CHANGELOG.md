@@ -5,9 +5,68 @@
 
 > Nas entradas antigas, nomes e caminhos de documentos são históricos: os concluídos foram arquivados em 22/12/2026 (ver [`../00_INDICE.md`](../00_INDICE.md)).
 
+## Não lançado — 2026-12-24, sétimo lote (jogos 2D: plano 21, lote 3)
+
+**Estado:** em andamento. Build 35 sem erro; processador 173/173; placa de vídeo 18/18; SpriteUI 48/48; autoteste sem falha em 1.543 verificações. FPS e Bistro não verificados.
+
+- **Encostar, em 2D:** corpo 2D pode ser sensor ("Gatilho (detecta, não empurra)"). O script recebe quem chegou e quem saiu: `tool::entered(evento)` e `tool::left(evento)`, em 2D e 3D. A ferramenta "On Collision" passa a valer em 2D.
+- **Ler o corpo:** `self.body.velocityX()`, `velocityY()`, `velocityZ()` e `self.body.grounded()`.
+- **Placar sem voltas:** `self.game.get`, `set` e `add` mudam a variável que o Canvas mostra, no mesmo quadro. Variável que não existe no Canvas avisa uma vez (TOOL-W171).
+- **Achar por tag:** `self.hasTag("inimigo")` e `tool::Object::withTag(ctx, "moeda", i)`.
+- **Sprite Editor:** contorno, número e faixa por animação sobre a folha; ordem dos quadros da animação escolhida; arrastar várias células cria a animação; "Fit" e fundo claro ou escuro.
+- **Corrigidos:** objeto 2D desativado continuava sólido (BUG-334); contatos 2D se acumulavam na memória (BUG-336).
+- **Abertos:** objeto 3D desativado continua sólido (BUG-335).
+- **Formato da tela do jogo:** Livre, 16:9, 16:10 e 9:16 (celular em pé), por um botão na barra da janela Game ou em Settings > Project. Nova resolução 3840 x 2160 (4K). As duas escolhas ficam no `project.json` e valem no jogo exportado (BUG-347). Conferido na tela em Vulkan com uma cópia do jogo de plataforma: botão, gravação, 9:16, 16:10 e 4K em pé. Falta ver em tela cheia e num monitor 4K.
+- **Tela em pé ou ultralarga** não estica mais a imagem em tela cheia (BUG-346).
+- **BUG-345 resolvido:** era o autoteste, não a física. Um teste deixava a gravidade torta para os seguintes.
+- **Toque com vários dedos no jogo:** até 10 dedos, cada um com o seu botão do Canvas. O script lê os toques fora dos botões com `self.input.touch(i)`. **Não testado em tela de toque de verdade.**
+- **Scripts leem ações e controle:** `self.input.down`, `pressed`, `released` e `axis`, com os nomes do Mapa de botões. Nome que não existe avisa uma vez (`TOOL-S012`).
+- **Botão na tela:** botão do Canvas cujo evento é o nome de uma ação (`jump`, `moveX-`, `moveX+`) aperta essa ação enquanto está segurado. **Mudança de comportamento:** projeto que já tinha um botão com esse nome passa a acionar também os Tools dela; o evento continua saindo.
+- **Atenção:** a ABI 9 obriga a recompilar os scripts uma vez.
+- **Camadas na Hierarchy (opcional):** abas deitadas na lateral esquerda filtram a lista; objeto novo nasce na aba aberta; arrastar para a aba leva os filhos. Comandos `layer.*` e `obj.set_scene_layer`.
+- **Destaque na Scene:** botão "Layers" na barra flutuante apaga o que está fora da aba aberta. Só na Scene. Com ele ligado, a Scene não usa o Entity Manager da GPU; o custo no Bistro **não foi medido**.
+- **Corrigidos e testados no build 33** ([plano 22](../planos/22_PLANO_ECS.md) e [21](../planos/21_EXECUCAO.md)): duplicar leva tudo o que o arquivo grava (BUG-338 e 340); cena acima do limite de objetos é recusada com aviso ao abrir e ao salvar, sem perder a aberta (BUG-339, `TOOL-E016`); Desfazer e Stop em cena acima de 16 MB (BUG-341, `TOOL-E018` se o texto estiver estragado); `layer.create` pelo Console e MCP (BUG-342); quique ao pousar na física 2D (BUG-343); chão largo e plataforma móvel na biblioteca 2D (BUG-344).
+- **Por dentro:** uma lista só de componentes de cena (`scene_components.hpp`); `saveEntity` e `loadEntity` divididas em funções de até 41 linhas, com o arquivo de cena igual byte a byte na cena de amostra.
+- **Sprite Editor (Painter):** a barra de cima encurta os botões em vez de sobrepor (BUG-337), contraste do texto corrigido nos temas, abas da direita em arquivo próprio, folha maior (230 para 300 px em 1280x720). A barra e o contraste entraram no SpriteUI. **Não medido:** tempo de desenho depois da mudança; não visto no editor aberto nem com escala de 125 a 200%. "Ajuste a píxel" (espanhol) pode encostar no zoom do Mesh Editor em janela estreita.
+- **Exemplo Plataforma2D** e **ajuda** refeitos com o jeito novo. O jogo refeito ainda não foi jogado.
+
+## Não lançado — 2026-12-24, sexto lote (jogos 2D: plano 21, lote 2)
+
+**Estado:** compilado em Release (build 31) e testado; falta repetir três suítes com os testes ajustados.
+
+- Processador 169/169; placa de vídeo 18/18 (inclui `gpu_test` em Vulkan, D3D12 e OpenGL); SpriteUI 47/47.
+- Autoteste: `play` 485, `project` 252, `world` 80, `light` 370 e `rt` 154, todas sem falha. `content` (3) e `render` (1) falharam por posição fixa no teste: o botão de tela cheia e duas linhas novas do Inspector mudaram a ordem. Testes atualizados; **ainda não rodados**.
+- `light` falhou uma vez pelo limite de 250 ms do Narrative (284 ms, com a máquina ocupada). Repetida sozinha: 20 ms, sem falha.
+- Jogo Plataforma2D na tela com o herói de objeto único, em Vulkan, D3D12 e OpenGL: anda, pula, vira e fica em pé. O teste automático **não** termina a fase.
+- **Atenção:** a ABI 7 invalida os scripts já compilados. O primeiro Play de cada projeto recompila tudo: seis scripts pararam o editor por 45 s (BUG-316, aberto).
+- **Não verificado:** tela cheia em janela real e com dois monitores; FPS antes e depois; Bistro.
+
+- **Um personagem, um objeto, várias animações.** As animações ficam num arquivo só em Assets, o `.toolsprite`, que pode juntar várias folhas e servir a vários objetos. O botão "Criar arquivo de sprite", no Inspector, aproveita os recortes que já existem e não apaga o `.sprite.json`.
+- **Trocar de animação no jogo:** `self.sprite.play("correndo")`, `restart`, `flip`, `flipY`, `speed` e `playing` no script, ou a ação `playSprite` do Controlador Narrativo com `Objeto|animação`. Quando uma animação sem repetição acaba, o objeto recebe `anim:nome`. Nome errado avisa no Console (TOOL-E013) com a lista dos que existem. A ABI de script passa a 7; script compilado com a 6 continua funcionando.
+- **Travar por eixo**, em 2D e 3D: caixas X, Y e Z para rotação e para posição no Inspector. Cena antiga com "Travar rotação" continua com os três eixos presos. Velocidade da física sem mudança medível (75 repetições por versão, de -0,6% a -3,8%).
+- **Tela cheia:** botão ao lado do Play. Esc ou a barra do topo saem, e o jogo continua na janela.
+- **Quadro com colisor e pivô próprios:** duas caixas no Inspector do Sprite, desligadas de fábrica.
+- **Corrigidos:** pivô invertido entre folha e cena (BUG-332); recortes perdidos ao renomear a imagem (BUG-333).
+- **Exemplo Plataforma2D** refeito com um herói só. **Ajuda** atualizada: jogos 2D, Editor de Sprite e o tutorial.
+- **Limites:** o Editor de Sprite mostra uma folha por vez. Corpo preso em posição, empurrado no eixo preso, devolve menos força do que uma parede. Com dois eixos de rotação livres, o corpo ainda pode se inclinar. O nome da ação `playSprite` é digitado à mão.
+- **Ainda não:** divisões mais visíveis na folha, contato 2D nos scripts e camadas na Hierarchy (lote 3).
+
+## Não lançado — 2026-12-24, quinto lote (jogos 2D: plano 21, lote 1)
+
+**Estado:** build Release 30. Processador 164 de 164; SpriteUI 47 de 47; autotestes: project 252, content 71, play 473, world 80, render 90, light 370 e rt 154, sem falha. Placa: com a correção, a borda do sprite vaza 0 nas três APIs; o teste acusou falha por causa do próprio controle num dos três casos (célula par não vaza nem sem correção), já ajustado e a repetir no próximo build. `window_api_switch` falhou uma vez com a máquina ocupada e passou duas vezes sozinho. Na tela, só em Vulkan: borda limpa e texto do HUD alinhado com os ícones. **Não conferido:** as perguntas de saída e os dois editores com o mouse, e o jogo na tela em D3D12 e OpenGL.
+
+- **Borda limpa dos sprites** (BUG-317 e BUG-328). Eram duas causas: a célula vizinha entrava na leitura, e a cor guardada nos pontos invisíveis (branca, em muitas folhas) se misturava à borda. A segunda também vale para imagens do Canvas. O cache de texturas comprimidas é refeito sozinho na primeira abertura.
+- **Texto do Canvas alinhado** (BUG-321): esquerda, centro ou direita; topo, meio ou base; e margem. Elemento novo nasce no meio da altura. Cena antiga: `Text` fica onde estava; painel e botão sobem alguns pixels, porque agora usam a medida real da fonte.
+- **Sprite Editor não perde mais trabalho:** recortes, nomes, pivôs, colisores e clipes são gravados sozinhos (BUG-322); arquivo estragado é avisado e copiado antes de qualquer gravação (BUG-323); mudar a grade mantém o que não saiu do lugar (BUG-325); apagar clipe e mexer em quadro têm desfazer; "Apply" transforma o Alfa em recortes; imagem mudada por outro programa pede confirmação (BUG-045).
+- **Ctrl+Z e Ctrl+S** valem só para a janela embaixo do mouse (BUG-324). O "?" do Sprite Editor e do Mesh Editor abre a ajuda (BUG-326).
+- **Fechar o editor** sem conseguir salvar não fecha mais: aparece a pergunta "Sair sem salvar" ou "Voltar" (BUG-298).
+- **Cena grande** (até 128 MB) abre de novo (BUG-312) e caminho longo não é apagado (BUG-311).
+- **Modelos 3D** voltaram a ser reconhecidos na janela Assets (BUG-327).
+- **Ajuda:** jogos 2D, Canvas, Sprite Editor, Mesh Editor e o tutorial "Seu primeiro jogo de plataforma". Menu de contexto da Hierarchy traduzido.
+
 ## Não lançado — 2026-12-24, quarto lote (materiais, assets e perda de trabalho)
 
-**Estado:** @@ESTADO@@
+**Estado:** conferido no build 30, junto com o lote seguinte: autotestes sem falha e uma cena montada, salva e jogada só pelo MCP com quatro materiais, também sem falha (em Vulkan).
 
 - **11 comandos novos no Console e no MCP** ([plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md), seção 3.4): criar, mudar, aplicar e apagar materiais; listar, conferir, pôr na cena, recarregar e apagar assets. Apagar vai para a lixeira do projeto e pede confirmação.
 - **Novo material** agora cria um arquivo que funciona, sempre em `Materials/` (BUG-291). Quem usou o botão antes pode ter uma **pasta** chamada `NewMaterial.mat.json`; dentro dela está o material, que pode ser movido para `Materials/`.
@@ -18,7 +77,7 @@
 - **Física 2D:** "travar rotação" agora trava mesmo em contato (BUG-315); o personagem do exemplo tombava. Achados e ainda abertos: demora do primeiro Play (BUG-316) e linha na borda do sprite (BUG-317).
 - **Abrir outro projeto** não grava mais a cena antiga dentro do novo (BUG-295).
 - **Cena que não abre** nunca é trocada pela cena padrão (BUG-296); se nenhuma abrir, o editor cria `Main_2`.
-- **Se salvar falhar**, trocar de cena ou de projeto para, com o erro `TOOL-E007` e o caminho (BUG-297). Ao fechar o editor isso ainda não vale (BUG-298).
+- **Se salvar falhar**, trocar de cena ou de projeto para, com o erro `TOOL-E007` e o caminho (BUG-297). O mesmo vale agora ao fechar (BUG-298, lote seguinte).
 - **Juiz e Flow:** abrir e salvar ([008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md)) e o Play ([009](../processos/009_EDITOR_PLAY.md)) **reprovados**; parecer sobre assets ([Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md)); lista do que falta julgar em [LISTA_DO_JUIZ](../processos/LISTA_DO_JUIZ.md). 15 defeitos novos continuam abertos (BUG-298 a 312).
 
 ## Não lançado — 2026-12-24, terceiro lote (Hierarchy, Scene, scripts e MCP)

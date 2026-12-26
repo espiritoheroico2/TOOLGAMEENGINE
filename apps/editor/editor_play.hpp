@@ -19,7 +19,11 @@ void buildPhysics2D(tool::World& w, Physics2DRuntime& p2, const PhysicsSettings&
 // O Z do objeto nao muda: a fisica 2D so atua no plano XY.
 void stepPhysics2D(tool::World& w, Physics2DRuntime& p2, float dt);
 
-// Cria o corpo 3D de `e` na pose de mundo. So antes do Rebuild de startPhysics.
+// Corpo 2D para cada objeto ativo com RigidBody2DComp que ainda nao tem um.
+void addBodies2D(const tool::World& w, Physics2DRuntime& p2);
+
+// Cria o corpo 3D de `e` na pose de mundo. No meio do Play, quem chama e syncPlayBodies.
 void addPhysicsBody(PlayRuntime& play, tool::Entity e, const PhysicsComp& p, const Newtoon::Transform& pose, Newtoon::Collider c);
+void addSolidBody(PlayRuntime& play, tool::Entity e, const SolidBodyComp& sb, const Newtoon::Transform& pose, Newtoon::Collider c);
 
 } // namespace editor

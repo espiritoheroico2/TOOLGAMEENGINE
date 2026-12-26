@@ -24,6 +24,11 @@ namespace ToolEngine::SpriteUi::Widgets {
 
 enum class ToolbarOrientation : std::uint8_t { Horizontal, Vertical };
 
+// O que fazer quando os itens nao cabem na barra. None = ficam como estao (podem passar do fim).
+enum class ToolbarOverflow : std::uint8_t { None, Fit };
+// Como o item saiu no layout. Compact = so icone; Hidden = retangulo vazio (nao desenha nem recebe clique).
+enum class ToolbarItemForm : std::uint8_t { Full, Compact, Hidden };
+
 struct ToolbarItem {
     std::string id;
     std::string label;
@@ -32,6 +37,10 @@ struct ToolbarItem {
     std::uint32_t group = 0; // Mudanca de grupo insere um separador antes do item.
     bool disabled = false;
     bool separatorBefore = false;
+    float extent = 0.0f;        // Tamanho no eixo da barra; 0 = style.itemWidth (vertical: itemHeight).
+    float compactExtent = 0.0f; // Tamanho so com o icone; 0 = nao tem forma curta.
+    std::uint8_t priority = 0;  // Com Fit, o menor encurta e some primeiro (empate: o de indice maior).
+    bool trailing = false;      // Encosta no fim da barra.
 };
 
 // Cores do estilo em sRGB sem premultiplicar (convertidas na construcao dos itens). Medidas em pixels logicos.
@@ -57,12 +66,14 @@ struct ToolbarStyle {
     Vec4 separatorColor{0.28f, 0.28f, 0.32f, 1.0f};
     Vec4 iconTint{0.92f, 0.92f, 0.95f, 1.0f};
     Vec4 iconDisabledTint{0.50f, 0.50f, 0.54f, 0.70f};
+    ToolbarOverflow overflow = ToolbarOverflow::None;
 };
 
 struct ToolbarLayout {
     Rect bounds{};
     std::vector<Rect> itemRects{};
     std::vector<Rect> separatorRects{};
+    std::vector<ToolbarItemForm> forms{}; // Alinhado com itemRects.
 };
 
 struct ToolbarPointerResult {

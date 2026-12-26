@@ -33,6 +33,14 @@ inline Rect letterbox(Rect area, float srcW, float srcH) {
   return {area.x + (area.w - w) * 0.5f, area.y + (area.h - h) * 0.5f, w, h};
 }
 
+// Tamanho interno da imagem: o da celula, reduzido por igual ate caber em maxLong x maxShort (em pe ou deitado).
+// Prender cada lado sozinho mudava a proporcao e a tela em pe ou ultralarga saia esticada.
+inline std::array<int, 2> fitPixels(float w, float h, float maxLong, float maxShort) {
+  if (!(w > 0.f) || !(h > 0.f)) return {32, 32};
+  const float k = std::min({1.f, maxLong / std::max(w, h), maxShort / std::min(w, h)});
+  return {std::max(32, static_cast<int>(w * k + 0.5f)), std::max(32, static_cast<int>(h * k + 0.5f))};
+}
+
 // Celulas das cameras dentro de area. count = 1 usa a area toda; count = 2 divide com folga `gap` entre as duas.
 // vertical = lado a lado (a folga corre na horizontal); senao, uma em cima da outra.
 inline std::vector<Rect> splitCells(Rect area, std::size_t count, bool vertical, float gap) {

@@ -66,7 +66,26 @@ void TestFixedGameSizeFromModes() {
   CHECK(FixedGameSize(1, 0, 0, w, h) && w == 640 && h == 360);
   CHECK(FixedGameSize(3, 0, 0, w, h) && w == 1920 && h == 1080);
   CHECK(FixedGameSize(4, 0, 0, w, h) && w == 2560 && h == 1440);
-  CHECK(!FixedGameSize(6, 800, 600, w, h));
+  CHECK(FixedGameSize(5, 0, 0, w, h) && w == 3840 && h == 2160);
+  CHECK(!FixedGameSize(7, 800, 600, w, h));
+}
+
+void TestScreenShapeKeepsTheLongSide() {
+  int w = 0, h = 0;
+  CHECK(FixedGameSize(3, 0, 0, w, h, 1) && w == 1920 && h == 1080);
+  CHECK(FixedGameSize(3, 0, 0, w, h, 2) && w == 1920 && h == 1200);
+  CHECK(FixedGameSize(3, 0, 0, w, h, 3) && w == 1080 && h == 1920);
+  CHECK(FixedGameSize(5, 0, 0, w, h, 3) && w == 2160 && h == 3840);
+  CHECK(FixedGameSize(kResolutionCustom, 1000, 700, w, h, 3) && w == 1000 && h == 700);
+  GameScreen s;
+  float a = 0.f, b = 0.f;
+  CHECK(!ScreenShape(s, a, b));
+  s.shape = 3;
+  CHECK(ScreenShape(s, a, b) && a == 9.f && b == 16.f);
+  s.resMode = kResolutionCustom;   // o tamanho personalizado manda
+  CHECK(!ScreenShape(s, a, b));
+  s = {99, 0, 0, 0};
+  CHECK(!ScreenShape(s, a, b));
 }
 
 void TestCustomSizeIsClamped() {
@@ -114,6 +133,7 @@ int main() {
   TestClampChoiceStaysInRange();
   TestDefaultRenderScaleDependsOnApi();
   TestFixedGameSizeFromModes();
+  TestScreenShapeKeepsTheLongSide();
   TestCustomSizeIsClamped();
   TestShadowQualityRoundTrip();
   TestSplitIndexRoundTrip();

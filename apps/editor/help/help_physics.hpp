@@ -219,7 +219,8 @@ To change one:
 - "+ Add button" and "+ Add axis" create actions. An axis goes from -1 to 1.
 - "+ Add controller map" adds another player. Each map picks a gamepad or keyboard only.
 - Gamepad buttons are named by position: South is A on Xbox and Cross on PlayStation.
-- Tools use the action names. Scripts read keys directly, for example ctx->keyDown(ctx->host, "W").
+- Tools use the action names. Scripts too: self.input.pressed("jump"), self.input.axis("moveX") or, for another map, self.input.down("Player 2/jump").
+- A Canvas button whose event is the name of an action (jump, or moveX- and moveX+ for an axis) works as one more button for it.
 - The map is saved in Project/input_map.json.)H",
 R"H(# O básico
 O Mapa de botões diz qual tecla ou botão faz cada ação. Abra em Janela > Mapa de botões.
@@ -235,7 +236,8 @@ Para trocar uma:
 - "+ Botão" e "+ Eixo" criam ações. Um eixo vai de -1 a 1.
 - "+ Adicionar mapa de controle" adiciona outro jogador. Cada mapa escolhe um controle ou só teclado.
 - Os botões do controle são nomeados pela posição: South é o A no Xbox e a Cruz no PlayStation.
-- Os Tools usam os nomes das ações. Os scripts leem as teclas direto, por exemplo ctx->keyDown(ctx->host, "W").
+- Os Tools usam os nomes das ações. Os scripts também: self.input.pressed("jump"), self.input.axis("moveX") ou, para outro mapa, self.input.down("Player 2/jump").
+- Um botão do Canvas cujo evento é o nome de uma ação (jump, ou moveX- e moveX+ para um eixo) vale como mais um botão dela.
 - O mapa fica em Project/input_map.json.)H"},
 
   {"node", "Physics", "Node (edit one object alone)", "Node (editar um objeto isolado)",

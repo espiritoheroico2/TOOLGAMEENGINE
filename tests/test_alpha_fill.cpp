@@ -1,6 +1,7 @@
 // Cor dos pontos invisiveis (alpha_fill.hpp) e leitura presa ao recorte no desenho por CPU (soft_sampling.hpp).
 #include "test.hpp"
 #include "tool/render/alpha_fill.hpp"
+#include "tool/render/entity_manager.hpp"
 #include "tool/render/mipmap.hpp"
 #include "tool/render/soft_renderer.hpp"
 
@@ -51,4 +52,10 @@ TEST(soft_sampling_stays_inside_the_frame) {
   for (const f32 u : {0.f, 0.5f, 1.f}) { render::sampleAlbedo(m, u, 0.f, out); CHECK(out[0] == 255 && out[1] == 0); }
   m.uvTiling[0] = -0.5f; m.uvOffset[0] = 0.5f;   // espelhado
   for (const f32 u : {0.f, 1.f}) { render::sampleAlbedo(m, u, 0.f, out); CHECK(out[0] == 255 && out[1] == 0); }
+}
+
+TEST(clamp_to_rect_bit_leaves_the_others_alone) {
+  const f32 on = render::packShadowAndSss(true, 63, true), off = render::packShadowAndSss(false, 63);
+  CHECK(render::unpackClampToRect(on) && render::unpackReceiveShadow(on) && render::unpackSssProfile(on) == 63);
+  CHECK(!render::unpackClampToRect(off));
 }

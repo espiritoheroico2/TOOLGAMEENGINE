@@ -33,6 +33,8 @@ Um grupo de arquivos por vez, sem dois escritores no mesmo arquivo. Entrega: obj
 
 **Flow** ([`.claude/agents/flow.md`](.claude/agents/flow.md), Sonnet): professor de C++ e de jogos. Analisa e melhora a sintaxe que o usuário escreve, a ajuda e os exemplos, sem quebrar e sem a skill `ponytail`. Recebe um plano por vez em `docs/flow/`. Mudança que afeta blocos (Narrative, Animator, Shader Nodes) exige plano próprio: código e blocos andam juntos.
 
+**Painter** ([`.claude/agents/painter.md`](.claude/agents/painter.md), Sonnet): artista e engenheiro de interface, mestre do SpriteUI. Analisa e melhora uma janela, tema ou HUD por vez, com plano visual antes e sem a skill `ponytail`. Recebe um plano por vez em `docs/painter/` e só muda código com o Juiz de acordo. Melhoria que serve a todos entra no código do SpriteUI, também avaliada pelo Juiz.
+
 ## Testes
 
 No meio do lote: `python tools/testes/run_tests.py` (novos, instáveis e ligados à mudança). Ao fechar uma feature: `--completo`. Detalhes em [`docs/referencia/TESTES.md`](docs/referencia/TESTES.md).

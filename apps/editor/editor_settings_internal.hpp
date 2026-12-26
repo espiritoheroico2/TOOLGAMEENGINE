@@ -38,7 +38,7 @@ enum FormId : int {
   // Config presets (50): topo de Settings (os numeros batem com settings_form::DefaultTip)
   kCfgEdit = 50, kCfgName, kCfgSave, kCfgDelete,
   // Game (100)
-  kGameGridScene = 100, kGameGridGame, kGameGizmos, kGameSplit, kGameSplitFill, kGameSkyEnabled, kGameSelOutline,
+  kGameGridScene = 100, kGameGridGame, kGameGizmos, kGameSplit, kGameSplitFill, kGameSkyEnabled, kGameSelOutline, kGameShape,
   kGameSkyFace0 = 110,                       // 110 a 115: um combo por lado do cubo
   kGameSkyRed = 120, kGameSkyGreen, kGameSkyBlue, kGameSkyAlpha,
   // Physics (200)

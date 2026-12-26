@@ -1,6 +1,8 @@
 #pragma once
 // World Builder (wb.*): tipos, presets, PCG32 e validacao. So std, sem estado global,
 // para o mesmo codigo rodar no editor e no ctest sem GPU (plano 80, T1).
+#include "scene_limits.hpp"
+
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -47,7 +49,7 @@ struct Config {
     int lutMin = 32, lutMax = 1024;
     int batchMax = 256;        // filhos diretos por grupo (R21)
     uint32_t softCap = 25000;
-    uint32_t hardCap = 100000; // Q2: mesmo limite de loadAllEntities
+    uint32_t hardCap = static_cast<uint32_t>(kMaxSceneObjects); // Q2: o mesmo limite da cena
 
     // Derivados: evita campo redundante que possa divergir.
     float roadW() const { return 2.0f * laneW; }

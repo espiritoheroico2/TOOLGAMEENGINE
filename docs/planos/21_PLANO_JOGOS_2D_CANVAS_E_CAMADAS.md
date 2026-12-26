@@ -56,19 +56,19 @@ Os números são nomes; a ordem é a da primeira coluna. Correções primeiro.
 
 | Ordem | Etapa | Tipo | Situação | Tam. | Depende de | Libera |
 |---:|---|---|---|---|---|---|
-| 1 | E0. Salvar sem perder a cena | Correção | Não feita | P | — | Lei 2 |
-| 2 | E5. Sprite Editor sem perder trabalho | Correção | Não feita | M | — | Lei 2; E6 e E8 |
-| 3 | E1. Borda limpa dos sprites | Correção | Não feita | P | — | Folhas e fundos sem linha |
-| 4 | E2. Texto e imagem alinhados no Canvas | Correção | Não feita | M | — | HUD reto |
-| 5 | E3. Jogar em tela cheia | Novo | Não feita | P | E0 | Ver o jogo como o jogador vê |
-| 6 | E4. Trava por eixo | Novo | Não feita | P | D3 | Personagem 3D em pé |
-| 7 | E6. Arquivo `.toolsprite` | Novo | Não feita | M | E5, D2 | Um personagem, um arquivo |
-| 8 | E7. Trocar de animação no jogo | Novo | Não feita | M | E6 | Um objeto por personagem |
-| 9 | E8. Divisões visíveis | Novo | Não feita | M | E5, E6 | Montar animação sem adivinhar |
-| 10 | E9. Script 2D | Novo | Não feita | M | E7 | Sem cálculo por distância |
-| 11 | E10. Camadas na Hierarchy | Novo | Não feita | M | D1 | Fase organizada |
-| 12 | E11. Destaque da camada na Scene | Novo | Não feita | P | E10 | Ver só o que importa |
-| 13 | E12. Exemplo refeito e guia | Prova | Não feita | P | E1 a E10, D4 | Prova final |
+| 1 | E0. Salvar sem perder a cena | Correção | Feita em 24/12 (build 30) | P | — | Lei 2 |
+| 2 | E5. Sprite Editor sem perder trabalho | Correção | Feita em 24/12 (build 30) | M | — | Lei 2; E6 e E8 |
+| 3 | E1. Borda limpa dos sprites | Correção | Feita em 24/12 (build 30) | P | — | Folhas e fundos sem linha |
+| 4 | E2. Texto e imagem alinhados no Canvas | Correção | Feita em 24/12 (build 30) | M | — | HUD reto |
+| 5 | E3. Jogar em tela cheia | Novo | Feita (build 31); testada no build 33 | P | E0 | Ver o jogo como o jogador vê |
+| 6 | E4. Trava por eixo | Novo | Feita (build 31); testada no build 33 | P | D3 | Personagem 3D em pé |
+| 7 | E6. Arquivo `.toolsprite` | Novo | Feita (build 31); testada no build 33 | M | E5, D2 | Um personagem, um arquivo |
+| 8 | E7. Trocar de animação no jogo | Novo | Feita (build 31); testada no build 33 | M | E6 | Um objeto por personagem |
+| 9 | E8. Divisões visíveis | Novo | Feita; testada no build 33, falta ver na tela | M | E5, E6 | Montar animação sem adivinhar |
+| 10 | E9. Script 2D | Novo | Feita; testada no build 34, sem falha | M | E7 | Sem cálculo por distância |
+| 11 | E10. Camadas na Hierarchy | Novo | Feita; testada no build 33, falta ver na tela | M | D1 | Fase organizada |
+| 12 | E11. Destaque da camada na Scene | Novo | Feita; testada no build 33, falta ver na tela e medir o custo | P | E10 | Ver só o que importa |
+| 13 | E12. Exemplo refeito e guia | Prova | Exemplo e ajuda refeitos; falta jogar até a bandeira | P | E1 a E10, D4 | Prova final |
 
 ## 6. Decisões do João
 
@@ -138,7 +138,7 @@ Em toda ficha, o aceite inclui: autoteste e `python tools/testes/run_tests.py --
 | Objetivo | Um botão ao lado de Play e Pause mostra só o jogo, na tela inteira; Esc ou um botão na tela volta |
 | Por que agora | Pedido do João em 24/12 |
 | Arquivos | `game_view_panel.hpp` e barra de cima (botão), novo `game_fullscreen.hpp` (estado, com entrar, atualizar e sair explícitos, e barra que some), `main.cpp` (só chama; o caminho sem painéis já existe em `playerMode`) |
-| Passos | 1. Estado único "tela cheia", fora de `playerMode`, para Esc não fechar o editor. 2. Janela sem borda no monitor onde o editor está, pela SDL. 3. Só a vista do jogo é desenhada, com o HUD na resolução cheia. 4. Barra no topo, com Sair e Pausar, aparece ao mover o mouse para cima e some depois. 5. Com o jogo parado, o botão dá Play e entra. 6. Stop, erro de script e troca de cena saem da tela cheia. 7. Atalho F11 (proposta, não foi pedido) |
+| Passos | 1. Estado único "tela cheia", fora de `playerMode`, para Esc não fechar o editor. 2. Janela sem borda no monitor onde o editor está, pela SDL. 3. Só a vista do jogo é desenhada, com o HUD na resolução cheia. 4. Barra no topo, com Sair e Pausar, aparece ao mover o mouse para cima e some depois. 5. Com o jogo parado, o botão dá Play e entra. 6. Stop, erro de script e troca de cena saem da tela cheia. |
 | Testes | `fullscreen_escape_leaves_and_keeps_playing`, `fullscreen_ends_on_stop`, `fullscreen_restores_window_size`, `fullscreen_survives_device_reset`, clique no Canvas acerta o botão em tela cheia. Falham hoje: o estado não existe |
 | Medição | FPS do exemplo e do Bistro no painel e em tela cheia |
 | Aceite | Entra e sai sem perder tamanho, posição nem painéis, nas três APIs e com dois monitores |
