@@ -3,8 +3,14 @@
 #include "script.hpp"
 
 #include <cstring>
+#include <unordered_map>
 
 namespace editor {
+
+namespace {
+// Fila de eventos emitidos pelo bloco "emit" do Narrative (separada de uiEvents para nao re-disparar tickNarrative).
+std::unordered_map<const Editor*, std::vector<std::string>> gNarrEmitted;
+} // namespace
 
 // Garante grafo + codigo da cena (cria se faltar). Retorna true se algo foi criado.
 bool Editor::ensureSceneCode() {
@@ -59,8 +65,9 @@ void Editor::startNarrative() {
   if (!tool::narr::Compiler().compile(graph, run->prog, err)) { statusLine = "Narrative: " + err; tool::logError(statusLine); return; }
   run->rt = std::make_unique<tool::narr::Runtime>(run->prog);
   tool::narr::Runtime* rt = run->rt.get();
+  gNarrEmitted[this].clear();
   rt->setActionHandler([this](const std::string& name, const std::string& arg) { narrativeAction(name, arg); });
-  rt->setEmitHandler([this](const std::string& ev) { uiEvents.push_back(ev); });
+  rt->setEmitHandler([this](const std::string& ev) { gNarrEmitted[this].push_back(ev); });
   rt->setSaveHandler([this, rt](const std::string& slot) { if (!safeName(slot)) return; const fs::path p = project.root / "Saves" / (slot + ".save.json"); std::error_code ec; fs::create_directories(p.parent_path(), ec); if (rt->saveToFile(p.string())) tool::logInfo("Narrative: saved " + slot); });
   narrRun = std::move(run);
   for (size_t i = 0; i < rt->varNames().size(); ++i) vars[rt->varNames()[i]] = static_cast<float>(rt->varAt(i));
@@ -92,9 +99,19 @@ void Editor::tickNarrative(float dt, const std::vector<std::string>& events) {
 
 // O texto do evento e o que o usuario escreveu no botao ou no bloco. O Narrative ja o recebeu em tickNarrative.
 void Editor::deliverUiEvents(const std::vector<std::string>& evs) {
-  for (const std::string& ev : evs) {
-    if (ev.empty()) continue;
-    for (std::size_t i = 0; i < scriptHost.instances().size(); ++i) scriptCall(*scriptHost.instances()[i], 1, 0.f, ev);
+  auto sendToScripts = [this](const std::vector<std::string>& list) {
+    for (const std::string& ev : list) {
+      if (ev.empty()) continue;
+      for (std::size_t i = 0; i < scriptHost.instances().size(); ++i) scriptCall(*scriptHost.instances()[i], 1, 0.f, ev);
+    }
+  };
+  sendToScripts(evs);
+  // Eventos emitidos pelo Narrative via "emit" (no Start ou no tickNarrative) chegam aos scripts no mesmo quadro,
+  // sem passar por uiEvents nem voltar para tickNarrative/narrPending (evita re-disparo e loop infinito).
+  if (auto it = gNarrEmitted.find(this); it != gNarrEmitted.end() && !it->second.empty()) {
+    std::vector<std::string> emitted;
+    emitted.swap(it->second);
+    sendToScripts(emitted);
   }
 }
 

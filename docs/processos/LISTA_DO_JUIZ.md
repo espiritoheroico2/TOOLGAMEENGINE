@@ -8,19 +8,35 @@ Linhas contadas em 24/12, só de C++ e shaders, sem testes nem autoteste no caso
 
 | Parte | Processos | Situação |
 |---|---|---|
-| Mesh Editor: código | [001](001_MESH_EDITOR.md) | Aprovado na quinta vez |
+| Mesh Editor: código | [001](../finalizados/001_MESH_EDITOR.md) | Aprovado na quinta vez (arquivado em `docs/finalizados/`) |
 | Mesh Editor: tela e fluxo | [002](002_MESH_EDITOR_FLUXO.md) | Autos incompletos; nunca julgado |
 | Newtoon | [003](003_NEWTOON.md), [005](005_NEWTOON_JUNTAS_E_DIVISAO.md) | Reprovado; parte corrigida |
 | SpriteUI | [004](004_SPRITEUI.md), [006](006_SPRITEUI_SEGUNDO_JULGAMENTO.md) | Reprovado; parte corrigida |
-| Light Prism | [007](007_LIGHT_PRISM.md) | Reprovado; nada corrigido |
-| Editor: abrir, salvar, desfazer e sair | [008](008_EDITOR_ABRIR_SALVAR_DESFAZER.md) | Reprovado; o que perdia trabalho foi corrigido, faltam 3 itens |
-| Editor: o Play | [009](009_EDITOR_PLAY.md) | Reprovado; plano novo a julgar, nada corrigido |
+| Light Prism | [007](007_LIGHT_PRISM.md) | Lote D1+A1+D2 **APROVADO** e implementado (26/12, aguarda build); A3 (`ProbeGrid`) em **CONSULTA AO JOÃO**; A5 movido para Plano 08 Etapa 3 |
+| Editor: abrir, salvar, desfazer e sair | [008](008_EDITOR_ABRIR_SALVAR_DESFAZER.md) | **APROVADO** na seção 13 (26/12; aguarda build/selftest) |
+| Editor: o Play | [009](009_EDITOR_PLAY.md) | **APROVADO** na seção 13 (26/12; aguarda build/selftest e medição na cena "3 Carro") |
 | `editor_state.hpp` (3.579 linhas) | [017](017_EDITOR_STATE.md) | Passo 1a aprovado e feito (câmera da Scene); faltam 1b, 2 e 3 |
 | `gpu_renderer.hpp` (5.020 linhas) | [018](018_GPU_RENDERER.md) | Plano aprovado; passo 1 em andamento |
 | Jogos 2D | [027](027_PLANO_JOGOS_2D.md) | Lotes 1, 2 e 3 aprovados para execução; falta julgar o fim |
 | Painter e o plano do Sprite Editor | [028](028_PAINTER.md) | Ficha aprovada; plano 001 aprovado na quarta e executado em 25/12. **Falta julgar a entrega** |
 | Toque e ações nos scripts | [032](032_TOQUE_E_ACOES.md) | Mérito fechado na segunda; falta julgar a entrega |
 | Painter e a janela Assets | [031](031_PAINTER_ASSETS.md) | Plano aprovado na segunda; falta executar |
+| Painter: Dropdown longo e Fullscreen armado | [033](033_PAINTER_DROPDOWN_E_FULLSCREEN.md) | **APROVADO** e implementado (26/12); auditoria pós-entrega aprovada; aguarda build |
+| Flow: Shader Graph -> Material -> Objeto | [034](034_FLOW_SHADER_GRAPH_E_MATERIAIS.md) | **APROVADO** e implementado (26/12); auditoria pós-entrega aprovada; aguarda build |
+| Flow: Dois Sistemas de Partículas | [035](035_FLOW_PARTICULAS.md) | **CONSULTA AO JOÃO** (mérito fechado em 26/12; nenhum código alterado) |
+| Caça aos bugs: `Theme::save`, `SaveProject`, `TwoLevel.hpp` | [036](036_CACA_BUGS_PERSISTENCIA_E_RT.md) | **APROVADO** e implementado (26/12); aguarda build |
+| Painter: popups `Hierarchy`, `Assets` e `routeFramed` | [037](037_PAINTER_HIERARCHY_E_ASSETS_POPUPS.md) | **APROVADO** e implementado (26/12); auditoria pós-entrega aprovada; aguarda build |
+| Flow: slots multimaterial e `Animator`/`Rig::enabled` | [038](038_FLOW_SLOTS_SHADERGRAPH_E_ANIM_ENABLED.md) | **APROVADO** e implementado (26/12); auditoria pós-entrega aprovada; aguarda build |
+| BUGCOUT: `BUG-279` (Newtoon), `BUG-329` (Mesh), `BUG-330` (Sprite) | [039](039_BUGCOUT_NEWTOON_MESH_SPRITE.md) | **APROVADO** e implementado (26/12); aguarda build |
+| Flow: `BUG-017` (`{nome}` Canvas) e `BUG-032`/`033` (eventos -> scripts) | [040](040_FLOW_CANVAS_E_NARRATIVE_SCRIPTS.md) | **APROVADO** e implementado (26/12); auditoria pós-entrega aprovada; aguarda build |
+| Painter: `BUG-034` (Scenes) e `BUG-302` (Assets Assign) | [041](041_PAINTER_SCENES_E_ASSETS_ASSIGN.md) | **APROVADO** e implementado (26/12); auditoria pós-entrega aprovada; em re-teste |
+| Flow: `BUG-020`, `021`, `023`, `024`, `026`, `304` | [042](042_FLOW_OBJETOS_SCRIPTS_E_COPIAS.md) | **APROVADO** e implementado (26/12); em teste no `editor_selftest` |
+| Painter: `BUG-305`, `036`, `037`, `044` | [043](043_PAINTER_INSPECTOR_DROP_E_MESH_EDITOR.md) | **APROVADO no plano** (26/12); aguarda liberação pós-testes |
+| Painter: Auto-Canvas, abas coloridas, Window e Help C++ | [044](044_PAINTER_CANVAS_LAYERS_JANELA_E_HELP.md) | **APROVADO no plano** (26/12); aguarda liberação pós-testes |
+| Flow: Plano 24 — Partículas com Imagem, Shader e Meshes | [045](045_FLOW_PARTICULAS_IMAGEM_SHADER_MESH.md) | **APROVADO no plano** (26/12); aguarda decisões do João |
+| Painter: Reordenação na Hierarchy por drag-and-drop | [046](046_PAINTER_HIERARCHY_REORDENACAO_DRAG_DROP.md) | **APROVADO no plano** (26/12); aguarda liberação pós-testes |
+| Flow: Plano 25 — `InputButton` e `Joystick` virtual | [047](047_FLOW_UI_INPUT_BOTAO_E_JOYSTICK.md) | **APROVADO no plano** (26/12); aguarda decisões D1/D2 do João |
+| Flow: Plano 26 — Promoção de Recursos para o SpriteUI Nativo | [048](048_FLOW_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md) | **APROVADO no plano** (26/12); aguarda liberação pós-testes |
 
 ## Editor (97.796 linhas): o que falta julgar
 

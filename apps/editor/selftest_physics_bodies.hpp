@@ -207,4 +207,61 @@ inline void checkMultiCameraPlay(PhysicsLinkScene s, const SelfTestCheck& check)
   ed.applyInputMap();
 }
 
+// Regressao Processo 038 (Bug B): AnimatorComp::enabled e RigComp::enabled desligados/religados no Play (sem Inactive).
+inline void checkAnimAndRigEnabledInPlay(PhysicsLinkScene s, const SelfTestCheck& check) {
+  namespace A = tool::anim;
+  Editor& ed = s.ed;
+  tool::World& w = ed.scene.world();
+  A::Graph g;
+  A::Clip cl; cl.name = "mv"; A::Track tr; tr.prop = g.propIndex("pos.x");
+  tr.keys = {{0.f, 0.f, A::Interp::Linear}, {1.f, 10.f, A::Interp::Linear}};
+  cl.tracks.push_back(tr); cl.updateLength(); g.clips.push_back(cl); g.states.push_back({"S", 0, -1, 1.f});
+  A::Rig rg;
+  rg.skeleton.bones = {{"base", -1, {}}, {"top", 0, {}}};
+  rg.skeleton.bones[0].bind.pos[1] = -0.5f; rg.skeleton.bones[1].bind.pos[1] = 0.5f;
+  rg.skeleton.bake();
+  for (const auto& p : ed.cube.pos) { A::VertexSkin v; v.bone[0] = p.y > 0.f ? 1 : 0; v.w[0] = 1.f; rg.skin.push_back(v); }
+  const std::string relAnim = "Assets/en_bug038.toolanim", relRig = "Assets/en_bug038.toolrig";
+  ed.project.ensure();
+  writeTextFile(ed.project.resolve(relAnim), A::toText(g));
+  writeTextFile(ed.project.resolve(relRig), A::toText(rg));
+
+  const tool::Entity hero = ed.makeMesh("EnHero", 0, 0.f, 0.f, 0.f);
+  { AnimatorComp ac; ser::copyStr(ac.graph, sizeof ac.graph, relAnim);
+    AnimParam bp; ser::copyStr(bp.name, sizeof bp.name, "bone:1.rz"); bp.value = 90.f; ac.params.push_back(bp);
+    w.add<AnimatorComp>(hero, ac);
+    RigComp rc; ser::copyStr(rc.rig, sizeof rc.rig, relRig); w.add<RigComp>(hero, rc); }
+
+  auto rigShift = [&] {
+    const MeshRenderer* mr = w.alive(hero) ? w.get<MeshRenderer>(hero) : nullptr;
+    const tool::Mesh* sk = mr ? ed.meshOf(*mr) : nullptr;
+    float mx = 0.f;
+    if (sk && sk->pos.size() == ed.cube.pos.size())
+      for (std::size_t i = 0; i < sk->pos.size(); ++i) mx = std::max(mx, std::fabs(sk->pos[i].x - ed.cube.pos[i].x));
+    return mx;
+  };
+  ed.startPlay();
+  for (int i = 0; i < 15; ++i) ed.tick(1.0 / 60.0);
+  const float x1 = s.at("EnHero").pos[0], shift1 = rigShift();
+  check(x1 > 1.5f && shift1 > 0.1f, "enabled Animator and Rig advance and deform during Play");
+
+  w.get<AnimatorComp>(hero)->enabled = false;
+  w.get<RigComp>(hero)->enabled = false;
+  w.get<AnimatorComp>(hero)->params[0].value = 0.f;
+  for (int i = 0; i < 15; ++i) ed.tick(1.0 / 60.0);
+  check(!w.has<Inactive>(hero) && std::fabs(s.at("EnHero").pos[0] - x1) < 1e-4f && std::fabs(rigShift() - shift1) < 1e-4f,
+        "AnimatorComp::enabled=false and RigComp::enabled=false freeze during Play without Inactive");
+
+  w.get<AnimatorComp>(hero)->enabled = true;
+  w.get<RigComp>(hero)->enabled = true;
+  for (int i = 0; i < 15; ++i) ed.tick(1.0 / 60.0);
+  check(s.at("EnHero").pos[0] > x1 + 1.0f && rigShift() < 1e-4f,
+        "re-enabling AnimatorComp and RigComp resumes animation and rig skinning in Play");
+
+  ed.stopPlay();
+  std::error_code ec;
+  fs::remove(ed.project.resolve(relAnim), ec);
+  fs::remove(ed.project.resolve(relRig), ec);
+}
+
 }  // namespace editor

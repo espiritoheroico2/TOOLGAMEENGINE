@@ -21,6 +21,9 @@ namespace editor::canvas_widgets {
 // Um texto de entrada (Menu, List, ListContainer, slot do Inventory).
 using Entries = const char (*)[32];
 
+inline bool entryNonEmpty(const char* s) { return s && s[0] != '\0'; }
+inline bool entryNonEmpty(const std::string& s) { return !s.empty(); }
+
 // Cor RGBA 0..1 multiplicada nos canais RGB por m (alfa mantido), para variar o tom do mesmo elemento.
 inline view::Color shade(const float c[4], float m, float alphaScale = 1.f) {
   return view::rgbaF(c[0] * m, c[1] * m, c[2] * m, c[3] * alphaScale);
@@ -37,8 +40,9 @@ inline void drawWindow(view::ShapeList& out, view::Pixel a, view::Pixel b, const
 }
 
 // Menu: botoes de mesma altura em coluna, rotulo centrado em cada um. Sem entradas, desenha um botao vazio.
+template <class EntryList>
 inline void drawMenu(view::ShapeList& out, view::Pixel a, view::Pixel b, const float color[4], float radius, float fs, float k,
-                     Entries entries, int count) {
+                     const EntryList& entries, int count) {
   const int n = std::max(1, count);
   const float gap = 4.f * k;
   const float h = std::max(1.f, ((b.y - a.y) - gap * static_cast<float>(n - 1)) / static_cast<float>(n));   // altura igual
@@ -51,8 +55,9 @@ inline void drawMenu(view::ShapeList& out, view::Pixel a, view::Pixel b, const f
 
 // List: fundo escuro, linhas de texto (cor do elemento) com uma linha separadora entre elas. Linha = 1,8 x a fonte.
 // So as linhas que cabem inteiras sao desenhadas.
+template <class EntryList>
 inline void drawList(view::ShapeList& out, view::Pixel a, view::Pixel b, const float color[4], float radius, float fs,
-                     Entries entries, int count) {
+                     const EntryList& entries, int count) {
   out.panel(a, b, canvas_paint::clampRadius(radius, b.x - a.x, b.y - a.y), view::Rgba(0, 0, 0, 120), view::Rgba(255, 255, 255, 90), 1.f);
   const float row = fs * 1.8f;
   for (int i = 0; i < count && a.y + row * static_cast<float>(i + 1) <= b.y; ++i) {
@@ -64,8 +69,9 @@ inline void drawList(view::ShapeList& out, view::Pixel a, view::Pixel b, const f
 
 // Inventory: grade rows x cols de slots quadrados que preenchem a caixa (cada slot = o menor lado da celula menos o
 // vao), centrada. O rotulo da entrada i, se houver, aparece no slot i (linha por linha, da esquerda para a direita).
+template <class EntryList>
 inline void drawInventory(view::ShapeList& out, view::Pixel a, view::Pixel b, const float color[4], float radius, float fs, float k,
-                          int rows, int cols, Entries entries, int count, const std::string& backImg = {},
+                          int rows, int cols, const EntryList& entries, int count, const std::string& backImg = {},
                           const std::string& frontImg = {}, bool preserveAspect = false) {
   // backImg/frontImg: caminhos absolutos; vazio = quadrado de sempre. A de fundo vai primeiro e a da frente por cima
   // dela, ambas abaixo do rotulo. preserveAspect mantem a proporcao das imagens dentro do slot.
@@ -84,15 +90,16 @@ inline void drawInventory(view::ShapeList& out, view::Pixel a, view::Pixel b, co
       else canvas_paint::drawImageBox(out, p, q, backImg, view::Rgba(255, 255, 255), preserveAspect);
       if (!frontImg.empty()) canvas_paint::drawImageBox(out, p, q, frontImg, view::Rgba(255, 255, 255), preserveAspect);
       const int idx = r * cols + c;
-      if (idx < count && entries[idx][0]) out.text({p.x + side * 0.5f, p.y + (side - fs) * 0.5f}, entries[idx], fs * 0.8f, view::Rgba(255, 255, 255), true, side);
+      if (idx < count && entryNonEmpty(entries[idx])) out.text({p.x + side * 0.5f, p.y + (side - fs) * 0.5f}, entries[idx], fs * 0.8f, view::Rgba(255, 255, 255), true, side);
     }
   }
 }
 
 // ListContainer: caixa com moldura e linhas de texto empilhadas. Sem recorte real: linhas que passam da borda de
 // baixo nao sao desenhadas (a ultima linha so aparece se cabe inteira). Retorna quantas linhas couberam.
+template <class EntryList>
 inline int drawListContainer(view::ShapeList& out, view::Pixel a, view::Pixel b, const float color[4], float radius, float fs,
-                             Entries entries, int count) {
+                             const EntryList& entries, int count) {
   out.panel(a, b, canvas_paint::clampRadius(radius, b.x - a.x, b.y - a.y), view::Rgba(0, 0, 0, 110), canvas_paint::shapeColor(color), 1.f);
   const float row = fs * 1.8f, pad = 3.f;
   int shown = 0;

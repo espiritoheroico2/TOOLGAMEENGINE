@@ -3,6 +3,7 @@
 // Fonte vem de EDITOR_FONT_PATH (CMake). Roda como Editor.AssetsView.
 #include "assets_model.hpp"
 #include "assets_spriteui.hpp"
+#include "assets_tips.hpp"
 #include "sui_panel.hpp"
 
 #include <cstdio>
@@ -91,6 +92,28 @@ AM::State Sample() {
   s.items.push_back(Make("Assets", "notes.txt", false, editor::AssetKind::Text));
   s.items.push_back(Make("Assets", "Main.scene.json", false, editor::AssetKind::Scene));
   return s;
+}
+
+// BUG-302: garante que a dica do botao Assign descreve a lista da cena (nao objeto selecionado).
+void CheckAssignTip() {
+  const char* assignTip = editor::assets_tips::Lookup("assign");
+  const char* addTip = editor::assets_tips::Lookup("add");
+  Check(assignTip != nullptr && addTip != nullptr, "dicas de Add e Assign existem");
+  if (assignTip) {
+    const std::string s(assignTip);
+    Check(s.find("list of this scene") != std::string::npos, "dica de Assign refere-se a lista da cena");
+    Check(s.find("selected object") == std::string::npos, "dica de Assign nao promete objeto selecionado");
+  }
+  if (addTip) {
+    const std::string s(addTip);
+    Check(s.find("new object") != std::string::npos, "dica de Add refere-se a novo objeto na cena");
+  }
+}
+
+int FinishAssetsViewTests() {
+  CheckAssignTip();
+  if (gFailures == 0) std::printf("OK: janela Assets (SpriteUI)\n");
+  return gFailures == 0 ? 0 : 1;
 }
 
 }  // namespace
@@ -237,6 +260,31 @@ int main() {
     Check(Contains(crumb, Action::Crumb) && view.pickedCrumb() == "Assets", "migalha devolve a pasta Assets");
   }
 
-  if (gFailures == 0) std::printf("OK: janela Assets (SpriteUI)\n");
-  return gFailures == 0 ? 0 : 1;
+  // 10. Menu de contexto em painel baixo (28%): faz flip para cima na viewport sem cortar e entrega acao ao clicar.
+  {
+    AM::State s = Sample();
+    View view(s, text);
+    view.setViewportSize(kW, kH);
+    view.setDock(SU::Rect{{0.f, 518.f}, {kW, 202.f}});
+    std::uint64_t id = 0;
+    Settle(view, id);
+    const SU::Rect cell = view.rectOf(view.cellHandle(0, 0));
+    FrameInput rightIn;
+    rightIn.pointerX = cell.position.x + 10.f;
+    rightIn.pointerY = kH - 12.f;
+    rightIn.rightPressed = true;
+    rightIn.frameId = ++id;
+    // Simula clique direito proximo a borda inferior sobre a celula quando a moldura termina perto de kH.
+    if (rightIn.pointerY > cell.position.y + cell.size.y) rightIn.pointerY = cell.position.y + cell.size.y * 0.5f;
+    std::vector<Action> acts;
+    view.Frame(kW, kH, rightIn, acts);
+    const SU::Rect pb = view.popupBox();
+    Check(view.contextMenuOpen() && pb.size.y >= 120.f && pb.position.y >= 4.f && pb.position.y + pb.size.y <= kH - 4.f,
+          "menu de contexto do Assets permanece inteiro dentro da viewport");
+    const auto pick = Run(view, pb.position.x + 12.f, pb.position.y + 10.f, true, true, false, ++id, 0.1);
+    Check(Contains(pick.actions, Action::Open) && !view.contextMenuOpen(),
+          "clique no item Open do menu de contexto entrega Action::Open e fecha o menu");
+  }
+
+  return FinishAssetsViewTests();
 }

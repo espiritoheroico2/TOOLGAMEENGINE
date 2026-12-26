@@ -8,6 +8,13 @@ Registro mantido por quem coordena. As regras do cargo estão em [`.claude/agent
 |---|---|---|---|
 | [001](001_SPRITE_EDITOR.md) | Sprite Editor | Fase 2 aprovada pelo Juiz na quarta vez ([028](../processos/028_PAINTER.md)); **entregue em 25/12** | Diff lido e testes repetidos no build 33, sem falha. Falta: o Juiz julgar a entrega, ver na tela, escala de 125 a 200% e o tempo de desenho |
 | [002](002_ASSETS.md) | Assets | Plano aprovado inteiro na segunda vez ([031](../processos/031_PAINTER_ASSETS.md)); nada executado | — |
+| [003](003_POPUPS_DROPDOWN_E_FULLSCREEN.md) | Popups/Dropdown e Fullscreen | Aprovado na 2ª rodada ([033](../processos/033_PAINTER_DROPDOWN_E_FULLSCREEN.md)); **entregue e auditado em 26/12** | Diff conferido pelo Juiz-2; `main.cpp` caiu para 2.207L; `check_laws.py` = 0; aguarda build manual e inclusão de `test_dropdown.cpp`/`test_settings_panel.cpp` no CMake |
+| [004](004_VARREDURA_UI_EDITOR.md) | Varredura de UI do Editor | Entregue em 26/12 (7 achados + `subMenuBox()` em 5 planos pequenos independentes) | `MAPA_DA_UI.md` atualizado com fatos confirmados no código; planos futuros aguardam fila |
+| [005](005_HIERARCHY_E_ASSETS_POPUPS.md) | Popups `Hierarchy`, `Assets` e `routeFramed` | Aprovado ([037](../processos/037_PAINTER_HIERARCHY_E_ASSETS_POPUPS.md)); **entregue e auditado em 26/12** | Diff conferido pelo Juiz-2; `main.cpp` = 2.207L; `check_laws.py` = 0; aguarda build manual |
+| [006](006_SCENES_E_ASSETS_ASSIGN.md) | `Scenes` (`BUG-034`) e `Assets Assign` (`BUG-302`) | Aprovado na 2ª rodada ([041](../processos/041_PAINTER_SCENES_E_ASSETS_ASSIGN.md)); **entregue e auditado em 26/12** | `scenes_spriteui.hpp` 1.219L -> 1.214L com `wrapRowStyle` + `CheckToolbarWrap`; `CheckAssignTip` em `test_assets_view.cpp`; `check_laws.py` = 0; aguarda build manual |
+| [007](007_INSPECTOR_DROP_E_MESH_EDITOR.md) | Inspector drop (`BUG-305`) e Mesh Editor (`BUG-036`/`037`/`044`) | **APROVADO no plano** na 2ª rodada ([043](../processos/043_PAINTER_INSPECTOR_DROP_E_MESH_EDITOR.md)) | Pronto para execução após fechamento dos testes atuais |
+| [008](008_CANVAS_LAYERS_JANELA_E_HELP.md) | Auto-Canvas, abas coloridas, título arredondado, filhos em Window e Help C++ | **APROVADO no plano** na 1ª rodada ([044](../processos/044_PAINTER_CANVAS_LAYERS_JANELA_E_HELP.md)) | Pronto para execução após fechamento dos testes atuais |
+| [009](009_HIERARCHY_REORDENACAO_DRAG_DROP.md) | Reordenação na Hierarchy por drag-and-drop | **APROVADO no plano** na 1ª rodada ([046](../processos/046_PAINTER_HIERARCHY_REORDENACAO_DRAG_DROP.md)) | Pronto para execução após fechamento dos testes atuais |
 
 ## Fila
 

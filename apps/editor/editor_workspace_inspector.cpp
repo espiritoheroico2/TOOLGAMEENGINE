@@ -305,6 +305,119 @@ void openSpriteImagePrompts(Editor& ed) {
     });
 }
 
+// Cria ou atualiza Materials/<stem>.json apontando para `rel` (sem sobrescrever o grafo) e retorna o nome sanitizado.
+std::string ensureMaterialForShaderGraph(Editor& ed, const std::string& rel) {
+  if (!editor::material_asset::isShaderGraphFile(rel)) return {};
+  const std::string stem = editor::material_asset::shaderGraphStem(rel);
+  if (stem.empty()) return {};
+  const std::string destRel = "Materials/" + stem + ".json";
+  if (editor::material_asset::isShaderGraphFile(destRel)) return {};
+  editor::material_asset::MaterialAsset a;
+  std::string err;
+  const std::string projDir = ed.project.root.string();
+  const std::filesystem::path destPath = ed.project.root / destRel;
+  if (std::filesystem::exists(destPath)) {
+    if (!editor::material_asset::load(destPath.string(), a, err)) {
+      tool::logWarn("Could not load material for shader graph: " + err);
+      return {};
+    }
+  }
+  a.name = stem;
+  a.shaderGraph = rel;
+  if (!editor::material_asset::save(projDir, a, err)) {
+    tool::logWarn("Could not save material for shader graph: " + err);
+    return {};
+  }
+  editor::touchAssets();
+  ed.materials.invalidate();
+  return editor::material_asset::sanitizeName(a.name);
+}
+
+// Atribui um grafo Shader Nodes ao MeshRenderer selecionado via Materials/<stem>.json.
+void assignShaderGraphToObject(Editor& ed, const std::string& rel) {
+  auto* mr = ed.scene.world().get<ed_::MeshRenderer>(ed.selected);
+  if (!mr) return;
+  const std::string matName = ensureMaterialForShaderGraph(ed, rel);
+  if (matName.empty()) return;
+  mr->setMaterialName(matName);
+  ed.statusLine = "Material linked to shader graph: " + matName;
+  ed.requestViews();
+}
+
+// Atribui um grafo Shader Nodes ao slot multimaterial `slot` via Materials/<stem>.json.
+void assignShaderGraphToSlot(Editor& ed, std::size_t slot, const std::string& rel) {
+  auto* ms = ed.scene.world().get<ed_::MeshSlotsComp>(ed.selected);
+  if (!ms || slot >= ms->materials.size()) return;
+  const std::string matName = ensureMaterialForShaderGraph(ed, rel);
+  if (matName.empty()) return;
+  ms->materials[slot] = matName;
+  ed.meshMatOwner = tool::Entity{};
+  ed.statusLine = "Material slot linked to shader graph: " + matName;
+  ed.requestViews();
+}
+
+// Agrupa hooks de MaterialAsset e Shader Nodes para manter inspectorHooks enxuto (Lei 34).
+void bindMaterialHooks(Editor& ed, editor::inspector_panel::Hooks& h) {
+  h.materialNames = [&ed] { return cachedMaterialNames(ed); };
+  h.shaderGraphAssets = [&ed] { return shaderGraphAssets(ed); };
+  h.assignShaderGraphToObject = [&ed](const std::string& rel) { assignShaderGraphToObject(ed, rel); };
+  h.assignShaderGraphToSlot = [&ed](std::size_t slot, const std::string& rel) { assignShaderGraphToSlot(ed, slot, rel); };
+  h.materialFlags = [&ed](const std::string& name) {
+    const auto* a = ed.materials.find(ed.project.root.string(), name);
+    if (!a) return 1;
+    return (a->blend == editor::material_asset::Blend::Additive ? 2 : 0) | (a->shader == "unlit" ? 4 : 0);
+  };
+  h.materialFromObject = [&ed] {
+    tool::World& w = ed.scene.world();
+    auto* mr = w.get<ed_::MeshRenderer>(ed.selected);
+    if (!mr) return;
+    editor::material_asset::MaterialAsset a;
+    if (const auto* nm = w.get<ed_::Name>(ed.selected)) a.name = nm->text;
+    if (a.name.empty()) a.name = "Material";
+    for (int i = 0; i < 3; ++i) { a.albedo[i] = mr->color[i]; a.emissive[i] = mr->emissive[i]; }
+    a.emissive[3] = mr->emissive[3]; a.albedo[3] = mr->opacity;
+    a.blend = mr->opacity < 1.f ? editor::material_asset::Blend::Alpha : editor::material_asset::Blend::Opaque;
+    a.roughness = mr->roughness; a.metallic = mr->metallic;
+    a.emissiveStrength = mr->emissionOn ? mr->emissiveIntensity : 0.f;
+    a.texture = mr->texturePath(); a.normalMap = mr->normalMapPath();
+    a.normalStrength = mr->normalStrength; a.doubleSided = mr->doubleSided;
+    a.uvTiling[0] = mr->uvTiling[0]; a.uvTiling[1] = mr->uvTiling[1];
+    a.uvOffset[0] = mr->uvOffset[0]; a.uvOffset[1] = mr->uvOffset[1];
+    a.alphaCutoff = mr->alphaCutoff;
+    std::string err;
+    if (!editor::material_asset::save(ed.project.root.string(), a, err)) { tool::logWarn("Could not save the material: " + err); return; }
+    ed.materials.invalidate();
+    mr->setMaterialName(editor::material_asset::sanitizeName(a.name));
+    ed.statusLine = "Material saved: " + a.name;
+  };
+  h.deleteMaterial = [&ed](const std::string& matName) {
+    if (matName.empty()) return;
+    auto doDelete = [&ed, matName] {
+      const std::filesystem::path p = ed.project.root / ("Materials/" + matName + ".json");
+      std::error_code ec;
+      std::filesystem::remove(p, ec);
+      if (auto* mr = ed.scene.world().get<ed_::MeshRenderer>(ed.selected))
+        if (std::string(mr->materialName()) == matName) mr->setMaterialName("");
+      editor::touchAssets();
+      ed.statusLine = ec ? ("Delete material failed: " + ec.message()) : ("Material deleted: " + matName);
+      ed.requestFrame();
+    };
+    if (gModal) gModal->openConfirm(T("Delete material?"), T("This cannot be undone: ") + matName, T("Delete"), T("Cancel"), doDelete, true);
+    else doDelete();
+  };
+  h.saveMaterialAsset = [&ed] {
+    if (ed.selectedMaterialPath.empty()) return;
+    std::string err;
+    if (editor::material_asset::save(ed.project.root.string(), ed.selectedMaterialAsset, err)) {
+      ed.materials.invalidate(); ed.materials.poll(ed.project.root.string()); ed.requestViews();
+    }
+  };
+  h.openShaderGraph = [&ed](const std::string& rel) {
+    if (rel.empty()) return;
+    ed.shaderGraphEditRequest = rel; ed.showShaderGraph = true; ed.requestFrame();
+  };
+}
+
 }  // namespace
 
 editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
@@ -329,8 +442,8 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     }
     ed.requestViews();
   };
-  // Materiais (<projeto>/Materials): lista, avisos de recurso nao suportado e "criar a partir do objeto".
-  h.materialNames = [&ed] { return cachedMaterialNames(ed); };
+  // Materiais (<projeto>/Materials) e grafos Shader Nodes.
+  bindMaterialHooks(ed, h);
   h.setLocalSssMode = [&ed](int mode) {
     if (!ed.scene.world().alive(ed.selected)) return;
     if (auto* mr = ed.scene.world().get<ed_::MeshRenderer>(ed.selected)) mr->sspEnabled = (mode != 0);
@@ -357,35 +470,6 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       }
     }
   };
-  h.materialFlags = [&ed](const std::string& name) {
-    const auto* a = ed.materials.find(ed.project.root.string(), name);
-    if (!a) return 1;
-    return (a->blend == editor::material_asset::Blend::Additive ? 2 : 0) | (a->shader == "unlit" ? 4 : 0);
-  };
-  h.materialFromObject = [&ed] {
-    tool::World& w = ed.scene.world();
-    auto* mr = w.get<ed_::MeshRenderer>(ed.selected);
-    if (!mr) return;
-    editor::material_asset::MaterialAsset a;
-    if (const auto* nm = w.get<ed_::Name>(ed.selected)) a.name = nm->text;
-    if (a.name.empty()) a.name = "Material";
-    for (int i = 0; i < 3; ++i) { a.albedo[i] = mr->color[i]; a.emissive[i] = mr->emissive[i]; }
-    a.emissive[3] = mr->emissive[3];   // alfa da emissao do objeto segue para o material
-    a.albedo[3] = mr->opacity;
-    a.blend = mr->opacity < 1.f ? editor::material_asset::Blend::Alpha : editor::material_asset::Blend::Opaque;
-    a.roughness = mr->roughness; a.metallic = mr->metallic;
-    a.emissiveStrength = mr->emissionOn ? mr->emissiveIntensity : 0.f;
-    a.texture = mr->texturePath();
-    // Campos avancados do objeto viram campos do material (clamped() prende as faixas ao salvar).
-    a.normalMap = mr->normalMapPath(); a.normalStrength = mr->normalStrength; a.doubleSided = mr->doubleSided;
-    a.uvTiling[0] = mr->uvTiling[0]; a.uvTiling[1] = mr->uvTiling[1]; a.uvOffset[0] = mr->uvOffset[0]; a.uvOffset[1] = mr->uvOffset[1];
-    a.alphaCutoff = mr->alphaCutoff;
-    std::string err;
-    if (!editor::material_asset::save(ed.project.root.string(), a, err)) { tool::logWarn("Could not save the material: " + err); return; }
-    ed.materials.invalidate();
-    mr->setMaterialName(editor::material_asset::sanitizeName(a.name));   // atribui o material criado
-    ed.statusLine = "Material saved: " + a.name;
-  };
   h.previewSound = [&ed](const std::string& rel) { ed.previewSound(rel); };
   h.stopSound = [&ed] { ed.audio.stop(ed.previewVoice); };
   h.hasNamed = [&ed](const std::string& name) { tool::Entity found = ed.selected; return ed.findNamed(name, found); };
@@ -396,26 +480,6 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     tool::World& w = ed.scene.world();
     if (on) w.tryAdd<ed_::Locked>(ed.selected, ed_::Locked{});
     else w.remove<ed_::Locked>(ed.selected);
-  };
-  h.deleteMaterial = [&ed](const std::string& matName) {
-    if (matName.empty()) return;
-    auto doDelete = [&ed, matName] {
-      const std::string rel = "Materials/" + matName + ".json";
-      const std::filesystem::path p = ed.project.root / rel;
-      std::error_code ec;
-      std::filesystem::remove(p, ec);
-      if (auto* mr = ed.scene.world().get<ed_::MeshRenderer>(ed.selected)) {
-        if (std::string(mr->materialName()) == matName) mr->setMaterialName("");
-      }
-      editor::touchAssets();
-      ed.statusLine = ec ? ("Delete material failed: " + ec.message()) : ("Material deleted: " + matName);
-      ed.requestFrame();
-    };
-    if (gModal) {
-      gModal->openConfirm(T("Delete material?"), T("This cannot be undone: ") + matName, T("Delete"), T("Cancel"), doDelete, true);
-    } else {
-      doDelete();
-    }
   };
   h.setSpriteFile = [&ed](const std::string& rel) { ed.setSpriteFile(rel); };
   h.createSpriteFile = [&ed] { ed.createSpriteFile(); };
@@ -550,21 +614,6 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
   };
   h.syncMeshSlots = [&ed] { ed.meshMatOwner = tool::Entity{}; ed.requestFrame(); };
   h.syncSprite = [&ed] { ed_::syncSpriteMesh(ed.scene.world(), ed.selected); ed.requestViews(); };
-  h.saveMaterialAsset = [&ed] {
-    if (ed.selectedMaterialPath.empty()) return;
-    std::string err;
-    if (editor::material_asset::save(ed.project.root.string(), ed.selectedMaterialAsset, err)) {
-      ed.materials.invalidate();
-      ed.materials.poll(ed.project.root.string());
-      ed.requestViews();
-    }
-  };
-  h.openShaderGraph = [&ed](const std::string& rel) {
-    if (rel.empty()) return;
-    ed.shaderGraphEditRequest = rel;
-    ed.showShaderGraph = true;
-    ed.requestFrame();
-  };
   h.removePhysics = [&ed] { ed.scene.world().remove<ed_::PhysicsComp>(ed.selected); };
   h.removeSolidBody = [&ed] { ed.scene.world().remove<ed_::SolidBodyComp>(ed.selected); };
   h.addWheels = [&ed] {

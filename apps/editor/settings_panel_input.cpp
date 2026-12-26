@@ -66,7 +66,7 @@ bool SettingsPanel::dropdownKey(SDL_Keycode key) {
         default: mapped = false; break;
     }
     if (!mapped) return false;
-    const Elm::DropdownEvents ev = active->KeyPressed(dk, windowRect());
+    const Elm::DropdownEvents ev = active->KeyPressed(dk, popupWindowRect());
     if (ev.valueChanged) emitChoice(*active);
     if (ev.closed) syncTextInput(false);
     return true;
@@ -206,16 +206,16 @@ void SettingsPanel::appendControls(std::vector<SR::UIRenderItem>& items, std::ui
     if (graphics) append(items, paint, Elm::BuildSliderItems(scale_, sliderStyle_, z, paint), kContentClip);
 }
 
-void SettingsPanel::appendPopups(std::vector<SR::UIRenderItem>& items, std::uint64_t& paint) {
+void SettingsPanel::appendPopups(std::vector<SR::UIRenderItem>& items, std::uint64_t& paint, std::uint32_t clip) {
     for (const Elm::Dropdown* dd : allDropdowns()) {
         if (dd->control.open) {
-            append(items, paint, Elm::BuildDropdownPopupItems(*dd, dropdownStyle_, kWindowClip, Metrics::kPopupZ, paint), kWindowClip);
+            append(items, paint, Elm::BuildDropdownPopupItems(*dd, dropdownStyle_, clip, Metrics::kPopupZ, paint), clip);
         }
     }
     forEachFormSlot([&](FormSlot& s) {
         if (s.kind == settings_form::RowKind::Dropdown && s.dropdown.control.open) {
-            append(items, paint, Elm::BuildDropdownPopupItems(s.dropdown, dropdownStyle_, kWindowClip, Metrics::kPopupZ, paint),
-                   kWindowClip);
+            append(items, paint, Elm::BuildDropdownPopupItems(s.dropdown, dropdownStyle_, clip, Metrics::kPopupZ, paint),
+                   clip);
         }
     });
 }
@@ -234,7 +234,7 @@ void SettingsPanel::append(std::vector<SR::UIRenderItem>& items, std::uint64_t& 
 bool SettingsPanel::pointer(Elm::PointerPhase phase, float x, float y) {
     if (phase == Elm::PointerPhase::Move) hover_ = {x - rect_.x, y - rect_.y};   // hover: cabecalhos, combos, opcoes
     if (handleNumDrag(phase, x - rect_.x)) return true;
-    if (!inside(x, y)) {
+    if (!inside(x, y) && !pointInOpenPopup(x, y)) {
         if (phase == Elm::PointerPhase::Down) {
             closeAllDropdowns();
             commitText();
@@ -329,7 +329,6 @@ bool SettingsPanel::stripPointer(Elm::PointerPhase phase, const SU::Vec2& p) {
 }
 
 bool SettingsPanel::wheel(float x, float y, float dy) {
-    if (!inside(x, y)) return false;
     if (Elm::Dropdown* dd = openDropdown()) {
         const SU::Vec2 p{x - rect_.x, y - rect_.y};
         if (contains(dd->Popup(), p)) {
@@ -337,6 +336,7 @@ bool SettingsPanel::wheel(float x, float y, float dy) {
             return true;
         }
     }
+    if (!inside(x, y)) return false;
     const float delta = -dy * Metrics::kWheelStep;
     if (y - rect_.y < Metrics::kStripH) {
         tabs_.scrollX += delta;
@@ -409,11 +409,11 @@ Elm::DropdownEvents SettingsPanel::dropdownEvents(Elm::Dropdown& dd, Elm::Pointe
             if (!dd.ScrollbarDragging()) (void)dd.HoverAt(p);
             return ev;
         }
-        if (phase == Elm::PointerPhase::Up) ev = dd.ChooseAt(p, windowRect());
+        if (phase == Elm::PointerPhase::Up) ev = dd.ChooseAt(p, popupWindowRect());
     } else if (dd.control.open && phase == Elm::PointerPhase::Down && !contains(dd.border, p)) {
         ev = dd.CloseOutside();
     } else {
-        ev = dd.OnPointer(event(phase, p, dd.border), windowRect());
+        ev = dd.OnPointer(event(phase, p, dd.border), popupWindowRect());
     }
     return ev;
 }

@@ -443,6 +443,17 @@ void applySpriteAnimRequests(Editor& ed, const editor::sprite_editor_panel::Requ
   ed.spriteSheet.commitClips(clipsBefore);
 }
 
+// BUG-330: avisa em ed.statusLine quando o usuario aciona Cols/Rows/pivos sem objeto Sprite selecionado.
+void warnSpriteNoSelection(Editor& ed, const editor::sprite_editor_panel::Requests& r) {
+  using A = editor::sprite_editor_panel::Action;
+  const bool gridAct = r.action == A::ColsMinus || r.action == A::ColsPlus ||
+                       r.action == A::RowsMinus || r.action == A::RowsPlus;
+  const bool pivotAct = (r.pivotPreset >= 0 && r.pivotPreset <= 8) || r.setPivot || r.action == A::PivotMain;
+  if (gridAct || pivotAct) {
+    ed.statusLine = "No Sprite selected: select a Sprite object in the scene to edit Cols, Rows or pivots";
+  }
+}
+
 void applySpriteSheetRequests(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor_panel::Requests& r) {
   using A = editor::sprite_editor_panel::Action;
   applySpritePaint(ed, sdl, r);
@@ -499,7 +510,10 @@ void applySpriteSheetRequests(Editor& ed, SDL_Renderer* sdl, const editor::sprit
   ed_::SpriteRenderer* sp = w.alive(sel) ? w.get<ed_::SpriteRenderer>(sel) : nullptr;
   if (r.pickRegion >= 0 && static_cast<std::size_t>(r.pickRegion) < gSpriteRegions.size())
     ed.spriteSheet.selectRect(gSpriteRegions[static_cast<std::size_t>(r.pickRegion)]);
-  if (!sp) return;
+  if (!sp) {
+    warnSpriteNoSelection(ed, r);
+    return;
+  }
   bool changed = false;
   if (r.pivotPreset >= 0 && r.pivotPreset <= 8) {
     ed.spriteSheet.applyPivotPreset(r.pivotPreset);

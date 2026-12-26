@@ -241,6 +241,9 @@ struct Hooks {
     std::function<void()> saveRenderLayers;                        // grava project.json e limpa camadas removidas nos objetos
     std::function<void()> saveMaterialAsset;                       // grava o material editado no Inspector
     std::function<void(const std::string&)> openShaderGraph;       // abre o grafo de Shader Nodes no editor de nos
+    std::function<std::vector<std::string>()> shaderGraphAssets;   // grafos .shadernodes.json / .shadergraph.json de Assets/ e Materials/
+    std::function<void(const std::string&)> assignShaderGraphToObject;   // cria/atualiza Materials/<stem>.json e atribui ao objeto
+    std::function<void(std::size_t, const std::string&)> assignShaderGraphToSlot; // cria/atualiza Materials/<stem>.json e atribui ao slot i
 };
 
 // Metricas do painel, em pixels logicos.
@@ -320,6 +323,7 @@ class InspectorPanel {
 
     // true com lista de escolha ou seletor de cor aberto: o host entrega o ponteiro so a este painel (nada atravessa).
     [[nodiscard]] bool popupOpen() const { return shown_ && hasOpenPopup(); }
+    [[nodiscard]] sui::Box popupBox() const;
     // true: a largura dos rotulos mudou no ultimo prepare; o layout precisa de outra passada.
     [[nodiscard]] bool labelsChanged() const { return labelsChanged_; }
 
@@ -512,6 +516,7 @@ class InspectorPanel {
 
     // Editor de Material selecionado no painel Assets (todas as propriedades editaveis ao vivo).
     void materialAssetSection();
+    void materialShaderGraphRows(material_asset::MaterialAsset& ma);
 
     // Secao Mesh Renderer organizada em 4 subgrupos recolhiveis (Malha/Material, Superficie, Iluminacao/Efeitos, Pivo/Eixos).
     void mesh();

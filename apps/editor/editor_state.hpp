@@ -3435,10 +3435,9 @@ public:
   bool hasAnimators() { bool any = false; scene.world().eachRead<AnimatorComp>([&](tool::Entity, const AnimatorComp&) { any = true; }); return any; }
   void tickAnimators(float dt) {
     tool::World& w = scene.world();
-    const auto& cw = std::as_const(w);
     for (auto& in : animInsts_) {
-      if (in.paused || !w.alive(in.e) || w.has<Inactive>(in.e)) continue;
-      const Transform* cur = cw.get<Transform>(in.e);
+      const AnimatorComp* a = (!in.paused && w.alive(in.e) && !w.has<Inactive>(in.e)) ? std::as_const(w).get<AnimatorComp>(in.e) : nullptr;
+      const Transform* cur = (a && a->enabled) ? std::as_const(w).get<Transform>(in.e) : nullptr;
       Transform next;
       if (cur && animplay::tick(in, *cur, next, dt)) if (Transform* t = w.get<Transform>(in.e)) *t = next;
     }
@@ -3458,7 +3457,8 @@ public:
   void tickRigs() {
     tool::World& w = scene.world();
     for (auto& in : rigInsts_) {
-      if (!w.alive(in->e) || w.has<Inactive>(in->e)) continue;
+      const RigComp* rc = (w.alive(in->e) && !w.has<Inactive>(in->e)) ? std::as_const(w).get<RigComp>(in->e) : nullptr;
+      if (!rc || !rc->enabled) continue;
       in->mr = std::as_const(w).get<MeshRenderer>(in->e);
       rigplay::tick(*in, std::as_const(w).get<AnimatorComp>(in->e));
     }

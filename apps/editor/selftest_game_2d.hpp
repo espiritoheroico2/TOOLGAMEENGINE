@@ -3,6 +3,7 @@
 
 #include "editor_state.hpp"
 #include "fx.hpp"
+#include "view_overlays.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -102,6 +103,34 @@ inline void runGame2DScriptChecks(Editor& ed, Game2DProbe& probe, Check&& check)
   ed.stopPlay();
 }
 
+// BUG-017: entradas de Menu, List, Inventory e ListContainer devem expandir {nome} via ed.vars.
+template <class Check>
+inline void runCanvasEntryFormatChecks(Editor& ed, Check&& check) {
+  ed.vars["ammo"] = 12.f;
+  ed.vars["hp"] = 80.f;
+  CanvasComp cv = FullCanvas();
+  auto addWidget = [&](UiKind k, const char* entry) {
+    UiElem& el = cv.items[cv.count++];
+    el.kind = static_cast<int>(k);
+    el.w = 0.4f; el.h = 0.4f; el.entryCount = 1;
+    ser::copyStr(el.entries[0], sizeof el.entries[0], entry);
+  };
+  addWidget(UiKind::Menu, "Ammo {ammo}");
+  addWidget(UiKind::List, "HP {hp}");
+  addWidget(UiKind::Inventory, "{ammo}");
+  addWidget(UiKind::ListContainer, "Bag {hp}");
+  game_view_panel::Cell cell;
+  view_overlays::drawCanvas(ed, cv, {0.f, 0.f, 800.f, 600.f}, false, -1, {}, cell);
+  auto hasText = [&](const char* expected) {
+    for (const view::Shape& s : cell.overlay.shapes()) {
+      if (s.kind == view::ShapeKind::Text && s.text == expected) return true;
+    }
+    return false;
+  };
+  check(hasText("Ammo 12") && hasText("HP 80") && hasText("12") && hasText("Bag 80"),
+        "canvas: {var} expands inside Menu, List, Inventory and ListContainer entries");
+}
+
 template <class Check>
 inline void runGame2DChecks(Editor& ed, Check&& check) {
   const UndoState before = ed.captureState();
@@ -166,6 +195,7 @@ inline void runGame2DChecks(Editor& ed, Check&& check) {
   ed.sceneInfo.narrative.clear(); ed.sceneInfo.script.clear();
 
   runGame2DScriptChecks(ed, probe, check);
+  runCanvasEntryFormatChecks(ed, check);
   ed.sceneInfo.name = sceneName; ed.sceneInfo.script = sceneScript;
   ed.sceneInfo.narrative = narrative;
   ed.restoreState(before);

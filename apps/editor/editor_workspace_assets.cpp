@@ -187,6 +187,7 @@ void syncAssetsPanel(Editor& ed, editor::assetsui::Panel& panel) {
   if (s.selected != lastPickedAsset) {
     lastPickedAsset = s.selected;
     auto isMatFile = [](const std::string& p) {
+      if (editor::material_asset::isShaderGraphFile(p)) return false;
       return (p.rfind("Materials/", 0) == 0 && p.size() > 5 && p.compare(p.size() - 5, 5, ".json") == 0) ||
              (p.size() > 9 && p.compare(p.size() - 9, 9, ".mat.json") == 0);
     };
@@ -241,7 +242,14 @@ void openAssetItem(Editor& ed, editor::assets_model::State& s, const editor::ass
     case AM::Open::Instantiate: ed_::instantiateAsset(ed, it.rel); break;
     case AM::Open::OpenScene: ed.openScene(AM::SceneNameFrom(it.name)); break;
     case AM::Open::OpenSprite: ed.openSpriteFile(it.rel); break;
-    case AM::Open::EditText: openAssetText(ed, s, it); break;
+    case AM::Open::EditText:
+      if (editor::material_asset::isShaderGraphFile(it.rel)) {
+        ed.shaderGraphEditRequest = it.rel;
+        ed.showShaderGraph = true;
+      } else {
+        openAssetText(ed, s, it);
+      }
+      break;
     default: break;
   }
 }

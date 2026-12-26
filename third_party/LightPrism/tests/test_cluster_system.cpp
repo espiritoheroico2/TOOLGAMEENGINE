@@ -357,6 +357,35 @@ static void TestRhiBasics() {
     CHECK(CreateNullDevice(nc)->CreateComputePipeline(pd) == nullptr);
 }
 
+// Duas vistas alternadas (640x360 e 1280x720) com excesso de indices devem crescer o orcamento em ambas (BUG-280).
+static void TestAdaptiveBudgetTwoViews() {
+    Rig rigA(DeviceCaps{}, 40, 6, 640, 360);
+    Rig rigB(DeviceCaps{}, 40, 6, 1280, 720);
+    ClusterSystemDesc d = Desc();
+    d.mode = ClusterMode::Cpu;
+    d.adaptiveIndexBudget = true;
+    d.indicesPerCluster = 1;
+    d.minIndicesPerCluster = 1;
+    d.maxIndicesPerCluster = 64;
+    ClusterSystem cs(d);
+
+    CHECK(cs.Execute(*rigA.dev, rigA.lights, *rigA.view, rigA.cam));
+    const uint32_t maxA0 = cs.Grid().maxIndices;
+    ClusterStats stA;
+    CHECK(cs.ReadbackStats(stA) && stA.valid && stA.requestedIndices > maxA0);
+
+    CHECK(cs.Execute(*rigB.dev, rigB.lights, *rigB.view, rigB.cam));
+    const uint32_t maxB0 = cs.Grid().maxIndices;
+    ClusterStats stB;
+    CHECK(cs.ReadbackStats(stB) && stB.valid && stB.requestedIndices > maxB0);
+
+    // Ao voltar para A e depois para B, o readback da vista anterior ja foi consumido e ambas crescem.
+    CHECK(cs.Execute(*rigA.dev, rigA.lights, *rigA.view, rigA.cam));
+    CHECK(cs.Grid().maxIndices > maxA0);
+    CHECK(cs.Execute(*rigB.dev, rigB.lights, *rigB.view, rigB.cam));
+    CHECK(cs.Grid().maxIndices > maxB0);
+}
+
 int main() {
     TestGpuCommandSequence();
     TestZeroLightsSkipsPrep();
@@ -365,6 +394,7 @@ int main() {
     TestModesAndErrors();
     TestResizeAndDeviceSwitch();
     TestRhiBasics();
+    TestAdaptiveBudgetTwoViews();
     if (g_failures == 0) std::printf("Testes ClusterSystem/RHI: todos passaram.\n");
     else std::printf("Testes ClusterSystem/RHI: %d falha(s).\n", g_failures);
     return g_failures == 0 ? 0 : 1;

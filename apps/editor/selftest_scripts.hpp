@@ -48,6 +48,73 @@ inline void runScriptChecks(Editor& ed, Check&& check) {
   for (const char* n : {"ScrHero", "ScrTarget", "ScrBad"}) ed.destroy(ed.findByName(n));   // o Stop recriou os objetos
 }
 
+// BUG-020, BUG-021, BUG-023, BUG-024 e BUG-026: nomes repetidos, comando no mesmo quadro, aviso S005, timeNow zerado e molde desativado.
+template <class Check>
+inline void runScriptObjectBugChecks(Editor& ed, Check&& check) {
+  const UndoState before = ed.captureState();
+  clearScene(ed.scene, true);
+  ed.selected = {};
+  auto& w = ed.scene.world();
+  const tool::Entity dup1 = ed.makeMesh("DupObj", 0, 0.f, 0.f, 0.f);
+  const tool::Entity dup2 = ed.makeMesh("DupObj", 0, 0.f, 0.f, 0.f);
+  ed.attachScript(dup2);
+  writeScript(ed.project, w.get<ScriptComp>(dup2)->path,
+      "#include \"tool/core/script.hpp\"\n"
+      "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Start(ToolScriptCtx* ctx) { tool::Object(ctx).position(7.f, 0.f, 0.f); }\n");
+
+  const tool::Entity molde = ed.makeMesh("Molde", 0, 0.f, 0.f, 0.f);
+  w.add<Inactive>(molde, Inactive{});
+  ed.attachScript(molde);
+  writeScript(ed.project, w.get<ScriptComp>(molde)->path,
+      "#include \"tool/core/native_script_api.hpp\"\n"
+      "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Start(ToolScriptCtx* ctx) { ctx->pos[1] = 3.f; }\n");
+
+  const tool::Entity spawner = ed.makeMesh("Spawner", 0, 0.f, 0.f, 0.f);
+  ed.attachScript(spawner);
+  writeScript(ed.project, w.get<ScriptComp>(spawner)->path,
+      "#include \"tool/core/native_script_api.hpp\"\n"
+      "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Start(ToolScriptCtx* ctx) {\n"
+      "  float p[3] = {1.f, 0.f, 0.f};\n"
+      "  ctx->spawnCopy(ctx->host, \"Molde\", \"Bala1\", p);\n"
+      "  ctx->setPosition(ctx->host, \"Bala1\", 5.f, 0.f, 0.f);\n"
+      "  ctx->destroyObject(ctx->host, \"NaoExisteDel\", 0.f);\n"
+      "  ctx->spawnCopy(ctx->host, \"NaoExisteCopy\", \"X\", nullptr);\n"
+      "}\n");
+
+  const tool::Entity clockObj = ed.makeMesh("ClockObj", 0, 0.f, 0.f, 0.f);
+  ed.attachScript(clockObj);
+  writeScript(ed.project, w.get<ScriptComp>(clockObj)->path,
+      "#include \"tool/core/native_script_api.hpp\"\n"
+      "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) { ctx->pos[2] = static_cast<float>(ctx->timeNow); }\n");
+
+  const size_t h0 = tool::debug().history().size();
+  auto hasWarn = [&](const char* code, const char* substr) {
+    const auto hist = tool::debug().history();
+    for (size_t i = h0; i < hist.size(); ++i)
+      if (hist[i].code == code && hist[i].message.find(substr) != std::string::npos) return true;
+    return false;
+  };
+  ed.startPlay();
+  for (int i = 0; i < 30; ++i) ed.tick(1.0 / 60.0);
+  check(std::fabs(w.get<Transform>(dup1)->pos[0]) < 1e-4f && std::fabs(w.get<Transform>(dup2)->pos[0] - 7.f) < 1e-4f,
+        "BUG-020: selfRef targets only the script owner when names repeat");
+  const tool::Entity bala = ed.findByName("Bala1");
+  check(w.alive(bala) && !w.has<Inactive>(bala) && std::fabs(w.get<Transform>(bala)->pos[0] - 5.f) < 1e-4f &&
+        std::fabs(w.get<Transform>(bala)->pos[1] - 3.f) < 1e-4f,
+        "BUG-021/BUG-026: spawnCopy from inactive template spawns active and accepts same-frame commands");
+  check(hasWarn("TOOL-S005", "destroyObject") && hasWarn("TOOL-S005", "spawnCopy"),
+        "BUG-023: destroyObject and spawnCopy with invalid target warn TOOL-S005");
+  check(w.get<Transform>(ed.findByName("ClockObj"))->pos[2] > 0.3f, "BUG-024: Play 1 advances script timeNow");
+  ed.stopPlay();
+  check(ed.scriptHost.now_ == 0.0, "BUG-024: stopPlay resets ScriptHost::now_ to zero");
+  ed.startPlay();
+  check(ed.scriptHost.now_ == 0.0, "BUG-024: startPlay keeps ScriptHost::now_ at zero before first tick");
+  ed.tick(1.0 / 60.0);
+  check(w.get<Transform>(ed.findByName("ClockObj"))->pos[2] < 0.05f, "BUG-024: Play 2 restarts script timeNow near zero");
+  ed.stopPlay();
+  ed.restoreState(before);
+}
+
 // Script x fisica, teclas e variaveis [visible] no Play de verdade (DLL compilada, corpo no mundo Newtoon).
 template <class Check>
 inline void runScriptPlayChecks(Editor& ed, Check&& check) {
@@ -100,6 +167,45 @@ inline void runScriptPlayChecks(Editor& ed, Check&& check) {
   check(reported("TOOL-S004"), "a key name that does not exist warns (S004)");
   ed.stopPlay();
   ed.restoreState(before);
+  runScriptObjectBugChecks(ed, check);
+}
+
+// BUG-032 e BUG-033: clique de botao do Canvas e emit do Narrative chegam ao script sem loop infinito.
+template <class Check>
+inline void runCanvasAndNarrativeEventChecks(Editor& ed, Check&& check) {
+  const UndoState before = ed.captureState();
+  const std::string prevName = ed.sceneInfo.name, prevNarr = ed.sceneInfo.narrative, prevScript = ed.sceneInfo.script;
+  clearScene(ed.scene, true);
+  ed.selected = {};
+  ed.sceneInfo.name = "EvTest"; ed.sceneInfo.narrative = "Narrative/EvTest.narrative.json"; ed.sceneInfo.script.clear();
+  const fs::path g = ed.project.resolve(ed.sceneInfo.narrative);
+  writeTextFile(g,
+    R"({"version":1,"variables":{},"nodes":[
+      {"id":"s1","type":"start","x":40,"y":40},
+      {"id":"e1","type":"emit","event":"ev_emit","x":220,"y":40},
+      {"id":"t1","type":"trigger","event":"ev_emit","mode":"reactivable","x":40,"y":180},
+      {"id":"e2","type":"emit","event":"ev_emit","x":220,"y":180}],
+      "links":[{"from":"s1","to":"e1"},{"from":"t1","to":"e2"}]})");
+  const tool::Entity scr = ed.makeMesh("EvScr", 0, 0, 0, 0);
+  ed.attachScript(scr);
+  writeScript(ed.project, ed.scene.world().get<ScriptComp>(scr)->path,
+      "#include \"tool/core/native_script_api.hpp\"\n"
+      "#include <cstring>\n"
+      "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_OnEvent(ToolScriptCtx* ctx, const char* name) {\n"
+      "  if (std::strcmp(name, \"ev_emit\") == 0) ctx->pos[0] += 1.0f;\n"
+      "  if (std::strcmp(name, \"btn_click\") == 0) ctx->pos[1] += 1.0f;\n"
+      "}\n");
+  ed.startPlay();
+  ed.uiEvents.push_back("btn_click");
+  for (int i = 0; i < 4; ++i) ed.tick(1.0 / 60.0);
+  const Transform* tr = ed.scene.world().get<Transform>(ed.findByName("EvScr"));
+  check(tr && std::fabs(tr->pos[0] - 1.f) < 1e-4f && ed.uiEvents.empty(),
+        "narrative emit reaches ToolScript_OnEvent once without looping back into Narrative");
+  check(tr && std::fabs(tr->pos[1] - 1.f) < 1e-4f, "canvas button uiEvents reaches ToolScript_OnEvent");
+  ed.stopPlay();
+  std::error_code ec; fs::remove(g, ec);
+  ed.sceneInfo.name = prevName; ed.sceneInfo.narrative = prevNarr; ed.sceneInfo.script = prevScript;
+  ed.restoreState(before);
 }
 
 // O Stop devolve a cena mesmo quando so um script (sem fisica, animacao ou logica pronta) mexeu nela.
@@ -125,6 +231,7 @@ inline void runPlayRestoreChecks(Editor& ed, Check&& check) {
   ed.stopPlay();
   check(std::fabs(x()) < 1e-4f, "play restore: Stop undoes what a script changed in a scene without physics");
   ed.restoreState(before);
+  runCanvasAndNarrativeEventChecks(ed, check);
 }
 
 }  // namespace editor

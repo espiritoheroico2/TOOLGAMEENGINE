@@ -205,13 +205,23 @@ static void TestRevisionAndCompaction() {
     sc.arena.Remove(id[1]);
     sc.arena.Compact();
     CHECK(sc.arena.DirtyTriFrom() == 0u && sc.arena.Valid(id[2]) && !sc.arena.Valid(id[1]));
-    sc.blasOf = {id[2], nid};
-    sc.o2w = {std::vector<float>(12), std::vector<float>(12)};
-    MakeM(1, 1, 1, 0.0f, {0, 0, 0}, sc.o2w[0].data());
-    MakeM(1, 1, 1, 0.0f, {10, 0, 0}, sc.o2w[1].data());
-    for (size_t i = 0; i < 2; ++i) sc.inst.push_back(sc.Make(i));
+    std::vector<uint32_t> meshOf;
+    auto place = [&](uint32_t blas, uint32_t meshIdx, float sx, float sy, float sz, float ry, Vec3 t) {
+        std::vector<float> m(12);
+        MakeM(sx, sy, sz, ry, t, m.data());
+        sc.o2w.push_back(std::move(m));
+        sc.blasOf.push_back(blas);
+        meshOf.push_back(meshIdx);
+    };
+    place(id[2], 0, 1.5f, 1.5f, 1.5f, 0.0f, {0, 0, 0});
+    place(nid,   1, 1.0f, 1.0f, 1.0f, 0.3f, {4, 0, 2});
+    place(nid,   1, 1.2f, 1.0f, 1.2f, 0.7f, {-4, 0, -2});
+    place(nid2,  0, 2.0f, 1.5f, 2.0f, 0.5f, {3, 0, -4});
+    place(nid2,  0, 1.5f, 2.0f, 1.5f, 1.1f, {-3, 0, 4});
+    place(nid,   1, 1.0f, 1.5f, 1.0f, 0.0f, {0, 1, 5});
+    for (size_t i = 0; i < sc.o2w.size(); ++i) sc.inst.push_back(sc.Make(i));
     sc.BuildTlas();
-    sc.BuildFlat({MakeTetra(), MakeCube(2)}, {0, 1});
+    sc.BuildFlat({MakeTetra(), MakeCube(2)}, meshOf);
     Compare(sc, "depois de compactar a arena");
 }
 
@@ -229,10 +239,46 @@ static void TestInvert() {
     CHECK(!TlInvertAffine(m, w, mirrored));   // singular: instancia fora
 }
 
+// Cadeia degenerada > 128 niveis na BLAS e na TLAS nao pode estourar a pilha fixa de travessia.
+static void TestDeepDegenerateStackGuard() {
+    constexpr uint32_t kDepth = 140;
+    auto makeChain = [](uint32_t depth) {
+        std::vector<BvhNode> nodes(depth * 2 + 2);
+        for (uint32_t i = 0; i <= depth; ++i) {
+            BvhNode& n = nodes[i * 2];
+            n.bmin[0] = n.bmin[1] = n.bmin[2] = -1.0f;
+            n.bmax[0] = n.bmax[1] = n.bmax[2] = 1.0f;
+            if (i < depth) { n.leftOrFirst = (i + 1) * 2; n.count = 0; }
+            else { n.leftOrFirst = 0; n.count = 1; }
+            BvhNode& sibling = nodes[i * 2 + 1];
+            sibling = n;
+            sibling.leftOrFirst = 0;
+            sibling.count = 1;
+        }
+        return nodes;
+    };
+    const std::vector<BvhNode> blas = makeChain(kDepth), tlas = makeChain(kDepth);
+    // Triangulo fora do raio para forcar visita completa da cadeia sem early-out.
+    const float verts4[12] = {10.f, 0.f, 0.f, 0.f, 11.f, 0.f, 0.f, 0.f, 10.f, 1.f, 0.f, 0.f};
+    TlInst inst{};
+    inst.w2o[0] = inst.w2o[5] = inst.w2o[10] = 1.0f;
+    TlView v;
+    v.blasNodes = blas.data();
+    v.blasVerts4 = verts4;
+    v.tlasNodes = tlas.data();
+    v.tlasNodeCount = tlas.size();
+    v.inst = &inst;
+    const Ray r{{0.0f, 0.0f, -5.0f}, {0.0f, 0.0f, 1.0f}, 1e-4f, 100.0f};
+    TlHit hit{};
+    CHECK(!IntersectTwoLevel(v, r, hit));
+    CHECK(!OccludedTwoLevel(v, r));
+}
+
 int main() {
     TestInvert();
     TestParity();
     TestRevisionAndCompaction();
+    TestDeepDegenerateStackGuard();
     if (g_failures) { std::printf("%d falha(s)\n", g_failures); return 1; }
     std::printf("OK\n");
     return 0;

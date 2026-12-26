@@ -198,6 +198,49 @@ inline std::string canvasImagePathOf(Editor& ed, const char* rel) {
 }
 inline std::string canvasImagePath(Editor& ed, const UiElem& it) { return canvasImagePathOf(ed, it.image); }
 
+// Expande {variavel} nas entradas de Menu, List, Inventory e ListContainer usando ed.vars (mesma regra de it.text).
+inline std::vector<std::string> formatUiEntries(Editor& ed, const UiElem& it) {
+  const int cnt = std::clamp(it.entryCount, 0, kMaxUiEntries);
+  std::vector<std::string> out;
+  out.reserve(static_cast<std::size_t>(cnt));
+  for (int j = 0; j < cnt; ++j) out.push_back(uiFormat(ed, it.entries[j]));
+  return out;
+}
+
+inline void drawCanvasComposite(Editor& ed, view::ShapeList& out, const UiElem& it, vm::Pixel a, vm::Pixel b, float k, float fs) {
+  const std::vector<std::string> entries = formatUiEntries(ed, it);
+  const int count = static_cast<int>(entries.size());
+  switch (static_cast<UiKind>(it.kind)) {
+    case UiKind::Menu: canvas_widgets::drawMenu(out, a, b, it.color, it.radius * k, fs, k, entries, count); break;
+    case UiKind::List: canvas_widgets::drawList(out, a, b, it.color, it.radius * k, fs, entries, count); break;
+    case UiKind::Inventory:
+      canvas_widgets::drawInventory(out, a, b, it.color, it.radius * k, fs, k, it.rows, it.cols, entries, count,
+                                    canvasImagePathOf(ed, it.slotBackImage), canvasImagePathOf(ed, it.slotFrontImage), it.preserveAspect);
+      break;
+    case UiKind::ListContainer: canvas_widgets::drawListContainer(out, a, b, it.color, it.radius * k, fs, entries, count); break;
+    default: break;
+  }
+}
+
+inline void drawCanvasButton(const UiElem& it, vm::Pixel a, vm::Pixel b, float k, const std::string& imgPath,
+                             bool interactive, int hoverIdx, std::span<const int> pressed, gp::Cell& cell) {
+  view::ShapeList& out = cell.overlay;
+  const int k2 = static_cast<int>(cell.hits.size());
+  cell.hits.push_back({a, b, it.action});
+  const bool hov = interactive && hoverIdx == k2, down = interactive && std::find(pressed.begin(), pressed.end(), k2) != pressed.end();
+  const float m = down ? 0.7f : hov ? 1.15f : 1.f;
+  const float tint[4] = {std::min(1.f, it.color[0] * m), std::min(1.f, it.color[1] * m), std::min(1.f, it.color[2] * m), it.color[3]};
+  if (!imgPath.empty()) {   // imagem de fundo no lugar da forma (sem raio: o recorte do SDL e so retangular)
+    const auto q = [](float v) { return static_cast<int>(std::clamp(v, 0.f, 1.f) * 255.f + 0.5f); };
+    canvas_paint::drawImageBox(out, a, b, imgPath, view::Rgba(q(m), q(m), q(m), q(it.color[3])));   // hover/pressionado escurece ou clareia
+  } else if (it.radius > 0.f) {   // borda arredondada junto com o fundo
+    canvas_paint::drawBox(out, a, b, canvas_paint::shapeColor(tint), view::Rgba(255, 255, 255, 160), it.radius * k, true);
+  } else {
+    out.rectFilled(a, b, canvas_paint::shapeColor(tint), 0.f);
+    outlineRect(out, a, b, view::Rgba(255, 255, 255, 160));
+  }
+}
+
 // Um canvas no retangulo r (pixels de janela): fundo, borda e elementos (fracoes do canvas). Os botoes viram acertos
 // em cell.hits quando interactive; a previa da Scene desenha sem acertos.
 inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool interactive, int hoverIdx, std::span<const int> pressed,
@@ -244,14 +287,11 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
         canvas_paint::drawImageBox(out, a, b, imgPath, view::Rgba(255, 255, 255, static_cast<int>(std::clamp(it.color[3], 0.f, 1.f) * 255.f + 0.5f)), it.preserveAspect);
         break;
       case UiKind::Window: canvas_widgets::drawWindow(out, a, b, it.color, it.radius * k, fs, txt); break;
-      case UiKind::Menu: canvas_widgets::drawMenu(out, a, b, it.color, it.radius * k, fs, k, it.entries, std::min(it.entryCount, kMaxUiEntries)); break;
-      case UiKind::List: canvas_widgets::drawList(out, a, b, it.color, it.radius * k, fs, it.entries, std::min(it.entryCount, kMaxUiEntries)); break;
+      case UiKind::Menu:
+      case UiKind::List:
       case UiKind::Inventory:
-        canvas_widgets::drawInventory(out, a, b, it.color, it.radius * k, fs, k, it.rows, it.cols, it.entries, std::min(it.entryCount, kMaxUiEntries),
-                                      canvasImagePathOf(ed, it.slotBackImage), canvasImagePathOf(ed, it.slotFrontImage), it.preserveAspect);
-        break;
       case UiKind::ListContainer:
-        canvas_widgets::drawListContainer(out, a, b, it.color, it.radius * k, fs, it.entries, std::min(it.entryCount, kMaxUiEntries));
+        drawCanvasComposite(ed, out, it, a, b, k, fs);
         break;
       case UiKind::Panel:
         canvas_paint::drawBox(out, a, b, col, view::Rgba(0, 0, 0, 0), it.radius * k, false);
@@ -266,24 +306,10 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
         outlineRect(out, a, b, view::Rgba(255, 255, 255, 120));
         break;
       }
-      case UiKind::Button: {
-        const int k2 = static_cast<int>(cell.hits.size());
-        cell.hits.push_back({a, b, it.action});
-        const bool hov = interactive && hoverIdx == k2, down = interactive && std::find(pressed.begin(), pressed.end(), k2) != pressed.end();
-        const float m = down ? 0.7f : hov ? 1.15f : 1.f;
-        const float tint[4] = {std::min(1.f, it.color[0] * m), std::min(1.f, it.color[1] * m), std::min(1.f, it.color[2] * m), it.color[3]};
-        if (!imgPath.empty()) {   // imagem de fundo no lugar da forma (sem raio: o recorte do SDL e so retangular)
-          const auto q = [](float v) { return static_cast<int>(std::clamp(v, 0.f, 1.f) * 255.f + 0.5f); };
-          canvas_paint::drawImageBox(out, a, b, imgPath, view::Rgba(q(m), q(m), q(m), q(it.color[3])));   // hover/pressionado escurece ou clareia
-        } else if (it.radius > 0.f) {   // borda arredondada junto com o fundo
-          canvas_paint::drawBox(out, a, b, canvas_paint::shapeColor(tint), view::Rgba(255, 255, 255, 160), it.radius * k, true);
-        } else {
-          out.rectFilled(a, b, canvas_paint::shapeColor(tint), 0.f);
-          outlineRect(out, a, b, view::Rgba(255, 255, 255, 160));
-        }
+      case UiKind::Button:
+        drawCanvasButton(it, a, b, k, imgPath, interactive, hoverIdx, pressed, cell);
         label(view::Rgba(0, 0, 0));
         break;
-      }
       default: break;
     }
   }

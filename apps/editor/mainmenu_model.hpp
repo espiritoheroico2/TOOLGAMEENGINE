@@ -78,6 +78,7 @@ struct Request {
 struct MenuState {
   bool playing = false;
   bool paused = false;
+  bool fullscreenArmed = false;
   bool scene2D = false;
   bool canUndo = false;
   bool canRedo = false;
@@ -126,6 +127,7 @@ struct MenuSpec {
 struct BarButton {
   Command command = Command::None;
   std::string label;
+  bool active = false;
 };
 
 namespace detail {
@@ -290,7 +292,7 @@ inline std::vector<BarButton> barButtons(const MenuState& state, Translate tr) {
   std::vector<BarButton> out;
   out.push_back(BarButton{state.playing ? Command::Stop : Command::Play, tr(state.playing ? "Stop" : "Play")});
   if (state.playing) out.push_back(BarButton{Command::Pause, tr(state.paused ? "Resume" : "Pause")});
-  out.push_back(BarButton{Command::Fullscreen, tr("Full screen")});
+  out.push_back(BarButton{Command::Fullscreen, tr("Full screen"), state.fullscreenArmed});
   out.push_back(BarButton{Command::ToggleScene2D, state.scene2D ? "2D" : "3D"});
   return out;
 }

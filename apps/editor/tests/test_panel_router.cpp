@@ -85,6 +85,16 @@ int main() {
     CHECK(r.captureOwner() == kSettingsHandle);                  // modal vence o popup
     CHECK(r.route(kInspectorHandle, Phase::Down, 360.f, 60.f) == Route::Skip);
     CHECK(r.route(kSettingsHandle, Phase::Down, 360.f, 60.f) == Route::Deliver);
+
+    // Settings com dropdown aberto sobre o Inspector: clique na lista vai ao Settings e nao vaza para o Inspector.
+    r.beginFrame();
+    r.add(kSettingsHandle, {0.f, 0.f, 300.f, 400.f}, SU::UILayer::Docked);
+    r.add(kInspectorHandle, {300.f, 0.f, 400.f, 600.f}, SU::UILayer::Docked);
+    r.addPopup(kSettingsHandle, {0.f, 0.f, 800.f, 600.f}, {220.f, 350.f, 200.f, 120.f});
+    CHECK(r.route(kSettingsHandle, Phase::Down, 350.f, 400.f) == Route::Deliver);
+    CHECK(r.route(kInspectorHandle, Phase::Down, 350.f, 400.f) == Route::Skip);
+    CHECK(!r.consumesOutsidePopup(kSettingsHandle, 350.f, 400.f));   // dentro da lista do popup
+    CHECK(r.consumesOutsidePopup(kSettingsHandle, 550.f, 100.f));    // fora da lista do popup
   }
 
   // Q-208: dono do clique recebe mover/soltar mesmo fora da area; os outros nao (hover some).
@@ -139,6 +149,28 @@ int main() {
     CHECK(r.route(kInspectorHandle, Phase::Down, 400.f, 100.f, kMousePointer) == Route::Deliver);
     r.endPress(finger2);
     CHECK(r.route(kInspectorHandle, Phase::Move, 100.f, 100.f, finger2) == Route::HoverOff);
+  }
+
+  // Processo 037: menu de contexto do Assets como Popup e janelas com moldura em Floating/zRank.
+  {
+    PanelRouter r;
+    r.beginFrame();
+    r.add(kAssetsHandle, {0.f, 500.f, 800.f, 220.f}, SU::UILayer::Docked, 0.f);
+    r.add(kInspectorHandle, {500.f, 0.f, 300.f, 500.f}, SU::UILayer::Docked, 0.f);
+    r.addPopup(kAssetsHandle, {0.f, 0.f, 800.f, 720.f}, {520.f, 430.f, 152.f, 128.f});
+    CHECK(r.captureOwner() == kAssetsHandle);
+    CHECK(r.route(kAssetsHandle, Phase::Down, 540.f, 450.f) == Route::Deliver);
+    CHECK(r.route(kInspectorHandle, Phase::Down, 540.f, 450.f) == Route::Skip);
+    CHECK(!r.consumesOutsidePopup(kAssetsHandle, 540.f, 450.f));
+    CHECK(r.consumesOutsidePopup(kAssetsHandle, 100.f, 100.f));
+
+    r.beginFrame();
+    const SU::UIHandle framedDock{9001, 1};
+    const SU::UIHandle framedFloat{9002, 1};
+    r.add(framedDock, {100.f, 100.f, 300.f, 300.f}, SU::UILayer::Docked, 0.f);
+    r.add(framedFloat, {150.f, 150.f, 300.f, 300.f}, SU::UILayer::Floating, 5.f);
+    CHECK(r.route(framedFloat, Phase::Down, 200.f, 200.f) == Route::Deliver);
+    CHECK(r.route(framedDock, Phase::Down, 200.f, 200.f) == Route::Skip);
   }
 
   std::printf("panel router: %d/%d checks passed\n", run - failed, run);

@@ -33,6 +33,25 @@ std::vector<std::string> cachedMaterialNames(const Editor& ed) {
   return c.list;
 }
 
+std::vector<std::string> shaderGraphAssets(const Editor& ed) {
+  struct Cache { unsigned rev = ~0u; std::string root; std::vector<std::string> list; };
+  static Cache c;
+  const std::string root = ed.project.root.string();
+  if (c.rev == ed_::assetsRevision() && c.root == root) return c.list;
+  c.rev = ed_::assetsRevision(); c.root = root; c.list.clear();
+  std::error_code ec;
+  for (const auto& dir : {ed.project.assetsDir(), ed.project.root / "Materials"}) {
+    if (!std::filesystem::exists(dir, ec)) continue;
+    for (auto& e : std::filesystem::recursive_directory_iterator(dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
+      if (!e.is_regular_file(ec)) continue;
+      if (editor::material_asset::isShaderGraphFile(e.path().filename().string()))
+        c.list.push_back(ed.project.relative(e.path()));
+    }
+  }
+  std::sort(c.list.begin(), c.list.end());
+  return c.list;
+}
+
 editor::scenesui::Panel* gScenesPanel = nullptr;   // o painel existe (dono: main); usado pelo atalho "Nova cena"
 
 editor::inspector_panel::InspectorPanel* gInspectorPanel = nullptr;   // o painel existe (dono: main)

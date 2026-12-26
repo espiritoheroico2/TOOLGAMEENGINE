@@ -199,6 +199,9 @@ class View {
   };
   // Dicas do ultimo quadro, na ordem de registro (o host usa a ultima que contem o mouse: a mais "por cima").
   [[nodiscard]] const std::vector<Tip>& tips() const { return tips_; }
+  void setViewportSize(float w, float h) { if (w > 0.f && h > 0.f) { winW_ = w; winH_ = h; } }
+  [[nodiscard]] bool contextMenuOpen() const { return ctxOpen_; }
+  [[nodiscard]] SU::Rect popupBox() const { return ctxOpen_ ? contextMenuRect() : SU::Rect{}; }
 
  private:
   static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
@@ -496,6 +499,7 @@ class View {
   // Moldura: cores (SpriteUI, definidas em buildTree) e geometria padrao (window_frame::Frame).
   bool ctxOpen_ = false;
   SU::Vec2 ctxPos_{};
+  float winW_ = 1280.f, winH_ = 720.f;
   SW::WindowFrameColors frameColors_{};
   window_frame::Frame frame_;
   std::optional<SU::Rect> dock_;

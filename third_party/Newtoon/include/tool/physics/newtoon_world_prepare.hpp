@@ -26,6 +26,12 @@ inline uint64_t PhysicsWorld::HashShapeInput(const Transform& t, const Rigidbody
   return Mix64(h, meta);
 }
 
+inline float ClampShapeDim(float v) noexcept { return (std::isfinite(v) && v > 1e-4f) ? v : 1e-4f; }
+inline Vec3 FiniteOrZero(const Vec3& v) noexcept {
+  return {std::isfinite(v.x) ? v.x : 0.f, std::isfinite(v.y) ? v.y : 0.f, std::isfinite(v.z) ? v.z : 0.f};
+}
+inline float ClampHullScale(float v) noexcept { return (std::isfinite(v) && v != 0.f) ? std::fabs(v) : 1.f; }
+
 inline uint8_t PhysicsWorld::ComputeBodyFlags(const Rigidbody& r, const Collider& c) noexcept {
   uint8_t f = 0;
   if (r.IsDynamic()) f |= kBodyDynamic;
@@ -33,6 +39,7 @@ inline uint8_t PhysicsWorld::ComputeBodyFlags(const Rigidbody& r, const Collider
   if (r.isSleeping) f |= kBodySleeping;
   if (c.enabled) f |= kBodyEnabled;
   if (c.hullLods != nullptr) f |= kBodyHasLod;
+  if (!HasValidSize(c)) f |= kBodyBadCol;
   return f;
 }
 
@@ -64,13 +71,14 @@ inline PhysicsWorld::Shape PhysicsWorld::MakeShape(const Transform& t, const Col
     return s;
   }
 
+  const Vec3 off = FiniteOrZero(c.offset);
   if (hull) {
     s.R = t.rotation.ToMat3();
     s.c = t.position;
     s.hull = hull;
-    s.hs[0] = std::fabs(c.hullScale.x);
-    s.hs[1] = std::fabs(c.hullScale.y);
-    s.hs[2] = std::fabs(c.hullScale.z);
+    s.hs[0] = ClampHullScale(c.hullScale.x);
+    s.hs[1] = ClampHullScale(c.hullScale.y);
+    s.hs[2] = ClampHullScale(c.hullScale.z);
     const Vec3 lc = (hull->bounds.min + hull->bounds.max) * 0.5f, he = (hull->bounds.max - hull->bounds.min) * 0.5f;
     const Vec3 hc{lc.x * s.hs[0], lc.y * s.hs[1], lc.z * s.hs[2]};
     s.e = {he.x * s.hs[0], he.y * s.hs[1], he.z * s.hs[2]};
@@ -81,23 +89,23 @@ inline PhysicsWorld::Shape PhysicsWorld::MakeShape(const Transform& t, const Col
     outBox = {wc - ex, wc + ex};
   } else if (c.type == ShapeType::Sphere) {
     s.flags |= kShapeSphere;
-    s.r = std::max(c.radius, 1e-4f);
+    s.r = ClampShapeDim(c.radius);
     s.e = {s.r, s.r, s.r};
     s.c = t.position;
-    const bool rotateOffset = c.offset.SqrMagnitude() != 0.f;
+    const bool rotateOffset = off.SqrMagnitude() != 0.f;
     const bool anisotropicInertia = r.IsDynamic() &&
                                     (r.inverseInertiaLocal.x != r.inverseInertiaLocal.y ||
                                      r.inverseInertiaLocal.y != r.inverseInertiaLocal.z);
     if (rotateOffset || anisotropicInertia) s.R = t.rotation.ToMat3();
-    if (rotateOffset) s.c += s.R * c.offset;
+    if (rotateOffset) s.c += s.R * off;
     outBox = {s.c - s.e, s.c + s.e};
   } else if (c.type == ShapeType::Cylinder) {
     s.flags |= kShapeCyl;
-    s.r = std::max(c.radius, 1e-4f);
-    s.hh = std::max(CylHalfHeight(c), 1e-4f);
+    s.r = ClampShapeDim(c.radius);
+    s.hh = ClampShapeDim(CylHalfHeight(c));
     s.e = {s.r, s.hh, s.r};
     s.R = t.rotation.ToMat3();
-    s.c = t.position + s.R * c.offset;
+    s.c = t.position + s.R * off;
     float ex[3];
     for (int k = 0; k < 3; ++k) {
       const float ay = std::fabs(At(s.R.r[k], 1));
@@ -106,8 +114,8 @@ inline PhysicsWorld::Shape PhysicsWorld::MakeShape(const Transform& t, const Col
     outBox = {s.c - Vec3{ex[0], ex[1], ex[2]}, s.c + Vec3{ex[0], ex[1], ex[2]}};
   } else {
     s.R = t.rotation.ToMat3();
-    s.c = t.position + s.R * c.offset;
-    s.e = {std::max(c.extents.x, 1e-4f), std::max(c.extents.y, 1e-4f), std::max(c.extents.z, 1e-4f)};
+    s.c = t.position + s.R * off;
+    s.e = {ClampShapeDim(c.extents.x), ClampShapeDim(c.extents.y), ClampShapeDim(c.extents.z)};
     const Vec3 ex{std::fabs(s.R.r[0].x) * s.e.x + std::fabs(s.R.r[0].y) * s.e.y + std::fabs(s.R.r[0].z) * s.e.z,
                   std::fabs(s.R.r[1].x) * s.e.x + std::fabs(s.R.r[1].y) * s.e.y + std::fabs(s.R.r[1].z) * s.e.z,
                   std::fabs(s.R.r[2].x) * s.e.x + std::fabs(s.R.r[2].y) * s.e.y + std::fabs(s.R.r[2].z) * s.e.z};
@@ -191,7 +199,7 @@ inline void PhysicsWorld::RebuildAllBodies(const std::vector<Transform>& tf, con
   bodyFlags_.resize(n, 0);
   wasActive_.assign(n, 1);
   valid_.assign(n, 1);
-  badColliders_ = static_cast<size_t>(std::count_if(col.begin(), col.end(), [](const Collider& c) { return !HasFiniteSize(c); }));
+  badColliders_ = static_cast<size_t>(std::count_if(col.begin(), col.end(), [](const Collider& c) { return !HasValidSize(c); }));
   JobSystem::Get().ParallelFor(n, kPrepGrain, [&](size_t b, size_t e) {
     for (size_t i = b; i < e; ++i) {
       cache_[i] = MakeShape(tf[i], col[i], rb[i], true, PickHull(tf[i], col[i]), boxes_[i]);
@@ -228,6 +236,8 @@ inline bool PhysicsWorld::RefreshBody(size_t i, const Transform& t, const Rigidb
   bodyFlags_[i] = newFlags;
   const uint64_t h = HashShapeInput(t, r, c);
   if (shapeHashes_[i] == h && !c.hullLods && oldFlags == newFlags) return false;
+  if ((oldFlags ^ newFlags) & kBodyBadCol)
+    mob.badColDelta.fetch_add((newFlags & kBodyBadCol) ? 1 : -1, std::memory_order_relaxed);
   if ((shapeHashes_[i] != h || oldFlags != newFlags) && i < hasRestPair_.size() && hasRestPair_[i])
     mob.resting.store(true, std::memory_order_relaxed);
   const AABB oldBox = boxes_[i];
@@ -284,8 +294,28 @@ inline PhysicsWorld::MobilityChange PhysicsWorld::RefreshBodies(const std::vecto
     });
   }
   if (mob.resting.load(std::memory_order_relaxed)) recheckRest_ = true;
+  const int badDelta = mob.badColDelta.load(std::memory_order_relaxed);
+  if (badDelta != 0) {
+    const ptrdiff_t next = static_cast<ptrdiff_t>(badColliders_) + static_cast<ptrdiff_t>(badDelta);
+    badColliders_ = next > 0 ? static_cast<size_t>(next) : 0;
+  }
   return {mob.statics.load(std::memory_order_relaxed), mob.dynamics.load(std::memory_order_relaxed),
           mob.kinematics.load(std::memory_order_relaxed)};
+}
+
+// Revalida colisores quando badColliders_ > 0 (inclusive corpos dormindo que nao passaram por RefreshBodies).
+inline void PhysicsWorld::RefreshBadColliders(const std::vector<Collider>& col) noexcept {
+  size_t stillBad = 0;
+  const size_t n = col.size();
+  for (size_t i = 0; i < n; ++i) {
+    const bool bad = !HasValidSize(col[i]);
+    if (bad) ++stillBad;
+    if (i < bodyFlags_.size()) {
+      if (bad) bodyFlags_[i] |= kBodyBadCol;
+      else bodyFlags_[i] &= static_cast<uint8_t>(~kBodyBadCol);
+    }
+  }
+  badColliders_ = stillBad;
 }
 
 // Intocada quando nenhum corpo estatico mudou.

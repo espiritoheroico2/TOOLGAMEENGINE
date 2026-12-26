@@ -16,6 +16,43 @@
 
 namespace editor {
 
+// Regressao BUG-329: exportar OBJ ou glTF gera nome livre (_2, _3) sem sobrescrever e informa em ed.statusLine.
+template <class Check>
+inline void runMeshExportChecks(Editor& ed, Check&& check) {
+  namespace mp = editor::mesh_editor_panel;
+  const tool::Entity before = ed.selected;
+  const std::string statusBefore = ed.statusLine;
+  const tool::Entity box = ed.makeMesh("Bug329Box", 0, 0.f, 0.f, 0.f);
+  ed.selected = box;
+
+  auto exportTwice = [&](int act, const std::string& ext) {
+    mp::Requests req;
+    req.action = act;
+    applyMeshRequests(ed, req);
+    const std::string first = "Meshes/Bug329Box" + ext;
+    check(ed.statusLine.find(first) != std::string::npos, "mesh export: statusLine reports first path");
+    const std::string firstText = [&] { std::string s; readTextFile(ed.project.resolve(first), s); return s; }();
+    applyMeshRequests(ed, req);
+    const std::string second = "Meshes/Bug329Box_2" + ext;
+    check(ed.statusLine.find(second) != std::string::npos, "mesh export: statusLine reports unique _2 path");
+    std::string kept, secondText;
+    check(readTextFile(ed.project.resolve(first), kept) && kept == firstText && !firstText.empty(),
+          "mesh export: second export never overwrites first file");
+    check(readTextFile(ed.project.resolve(second), secondText) && !secondText.empty(),
+          "mesh export: _2 file is written on disk");
+    std::error_code ec;
+    fs::remove(ed.project.resolve(first), ec);
+    fs::remove(ed.project.resolve(second), ec);
+  };
+
+  exportTwice(mp::kActExportObj, ".obj");
+  exportTwice(mp::kActExportGltf, ".gltf");
+
+  ed.destroy(box);
+  ed.selected = before;
+  ed.statusLine = statusBefore;
+}
+
 template <class Check>
 inline void runMeshEditorChecks(Editor& ed, Check&& check) {
   namespace mp = mesh_editor_panel;
@@ -211,6 +248,7 @@ inline void runMeshEditorChecks(Editor& ed, Check&& check) {
   ed.selected = before;
   ed.meshMode = modeBefore;
   ed.showEditMesh = shownBefore;
+  runMeshExportChecks(ed, check);
 }
 
 }  // namespace editor

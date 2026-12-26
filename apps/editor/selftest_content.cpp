@@ -15,8 +15,104 @@
 #include "export.hpp"
 #include "selftest_p1.hpp"
 #include "selftest_sprite_document.hpp"
+#include "asset_refs.hpp"
+#include "editor_workspace_panels.hpp"
 
 namespace editor {
+
+namespace {
+
+// Regressao Processo 034: .shadernodes.json/.shadergraph.json em Materials/ nao pode colidir com MaterialAsset.
+void runShaderGraphMaterialChecks(SelfTestContext& t) {
+  const SelfTestCheck& check = t.check;
+  const fs::path& tmp = t.tmp;
+  const fs::path matDir = tmp / "Materials";
+  std::error_code ec;
+  fs::create_directories(matDir, ec);
+  const std::string sgRel = "Materials/porta.shadernodes.json";
+  const fs::path sgFile = tmp / sgRel;
+  {
+    std::ofstream f(sgFile, std::ios::binary | std::ios::trunc);
+    f << "{\"nodes\":[],\"links\":[]}";
+  }
+  material_asset::MaterialAsset madeira;
+  madeira.name = "madeira";
+  std::string err;
+  check(material_asset::save(tmp.string(), madeira, err), "sg-mat: save material real em Materials/");
+  const std::vector<std::string> names = material_asset::listNames(tmp.string());
+  const bool hasMadeira = std::find(names.begin(), names.end(), "madeira") != names.end();
+  const bool hasSg = std::find(names.begin(), names.end(), "porta.shadernodes") != names.end() ||
+                     std::find(names.begin(), names.end(), "porta") != names.end();
+  check(hasMadeira && !hasSg, "sg-mat: listNames ignora .shadernodes.json em Materials/");
+  material_asset::MaterialAsset dummy;
+  check(!material_asset::load(sgFile.string(), dummy, err), "sg-mat: load rejeita .shadernodes.json");
+  check(!material_asset::remove(sgFile.string(), err), "sg-mat: remove rejeita .shadernodes.json");
+  check(dragref::materialNameOf(sgRel).empty(), "sg-mat: dragref::materialNameOf vazio para .shadernodes.json");
+  check(asset_refs::materialOf(sgRel).empty(), "sg-mat: asset_refs::materialOf vazio para .shadernodes.json");
+  check(asset_refs::copyName("Materials/foo.shadergraph.json", 1, false) == "Materials/foo_copy.shadergraph.json",
+        "sg-mat: copyName preserva sufixo duplo .shadergraph.json");
+  const std::string stem = material_asset::shaderGraphStem(sgRel);
+  check(stem == "porta", "sg-mat: shaderGraphStem extrai 'porta' sem '.shadernodes'");
+  // Cria Materials/porta.json com roughness=0.25 e garante que vincular o grafo preserva roughness e nao apaga o grafo.
+  material_asset::MaterialAsset porta;
+  porta.name = stem;
+  porta.roughness = 0.25f;
+  check(material_asset::save(tmp.string(), porta, err), "sg-mat: save Materials/porta.json inicial");
+  material_asset::MaterialAsset reloaded;
+  check(material_asset::load((matDir / "porta.json").string(), reloaded, err), "sg-mat: load Materials/porta.json");
+  reloaded.shaderGraph = sgRel;
+  check(material_asset::save(tmp.string(), reloaded, err), "sg-mat: save Materials/porta.json com shaderGraph");
+  material_asset::MaterialAsset finalMat;
+  check(material_asset::load((matDir / "porta.json").string(), finalMat, err) &&
+        std::fabs(finalMat.roughness - 0.25f) < 0.001f && finalMat.shaderGraph == sgRel,
+        "sg-mat: vincular shaderGraph preserva roughness existente");
+  std::ifstream sgCheck(sgFile, std::ios::binary);
+  std::string sgBody((std::istreambuf_iterator<char>(sgCheck)), std::istreambuf_iterator<char>());
+  check(sgBody.find("\"nodes\"") != std::string::npos, "sg-mat: arquivo .shadernodes.json intacto apos salvar material");
+}
+
+// Regressao Processo 038 (Bug A): arrastar .shadernodes.json para slot multimaterial cria/atualiza Materials/<stem>.json e atribui ao slot.
+void runShaderGraphSlotChecks(SelfTestContext& t) {
+  const SelfTestCheck& check = t.check;
+  Editor& ed = t.ed;
+  ed.project.ensure();
+  const fs::path matDir = ed.project.root / "Materials";
+  std::error_code ec;
+  fs::create_directories(matDir, ec);
+  const std::string sgRel = "Materials/slot_fx.shadernodes.json";
+  const fs::path sgFile = ed.project.root / sgRel;
+  { std::ofstream f(sgFile, std::ios::binary | std::ios::trunc); f << "{\"nodes\":[],\"links\":[]}"; }
+  material_asset::MaterialAsset initMat;
+  initMat.name = "slot_fx";
+  initMat.roughness = 0.25f;
+  std::string err;
+  check(material_asset::save(ed.project.root.string(), initMat, err), "sg-slot: salva Materials/slot_fx.json inicial");
+  const tool::Entity prevSel = ed.selected;
+  const tool::Entity e = ed.makeMesh("SlotSgTest", 0, 0.f, 0.f, 0.f);
+  { MeshSlotsComp ms; ms.materials = {"", ""}; ed.scene.world().add<MeshSlotsComp>(e, ms); }
+  ed.selected = e;
+  auto hooks = inspectorHooks(ed);
+  check(bool(hooks.assignShaderGraphToSlot), "sg-slot: hook assignShaderGraphToSlot conectado");
+  if (hooks.assignShaderGraphToSlot) hooks.assignShaderGraphToSlot(1, sgRel);
+  const auto* ms = ed.scene.world().get<MeshSlotsComp>(e);
+  const auto* mr = ed.scene.world().get<MeshRenderer>(e);
+  check(ms && ms->materials.size() == 2 && ms->materials[1] == "slot_fx" && ms->materials[0].empty() && mr && mr->materialName()[0] == '\0',
+        "sg-slot: atribui material ao slot 1 sem alterar slot 0 ou material principal");
+  material_asset::MaterialAsset reloaded;
+  check(material_asset::load((matDir / "slot_fx.json").string(), reloaded, err) &&
+        reloaded.shaderGraph == sgRel && std::fabs(reloaded.roughness - 0.25f) < 0.001f,
+        "sg-slot: vincula shaderGraph preservando roughness existente");
+  std::string sgBody;
+  { std::ifstream f(sgFile, std::ios::binary); sgBody.assign((std::istreambuf_iterator<char>(f)), {}); }
+  check(sgBody.find("\"nodes\"") != std::string::npos, "sg-slot: .shadernodes.json nao e sobrescrito");
+  ed.selected = prevSel;
+  ed.scene.world().destroy(e);
+  fs::remove(sgFile, ec);
+  fs::remove(matDir / "slot_fx.json", ec);
+  ed.materials.invalidate();
+}
+
+}  // namespace
 
 void selfTestContent(SelfTestContext& t) {
   const SelfTestCheck& check = t.check;
@@ -432,6 +528,8 @@ void selfTestContent(SelfTestContext& t) {
           "sprite software: uvTiling/uvOffset crops spritesheet cell");
   }
   runSpriteDocumentChecks(ed, check);
+  runShaderGraphMaterialChecks(t);
+  runShaderGraphSlotChecks(t);
 }
 
 } // namespace editor

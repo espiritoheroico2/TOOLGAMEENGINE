@@ -8,35 +8,35 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 
 | Medida | Valor |
 |---|---:|
-| **Bugs identificados** | **347** |
-| **Bugs corrigidos** | **268** (77,2%) |
+| **Bugs identificados** | **355** |
+| **Bugs corrigidos** | **300** (84,5%) |
 | Corrigidos em parte | 8 |
-| Abertos | 59 |
+| Abertos | 35 |
 | Antigos, a reconferir | 12 |
 | Suspeitas sem prova (fora da conta) | 12 |
-| **Taxa de ocorrência por dia de trabalho** | **8,5** (41 dias com commit) |
-| **Taxa de ocorrência a cada 100 commits** | **108,1** (321 commits) |
+| **Taxa de ocorrência por dia de trabalho** | **8,5** (42 dias com commit) |
+| **Taxa de ocorrência a cada 100 commits** | **110,2** (322 commits) |
 
 ### Por área
 
 | Área | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
-| Editor e UI | 92 | 80 | 1 | 10 | 1 | 87,0% |
+| Editor e UI | 96 | 89 | 1 | 5 | 1 | 92,7% |
 | Render | 70 | 57 | 2 | 5 | 6 | 81,4% |
-| Física | 40 | 31 | 1 | 8 | 0 | 77,5% |
-| Scripts e Narrative | 34 | 13 | 0 | 21 | 0 | 38,2% |
-| Cena e arquivos | 32 | 27 | 1 | 4 | 0 | 84,4% |
-| Testes e build | 29 | 22 | 1 | 4 | 2 | 75,9% |
-| Light Prism e RT | 22 | 15 | 2 | 3 | 2 | 68,2% |
+| Física | 40 | 36 | 1 | 3 | 0 | 90,0% |
+| Scripts e Narrative | 34 | 23 | 0 | 11 | 0 | 67,6% |
+| Cena e arquivos | 34 | 29 | 1 | 4 | 0 | 85,3% |
+| Testes e build | 29 | 23 | 1 | 3 | 2 | 79,3% |
+| Light Prism e RT | 23 | 17 | 2 | 2 | 2 | 73,9% |
 | Partículas | 7 | 6 | 0 | 0 | 1 | 85,7% |
-| Sprite Editor | 4 | 3 | 0 | 1 | 0 | 75,0% |
+| Sprite Editor | 4 | 4 | 0 | 0 | 0 | 100,0% |
 | Editor | 4 | 4 | 0 | 0 | 0 | 100,0% |
 | Exportação | 3 | 1 | 0 | 2 | 0 | 33,3% |
 | Importação | 3 | 3 | 0 | 0 | 0 | 100,0% |
+| Animação | 2 | 2 | 0 | 0 | 0 | 100,0% |
 | Canvas | 2 | 2 | 0 | 0 | 0 | 100,0% |
 | Física 2D | 1 | 1 | 0 | 0 | 0 | 100,0% |
-| Animação | 1 | 1 | 0 | 0 | 0 | 100,0% |
-| Mesh Editor | 1 | 0 | 0 | 1 | 0 | 0,0% |
+| Mesh Editor | 1 | 1 | 0 | 0 | 0 | 100,0% |
 | Jogos 2D | 1 | 1 | 0 | 0 | 0 | 100,0% |
 | Som | 1 | 1 | 0 | 0 | 0 | 100,0% |
 
@@ -45,7 +45,7 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Período | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
 | Versões 0.4 a 1.0 | 98 | 82 | 5 | 0 | 11 | 83,7% |
-| 2026-12 | 249 | 186 | 3 | 59 | 1 | 74,7% |
+| 2026-12 | 257 | 218 | 3 | 35 | 1 | 84,8% |
 
 <!-- numeros: fim -->
 
@@ -75,22 +75,22 @@ python tools/docs/bugcout.py
 
 | Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
 |---|---|---|---|---|---|
-| BUG-279 | 2026-12-24 | Física | Um colisor com medida inválida (NaN) faz o corpo atravessar o chão sem nenhum aviso. | Aberto | [Processo 005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md) |
-| BUG-280 | 2026-12-24 | Light Prism e RT | Com Scene e Game abertas, o limite de luzes por região da tela nunca se ajusta. | Aberto | [Processo 007](../processos/007_LIGHT_PRISM.md) |
+| BUG-279 | 2026-12-24 | Física | Um colisor com medida inválida (NaN) faz o corpo atravessar o chão sem nenhum aviso. | Corrigido | [Processo 039](../processos/039_BUGCOUT_NEWTOON_MESH_SPRITE.md) |
+| BUG-280 | 2026-12-24 | Light Prism e RT | Com Scene e Game abertas, o limite de luzes por região da tela nunca se ajusta. | Corrigido | [Processo 007](../processos/007_LIGHT_PRISM.md) |
 | BUG-288 | 2026-12-24 | Scripts e Narrative | Fora do MCP, a janela de script do objeto e o Play com script novo travam o editor por alguns segundos enquanto compilam. | Aberto | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
 | BUG-298 | 2026-12-24 | Cena e arquivos | Ao fechar o editor, se salvar a cena falhar, o aviso só aparece no log e o editor fecha. | Corrigido | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
-| BUG-299 | 2026-12-24 | Editor e UI | Falha ao gravar as configurações do editor não avisa ninguém. | Aberto | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
+| BUG-299 | 2026-12-24 | Editor e UI | Falha ao gravar as configurações do editor não avisa ninguém. | Corrigido | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
 | BUG-300 | 2026-12-24 | Cena e arquivos | Renomear um arquivo perde as ligações de normal map, script, Animator, Rig, Canvas e das texturas dentro dos materiais. | Aberto | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
 | BUG-301 | 2026-12-24 | Cena e arquivos | Renomear um material solta os objetos que o usavam. | Aberto | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
-| BUG-302 | 2026-12-24 | Editor e UI | O botão "Assign" da janela Assets só põe o arquivo na lista da cena; a dica diz que ele vai para o objeto selecionado. | Aberto | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
+| BUG-302 | 2026-12-24 | Editor e UI | O botão "Assign" da janela Assets só põe o arquivo na lista da cena; a dica diz que ele vai para o objeto selecionado. | Corrigido | [Processo 041](../processos/041_PAINTER_SCENES_E_ASSETS_ASSIGN.md) |
 | BUG-303 | 2026-12-24 | Editor e UI | Duplicar `Hero.tool.cpp` ou `Main.scene.json` na janela Assets estraga a extensão, e a cópia deixa de ser script ou cena. | Aberto | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
-| BUG-304 | 2026-12-24 | Scripts e Narrative | `obj.create` sem posição põe câmera e luz na origem, e não onde o menu Criar põe. | Aberto | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
+| BUG-304 | 2026-12-24 | Scripts e Narrative | `obj.create` sem posição põe câmera e luz na origem, e não onde o menu Criar põe. | Corrigido | [Processo 042](../processos/042_FLOW_OBJETOS_SCRIPTS_E_COPIAS.md) |
 | BUG-305 | 2026-12-24 | Editor e UI | A ajuda diz que dá para arrastar arquivo para os campos do Inspector, mas os campos não aceitam. | Aberto | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
-| BUG-306 | 2026-12-24 | Física | Objeto desativado durante o Play continua com o corpo físico: some da tela e ainda bate nos outros. | Aberto | [Processo 009](../processos/009_EDITOR_PLAY.md) |
-| BUG-307 | 2026-12-24 | Física | Objeto que começa desativado e é ativado no Play fica sem corpo físico, Animator e Rig. | Aberto | [Processo 009](../processos/009_EDITOR_PLAY.md) |
-| BUG-308 | 2026-12-24 | Física | Em tela dividida, o raio de simulação e o detalhe da colisão seguem só a primeira câmera. | Aberto | [Processo 009](../processos/009_EDITOR_PLAY.md) |
-| BUG-309 | 2026-12-24 | Scripts e Narrative | As variáveis do jogo continuam com o último valor depois do Stop. | Aberto | [Processo 009](../processos/009_EDITOR_PLAY.md) |
-| BUG-310 | 2026-12-24 | Scripts e Narrative | Animator com arquivo ilegível é ignorado no Play sem nenhum aviso. | Aberto | [Processo 009](../processos/009_EDITOR_PLAY.md) |
+| BUG-306 | 2026-12-24 | Física | Objeto desativado durante o Play continua com o corpo físico: some da tela e ainda bate nos outros. | Corrigido | [Processo 009](../processos/009_EDITOR_PLAY.md) |
+| BUG-307 | 2026-12-24 | Física | Objeto que começa desativado e é ativado no Play fica sem corpo físico, Animator e Rig. | Corrigido | [Processo 009](../processos/009_EDITOR_PLAY.md) |
+| BUG-308 | 2026-12-24 | Física | Em tela dividida, o raio de simulação e o detalhe da colisão seguem só a primeira câmera. | Corrigido | [Processo 009](../processos/009_EDITOR_PLAY.md) |
+| BUG-309 | 2026-12-24 | Scripts e Narrative | As variáveis do jogo continuam com o último valor depois do Stop. | Corrigido | [Processo 009](../processos/009_EDITOR_PLAY.md) |
+| BUG-310 | 2026-12-24 | Scripts e Narrative | Animator com arquivo ilegível é ignorado no Play sem nenhum aviso. | Corrigido | [Processo 009](../processos/009_EDITOR_PLAY.md) |
 | BUG-311 | 2026-12-24 | Cena e arquivos | Caminho de Narrative ou de código da cena com mais de 160 letras é apagado ao abrir, sem aviso. | Corrigido | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
 | BUG-312 | 2026-12-24 | Cena e arquivos | O editor grava cena maior que 8 MB, mas não consegue abri-la de volta. | Corrigido | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
 | BUG-314 | 2026-12-24 | Cena e arquivos | Depois do Stop, a ordem dos objetos na cena salva se inverte. Nada se perde, mas o arquivo muda sem motivo. | Aberto | [Changelog](CHANGELOG.md) |
@@ -111,24 +111,24 @@ python tools/docs/bugcout.py
 | BUG-013 | 2026-12-24 | Render | Com mapas de sombra e sombra por raio ligados juntos, a sombra das luzes pontuais escurece duas vezes. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
 | BUG-014 | 2026-12-24 | Render | A sombra por raio ignora a opção de cada luz de não projetar sombra. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
 | BUG-015 | 2026-12-24 | Render | A sombra por raio considera só as 32 primeiras luzes, e não as mais importantes. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
-| BUG-017 | 2026-12-24 | Editor e UI | Um texto com {nome} dentro de entradas de inventário, lista ou menu do Canvas não mostra o valor da variável. | Aberto | [Flow 001](../flow/001_CANVAS_E_NARRATIVE_NO_CODIGO.md) |
+| BUG-017 | 2026-12-24 | Editor e UI | Um texto com {nome} dentro de entradas de inventário, lista ou menu do Canvas não mostra o valor da variável. | Corrigido | [Processo 040](../processos/040_FLOW_CANVAS_E_NARRATIVE_SCRIPTS.md) |
 | BUG-018 | 2026-12-24 | Scripts e Narrative | Um script preso em laço infinito obriga a fechar o editor. | Aberto | [Plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) |
 | BUG-019 | 2026-12-24 | Scripts e Narrative | Objetos com o mesmo script dividem as variáveis static, e um altera a vida do outro. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
-| BUG-020 | 2026-12-24 | Scripts e Narrative | Com nomes repetidos, o comando do script no próprio objeto acerta outro objeto. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
-| BUG-021 | 2026-12-24 | Scripts e Narrative | Comando dado a um objeto criado no mesmo quadro é descartado. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| BUG-020 | 2026-12-24 | Scripts e Narrative | Com nomes repetidos, o comando do script no próprio objeto acerta outro objeto. | Corrigido | [Processo 042](../processos/042_FLOW_OBJETOS_SCRIPTS_E_COPIAS.md) |
+| BUG-021 | 2026-12-24 | Scripts e Narrative | Comando dado a um objeto criado no mesmo quadro é descartado. | Corrigido | [Processo 042](../processos/042_FLOW_OBJETOS_SCRIPTS_E_COPIAS.md) |
 | BUG-022 | 2026-12-24 | Scripts e Narrative | Buscar objeto por nome fica muito lento em cenas com muitos objetos. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
-| BUG-023 | 2026-12-24 | Scripts e Narrative | Apagar ou copiar com nome errado no script não mostra aviso. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
-| BUG-024 | 2026-12-24 | Scripts e Narrative | O tempo lido pelo script não volta a zero a cada Play. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| BUG-023 | 2026-12-24 | Scripts e Narrative | Apagar ou copiar com nome errado no script não mostra aviso. | Corrigido | [Processo 042](../processos/042_FLOW_OBJETOS_SCRIPTS_E_COPIAS.md) |
+| BUG-024 | 2026-12-24 | Scripts e Narrative | O tempo lido pelo script não volta a zero a cada Play. | Corrigido | [Processo 042](../processos/042_FLOW_OBJETOS_SCRIPTS_E_COPIAS.md) |
 | BUG-025 | 2026-12-24 | Scripts e Narrative | O exemplo da Help faz objetos com índices distantes 256 dividirem o mesmo estado. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
-| BUG-026 | 2026-12-24 | Scripts e Narrative | A cópia de um modelo desativado nasce desativada, o que impede usar um molde escondido. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| BUG-026 | 2026-12-24 | Scripts e Narrative | A cópia de um modelo desativado nasce desativada, o que impede usar um molde escondido. | Corrigido | [Processo 042](../processos/042_FLOW_OBJETOS_SCRIPTS_E_COPIAS.md) |
 | BUG-027 | 2026-12-24 | Scripts e Narrative | Cada cópia criada durante o jogo grava e apaga um arquivo de script no disco. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
 | BUG-028 | 2026-12-24 | Scripts e Narrative | O Play recusa blocos que o editor oferece, e 16 das 30 amostras do Narrative são rejeitadas. | Aberto | [Flow 003](../flow/003_NARRATIVE_BLOCOS_QUE_NAO_RODAM.md) |
 | BUG-029 | 2026-12-24 | Scripts e Narrative | As outras 14 amostras do Narrative rodam sem executar nenhuma ação. | Aberto | [Flow 003](../flow/003_NARRATIVE_BLOCOS_QUE_NAO_RODAM.md) |
 | BUG-030 | 2026-12-24 | Scripts e Narrative | O C++ gerado ao salvar o grafo do Narrative não compila em 12 das 30 amostras. | Aberto | [Flow 003](../flow/003_NARRATIVE_BLOCOS_QUE_NAO_RODAM.md) |
 | BUG-031 | 2026-12-24 | Scripts e Narrative | Vários blocos, no C++ gerado, só escrevem uma linha de log em vez de agir. | Aberto | [Flow 003](../flow/003_NARRATIVE_BLOCOS_QUE_NAO_RODAM.md) |
-| BUG-032 | 2026-12-24 | Scripts e Narrative | O clique de um botão do Canvas não chega ao script. | Aberto | [Flow 001](../flow/001_CANVAS_E_NARRATIVE_NO_CODIGO.md) |
-| BUG-033 | 2026-12-24 | Scripts e Narrative | O evento emitido por um bloco do Narrative não chega ao script. | Aberto | [Flow 001](../flow/001_CANVAS_E_NARRATIVE_NO_CODIGO.md) |
-| BUG-034 | 2026-12-23 | Editor e UI | No painel Cenas, os botões "Apagar", "Recarregar" e "Guardar" apareciam cortados na largura padrão. | Aberto | [CHANGELOG](CHANGELOG.md) |
+| BUG-032 | 2026-12-24 | Scripts e Narrative | O clique de um botão do Canvas não chega ao script. | Corrigido | [Processo 040](../processos/040_FLOW_CANVAS_E_NARRATIVE_SCRIPTS.md) |
+| BUG-033 | 2026-12-24 | Scripts e Narrative | O evento emitido por um bloco do Narrative não chega ao script. | Corrigido | [Processo 040](../processos/040_FLOW_CANVAS_E_NARRATIVE_SCRIPTS.md) |
+| BUG-034 | 2026-12-23 | Editor e UI | No painel Cenas, os botões "Apagar", "Recarregar" e "Guardar" apareciam cortados na largura padrão. | Corrigido | [Processo 041](../processos/041_PAINTER_SCENES_E_ASSETS_ASSIGN.md) |
 | BUG-035 | 2026-12-23 | Light Prism e RT | Os modos de depuração "Irradiance" e "Probe State" mostravam só a posição das sondas, com cor fixa. | Aberto | [CHANGELOG](CHANGELOG.md) |
 | BUG-036 | 2026-12-23 | Editor e UI | No Mesh Editor, o UV Checker só acendia o botão, sem efeito. | Aberto | [CHANGELOG](CHANGELOG.md) |
 | BUG-037 | 2026-12-23 | Editor e UI | No Mesh Editor, o pivô "Cursor 3D" era sempre a origem. | Aberto | [CHANGELOG](CHANGELOG.md) |
@@ -138,7 +138,7 @@ python tools/docs/bugcout.py
 | BUG-041 | 2026-12-23 | Física | Mudar a escala de um objeto por script não muda o colisor. | Aberto | [Plano 04](../planos/04_PLANO_ECS_FISICA_E_ESCALA.md) |
 | BUG-042 | 2026-12-23 | Física | Objeto criado por cópia durante o jogo não tem corpo físico. | Aberto | [Plano 04](../planos/04_PLANO_ECS_FISICA_E_ESCALA.md) |
 | BUG-043 | 2026-12-23 | Física | Os blocos de voxel não acompanham o movimento feito por script. | Aberto | [Plano 04](../planos/04_PLANO_ECS_FISICA_E_ESCALA.md) |
-| BUG-044 | 2026-12-23 | Editor e UI | Desfazer o Apply Transform devolve a malha, mas não a posição, rotação e escala do objeto. | Aberto | [Processo 002](../processos/002_MESH_EDITOR_FLUXO.md) |
+| BUG-044 | 2026-12-23 | Editor e UI | Desfazer o Apply Transform devolve a malha, mas não a posição, rotação e escala do objeto. | Corrigido | [Processo 043](../processos/043_PAINTER_INSPECTOR_DROP_E_MESH_EDITOR.md) |
 | BUG-045 | 2026-12-23 | Editor e UI | Se outro programa mudar a imagem enquanto há pintura guardada, salvar apaga essa mudança sem aviso. | Corrigido | [Plano 09](../planos/09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) |
 | BUG-046 | 2026-12-23 | Cena e arquivos | Animação: o pivô gravado em cada recorte é ignorado no Play e o personagem treme. | Aberto | [Plano 10](../planos/10_PLANO_ANIMACAO.md) |
 | BUG-047 | 2026-12-23 | Exportação | Exportar o jogo trava a janela do editor. | Aberto | [Plano 05](../planos/05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) |
@@ -152,7 +152,7 @@ python tools/docs/bugcout.py
 | BUG-055 | 0.7.19-beta | Testes e build | O teste de ECS com muitas esferas derrubava o editor, e a causa não foi reproduzida nem confirmada. | Parcial | [CHANGELOG](CHANGELOG.md) |
 | BUG-056 | 0.7.18-beta | Light Prism e RT | Scene e Game apagavam o mapa de sombra uma da outra; na CPU foi corrigido, na GPU ele ainda é compartilhado. | Parcial | [CHANGELOG](CHANGELOG.md) |
 | BUG-057 | 2026-12-13 | Testes e build | O teste isolado da grade de sondas da Light Prism falhava. | Aberto | [Processo 007](../processos/007_LIGHT_PRISM.md) |
-| BUG-058 | 2026-12-13 | Testes e build | O teste isolado de dois níveis da Light Prism falhava. | Aberto | [Processo 007](../processos/007_LIGHT_PRISM.md) |
+| BUG-058 | 2026-12-13 | Testes e build | O teste isolado de dois níveis da Light Prism falhava. | Corrigido | [Processo 007](../processos/007_LIGHT_PRISM.md) |
 
 ## 5. Antigos, a reconferir
 
@@ -176,6 +176,14 @@ python tools/docs/bugcout.py
 | Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
 |---|---|---|---|---|---|
 | BUG-016 | 2026-12-24 | Editor e UI | O objeto selecionado fica 25% mais claro mesmo com o contorno de seleção desligado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-348 | 2026-12-26 | Editor e UI | Dropdown longo no Inspector ou Settings que se estende sobre outra janela fechava ao clicar na última opção. | Corrigido | [Processo 033](../processos/033_PAINTER_DROPDOWN_E_FULLSCREEN.md) |
+| BUG-349 | 2026-12-26 | Editor e UI | O botão Fullscreen iniciava o Play automaticamente em vez de armar tela cheia para o próximo Play. | Corrigido | [Processo 033](../processos/033_PAINTER_DROPDOWN_E_FULLSCREEN.md) |
+| BUG-350 | 2026-12-26 | Cena e arquivos | Grafos `.shadernodes.json` em `Materials/` colidiam com `MaterialAsset`, podendo ser sobrescritos e impedindo vincular material ao objeto. | Corrigido | [Processo 034](../processos/034_FLOW_SHADER_GRAPH_E_MATERIAIS.md) |
+| BUG-351 | 2026-12-26 | Cena e arquivos | `Theme::save` gravava `editor_theme.json` direto com truncamento sem `.tmp + flush + rename`, e `SaveProject` exibia "Project saved." mesmo quando `saveScene()` falhava. | Corrigido | [Processo 036](../processos/036_CACA_BUGS_PERSISTENCIA_E_RT.md) |
+| BUG-352 | 2026-12-26 | Light Prism e RT | `Bvh.cpp` e `TwoLevel.hpp` podiam estourar a pilha de travessia em árvores degeneradas acima de 128 níveis. | Corrigido | [Processo 007](../processos/007_LIGHT_PRISM.md) / [036](../processos/036_CACA_BUGS_PERSISTENCIA_E_RT.md) |
+| BUG-353 | 2026-12-26 | Editor e UI | Menus de contexto de `Hierarchy` e `Assets` ficavam cortados pelo painel e `routeFramed` registrava janelas flutuantes sempre como `Docked`. | Corrigido | [Processo 037](../processos/037_PAINTER_HIERARCHY_E_ASSETS_POPUPS.md) |
+| BUG-354 | 2026-12-26 | Editor e UI | Arrastar `.shadernodes.json` nos slots de multimaterial (`meshSlotRows`) era ignorado silenciosamente. | Corrigido | [Processo 038](../processos/038_FLOW_SLOTS_SHADERGRAPH_E_ANIM_ENABLED.md) |
+| BUG-355 | 2026-12-26 | Animação | Alterar `AnimatorComp::enabled` ou `RigComp::enabled` para falso durante o Play não pausava a animação/rig. | Corrigido | [Processo 038](../processos/038_FLOW_SLOTS_SHADERGRAPH_E_ANIM_ENABLED.md) |
 | BUG-277 | 2026-12-24 | Física | Virar o volante com o carro parado não mexia as rodas até acelerar. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-278 | 2026-12-24 | Editor e UI | Na SpriteUI, um traço com menos de um pixel, como o hífen, podia sumir. | Corrigido | [Processo 006](../processos/006_SPRITEUI_SEGUNDO_JULGAMENTO.md) |
 | BUG-281 | 2026-12-24 | Cena e arquivos | Pelo MCP ou Console, salvar com o nome de outra cena grava por cima dela sem perguntar. | Corrigido | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
@@ -198,13 +206,13 @@ python tools/docs/bugcout.py
 | BUG-315 | 2026-12-24 | Física | Corpo 2D com "travar rotação" girava ao encostar em outro: o personagem de plataforma tombava de lado. | Corrigido | [Exemplo Plataforma2D](../../samples/Plataforma2D/LEIA-ME.md) |
 | BUG-327 | 2026-12-24 | Editor | Nenhum modelo 3D era reconhecido como modelo na janela Assets: o editor mandava só a extensão para uma função que espera o nome do arquivo. Seis verificações do autoteste do Play acusavam. | Corrigido | [Changelog](CHANGELOG.md) |
 | BUG-328 | 2026-12-24 | Render | Linha clara em volta de sprites recortados: a cor guardada nos pontos invisíveis (branca, em muitas folhas) entrava na suavização e na imagem reduzida. | Corrigido | [Plano 21](../planos/21_EXECUCAO.md) |
-| BUG-329 | 2026-12-24 | Mesh Editor | Exportar OBJ ou glTF grava sempre no mesmo arquivo, por cima do anterior, sem avisar. | Aberto | [Flow](../flow/008_AJUDA_2D_E_EDITORES.md) |
-| BUG-330 | 2026-12-24 | Sprite Editor | Sem um objeto Sprite selecionado, Cols, Rows e os nove pivôs não fazem nada e não avisam. | Aberto | [Flow](../flow/008_AJUDA_2D_E_EDITORES.md) |
+| BUG-329 | 2026-12-24 | Mesh Editor | Exportar OBJ ou glTF grava sempre no mesmo arquivo, por cima do anterior, sem avisar. | Corrigido | [Processo 039](../processos/039_BUGCOUT_NEWTOON_MESH_SPRITE.md) |
+| BUG-330 | 2026-12-24 | Sprite Editor | Sem um objeto Sprite selecionado, Cols, Rows e os nove pivôs não fazem nada e não avisam. | Corrigido | [Processo 039](../processos/039_BUGCOUT_NEWTOON_MESH_SPRITE.md) |
 | BUG-331 | 2026-12-24 | Editor | A dica do botão do Canvas dizia que o clique vai para os scripts; ele vai para o Controlador Narrativo. | Corrigido | [Flow](../flow/008_AJUDA_2D_E_EDITORES.md) |
 | BUG-332 | 2026-12-24 | Editor e UI | No Sprite Editor, escolher o pivô "embaixo" punha o ponto na cabeça do boneco na cena: a folha conta de cima para baixo e a cena, ao contrário. | Corrigido | [Plano 21](../planos/21_EXECUCAO.md) |
 | BUG-333 | 2026-12-24 | Editor e UI | Renomear uma imagem na janela Assets deixava para trás o arquivo dos recortes: cortes e animações sumiam do sprite. | Corrigido | [Plano 21](../planos/21_EXECUCAO.md) |
 | BUG-334 | 2026-12-24 | Física | Objeto 2D desativado durante o jogo sumia da tela, mas continuava sólido. | Corrigido | [Plano 21](../planos/21_EXECUCAO.md) |
-| BUG-335 | 2026-12-24 | Física | Objeto 3D desativado durante o jogo some da tela, mas o corpo continua sólido e caindo. | Aberto | [Plano 21](../planos/21_EXECUCAO.md) |
+| BUG-335 | 2026-12-24 | Física | Objeto 3D desativado durante o jogo some da tela, mas o corpo continua sólido e caindo. | Corrigido | [Processo 009](../processos/009_EDITOR_PLAY.md) |
 | BUG-336 | 2026-12-24 | Física | A Tool "On Collision" não funcionava em corpo 2D, e os avisos de contato 2D se acumulavam na memória. | Corrigido | [Plano 21](../planos/21_EXECUCAO.md) |
 | BUG-337 | 2026-12-24 | Editor e UI | No Sprite Editor, com a janela de 1280x720 ou menor, botões da barra de cima ficam um sobre o outro ou somem. | Corrigido | [Painter](../painter/001_SPRITE_EDITOR.md) |
 | BUG-338 | 2026-12-24 | Cena e arquivos | Duplicar um objeto perde as etiquetas, a sonda de luz, a janela de luz, o espelho plano e o ajuste de pele (SSS). | Corrigido | [Plano 22](../planos/22_PLANO_ECS.md) |
@@ -303,30 +311,30 @@ python tools/docs/bugcout.py
 | BUG-141 | 2026-12-23 | Física | No carro, a direção positiva virava para a esquerda. | Corrigido | [Processo 005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md) |
 | BUG-142 | 2026-12-23 | Física | O carro e o chão dinâmico não entravam em repouso juntos. | Corrigido | [Processo 005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md) |
 | BUG-143 | 2026-12-23 | Física | O carro capotava sozinho em curva rápida no chão plano. | Corrigido | [Processo 005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md) |
-| BUG-144 | 2026-12-23 | Editor e UI | Depois de uma operação que muda a malha, a seleção antiga apontava para os elementos errados. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
-| BUG-145 | 2026-12-23 | Editor e UI | Depois de editar a malha, os materiais trocavam de face. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
-| BUG-146 | 2026-12-23 | Editor e UI | O Loop Cut cortava sempre no meio do eixo vertical e ignorava a seleção. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
-| BUG-147 | 2026-12-23 | Editor e UI | No modo de aresta, Delete apagava as faces selecionadas em vez das da aresta. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
-| BUG-148 | 2026-12-23 | Editor e UI | Link, More e Less só funcionavam na seleção de vértices. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
-| BUG-149 | 2026-12-23 | Editor e UI | Ao reabrir a malha, um triângulo sem área era descartado e surgia uma fresta. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
-| BUG-150 | 2026-12-23 | Editor e UI | Logo após uma operação de malha, o clique seguinte era ignorado. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
-| BUG-151 | 2026-12-23 | Editor e UI | A seleção de uma face podia se perder no primeiro arrasto depois de reler a malha. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
-| BUG-152 | 2026-12-23 | Editor e UI | Editar um objeto com edição pendente em outro apagava a seleção. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
-| BUG-153 | 2026-12-23 | Testes e build | Uma mudança nos arquivos do Mesh Editor criou um ciclo de includes. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
+| BUG-144 | 2026-12-23 | Editor e UI | Depois de uma operação que muda a malha, a seleção antiga apontava para os elementos errados. | Corrigido | [Processo 001](../finalizados/001_MESH_EDITOR.md) |
+| BUG-145 | 2026-12-23 | Editor e UI | Depois de editar a malha, os materiais trocavam de face. | Corrigido | [Processo 001](../finalizados/001_MESH_EDITOR.md) |
+| BUG-146 | 2026-12-23 | Editor e UI | O Loop Cut cortava sempre no meio do eixo vertical e ignorava a seleção. | Corrigido | [Processo 001](../finalizados/001_MESH_EDITOR.md) |
+| BUG-147 | 2026-12-23 | Editor e UI | No modo de aresta, Delete apagava as faces selecionadas em vez das da aresta. | Corrigido | [Processo 001](../finalizados/001_MESH_EDITOR.md) |
+| BUG-148 | 2026-12-23 | Editor e UI | Link, More e Less só funcionavam na seleção de vértices. | Corrigido | [Processo 001](../finalizados/001_MESH_EDITOR.md) |
+| BUG-149 | 2026-12-23 | Editor e UI | Ao reabrir a malha, um triângulo sem área era descartado e surgia uma fresta. | Corrigido | [Processo 001](../finalizados/001_MESH_EDITOR.md) |
+| BUG-150 | 2026-12-23 | Editor e UI | Logo após uma operação de malha, o clique seguinte era ignorado. | Corrigido | [Processo 001](../finalizados/001_MESH_EDITOR.md) |
+| BUG-151 | 2026-12-23 | Editor e UI | A seleção de uma face podia se perder no primeiro arrasto depois de reler a malha. | Corrigido | [Processo 001](../finalizados/001_MESH_EDITOR.md) |
+| BUG-152 | 2026-12-23 | Editor e UI | Editar um objeto com edição pendente em outro apagava a seleção. | Corrigido | [Processo 001](../finalizados/001_MESH_EDITOR.md) |
+| BUG-153 | 2026-12-23 | Testes e build | Uma mudança nos arquivos do Mesh Editor criou um ciclo de includes. | Corrigido | [Processo 001](../finalizados/001_MESH_EDITOR.md) |
 | BUG-154 | 2026-12-22 | Testes e build | O teste de GPU no OpenGL falhava. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-155 | 2026-12-22 | Light Prism e RT | O ray tracing destruía estruturas ainda em uso quando a cena crescia. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-156 | 2026-12-22 | Editor e UI | Limpar a seleção não atualizava a árvore da Hierarchy. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-157 | 2026-12-22 | Partículas | Os modelos de fumaça e fogo tinham a turbulência duplicada. | Corrigido | [CHANGELOG](CHANGELOG.md) |
-| BUG-158 | 2026-12-22 | Render | No OpenGL, texturas, filtros e lotes com milhares de desenhos saíam errados. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
-| BUG-159 | 2026-12-22 | Render | A cor do material sem iluminação saía lavada, o que desbotava os sprites. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
-| BUG-160 | 2026-12-22 | Render | No Vulkan com placa AMD o dispositivo gráfico se perdia e o editor caía. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
-| BUG-161 | 2026-12-22 | Render | No Vulkan, o primeiro uso da imagem da janela não esperava a sincronização correta. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
-| BUG-162 | 2026-12-22 | Render | O tempo de GPU mostrado no editor contava só o quadro barato e aparecia bem menor que o real. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
-| BUG-163 | 2026-12-22 | Light Prism e RT | No D3D12 as sondas de iluminação global morriam ao ar livre. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
-| BUG-164 | 2026-12-22 | Light Prism e RT | A iluminação global perdia força perto do piso. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
-| BUG-165 | 2026-12-22 | Light Prism e RT | A iluminação global fazia chamadas gráficas inválidas (fim de etapa sem começo). | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
-| BUG-166 | 2026-12-22 | Editor e UI | O texto da interface às vezes mantinha medidas antigas depois de recarregar a fonte. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
-| BUG-167 | 2026-12-22 | Testes e build | O autoteste caía porque o atlas de texto não era carregado. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-158 | 2026-12-22 | Render | No OpenGL, texturas, filtros e lotes com milhares de desenhos saíam errados. | Corrigido | [Plano 12](../finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-159 | 2026-12-22 | Render | A cor do material sem iluminação saía lavada, o que desbotava os sprites. | Corrigido | [Plano 12](../finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-160 | 2026-12-22 | Render | No Vulkan com placa AMD o dispositivo gráfico se perdia e o editor caía. | Corrigido | [Plano 12](../finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-161 | 2026-12-22 | Render | No Vulkan, o primeiro uso da imagem da janela não esperava a sincronização correta. | Corrigido | [Plano 12](../finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-162 | 2026-12-22 | Render | O tempo de GPU mostrado no editor contava só o quadro barato e aparecia bem menor que o real. | Corrigido | [Plano 12](../finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-163 | 2026-12-22 | Light Prism e RT | No D3D12 as sondas de iluminação global morriam ao ar livre. | Corrigido | [Plano 12](../finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-164 | 2026-12-22 | Light Prism e RT | A iluminação global perdia força perto do piso. | Corrigido | [Plano 12](../finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-165 | 2026-12-22 | Light Prism e RT | A iluminação global fazia chamadas gráficas inválidas (fim de etapa sem começo). | Corrigido | [Plano 12](../finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-166 | 2026-12-22 | Editor e UI | O texto da interface às vezes mantinha medidas antigas depois de recarregar a fonte. | Corrigido | [Plano 12](../finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-167 | 2026-12-22 | Testes e build | O autoteste caía porque o atlas de texto não era carregado. | Corrigido | [Plano 12](../finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
 | BUG-168 | 2026-12-14 | Editor e UI | O editor dava travadinhas ao arrastar objetos. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-169 | 2026-12-14 | Editor e UI | Painéis diferentes do editor mostravam valores de FPS diferentes. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-170 | 2026-12-14 | Light Prism e RT | A iluminação global mostrava losangos e vincos a 45 graus. | Corrigido | [CHANGELOG](CHANGELOG.md) |

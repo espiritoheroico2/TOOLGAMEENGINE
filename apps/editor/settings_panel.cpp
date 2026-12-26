@@ -26,8 +26,44 @@ bool SettingsPanel::overlayOpen() const {
     return false;
 }
 
+sui::Box SettingsPanel::popupBox() const {
+    if (!visible_) return {};
+    if (colorPopup_.isOpen()) {
+        const SU::Rect& b = colorPopup_.box();
+        return {rect_.x + b.position.x, rect_.y + b.position.y, b.size.x, b.size.y};
+    }
+    for (const Elm::Dropdown* dd : allDropdowns()) {
+        if (dd->control.open) {
+            const SU::Rect b = dd->Popup();
+            return {rect_.x + b.position.x, rect_.y + b.position.y, b.size.x, b.size.y};
+        }
+    }
+    for (const auto& pool : formPool_)
+        for (const auto& s : pool)
+            if (s->kind == settings_form::RowKind::Dropdown && s->dropdown.control.open) {
+                const SU::Rect b = s->dropdown.Popup();
+                return {rect_.x + b.position.x, rect_.y + b.position.y, b.size.x, b.size.y};
+            }
+    return {};
+}
+
+bool SettingsPanel::pointInOpenPopup(float x, float y) const {
+    if (!visible_) return false;
+    const SU::Vec2 p{x - rect_.x, y - rect_.y};
+    if (colorPopup_.isOpen() && (colorPopup_.contains(p) || colorPopup_.dragging())) return true;
+    for (const Elm::Dropdown* dd : allDropdowns()) {
+        if (dd->control.open && contains(dd->Popup(), p)) return true;
+    }
+    for (const auto& pool : formPool_)
+        for (const auto& s : pool)
+            if (s->kind == settings_form::RowKind::Dropdown && s->dropdown.control.open && contains(s->dropdown.Popup(), p))
+                return true;
+    return false;
+}
+
 bool SettingsPanel::handleEvent(const SDL_Event& e) {
-    if (chrome_.handleEvent(e)) return true;
+    // Popup que fez flip para cima sobre a barra de titulo tem prioridade sobre a moldura.
+    if (!(visible_ && overlayOpen()) && chrome_.handleEvent(e)) return true;
     if (!visible_) return false;
     switch (e.type) {
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -60,14 +96,15 @@ bool SettingsPanel::handleEvent(const SDL_Event& e) {
             // Up dentro do painel segue o caminho normal (cabecalhos, paletas, controles) mesmo com a captura aberta:
             // a captura so muda o caso de soltar fora. Soltar fora solta os controles sem disparar cliques.
             {
+                const bool onPopup = pointInOpenPopup(e.button.x, e.button.y);
                 const bool hadCapture = capture_.up();
-                if (hadCapture && !inside(e.button.x, e.button.y)) {
+                if (hadCapture && !inside(e.button.x, e.button.y) && !onPopup) {
                     releasePointer(e.button.x, e.button.y);
                     return true;
                 }
                 // Up sem Down anterior dentro do painel (soltura duplicada ou sintetica da guarda do botao) nao e
                 // clique: sem isto o cabecalho de secao abria e fechava na mesma soltura ("o + nao expande").
-                if (!hadCapture) return inside(e.button.x, e.button.y);
+                if (!hadCapture) return inside(e.button.x, e.button.y) || onPopup;
             }
             return pointer(Elm::PointerPhase::Up, e.button.x, e.button.y);
         case SDL_EVENT_MOUSE_MOTION:
@@ -145,11 +182,24 @@ bool SettingsPanel::draw(SDL_Renderer* renderer, sui::Box rect, bool visible, co
     if (open_[kQualityTab]) appendControls(items, paint, false);
     if (open_[kAppearanceTab]) appendAppearance(items, paint);
     appendForm(items, paint);
-    colorPopup_.setLook(colorLook());
-    colorPopup_.append(items, paint, owner, SU::Vec2{rect_.x, rect_.y}, kWindowClip, SU::Rect{{rect_.x, rect_.y}, {rect_.w, rect_.h}});
-    overlay_.appendItems(items, rect_.x, rect_.y, 0.f, rect_.y, bottom, owner, kWindowClip, paint);
-    appendPopups(items, paint);
 
+    packet_ = extractor_.Build(++frameId_, items, nullptr, clips);
+    if (!SR::IsFramePacketValid(packet_)) return true;
+    return sdl_.draw(renderer, packet_);
+}
+
+bool SettingsPanel::drawPopups(SDL_Renderer* renderer) {
+    if (!visible_ || !overlayOpen()) return true;
+    const std::vector<SR::ClipRectGPU> clips{{0.f, 0.f, 8192.f, 8192.f}};
+    const SU::UIHandle owner = sui::handleFor(0);
+    std::vector<SR::UIRenderItem> items;
+    std::uint64_t paint = 1;
+    if (colorPopup_.isOpen()) {
+        colorPopup_.setLook(colorLook());
+        colorPopup_.append(items, paint, owner, SU::Vec2{rect_.x, rect_.y}, 0u, SU::Rect{{0.f, 0.f}, {8192.f, 8192.f}});
+    }
+    overlay_.appendItems(items, rect_.x, rect_.y, 0.f, -1e6f, 1e6f, owner, 0u, paint);
+    appendPopups(items, paint, 0u);
     packet_ = extractor_.Build(++frameId_, items, nullptr, clips);
     if (!SR::IsFramePacketValid(packet_)) return true;
     return sdl_.draw(renderer, packet_);
@@ -661,9 +711,10 @@ void SettingsPanel::popupTexts(const Elm::Dropdown& dd) {
 }
 
 void SettingsPanel::layoutDropdowns() {
-    for (Elm::Dropdown* dd : allDropdownsMutable()) dd->Layout(windowRect());
+    const SU::Rect win = popupWindowRect();
+    for (Elm::Dropdown* dd : allDropdownsMutable()) dd->Layout(win);
     forEachFormSlot([&](FormSlot& s) {
-        if (s.kind == settings_form::RowKind::Dropdown) s.dropdown.Layout(windowRect());
+        if (s.kind == settings_form::RowKind::Dropdown) s.dropdown.Layout(win);
     });
     dropdownPopupTexts();
 }

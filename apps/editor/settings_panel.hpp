@@ -163,6 +163,10 @@ class SettingsPanel {
     [[nodiscard]] bool containsPoint(float x, float y) const { return inside(x, y); }
     // true se ha lista de combo ou seletor de cor aberto: o host suprime o balao para nao ficar por cima da lista.
     [[nodiscard]] bool overlayOpen() const;
+    [[nodiscard]] sui::Box popupBox() const;
+    [[nodiscard]] const Elm::Dropdown& resolutionDropdown() const { return resolution_; }
+    // Desenha listas suspensas e seletor de cor por cima de todas as janelas no fim do quadro.
+    bool drawPopups(SDL_Renderer* renderer);
     SettingsPanel& operator=(const SettingsPanel&) = delete;
 
     // true quando o evento foi da janela (faixa de abas ou, na aba Graficos, o conteudo). Texto e teclas vao so ao
@@ -323,7 +327,16 @@ class SettingsPanel {
         return {{x, y}, {w, h}};
     }
 
-    [[nodiscard]] SU::Rect windowRect() const { return rectOf(0.f, 0.f, rect_.w, rect_.h); }
+    // Viewport SDL em coordenadas locais do painel, com fallback seguro headless.
+    [[nodiscard]] SU::Rect popupWindowRect() const {
+        int winW = 0, winH = 0;
+        if (window_ && SDL_GetWindowSize(window_, &winW, &winH) && winW > 0 && winH > 0) {
+            return {{-rect_.x, -rect_.y}, {static_cast<float>(winW), static_cast<float>(winH)}};
+        }
+        const float w = std::max(rect_.w, 1280.f);
+        const float h = std::max(rect_.h, 720.f);
+        return rectOf(0.f, 0.f, w, h);
+    }
 
     // ---------- Textos dos elementos ----------
     // Texto do valor escolhido dentro de cada combo (a caixa do combo ja foi desenhada pelo elemento).
@@ -526,7 +539,8 @@ class SettingsPanel {
     [[nodiscard]] bool isGraphicsDropdown(const Elm::Dropdown* dd) const { return dd == &resolution_ || dd == &upscale_; }
 
     // Lista aberta de um combo: fundo e linhas com z acima dos controles. Os textos vem de overlay_.
-    void appendPopups(std::vector<SR::UIRenderItem>& items, std::uint64_t& paint);
+    void appendPopups(std::vector<SR::UIRenderItem>& items, std::uint64_t& paint, std::uint32_t clip);
+    [[nodiscard]] bool pointInOpenPopup(float x, float y) const;
 
     // Os builders devolvem posicoes locais da janela, usam o dono do elemento (que so existe numa ElementTree) e
     // NoClipIndex. O extrator recusa dono e recorte invalidos: aqui entram o dono valido, o recorte pedido e a

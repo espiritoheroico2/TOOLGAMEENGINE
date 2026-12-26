@@ -126,7 +126,7 @@ public:
 private:
     // Cores da barra e da lista: da paleta em uso, refeitas a cada quadro (trocar o tema repinta o menu).
     struct Style {
-        SU::Vec4 bar, headerOpen, popup, highlight;
+        SU::Vec4 bar, headerOpen, popup, highlight, toggleOn, toggleOnText, accent;
     };
 
     void refreshStyle() {
@@ -135,6 +135,9 @@ private:
         style_.headerOpen = sui::PaletteColor(t.headerDragging);
         style_.popup = sui::PaletteColor(t.surface);
         style_.highlight = sui::PaletteColor(t.rowSel);
+        style_.toggleOn = sui::PaletteColor(t.toggleOn);
+        style_.toggleOnText = sui::PaletteColor(t.toggleOnText);
+        style_.accent = sui::PaletteColor(t.accent);
     }
 
     struct Button {
@@ -298,9 +301,14 @@ private:
             const float textWidth = canvas_.layout(button.label, kFontSize).size.x;
             const float width = textWidth + 2.0f * kButtonPadding;
             const sui::Box box{x, kButtonInset, width, barHeight_ - 2.0f * kButtonInset};
-            canvas_.addSolid(box.x, box.y, box.w, box.h, theme_.divider, 0.2f);
+            if (button.active) {
+                canvas_.addSolid(box.x, box.y, box.w, box.h, style_.toggleOn, 0.2f);
+                canvas_.addSolid(box.x + 6.0f, box.y + box.h - 2.0f, std::max(0.0f, box.w - 12.0f), 2.0f, style_.accent, 0.21f);
+            } else {
+                canvas_.addSolid(box.x, box.y, box.w, box.h, theme_.divider, 0.2f);
+            }
             canvas_.addText(box.x + kButtonPadding, box.y + (box.h - lineHeight) * 0.5f,
-                            button.label, kFontSize, theme_.text, width);
+                            button.label, kFontSize, button.active ? style_.toggleOnText : theme_.text, width);
             buttons_.push_back(Button{box, button.command});
             x += width + kButtonGap;
         }

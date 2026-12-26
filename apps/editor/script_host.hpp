@@ -137,6 +137,7 @@ public:
   void open(const std::vector<Entry>& list) {
     close();
     open_ = true;
+    now_ = 0.0;   // cada Play comeca com timeNow zerado antes mesmo do primeiro tickScripts
     cmds.clear();
     warned_.clear();
     found.clear();
@@ -220,6 +221,7 @@ public:
     cmds.clear();
     warned_.clear();
     found.clear();
+    now_ = 0.0;   // nao vaza relogio de um Play encerrado para o proximo
     open_ = false;
   }
 

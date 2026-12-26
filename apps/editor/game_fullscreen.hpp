@@ -22,35 +22,43 @@ struct FullscreenFrame {
   double now = 0.0;      // segundos
 };
 
-// O que o host faz depois do update: nada, dar Play, ou avisar que a janela recusou.
-enum class FullscreenAction : std::uint8_t { None, StartPlay, Failed };
+// O que o host faz depois do update: nada, ou avisar que a janela recusou.
+enum class FullscreenAction : std::uint8_t { None, Failed };
 
 class GameFullscreen {
 public:
-  enum class State : std::uint8_t { Off, Entering, On };
+  enum class State : std::uint8_t { Off, Armed, On };
   static constexpr float kEdgePx = 4.f;
   static constexpr float kBarH = 30.f;
   static constexpr double kBarSeconds = 1.5;
 
   [[nodiscard]] State state() const { return state_; }
+  [[nodiscard]] bool armed() const { return state_ == State::Armed; }
   [[nodiscard]] bool on() const { return state_ == State::On; }
   [[nodiscard]] bool barVisible() const { return bar_; }
 
-  void request() {
-    if (state_ != State::Off) return;
-    state_ = State::Entering;
-    askedPlay_ = exit_ = false;
+  // Fora do Play: arma/desarma sem iniciar o Play. Durante o Play: entra ou sai da tela cheia.
+  void toggle() {
+    if (state_ == State::Off) {
+      state_ = State::Armed;
+      exit_ = false;
+    } else if (state_ == State::Armed) {
+      state_ = State::Off;
+      exit_ = false;
+    } else {
+      requestExit();
+    }
   }
   void requestExit() { exit_ = true; }
-  // true: o Esc era da tela cheia e nao segue para o jogo nem para os atalhos.
+  // true: o Esc era da tela cheia ativa (On) e nao segue para o jogo nem para os atalhos.
   bool consumeEsc() {
-    if (state_ == State::Off) return false;
+    if (state_ != State::On) return false;
     exit_ = true;
     return true;
   }
 
   FullscreenAction update(const FullscreenWindow& win, const FullscreenFrame& f) {
-    if (state_ == State::Entering) return enter(win, f);
+    if (state_ == State::Armed) return f.playing ? enter(win, f) : FullscreenAction::None;
     if (state_ != State::On) return FullscreenAction::None;
     if (exit_ || !f.playing || f.scriptError || f.sceneLoads != loads_) {
       off();
@@ -71,11 +79,6 @@ public:
 private:
   FullscreenAction enter(const FullscreenWindow& win, const FullscreenFrame& f) {
     if (exit_) { off(); return FullscreenAction::None; }
-    if (!f.playing) {   // so entra com o Play rodando; se o Play pedido nao comecou, desiste
-      if (askedPlay_) { off(); return FullscreenAction::None; }
-      askedPlay_ = true;
-      return FullscreenAction::StartPlay;
-    }
     win.getSize(w_, h_, maximized_);
     if (!win.setFullscreen(true)) { off(); return FullscreenAction::Failed; }
     state_ = State::On;
@@ -89,7 +92,7 @@ private:
   }
 
   State state_ = State::Off;
-  bool askedPlay_ = false, exit_ = false, bar_ = false, maximized_ = false;
+  bool exit_ = false, bar_ = false, maximized_ = false;
   int w_ = 0, h_ = 0;
   unsigned loads_ = 0;
   double barUntil_ = 0.0;

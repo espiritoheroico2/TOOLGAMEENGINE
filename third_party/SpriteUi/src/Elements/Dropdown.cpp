@@ -30,7 +30,9 @@ std::size_t RowAtPoint(const Dropdown& dropdown, Vec2 point) noexcept {
                         point.y >= list.position.y && point.y <= list.position.y + list.size.y;
     if (!inside) return NoControlIndex;
     // Ignora cliques na faixa da barra de rolagem quando visivel, para nao fechar nem selecionar por engano.
-    if (dropdown.HasScrollbar() && point.x >= list.position.x + list.size.x - 12.0f) return NoControlIndex;
+    constexpr DropdownStyle kDefaultStyle{};
+    const float scrollReserve = kDefaultStyle.scrollbarWidth + 2.0f * kDefaultStyle.scrollbarInset;
+    if (dropdown.HasScrollbar() && point.x >= list.position.x + list.size.x - scrollReserve) return NoControlIndex;
     const float row = (point.y - list.position.y + dropdown.popupScrollY) / dropdown.rowHeight;
     if (row < 0.0f || row >= static_cast<float>(dropdown.VisibleCount())) return NoControlIndex;
     return static_cast<std::size_t>(row);

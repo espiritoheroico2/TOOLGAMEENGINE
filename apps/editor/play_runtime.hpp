@@ -284,7 +284,7 @@ struct PlayRuntime {
       constexpr float kPoseEps = 1e-6f;
       for (size_t i = b; i < e; ++i) {
         if ((i < dead.size() && dead[i]) || (i < culled.size() && culled[i])) continue;
-        if (i >= rb.size() || !rb[i].IsDynamic()) continue;
+        if (i >= rb.size() || i >= col.size() || !col[i].enabled || !rb[i].IsDynamic()) continue;
 
         const bool sleepingNow = rb[i].isSleeping;
         if (sleepingNow && wasSleeping[i]) continue; // ja estava parado e o Transform ja esta atualizado

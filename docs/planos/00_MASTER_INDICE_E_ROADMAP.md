@@ -19,7 +19,6 @@ Render estável em várias APIs, editor utilizável e escala comprovada. O que n
 | [09 — Sprite](09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) | Pintura e vista do Sprite Editor | Recortes e animações passaram para o 21; a barra, as abas e o contraste foram refeitos em 25/12 pelo [Painter](../painter/001_SPRITE_EDITOR.md), falta ver na tela |
 | [10 — Animação](10_PLANO_ANIMACAO.md) | Linha do tempo, esqueleto e API de script | Pivô do sprite e leitura do glTF (14, H6) liberados; o resto parado pela lei 5 |
 | [11 — MCP](11_PLANO_MCP_FERRAMENTAS.md) | Comandos para agentes externos | 39 dos 131 comandos do catálogo; resto na fila |
-| [12 — Arquitetura](12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) | Registro das 10 etapas e das medições de base | Consulta; o trabalho aberto está em 01, 03, 08 e 14 |
 | [13 — Física na GPU](13_PLANO_NEWTOON_GPU.md) | Experimento, desligado por padrão | Depois do 14 |
 | [16 — SDF](16_ESTUDO_SDF.md) | Estudo | Colisão de partículas com decisão de 24/12 (opção do sistema atual); o resto espera o usuário |
 | [17 — Cabelos](17_PLANO_CABELOS.md) | Estudo | Espera o usuário |
@@ -29,8 +28,11 @@ Render estável em várias APIs, editor utilizável e escala comprovada. O que n
 | [21 — Jogos 2D](21_PLANO_JOGOS_2D_CANVAS_E_CAMADAS.md) | Sprite, animações num arquivo só, Canvas alinhado, trava por eixo, tela cheia e camadas na Hierarchy | Lotes 1 a 3 no código e com testes (build 33, 25/12); falta conferir na tela e o lote 4 (jogar o exemplo até o fim) |
 | [22 — ECS](22_PLANO_ECS.md) | Mapa de tudo o que se liga ao ECS; cópia completa, cena grande sem perda, laço seguro e avisos | Etapas 1, 2 e 5 no build 33 (25/12), falta medir o custo; 3 e 4 na fila ([processo 022](../processos/022_ECS.md)) |
 | [23 — Celular](23_PLANO_MOBILE_E_TOUCH.md) | Toque, controle nos scripts e exportação para Android | Lista de recursos de 25/12. Escritos: formato de tela, toque no jogo e ações nos scripts. Falta o analógico na tela e tudo do Android |
+| [24 — Partículas (Imagem, Shader, Mesh)](24_PLANO_PARTICULAS_IMAGEM_SHADER_MESH.md) | Textura/flipbook, Shader Nodes e malhas customizadas em partículas | Plano **APROVADO** pelo Juiz ([processo 045](../processos/045_FLOW_PARTICULAS_IMAGEM_SHADER_MESH.md)); aguarda decisões do João |
+| [25 — UI de Input (Botão e Joystick)](25_PLANO_UI_INPUT_BOTAO_E_JOYSTICK.md) | `InputButton` (redondo/formatos/animações/hold) e `Joystick` virtual multi-instância ligado ao `InputMap` | Plano **APROVADO** pelo Juiz ([processo 047](../processos/047_FLOW_UI_INPUT_BOTAO_E_JOYSTICK.md)); aguarda decisões D1/D2 do João |
+| [26 — SpriteUI: Promoção de Recursos Nativos](26_PLANO_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md) | Promoção em 7 etapas (2 tempos) de DragDrop, Portal/Popups, PanelInputSession, ThemePalette/WCAG, WindowFrame, ToolLayoutShell e ShapeDrawBuilder para `third_party/SpriteUi` | Plano **APROVADO** pelo Juiz ([processo 048](../processos/048_FLOW_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md)); aguarda liberação pós-testes |
 
-Arquivados em 23/12, com aceite do usuário: [02](../finalizados/02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md), [07](../finalizados/07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md) e [15](../finalizados/15_PLANO_PASSES_DO_RENDERIZADOR.md).
+Arquivados em 23/12, com aceite do usuário: [02](../finalizados/02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md), [07](../finalizados/07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md) e [15](../finalizados/15_PLANO_PASSES_DO_RENDERIZADOR.md). Arquivados em 26/12 (concluídos/substituídos): [12](../finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md), [REVISAO_PLANOS_2026-12-23](../finalizados/REVISAO_PLANOS_2026-12-23.md) e [001_MESH_EDITOR](../finalizados/001_MESH_EDITOR.md).
 
 ## 3. Quem depende de quem
 

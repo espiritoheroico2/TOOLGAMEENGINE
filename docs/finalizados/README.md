@@ -12,5 +12,8 @@ Os demais concluídos foram arquivados em `C:\Notused\docs\` (lista em `C:\Notus
 | [80_WORLD_BUILDER_PLANO.md](80_WORLD_BUILDER_PLANO.md) | World Builder Lote 1 (`wb.build`/`wb.rebuild`/`wb.clear`/`wb.stats`/`wb.lock_statics`) com isolamento de Undo/Save/Play | referência da arquitetura do World Builder |
 | [81_WORLD_BUILDER_FASE2_IA.md](81_WORLD_BUILDER_FASE2_IA.md) | World Builder Fase 2: núcleo reutilizável de IA em ECS (`engine/ai`, tráfego, pedestres e integração headless/editor) | referência do núcleo de IA; regras R01… citadas no código |
 | [SPRITEUI_NA.md](SPRITEUI_NA.md) | Auditoria técnica estática e plano de evolução original do `third_party/SpriteUi` (referência histórica pré-Etapas 0–5) | recomendações abertas; o plano 09 manda ler |
+| [12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md](12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) | Registro das 10 etapas arquiteturais de 22/12 (arquivado em 26/12) | histórico; trabalho aberto redistribuído em 01, 03, 08 e 14 |
+| [REVISAO_PLANOS_2026-12-23.md](REVISAO_PLANOS_2026-12-23.md) | Auditoria de reestruturação dos planos de 23/12 (arquivado em 26/12) | revisão concluída |
+| [001_MESH_EDITOR.md](001_MESH_EDITOR.md) | Processo 001 do Juiz: Mesh Editor — aprovado na 5ª rodada e compilado em 23/12 (arquivado em 26/12) | histórico de julgamento fechado |
 
 **Versões dos planos anteriores à reestruturação de 23/12/2026:** pasta [`planos_antes_2026-12-23/`](planos_antes_2026-12-23/). Só para consulta; valem os de `docs/planos/`.

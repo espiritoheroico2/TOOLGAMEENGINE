@@ -241,6 +241,19 @@ class HierarchyPanel {
 
     // true se ha algum menu flutuante aberto (+ Create, contexto ou submenu).
     [[nodiscard]] bool hasOpenMenu() const { return visible_ && (menuOpen_ || contextOpen_ || subOpen_ != 0); }
+    [[nodiscard]] sui::Box popupBox() const {
+        if (!hasOpenMenu()) return {};
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+        auto unite = [&](const sui::Box& b) {
+            if (b.w <= 0.f || b.h <= 0.f) return;
+            x0 = std::min(x0, rect_.x + b.x); y0 = std::min(y0, rect_.y + b.y);
+            x1 = std::max(x1, rect_.x + b.x + b.w); y1 = std::max(y1, rect_.y + b.y + b.h);
+        };
+        if (menuOpen_) unite(menuBox());
+        if (contextOpen_) unite(contextMenuBox());
+        if (subOpen_ != 0) unite(subMenuBox());
+        return x1 > x0 && y1 > y0 ? sui::Box{x0, y0, x1 - x0, y1 - y0} : sui::Box{};
+    }
     [[nodiscard]] bool inAnyMenu(float x, float y) const;
 
     // true se o mouse esta sobre o campo de renomear (cursor de texto).
@@ -318,11 +331,14 @@ class HierarchyPanel {
         return {p.position.x, p.position.y, p.size.x, p.size.y};
     }
 
-    // Caixa do menu de contexto (clique direito), presa dentro da janela.
+    // Caixa do menu de contexto (clique direito), presa dentro da janela SDL (menuWindowRect).
     [[nodiscard]] sui::Box contextMenuBox() const {
         const float h = Metrics::kRowH * static_cast<float>(contextItems_.size());
         const float w = contextTarget_ == hm::NoId ? Metrics::kLayerMenuW : Metrics::kContextMenuW;   // o conjunto pronto e um texto longo
-        return {std::clamp(contextX_, 0.f, std::max(0.f, rect_.w - w)), std::clamp(contextY_, 0.f, std::max(0.f, rect_.h - h)), w, h};
+        const SU::Rect win = menuWindowRect();
+        const float xMax = std::max(win.position.x, win.position.x + win.size.x - w);
+        const float yMax = std::max(win.position.y, win.position.y + win.size.y - h);
+        return {std::clamp(contextX_, win.position.x, xMax), std::clamp(contextY_, win.position.y, yMax), w, h};
     }
 
     // Caixas V e L no lado direito de uma linha. Retorna o indice da caixa (0 = V, 1 = L) ou -1.

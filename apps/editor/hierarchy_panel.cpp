@@ -249,9 +249,16 @@ sui::Box HierarchyPanel::subMenuBox() const {
         for (std::size_t i = 0; i < contextItems_.size(); ++i) if (contextItems_[i].cmd == kCtxAddElem) at = static_cast<int>(i);
         rowY = parent.y + Metrics::kRowH * static_cast<float>(at);
     }
-    // Sempre abre para a direita do item que o chamou (abrir para a esquerda causava sobreposicao com o menu pai).
-    const float x = parent.x + parent.w;
-    return {x, std::clamp(rowY, 0.f, std::max(0.f, rect_.h - h)), w, h};
+    // Abre a direita do item na viewport SDL; se nao couber, abre a esquerda sem sobrepor o pai.
+    const SU::Rect win = menuWindowRect();
+    const float winRight = win.position.x + win.size.x;
+    float x = parent.x + parent.w;
+    if (x + w > winRight) {
+        const float leftX = parent.x - w;
+        x = leftX >= win.position.x ? leftX : std::clamp(x, win.position.x, std::max(win.position.x, winRight - w));
+    }
+    const float yMax = std::max(win.position.y, win.position.y + win.size.y - h);
+    return {x, std::clamp(rowY, win.position.y, yMax), w, h};
 }
 
 void HierarchyPanel::syncCreateDropdown() {

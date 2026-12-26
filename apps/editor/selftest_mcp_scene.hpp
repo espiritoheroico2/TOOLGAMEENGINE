@@ -80,7 +80,28 @@ inline void runMcpSceneChecks(Editor& ed, Check&& check) {
         tRen && std::fabs(tRen->pos[0] - (worldBefore.x - 10.f)) < 1e-3f,
         "MCP scene: obj.reparent mantem posicao mundial e ajusta local");
 
-  // 7. Selecao + Undo + Redo
+  // 7-8. Selecao, Undo, Redo e overflow de Transform
+  runMcpSceneUndoAndOverflowChecks(ed, check);
+
+  // Limpeza em memoria (sem tocar em disco) para nao poluir verificacoes seguintes do selftest.
+  const tool::Json jDel1 = runOk("obj.delete McpParent children=1", console_cmd::Perm::Danger);
+  const tool::Json jDel2 = runOk("obj.delete McpBox children=1", console_cmd::Perm::Danger);
+  check(jDel1.isObject() && jDel2.isObject() && !w.alive(ed.findByName("McpParent")) &&
+        !w.alive(ed.findByName("McpBoxRenamed")) && !w.alive(ed.findByName("McpBox")),
+        "MCP scene: obj.delete remove objetos de teste e retorna JSON valido");
+  runMcpCreateDefaultsCheck(ed, check);
+}
+
+template <class Check>
+inline void runMcpSceneUndoAndOverflowChecks(Editor& ed, Check&& check) {
+  auto& host = consoleHostOf(ed);
+  auto& w = ed.scene.world();
+  auto runOk = [&](const std::string& cmd, console_cmd::Perm perm = console_cmd::Perm::Edit) -> tool::Json {
+    const console_cmd::Result r = host.runNow(cmd, perm);
+    auto j = tool::Json::parse(r.json);
+    return (r.ok && j.has_value() && j->isObject() && (*j)["ok"].asBool(false) && (*j)["code"].asString() == "ok") ? *j : tool::Json{};
+  };
+
   const tool::Json jSel = runOk("select.set McpBoxRenamed");
   const tool::Json jSelGet = runOk("select.get", console_cmd::Perm::Read);
   check(jSel.isObject() && jSelGet.isObject() && jSelGet["data"]["name"].asString() == "McpBoxRenamed",
@@ -103,9 +124,8 @@ inline void runMcpSceneChecks(Editor& ed, Check&& check) {
         w.alive(renamedAfterRedo) && w.alive(parentAfterRedo) && ed.parentOf(renamedAfterRedo) == parentAfterRedo,
         "MCP scene: redo.run refaz o reparent com JSON valido");
 
-  // 8. Numero que nao cabe em float: recusado, e o Transform continua finito
-  auto refused = [&](const std::string& cmd, const char* code, console_cmd::Perm perm = console_cmd::Perm::Edit) {
-    const console_cmd::Result r = host.runNow(cmd, perm);
+  auto refused = [&](const std::string& cmd, const char* code) {
+    const console_cmd::Result r = host.runNow(cmd, console_cmd::Perm::Edit);
     return !r.ok && r.code == code;
   };
   const auto posX = [&] { return w.get<Transform>(ed.findByName("McpBoxRenamed"))->pos[0]; };
@@ -113,13 +133,24 @@ inline void runMcpSceneChecks(Editor& ed, Check&& check) {
   check(refused("transform.set_pos McpBoxRenamed 1e39 0 0", "bad_arg") && posX() == x0, "MCP scene: a number too large for the engine is refused");
   check(!runOk("transform.set_pos McpBoxRenamed 3e38 0 0").isNull() && refused("transform.translate McpBoxRenamed 3e38 0 0", "bad_arg") && std::isfinite(posX()),
         "MCP scene: a move that overflows is refused and the position stays finite");
+}
 
-  // Limpeza em memoria (sem tocar em disco) para nao poluir verificacoes seguintes do selftest.
-  const tool::Json jDel1 = runOk("obj.delete McpParent children=1", console_cmd::Perm::Danger);
-  const tool::Json jDel2 = runOk("obj.delete McpBox children=1", console_cmd::Perm::Danger);
-  check(jDel1.isObject() && jDel2.isObject() && !w.alive(ed.findByName("McpParent")) &&
-        !w.alive(ed.findByName("McpBoxRenamed")) && !w.alive(ed.findByName("McpBox")),
-        "MCP scene: obj.delete remove objetos de teste e retorna JSON valido");
+// BUG-304: obj.create sem coordenadas mantem a posicao padrao do menu Criar para camera e luz.
+template <class Check>
+inline void runMcpCreateDefaultsCheck(Editor& ed, Check&& check) {
+  auto& host = consoleHostOf(ed);
+  auto& w = ed.scene.world();
+  auto near3 = [](const float p[3], float x, float y, float z) {
+    return std::fabs(p[0] - x) < 1e-3f && std::fabs(p[1] - y) < 1e-3f && std::fabs(p[2] - z) < 1e-3f;
+  };
+  const console_cmd::Result rCam = host.runNow("obj.create McpDefCam camera", console_cmd::Perm::Edit);
+  const console_cmd::Result rLit = host.runNow("obj.create McpDefLight light", console_cmd::Perm::Edit);
+  const Transform* tCam = w.get<Transform>(ed.findByName("McpDefCam"));
+  const Transform* tLit = w.get<Transform>(ed.findByName("McpDefLight"));
+  check(rCam.ok && tCam && near3(tCam->pos, 0.f, 2.5f, 7.f), "BUG-304: obj.create camera without coords uses Create menu position");
+  check(rLit.ok && tLit && near3(tLit->pos, 0.f, 2.5f, 0.f), "BUG-304: obj.create light without coords uses Create menu position");
+  (void)host.runNow("obj.delete McpDefCam children=1", console_cmd::Perm::Danger);
+  (void)host.runNow("obj.delete McpDefLight children=1", console_cmd::Perm::Danger);
 }
 
 // Salvar com o nome de outra cena: so com confirmacao; recusado, nada muda no disco nem na cena aberta.

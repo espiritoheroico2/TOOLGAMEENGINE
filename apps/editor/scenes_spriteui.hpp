@@ -185,8 +185,7 @@ class View {
     syncEditRow();
     // Q-211: o painel tem a altura da janela (nunca menos que o minimo: abaixo disso rola) e a lista leva a sobra.
     // Layout() arruma a raiz no retangulo dado (ignora a altura medida): passar a altura do painel, nao a da janela.
-    const float panelH = std::max(content.size.y, Theme::kMinPanelHeight);
-    setPanelSize(content.size.x, panelH);
+    const float panelH = setPanelSize(content.size.x, content.size.y);
     tree_.Layout({{content.position.x, content.position.y - scroll_}, {content.size.x, panelH}});
     viewRows_ = std::clamp(static_cast<std::size_t>(std::max(0.f, std::floor(nodeRect(listBox_).size.y / Theme::kRowHeight))), std::size_t{1}, Theme::kPoolRows);
     naturalH_ = rectOf(panelHandle_).size.y;
@@ -532,13 +531,13 @@ class View {
     barRowH_ = tree_.Create(panelHandle_, rowStyle(Theme::kButtonHeight));
     label_ = tree_.Create(barRowH_, assetNameStyle(Theme::kButtonHeight));
     rename_ = tree_.Create(barRowH_, fixedButtonStyle(Theme::kButtonWidth));
-    // Acoes numa linha so (New, Open, Save, Delete, Reload): os botoes dividem a largura igualmente.
-    toolbar = tree_.Create(panelHandle_, rowStyle(Theme::kButtonHeight));
-    new_ = tree_.Create(toolbar, shareButtonStyle());
-    open_ = tree_.Create(toolbar, shareButtonStyle());
-    save_ = tree_.Create(toolbar, shareButtonStyle());
-    delete_ = tree_.Create(toolbar, shareButtonStyle());
-    reload_ = tree_.Create(toolbar, shareButtonStyle());
+    // Acoes (New, Open, Save, Delete, Reload): largura fixa que quebra linha no dock estreito (BUG-034).
+    toolbar = tree_.Create(panelHandle_, wrapRowStyle());
+    new_ = tree_.Create(toolbar, fixedButtonStyle(Theme::kButtonWidth));
+    open_ = tree_.Create(toolbar, fixedButtonStyle(Theme::kButtonWidth));
+    save_ = tree_.Create(toolbar, fixedButtonStyle(Theme::kButtonWidth));
+    delete_ = tree_.Create(toolbar, fixedButtonStyle(Theme::kButtonWidth));
+    reload_ = tree_.Create(toolbar, fixedButtonStyle(Theme::kButtonWidth));
 
     // Campo de nome com Confirmar e Cancelar na mesma linha.
     editRow = tree_.Create(panelHandle_, rowStyle(Theme::kButtonHeight));
@@ -577,15 +576,6 @@ class View {
     SU::FlexItem s;
     s.width = {SU::SizeMode::Percent, 1.f};
     s.height = {SU::SizeMode::Fixed, height};
-    s.shrink = 0.f;
-    return s;
-  }
-  // Botao que divide a linha com os irmaos: largura base 0 + grow 1 (todos iguais, a linha toda preenchida).
-  static SU::FlexItem shareButtonStyle() {
-    SU::FlexItem s;
-    s.width = {SU::SizeMode::Fixed, 0.f};
-    s.grow = 1.f;
-    s.height = {SU::SizeMode::Fixed, Theme::kButtonHeight};
     s.shrink = 0.f;
     return s;
   }
@@ -655,14 +645,20 @@ class View {
     return changed;
   }
 
-  // Ajusta a largura do painel (altura do conteudo vem do layout).
-  void setPanelSize(float width, float height) {
+  // Ajusta largura e garante altura minima considerando quebra de linha da toolbar (BUG-034).
+  float setPanelSize(float width, float height) {
     auto* el = tree_.Get(panelHandle_);
-    if (!el) return;
+    if (!el) return std::max(height, Theme::kMinPanelHeight);
+    const float availW = std::max(1.f, width - 2.f * Theme::kPadding);
+    const int perRow = std::max(1, static_cast<int>((availW + Theme::kGapIn) / (Theme::kButtonWidth + Theme::kGapIn)));
+    const int rows = (5 + perRow - 1) / perRow;
+    const float extraH = static_cast<float>(rows - 1) * (Theme::kButtonHeight + Theme::kGapIn);
+    const float outH = std::max(height, Theme::kMinPanelHeight + extraH);
     SU::FlexItem style = el->node.style;
     style.width.value = width;
-    style.height = {SU::SizeMode::Fixed, height};
+    style.height = {SU::SizeMode::Fixed, outH};
     tree_.SetStyle(panelHandle_, style);
+    return outH;
   }
 
   // ---------- Texto ----------

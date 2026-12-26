@@ -2553,6 +2553,11 @@
   "Dup": "Dupl.",
   "No clip: Anim tab > +New": "Sem animação: aba Anim. > +Novo",
   "Enter = ok, Esc = cancel": "Enter = ok, Esc = cancela",
-  "warn": "aviso"
+  "warn": "aviso",
+  "Editor settings were not saved (is the folder read-only?)": "As configurações do editor não foram salvas (a pasta é somente leitura?)",
+  "No Sprite selected: select a Sprite object in the scene to edit Cols, Rows or pivots": "Nenhum Sprite selecionado: selecione um objeto Sprite na cena para editar Colunas, Linhas ou pivôs",
+  "Material linked to shader graph: ": "Material vinculado ao grafo de shader: ",
+  "Material slot linked to shader graph: ": "Slot de material vinculado ao grafo de shader: ",
+  "Mesh Editor: export failed: ": "Editor de Malha: falha ao exportar: "
  }
 }

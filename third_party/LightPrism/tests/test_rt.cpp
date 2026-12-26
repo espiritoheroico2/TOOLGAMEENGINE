@@ -508,9 +508,30 @@ static void TestLocalVisibility() {
     CHECK(lit > 50 && shadowed > 50);   // o teste precisa exercitar os dois lados
 }
 
+// Mais de 150 triangulos em progressao geometrica 1.08^i: profundidade real nao pode passar de 128 e sem divergencias.
+static void TestDeepGeometricTriangles() {
+    std::vector<Triangle> tris;
+    tris.reserve(180);
+    for (int i = 0; i < 180; ++i) {
+        const float s = std::pow(1.08f, float(i)) * 1e-3f;
+        const float z = 0.001f * float(i);
+        tris.push_back({{-s, -s, z}, {s, -s, z}, {0.0f, s, z}});
+    }
+    DemoRng rng;
+    for (BvhBuild mode : {BvhBuild::BinnedSah, BvhBuild::Lbvh}) {
+        Bvh bvh;
+        bvh.Build(tris, mode);
+        CHECK(bvh.MaxDepth() <= 128);
+        const Agree a = CompareWithBrute(bvh, tris, rng, 1000, 1e30f, 1e30f);
+        CHECK(a.hits > 50);
+        CHECK(a.mismatchT == 0 && a.mismatchOcc == 0);
+    }
+}
+
 int main() {
     std::printf("[BVH: corretude vs forca bruta]\n");   TestSoupCorrectness();
     std::printf("[BVH: casos degenerados]\n");           TestDegenerate();
+    std::printf("[BVH: arvore profunda 1.08^i]\n");      TestDeepGeometricTriangles();
     std::printf("[BVH: qualidade, velocidade e limite de distancia]\n"); TestQualityAndSpeed();
     std::printf("[BVH: Refit]\n");                       TestRefit();
     std::printf("[Efeitos RT: AO, sombra, imagens]\n");  TestEffectsAndImages();

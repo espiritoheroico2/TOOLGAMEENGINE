@@ -716,7 +716,7 @@ static int runEditorMain(int argc, char** argv) {
           if (ed.apiActive != 0) ed.gpu.forgetTexture(id);
         });
       }
-      ed.requestViews();
+      ed.requestViews(); editor::touchAssets();
     };
     fluidPanel = std::make_unique<editor::FluidPanel>(uiText, uiRenderer, ed.fluidSim);
     sssPanel = std::make_unique<editor::SssCurvePanel>(uiText, uiRenderer, ed.sssCurve);
@@ -892,9 +892,9 @@ static int runEditorMain(int argc, char** argv) {
       const auto hr = hierPanel->frameRect();
       addDock({hr.position.x, hr.position.y, hr.size.x, hr.size.y}, DK::Hierarchy, pr::kHierarchyHandle);
       if (hierPanel->hasOpenMenu()) {
-        int hsw = 0, hsh = 0;
-        SDL_GetWindowSize(window, &hsw, &hsh);
-        gPanelRouter.add(pr::kHierarchyHandle, {0.f, 0.f, static_cast<float>(hsw), static_cast<float>(hsh)}, ToolEngine::SpriteUi::UILayer::Popup);
+        int hsw = 0, hsh = 0; SDL_GetWindowSize(window, &hsw, &hsh);
+        const auto pb = hierPanel->popupBox();
+        gPanelRouter.addPopup(pr::kHierarchyHandle, {0.f, 0.f, static_cast<float>(hsw), static_cast<float>(hsh)}, {pb.x, pb.y, pb.w, pb.h});
       }
     }
     if (settingsPanel && ed.showSettings && gSettingsFrame)
@@ -938,19 +938,19 @@ static int runEditorMain(int argc, char** argv) {
     if (inspPanel) addDock(dockFrame(DK::Inspector), DK::Inspector, pr::kInspectorHandle);
     if (consolePanel) addDock(dockFrame(DK::Console), DK::Console, editor::dock_host::idOf(DK::Console));
     if (profPanel) addDock(dockFrame(DK::Profiler), DK::Profiler, editor::dock_host::idOf(DK::Profiler));
-    {   // Popups: o dono captura a tela inteira (clique fora fecha e nao chega a ninguem); modal vence qualquer popup.
-      int pw = 0, ph = 0;
-      SDL_GetWindowSize(window, &pw, &ph);
+    {   // Popups: o dono captura a tela inteira; modal vence qualquer popup.
+      int pw = 0, ph = 0; SDL_GetWindowSize(window, &pw, &ph);
       const editor::panel_router::Area screen{0.f, 0.f, static_cast<float>(pw), static_cast<float>(ph)};
-      if (inspPanel && inspPanel->popupOpen()) gPanelRouter.add(pr::kInspectorHandle, screen, ToolEngine::SpriteUi::UILayer::Popup);
-      if (settingsPanel && settingsPanel->overlayOpen()) gPanelRouter.add(pr::kSettingsHandle, screen, ToolEngine::SpriteUi::UILayer::Popup);
+      if (inspPanel && inspPanel->popupOpen()) { const auto pb = inspPanel->popupBox(); gPanelRouter.addPopup(pr::kInspectorHandle, screen, {pb.x, pb.y, pb.w, pb.h}); }
+      if (settingsPanel && settingsPanel->overlayOpen()) { const auto pb = settingsPanel->popupBox(); gPanelRouter.addPopup(pr::kSettingsHandle, screen, {pb.x, pb.y, pb.w, pb.h}); }
+      if (assetsPanel && assetsPanel->popupOpen()) { const auto pb = assetsPanel->popupBox(); gPanelRouter.addPopup(pr::kAssetsHandle, screen, {pb.position.x, pb.position.y, pb.size.x, pb.size.y}); }
       if (gModal && gModal->isOpen()) gPanelRouter.addModal(pr::kModalHandle, screen);
     }
     // Input Map, Export, Help e Test map: moldura padrao; cada uma cobre o ponteiro com o proprio id do dock.
     auto routeFramed = [&](editor::framed::Chrome* c, editor::dock_host::Kind k, bool open) {
       if (!c || !open || !c->visible() || c->minimized()) return;
       const auto fr = c->frameRect();
-      gPanelRouter.add(editor::dock_host::idOf(k), {fr.position.x, fr.position.y, fr.size.x, fr.size.y}, ToolEngine::SpriteUi::UILayer::Docked);
+      gPanelRouter.add(editor::dock_host::idOf(k), {fr.position.x, fr.position.y, fr.size.x, fr.size.y}, layerOf(k), zOf(k));
     };
     routeFramed(inputPanel ? &inputPanel->chrome() : nullptr, editor::dock_host::Kind::InputMap, ed.showInputMap);
     routeFramed(exportPanel ? &exportPanel->chrome() : nullptr, editor::dock_host::Kind::Export, ed.showExport);
@@ -1613,7 +1613,7 @@ static int runEditorMain(int argc, char** argv) {
             editor::material_preview::slotUv(islot, uv);
             return true;
           }
-          if (it.kind != editor::AssetKind::Text || it.rel.rfind("Materials/", 0) != 0) return false;   // so .json de Materials/
+          if (it.kind != editor::AssetKind::Text || it.rel.rfind("Materials/", 0) != 0 || editor::material_asset::isShaderGraphFile(it.rel)) return false;   // so .json de Materials/
           const int slot = thumbs.get((ed.project.root / it.rel).string(), projDir, [&](int s, const std::uint8_t* px) {
             uiRenderer.uploadMaterialThumb(renderer, s, px);
           });
@@ -2013,9 +2013,8 @@ static int runEditorMain(int argc, char** argv) {
     if (hierPanel && !gameOnly()) {   // menu Create do Hierarchy e submenus: acima de todas as janelas (nao cortados pela Scene)
       if (!hierPanel->drawMenus(renderer)) tool::logError(std::string("Hierarchy menu render failed: ") + SDL_GetError());
     }
-    if (inspPanel && !gameOnly()) {   // listas suspensas e seletor de cor do Inspector: acima de todas as janelas
-      if (!inspPanel->drawPopups(renderer)) tool::logError(std::string("Inspector popup render failed: ") + SDL_GetError());
-    }
+    if (inspPanel && !gameOnly() && !inspPanel->drawPopups(renderer)) tool::logError(std::string("Inspector popup render failed: ") + SDL_GetError());
+    if (settingsPanel && !gameOnly() && !settingsPanel->drawPopups(renderer)) tool::logError(std::string("Settings popup render failed: ") + SDL_GetError());
     if (gModal && gModal->isOpen()) {   // popup modal de confirmacao / nova cena: camada mais alta do editor
       int mw = 0, mh = 0;
       SDL_GetWindowSize(window, &mw, &mh);

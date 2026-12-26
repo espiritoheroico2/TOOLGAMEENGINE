@@ -179,9 +179,33 @@ inline bool save(const std::string& projectDir, const MaterialAsset& m, std::str
   return true;
 }
 
+// True se o caminho termina com sufixo de grafo Shader Nodes (.shadernodes.json ou .shadergraph.json).
+inline bool isShaderGraphFile(const std::string& p) {
+  std::string low = p;
+  for (char& c : low) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+  auto endsWith = [&](const char* suf, std::size_t n) {
+    return low.size() >= n && low.compare(low.size() - n, n, suf) == 0;
+  };
+  return endsWith(".shadernodes.json", 17) || endsWith(".shadergraph.json", 17);
+}
+
+// Nome base do grafo sem pasta nem sufixo duplo (nunca path::stem(), que deixaria ".shadernodes").
+inline std::string shaderGraphStem(const std::string& rel) {
+  const std::size_t slash = rel.find_last_of("/\\");
+  std::string base = (slash == std::string::npos) ? rel : rel.substr(slash + 1);
+  if (isShaderGraphFile(base)) {
+    base.resize(base.size() - 17);
+  } else {
+    const std::size_t dot = base.rfind('.');
+    if (dot != std::string::npos) base.resize(dot);
+  }
+  return base;
+}
+
 // Le um material de um arquivo .json. O nome e o do arquivo, que e por onde os objetos o acham: depois de renomear o
 // arquivo, o "name" gravado nele fica velho e salvar de novo criaria outro material.
 inline bool load(const std::string& path, MaterialAsset& out, std::string& err) {
+  if (isShaderGraphFile(path)) { err = "not a material file (shader graph)"; return false; }
   std::string text;
   if (!readTextFile(path, text)) { err = "cannot read '" + path + "'"; return false; }
   if (!fromJson(text, out, err)) return false;
@@ -208,6 +232,7 @@ inline std::vector<std::string> listNames(const std::string& projectDir) {
   std::error_code ec;
   for (fs::directory_iterator it(folder(projectDir), ec), end; !ec && it != end; it.increment(ec)) {
     if (!it->is_regular_file(ec) || lowerExt(it->path()) != ".json") continue;
+    if (isShaderGraphFile(it->path().filename().string())) continue;
     out.push_back(it->path().stem().string());
   }
   std::sort(out.begin(), out.end());
@@ -217,7 +242,7 @@ inline std::vector<std::string> listNames(const std::string& projectDir) {
 // Apaga um material. So aceita .json dentro de uma pasta chamada "Materials" (protege contra apagar outros arquivos).
 inline bool remove(const std::string& path, std::string& err) {
   const fs::path p(path);
-  if (lowerExt(p) != ".json" || p.parent_path().filename() != "Materials") { err = "not a material file"; return false; }
+  if (isShaderGraphFile(path) || lowerExt(p) != ".json" || p.parent_path().filename() != "Materials") { err = "not a material file"; return false; }
   std::error_code ec;
   if (!fs::remove(p, ec) || ec) { err = "cannot delete '" + path + "'"; return false; }
   return true;

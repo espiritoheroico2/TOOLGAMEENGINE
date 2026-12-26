@@ -57,6 +57,10 @@ inline bool renameMaterial(tool::Json& j, const std::string& from, const std::st
 
 // Nome do material se o caminho e de um ("Materials/Ouro.json" -> "Ouro"); vazio se nao e.
 inline std::string materialOf(const std::string& rel) {
+  auto endsWith = [&](std::string_view suf) {
+    return rel.size() >= suf.size() && rel.compare(rel.size() - suf.size(), suf.size(), suf) == 0;
+  };
+  if (endsWith(".shadernodes.json") || endsWith(".shadergraph.json")) return {};
   const std::filesystem::path p(reinterpret_cast<const char8_t*>(rel.c_str()));
   if (rel.rfind("Materials/", 0) != 0 || p.extension() != ".json") return {};
   const std::u8string s = p.stem().u8string();
@@ -65,7 +69,7 @@ inline std::string materialOf(const std::string& rel) {
 
 // Nome da copia: "Hero.tool.cpp" -> "Hero_copy.tool.cpp". A extensao dupla e o que faz o arquivo ser script, cena etc.
 inline std::string copyName(const std::string& file, int n, bool folder) {
-  static constexpr std::string_view kDouble[] = {".tool.cpp", ".scene.json", ".narr.json", ".sprite.json", ".shadernodes.json"};
+  static constexpr std::string_view kDouble[] = {".tool.cpp", ".scene.json", ".narr.json", ".sprite.json", ".shadernodes.json", ".shadergraph.json"};
   std::size_t cut = folder ? file.size() : file.rfind('.');
   if (cut == std::string::npos || cut == 0) cut = file.size();
   if (!folder)

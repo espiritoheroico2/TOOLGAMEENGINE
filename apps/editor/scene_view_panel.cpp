@@ -386,7 +386,7 @@ void ScenePanel::press(Btn b, const Values& v, Requests& out) {
     case Btn::PlayStop: out.playToggle = true; break;
     case Btn::Pause: out.pauseToggle = true; break;
     case Btn::Step: out.stepOnce = true; break;
-    case Btn::Full: gameFullscreen().request(); break;
+    case Btn::Full: gameFullscreen().toggle(); break;
     case Btn::Grid: out.grid = !v.showGrid; break;
     case Btn::Gizmos: out.gizmos = !v.showGizmos; break;
     case Btn::Culled: out.culled = !v.showCulled; break;
@@ -776,7 +776,7 @@ void ScenePanel::buildToolbar(const Values& v, view::ShapeList& out) {
     addButton(out, x, y, kBtnH, v.paused ? T("Resume") : T("Pause"), Btn::Pause, v.paused, true, 9.f);
     if (v.paused) addButton(out, x, y, kBtnH, T("Step"), Btn::Step, false, true, 9.f);
   }
-  addButton(out, x, y, kBtnH, T("Full screen"), Btn::Full, false, true, 9.f);
+  addButton(out, x, y, kBtnH, T("Full screen"), Btn::Full, gameFullscreen().armed() || gameFullscreen().on(), true, 9.f);
   x += 8.f;   // entre grupos 12 px (4 do botao + 8); dentro do grupo 4
   addButton(out, x, y, kBtnH, T("Grid"), Btn::Grid, v.showGrid, true, 9.f);
   addButton(out, x, y, kBtnH, T("Gizmos"), Btn::Gizmos, v.showGizmos, true, 9.f);

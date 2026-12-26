@@ -71,14 +71,27 @@ public:
 
   // Salva as 5 cores-base, o arredondamento, a escala e o nome.
   bool save(const std::string& path, const std::string& name) const {
+    if (path.empty()) return false;
     tool::Json j = tool::Json::object();
     j.set("name", name); j.set("uiVersion", 3.0); j.set("rounding", base.rounding); j.set("scale", scale);
     j.set("bg", col(base.bg)); j.set("surface", col(base.surface)); j.set("text", col(base.text)); j.set("accent", col(base.accent)); j.set("border", col(base.border));
     std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-    f << j.dump();
-    return static_cast<bool>(f);
+    const std::filesystem::path dst(path);
+    if (!dst.parent_path().empty()) std::filesystem::create_directories(dst.parent_path(), ec);
+    const std::filesystem::path tmp(path + ".tmp");
+    {
+      std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+      if (!f) return false;
+      const std::string data = j.dump();
+      f.write(data.data(), static_cast<std::streamsize>(data.size()));
+      f.flush();
+      const bool ok = f.good();
+      f.close();
+      if (!ok || f.fail()) { std::filesystem::remove(tmp, ec); return false; }
+    }
+    std::filesystem::rename(tmp, dst, ec);
+    if (ec) { std::filesystem::remove(tmp, ec); return false; }
+    return true;
   }
 
   bool load(const std::string& path) {

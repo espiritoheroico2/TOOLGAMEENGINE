@@ -26,6 +26,9 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 ![Renderização 3D com Ray Tracing híbrido](docs/imagens/render_3d_sombras.png)
 *Cena Bistro com Ray Tracing híbrido (DXR + Light Prism), com as opções de RT nas Configurações.*
 
+![Jogo 2D de plataforma no editor](docs/imagens/captura%20jogo%202D%20plataforma.png)
+*Modo 2D: exemplo `Plataforma2D` no editor com sprites recortados, física 2D, Canvas HUD e camadas da Hierarchy.*
+
 ## Pontos fortes
 
 - **ECS com handles de geração:** `engine/core/include/tool/core/handle.hpp` e `engine/ecs`; referências antigas não apontam para objetos reaproveitados.
@@ -45,22 +48,22 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 - **Som próprio:** Principia Sound System (`third_party/PrincipiaSound`), com WAV, MP3, FLAC, Ogg Vorbis e o áudio de MKV/WebM.
 - **Narrative Controller + Narrative Code:** editor de grafos com 33 tipos de blocos, [30 fluxos prontos](docs/NARRATIVE_30_FLUXOS.md) e geração de código C++ em 6 fases.
 - **Console e MCP:** console com comandos, canal externo por pipe nomeado e ponte MCP (`ToolEditor.exe --mcp`) com acesso confinado aos arquivos do projeto.
-- **Testes:** `tests/` (núcleo), `apps/editor/tests/` (editor), `apps/gpu_test`, `ToolEditor --selftest` e fuzzers em `tests/fuzz/`. No build Release de 25/12/2026: 173 de 173 testes de processador, 18 de 18 de placa de vídeo, 48 de 48 do SpriteUI e 1.543 verificações do autoteste, sem falha. `--selftest-suite` roda uma parte só. O AddressSanitizer passou no núcleo em 23/12 (preset `asan-msvc`) e não foi repetido.
+- **Testes:** `tests/` (núcleo), `apps/editor/tests/` (editor), `apps/gpu_test`, `ToolEditor --selftest` e fuzzers em `tests/fuzz/`. No build Release de 26/12/2026: **195 de 195** testes executados no `ctest` (1 pulado: `window_api_switch`), incluindo 18 de GPU, 188 de física (`tool_physics_tests`), `Laws.Check`/`Laws.SelfTest` e **1.632 verificações do `editor_selftest` sem nenhuma falha** (82,8 s). `--selftest-suite` roda uma parte só. O AddressSanitizer passou no núcleo em 23/12 (preset `asan-msvc`) e não foi repetido.
 
 ## Pontos fracos
 
 - **Celular e toque:** o jogo aceita até 10 dedos, botões na tela, e os scripts leem ações (teclado, controle e toque) com `self.input`. Falta testar com tela de toque e controle de verdade, falta o analógico na tela, e não há exportação para Android. A lista está no [plano 23](docs/planos/23_PLANO_MOBILE_E_TOUCH.md).
-- **Bugs conhecidos:** 347 registrados, 268 corrigidos e 59 abertos; os demais estão corrigidos em parte ou a reconferir. A lista completa está no BUGCOUT.
+- **Bugs conhecidos:** 355 registrados, 300 corrigidos (84,5%) e 35 abertos; os demais estão corrigidos em parte ou a reconferir. A lista completa está no [BUGCOUT](docs/referencia/BUGCOUT.md).
 - **NTBC desativado:** a compressão própria perdia em qualidade para um BC1 simples. O código que lê `.ntbc` antigo continua, mas o editor não gera mais esses arquivos.
 - **Memória no Vulkan:** o editor quase vazio usa 359 MB de RAM, contra 251 MB no Direct3D 12. Antes eram 874 MB: o FSR 4 era preparado na abertura, mesmo desligado.
 - **OpenGL é um modo de compatibilidade:** sem ray tracing, sem Entity Manager na GPU e sem tempo de GPU, e mais lento que Vulkan e D3D12.
 - **Som sem escuta:** a biblioteca nova passa nos testes automáticos, mas ninguém ainda comparou o resultado de ouvido.
-- **Arquivos muito grandes:** `gpu_renderer.hpp` tem 5.020 linhas e `editor_state.hpp`, 3.579. Um verificador impede que cresçam. A divisão está em andamento.
+- **Arquivos muito grandes:** restam 10 arquivos de produção acima de 1.200 linhas (`gpu_renderer.hpp` com 5.020, `editor_state.hpp` com 3.540, `diligent_device.cpp` com 2.336, `main.cpp` com 2.207, entre outros). Um verificador (`tools/leis/check_laws.py`) impede que cresçam. A divisão está em andamento.
 - **Animação esquelética:** o importador glTF ignora ossos, animações e parte das texturas (embutidas, metálico/rugosidade e oclusão) (`engine/assets/include/tool/assets/gltf.hpp`), o skinning roda só na CPU e não há timeline.
 - **Frame generation** não está integrada; a opção aparece desabilitada.
 - **Espelho planar:** partículas não entram no reflexo.
 - **Modo Software é só reserva:** cerca de 2 fps na cena de teste, e não desenha o relevo dos materiais (normal map).
-- **Script preso não é interrompido:** a cena de antes do Play é salva, mas o editor precisa fechar.
+- **Script preso:** já existe mecanismo de interrupção não-fatal (`apps/editor/script_interrupt.hpp`, sem fechar o editor), pendente de validação completa em cenários de estresse.
 - **Play e Stop** levam cerca de 0,2 s cada com 1.443 objetos, porque a cena inteira é copiada e devolvida.
 - **Sem testes automáticos em servidor,** sem imagens de referência por API e sem cobertura medida. O retrato completo está em [CONFORMIDADE_LEIS](docs/referencia/CONFORMIDADE_LEIS.md).
 - **Fonte única:** a interface usa `Xmind-Regular.ttf`; o projeto ainda não escolhe outras fontes.
@@ -80,7 +83,7 @@ O ganho vem do importador de FBX, que agora une vértices iguais: o mesmo modelo
 
 ## O que falta
 
-A ordem de trabalho atual está no [plano 14](docs/planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md); as etapas de arquitetura, no [plano 12](docs/planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md); o índice de todos os planos, no [plano 00](docs/planos/00_MASTER_INDICE_E_ROADMAP.md). O histórico de entregas está no [`CHANGELOG.md`](docs/referencia/CHANGELOG.md).
+A ordem de trabalho atual está no [plano 14](docs/planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md); o histórico das 10 etapas de arquitetura foi arquivado em [plano 12](docs/finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md); o índice de todos os planos (incluindo os novos planos [24](docs/planos/24_PLANO_PARTICULAS_IMAGEM_SHADER_MESH.md), [25](docs/planos/25_PLANO_UI_INPUT_BOTAO_E_JOYSTICK.md) e [26](docs/planos/26_PLANO_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md)), no [plano 00](docs/planos/00_MASTER_INDICE_E_ROADMAP.md). O histórico de entregas está no [`CHANGELOG.md`](docs/referencia/CHANGELOG.md).
 
 ## Como abrir
 1. Instale: VS Code, CMake >= 3.25, um compilador C++20 (no Windows, Visual Studio com "Desenvolvimento para desktop com C++").

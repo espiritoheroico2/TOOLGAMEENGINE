@@ -64,8 +64,12 @@ void InspectorPanel::materialRows(MeshRenderer& m) {
     drop(T("Material"), std::move(options), selected, [&m, list](std::size_t i) {
         m.setMaterialName(i == 0 || i >= list.size() ? std::string() : list[i]);
     });
-    // Arrastar um material do Assets (Materials/*.json) para o campo aplica pelo nome.
-    dropZone(rect(ctrlX_, matY, ctrlW_, Metrics::kRowH), "asset-material", [&m](const std::string& rel) {
+    // Arrastar um material (Materials/*.json) ou grafo Shader Nodes para o campo aplica no objeto.
+    dropZone(rect(ctrlX_, matY, ctrlW_, Metrics::kRowH), "asset-material asset-shadergraph", [this, &m](const std::string& rel) {
+        if (material_asset::isShaderGraphFile(rel)) {
+            if (hooks_.assignShaderGraphToObject) hooks_.assignShaderGraphToObject(rel);
+            return;
+        }
         const std::string n = dragref::materialNameOf(rel);
         if (!n.empty()) m.setMaterialName(n);
     });
@@ -166,54 +170,54 @@ void InspectorPanel::materialAssetSection() {
     swatch(T("Emission color"), ma.emissive, true, &ma.emissive[3]);
     slider(T("Emission intensity"), &ma.emissiveStrength, {0.f, 50.f});
     // Shader Nodes (bake CPU -> texturas do material): escolha por lista ou arraste do Assets.
-    {
-        std::vector<std::string> sgOpts{T("(none)")};
-        std::size_t sgSel = 0;
-        if (hooks_.assets) {
-            for (const std::string& rel : hooks_.assets(editor::AssetKind::Text)) {
-                const bool isSg = (rel.size() > 17 && rel.compare(rel.size() - 17, 17, ".shadernodes.json") == 0) ||
-                                  (rel.size() > 17 && rel.compare(rel.size() - 17, 17, ".shadergraph.json") == 0);
-                if (!isSg) continue;
-                if (rel == ma.shaderGraph) sgSel = sgOpts.size();
-                sgOpts.push_back(rel);
-            }
-        }
-        if (!ma.shaderGraph.empty() && sgSel == 0) {
-            sgOpts.push_back(ma.shaderGraph);
-            sgSel = sgOpts.size() - 1;
-        }
-        const std::vector<std::string> sgList = sgOpts;
-        const float sgY = y_;
-        drop(T("Shader Nodes"), std::move(sgOpts), sgSel, [&ma, saveNow, sgList](std::size_t i) {
-            ma.shaderGraph = (i == 0 || i >= sgList.size()) ? std::string() : sgList[i];
-            saveNow();
-        });
-        dropZone(rect(ctrlX_, sgY, ctrlW_, Metrics::kRowH), "asset-shadergraph", [&ma, saveNow](const std::string& rel) {
-            ma.shaderGraph = rel;
-            saveNow();
-        });
-        if (!ma.shaderGraph.empty()) {
-            static constexpr int kBakeRes[] = {128, 256, 512, 1024};
-            std::size_t resIdx = 2;
-            for (std::size_t i = 0; i < 4; ++i) if (ma.bakeRes == kBakeRes[i]) resIdx = i;
-            drop(T("Bake resolution"), {"128", "256", "512", "1024"}, resIdx, [&ma, saveNow](std::size_t i) {
-                ma.bakeRes = kBakeRes[std::min<std::size_t>(i, 3)];
-                saveNow();
-            });
-            button(ctrlX_, T("Open in Shader Nodes"), [this, &ma] {
-                if (hooks_.openShaderGraph) hooks_.openShaderGraph(ma.shaderGraph);
-            }, Metrics::kButtonW + 46.f);
-            button(ctrlX_ + Metrics::kButtonW + 52.f, T("Clear"), [&ma, saveNow] {
-                ma.shaderGraph.clear();
-                saveNow();
-            }, 54.f);
-            nextRow();
-            canvas_.addText(innerX_, y_, T("Shader Nodes bake on CPU (Time = 0). Roughness/metallic/emission use graph average."),
-                            Metrics::kSmallFont, theme_.textDim, width_ - innerX_ - Metrics::kPad);
-            nextRow();
-        }
-    }
+    materialShaderGraphRows(ma);
     endSection();
+}
+
+void InspectorPanel::materialShaderGraphRows(material_asset::MaterialAsset& ma) {
+    auto saveNow = [this] { if (hooks_.saveMaterialAsset) hooks_.saveMaterialAsset(); };
+    std::vector<std::string> sgOpts{T("(none)")};
+    std::size_t sgSel = 0;
+    const std::vector<std::string> found = hooks_.shaderGraphAssets ? hooks_.shaderGraphAssets()
+        : (hooks_.assets ? hooks_.assets(editor::AssetKind::Text) : std::vector<std::string>{});
+    for (const std::string& rel : found) {
+        if (!material_asset::isShaderGraphFile(rel)) continue;
+        if (rel == ma.shaderGraph) sgSel = sgOpts.size();
+        sgOpts.push_back(rel);
+    }
+    if (!ma.shaderGraph.empty() && sgSel == 0) {
+        sgOpts.push_back(ma.shaderGraph);
+        sgSel = sgOpts.size() - 1;
+    }
+    const std::vector<std::string> sgList = sgOpts;
+    const float sgY = y_;
+    drop(T("Shader Nodes"), std::move(sgOpts), sgSel, [&ma, saveNow, sgList](std::size_t i) {
+        ma.shaderGraph = (i == 0 || i >= sgList.size()) ? std::string() : sgList[i];
+        saveNow();
+    });
+    dropZone(rect(ctrlX_, sgY, ctrlW_, Metrics::kRowH), "asset-shadergraph", [&ma, saveNow](const std::string& rel) {
+        ma.shaderGraph = rel;
+        saveNow();
+    });
+    if (ma.shaderGraph.empty()) return;
+    static constexpr int kBakeRes[] = {128, 256, 512, 1024};
+    std::size_t resIdx = 2;
+    for (std::size_t i = 0; i < 4; ++i) if (ma.bakeRes == kBakeRes[i]) resIdx = i;
+    drop(T("Bake resolution"), {"128", "256", "512", "1024"}, resIdx, [&ma, saveNow](std::size_t i) {
+        ma.bakeRes = kBakeRes[std::min<std::size_t>(i, 3)];
+        saveNow();
+    });
+    button(ctrlX_, T("Open in Shader Nodes"), [this, &ma] {
+        if (hooks_.openShaderGraph) hooks_.openShaderGraph(ma.shaderGraph);
+    }, Metrics::kButtonW + 46.f);
+    button(ctrlX_ + Metrics::kButtonW + 52.f, T("Clear"), [&ma, saveNow] {
+        ma.shaderGraph.clear();
+        saveNow();
+    }, 54.f);
+    nextRow();
+    canvas_.addText(innerX_, y_, T("Shader Nodes bake on CPU (Time = 0). Roughness/metallic/emission use graph average."),
+                    Metrics::kSmallFont, theme_.textDim, width_ - innerX_ - Metrics::kPad);
+    nextRow();
 }
 
 void InspectorPanel::mesh() {
@@ -365,7 +369,11 @@ void InspectorPanel::meshSlotRows() {
             ms->materials[i] = k == 0 ? std::string() : options[k];
             if (hooks_.syncMeshSlots) hooks_.syncMeshSlots();
         });
-        dropZone(rect(ctrlX_, slotY, ctrlW_, Metrics::kRowH), "asset-material", [this, ms, i](const std::string& rel) {
+        dropZone(rect(ctrlX_, slotY, ctrlW_, Metrics::kRowH), "asset-material asset-shadergraph", [this, ms, i](const std::string& rel) {
+            if (material_asset::isShaderGraphFile(rel)) {
+                if (hooks_.assignShaderGraphToSlot) hooks_.assignShaderGraphToSlot(i, rel);
+                return;
+            }
             const std::string n = dragref::materialNameOf(rel);
             if (n.empty()) return;
             ms->materials[i] = n;

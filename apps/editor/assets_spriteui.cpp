@@ -184,8 +184,10 @@ const char* View::itemTipId(const AM::Item& it) {
     case AssetKind::Scene: return "itemScene";
     case AssetKind::Image: return "itemImage";
     case AssetKind::Text: {
-      const bool isMat = it.rel.rfind("Materials/", 0) == 0 ||
-                         (it.rel.size() >= 9 && it.rel.compare(it.rel.size() - 9, 9, ".mat.json") == 0);
+      const bool isSg = (it.rel.size() >= 17 && it.rel.compare(it.rel.size() - 17, 17, ".shadernodes.json") == 0) ||
+                        (it.rel.size() >= 17 && it.rel.compare(it.rel.size() - 17, 17, ".shadergraph.json") == 0);
+      const bool isMat = !isSg && (it.rel.rfind("Materials/", 0) == 0 ||
+                                   (it.rel.size() >= 9 && it.rel.compare(it.rel.size() - 9, 9, ".mat.json") == 0));
       return isMat ? "itemMaterial" : "itemText";
     }
     default: return "itemFile";
@@ -935,9 +937,11 @@ const char* View::kindLabel(AssetKind k) {
 
 SU::Rect View::contextMenuRect() const {
   constexpr float kW = 152.f, kH = 5.f * 24.f + 8.f;
-  const SU::Rect fr = frame_.rect();
-  const float x = std::clamp(ctxPos_.x, fr.position.x + 4.f, std::max(fr.position.x + 4.f, fr.position.x + fr.size.x - kW - 4.f));
-  const float y = std::clamp(ctxPos_.y, fr.position.y + 4.f, std::max(fr.position.y + 4.f, fr.position.y + fr.size.y - kH - 4.f));
+  const float maxX = std::max(4.f, winW_ - kW - 4.f);
+  const float maxY = std::max(4.f, winH_ - kH - 4.f);
+  const float rawY = (ctxPos_.y + kH > winH_ - 4.f) ? (ctxPos_.y - kH) : ctxPos_.y;
+  const float x = std::clamp(ctxPos_.x, 4.f, maxX);
+  const float y = std::clamp(rawY, 4.f, maxY);
   return {{x, y}, {kW, kH}};
 }
 

@@ -26,6 +26,7 @@ inline editor::mainmenu::MenuState menuStateOf(Editor& ed) {
   editor::mainmenu::MenuState s;
   s.playing = ed.playing;
   s.paused = ed.paused;
+  s.fullscreenArmed = gameFullscreen().armed() || gameFullscreen().on();
   s.scene2D = ed.view.sceneView2D;
   s.canUndo = ed.undoStack.canUndo();
   s.canRedo = ed.undoStack.canRedo();
@@ -191,13 +192,16 @@ inline void applyMenuRequest(Editor& ed, bool& quit, SDL_Window* win, bool allow
       }
       break;
     case C::SaveScene: ed.saveScene(); break;
-    case C::SaveProject:
-      ed.saveScene();
+    case C::SaveProject: {
+      const bool sceneOk = ed.saveScene();
       ed.projSettings.save(ed.project);
       ed.settingsDirty = true;
-      ed.statusLine = "Project saved.";
-      tool::logInfo("Projeto salvo em " + ed.project.root.string());
+      if (sceneOk) {
+        ed.statusLine = "Project saved.";
+        tool::logInfo("Projeto salvo em " + ed.project.root.string());
+      }
       break;
+    }
     case C::OpenProject:
       SDL_ShowOpenFolderDialog([](void*, const char* const* folders, int) {
         if (folders && folders[0] && folders[0][0]) {
@@ -236,7 +240,7 @@ inline void applyMenuRequest(Editor& ed, bool& quit, SDL_Window* win, bool allow
     case C::Play: ed.startPlay(); break;
     case C::Stop: ed.stopPlay(); break;
     case C::Pause: ed.paused = !ed.paused; break;
-    case C::Fullscreen: gameFullscreen().request(); ed.requestFrame(); break;
+    case C::Fullscreen: gameFullscreen().toggle(); ed.requestFrame(); break;
     case C::ToggleScene2D: ed.setSceneType2D(!ed.view.sceneView2D); ed.saveScene(); ed.requestFrame(); break;   // o botao 2D/3D troca o TIPO da cena e grava no arquivo
     default: break;
   }

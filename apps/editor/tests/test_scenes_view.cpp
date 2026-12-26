@@ -116,6 +116,49 @@ std::vector<Action> IdleFrame(View& view, std::uint64_t& id) {
   return acts;
 }
 
+// BUG-034 / Q-211: barra do nome com Rename, acoes com quebra automatica no dock estreito e lista que preenche a janela.
+void CheckToolbarWrap(const editor::sui::TextAtlasSet& text) {
+  SM::Model dm;
+  dm.scenes = {"Main", "Alpha", "Zeta", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9"};
+  dm.current = "Main";
+  dm.selected = "Main";
+  View dv(dm, text);
+  dv.setDock(SU::Rect{{0.f, 40.f}, {340.f, 640.f}});
+  std::uint64_t did = 0;
+  (void)Run(dv, 2.f, 2.f, false, false, false, ++did);
+  const SU::Rect bar = dv.rectOf(dv.barHandle()), ren = dv.rectOf(dv.renameHandle());
+  Check(ren.size.x > 0.f && ren.position.y == bar.position.y && ren.position.x >= bar.position.x + bar.size.x,
+        "Rename fica ao lado da barra do nome (mesma linha, a direita)");
+  const SU::Rect btns[5] = {dv.rectOf(dv.newHandle()), dv.rectOf(dv.openHandle()), dv.rectOf(dv.saveHandle()),
+                            dv.rectOf(dv.deleteHandle()), dv.rectOf(dv.reloadHandle())};
+  for (const SU::Rect& b : btns) {
+    Check(b.size.x == editor::scenesui::Theme::kButtonWidth && b.size.y >= 24.f, "botao da barra tem largura fixa 96 px e alvo >= 24 px");
+    Check(b.position.x + b.size.x <= 340.f, "botao nao vaza da largura do dock de 340 px");
+  }
+  Check(btns[0].position.y == btns[1].position.y && btns[3].position.y > btns[0].position.y,
+        "acoes quebram em mais de uma linha no dock estreito de 340 px sem cortar rotulos");
+  const SU::Rect list = dv.rectOf(dv.listHandle());
+  Check(list.size.y >= 6.f * editor::scenesui::Theme::kRowHeight, "lista cresce no dock de 640 px");
+  Check(list.position.y + list.size.y <= 40.f + 640.f, "a lista nao vaza do dock");
+
+  dv.setDock(SU::Rect{{0.f, 40.f}, {280.f, 640.f}});   // 1280 * 0.22 = ~282 px
+  (void)Run(dv, 2.f, 2.f, false, false, false, ++did);
+  for (const SU::Rect& b : {dv.rectOf(dv.deleteHandle()), dv.rectOf(dv.reloadHandle()), dv.rectOf(dv.saveHandle())}) {
+    Check(b.size.x == editor::scenesui::Theme::kButtonWidth && b.position.x + b.size.x <= 280.f,
+          "Delete, Reload e Save mantem 96 px sem cortar na largura 280 px");
+  }
+
+  dv.setDock(SU::Rect{{0.f, 40.f}, {340.f, 430.f}});
+  (void)Run(dv, 2.f, 2.f, false, false, false, ++did);
+  const SU::Rect list2 = dv.rectOf(dv.listHandle());
+  Check(list2.size.y < list.size.y && list2.size.y >= 3.f * editor::scenesui::Theme::kRowHeight, "lista encolhe com a janela, minimo de 3 linhas");
+
+  dv.floatAt({0.f, 0.f});   // largura padrao flutuante (680 px): todos na mesma linha
+  (void)Run(dv, 2.f, 2.f, false, false, false, ++did);
+  const SU::Rect fn = dv.rectOf(dv.newHandle()), fr = dv.rectOf(dv.reloadHandle());
+  Check(fn.position.y == fr.position.y && fr.position.x > fn.position.x, "na largura padrao (680 px), os 5 botoes ficam em 1 linha");
+}
+
 }  // namespace
 
 int main() {
@@ -334,41 +377,8 @@ int main() {
     fs::remove_all(proj.root, ec);
   }
 
-  // 11. Q-211: barra do nome com Rename ao lado, acoes numa linha so, lista que preenche a janela acoplada.
-  {
-    SM::Model dm;
-    dm.scenes = {"Main", "Alpha", "Zeta", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9"};
-    dm.current = "Main";
-    dm.selected = "Main";
-    View dv(dm, text);
-    dv.setDock(SU::Rect{{0.f, 40.f}, {340.f, 640.f}});   // folha do dock: tamanho dado pelo host
-    std::uint64_t did = 0;
-    (void)Run(dv, 2.f, 2.f, false, false, false, ++did);
-    const SU::Rect bar = dv.rectOf(dv.barHandle()), ren = dv.rectOf(dv.renameHandle());
-    Check(ren.size.x > 0.f && ren.position.y == bar.position.y && ren.position.x >= bar.position.x + bar.size.x,
-          "Rename fica ao lado da barra do nome (mesma linha, a direita)");
-    const SU::Rect nw = dv.rectOf(dv.newHandle()), op = dv.rectOf(dv.openHandle()), sv = dv.rectOf(dv.saveHandle());
-    const SU::Rect dl = dv.rectOf(dv.deleteHandle()), rl2 = dv.rectOf(dv.reloadHandle());
-    Check(nw.position.y == op.position.y && op.position.y == sv.position.y && sv.position.y == dl.position.y && dl.position.y == rl2.position.y,
-          "New, Open, Save, Delete e Reload na mesma linha");
-    Check(nw.position.x < op.position.x && op.position.x < sv.position.x && sv.position.x < dl.position.x && dl.position.x < rl2.position.x,
-          "ordem das acoes: New, Open, Save, Delete, Reload");
-    Check(nw.position.y > bar.position.y, "as acoes ficam abaixo da barra do nome");
-    const SU::Rect list = dv.rectOf(dv.listHandle());
-    Check(list.size.y > 7.f * editor::scenesui::Theme::kRowHeight, "a lista cresce com a janela (mais de 7 linhas visiveis)");
-    // Dock de 640 px: 30 de cabecalho e a parte fixa (356 px) deixam ~9 linhas; a 10a nao cabe (suposicao antiga errada).
-    const std::size_t fit = static_cast<std::size_t>(list.size.y / editor::scenesui::Theme::kRowHeight);
-    Check(fit >= 8 && fit < 10, "a lista mostra 8 ou 9 linhas no dock de 640 px");
-    const SU::Rect lastRow = dv.rectOf(dv.rowHandle(fit - 1));
-    Check(lastRow.position.y + lastRow.size.y <= list.position.y + list.size.y + 0.5f, "a ultima linha que cabe fica dentro da lista");
-    const SU::Rect dockR{{0.f, 40.f}, {340.f, 640.f}};
-    Check(list.position.y + list.size.y <= dockR.position.y + dockR.size.y, "a lista nao vaza do dock");
-    // Janela mais baixa: a lista encolhe (nunca menos de 3 linhas), nao vaza da janela.
-    dv.setDock(SU::Rect{{0.f, 40.f}, {340.f, 430.f}});
-    (void)Run(dv, 2.f, 2.f, false, false, false, ++did);
-    const SU::Rect list2 = dv.rectOf(dv.listHandle());
-    Check(list2.size.y < list.size.y && list2.size.y >= 3.f * editor::scenesui::Theme::kRowHeight, "lista encolhe com a janela, minimo de 3 linhas");
-  }
+  // 11. BUG-034 / Q-211: barra com quebra automatica no dock estreito e linha unica na largura padrao.
+  CheckToolbarWrap(text);
 
   return editor::tests::finish(gFailures);
 }

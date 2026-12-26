@@ -6,6 +6,7 @@
 #include "editor_quit.hpp"
 #include "editor_shortcuts.hpp"
 #include "editor_state.hpp"
+#include "theme.hpp"
 #include "undo.hpp"
 
 #include <string>
@@ -167,6 +168,43 @@ inline void runSaveSettingsChecks(Editor& ed, const fs::path& tmp, Check&& check
   check(saveSettings(ed), "settings: clean warning state after combined quit check");
 }
 
+// Theme::save grava via .tmp + rename sem perder arquivo existente; SaveProject preserva erro de cena.
+template <class Check>
+inline void runThemeAndSaveProjectChecks(Editor& ed, const fs::path& tmp, Check&& check) {
+  std::error_code ec;
+  const fs::path themePath = tmp / "theme_atomic.json";
+  const fs::path themeTmp = fs::path(themePath.string() + ".tmp");
+  fs::remove_all(themePath, ec);
+  fs::remove_all(themeTmp, ec);
+  Theme out;
+  out.base.rounding = 7.f;
+  check(out.save(themePath.string(), "Atomico"), "theme: save writes valid json");
+  fs::create_directories(themeTmp, ec);
+  out.base.rounding = 1.f;
+  Theme loaded;
+  check(!out.save(themePath.string(), "Falha") && loaded.load(themePath.string()) && loaded.base.rounding == 7.f,
+        "theme: failed save preserves existing file");
+  fs::remove_all(themeTmp, ec);
+  fs::remove(themePath, ec);
+
+  const fs::path dirTheme = tmp / "theme_dir.json";
+  fs::create_directories(dirTheme, ec);
+  check(!out.save(dirTheme.string(), "Dir") && !fs::exists(dirTheme.string() + ".tmp"),
+        "theme: failed rename cleans temp file");
+  fs::remove_all(dirTheme, ec);
+
+  const std::string keepScene = ed.sceneInfo.name;
+  fs::create_directories(ed.project.scenePath("PresaSaveProj"), ec);
+  ed.sceneInfo.name = "PresaSaveProj";
+  ed.statusLine.clear();
+  bool quit = false;
+  applyMenuRequest(ed, quit, nullptr, false, editor::mainmenu::Request{editor::mainmenu::Command::SaveProject});
+  check(ed.statusLine != "Project saved." && ed.statusLine.find("PresaSaveProj") != std::string::npos,
+        "menu SaveProject: keeps error statusLine when saveScene fails");
+  fs::remove_all(ed.project.scenePath("PresaSaveProj"), ec);
+  ed.sceneInfo.name = keepScene;
+}
+
 template <class Check>
 inline void runSceneFileChecks(Editor& ed, const fs::path& tmp, Check&& check) {
   runUndoLimitChecks(check);
@@ -175,6 +213,7 @@ inline void runSceneFileChecks(Editor& ed, const fs::path& tmp, Check&& check) {
   runSceneLimitChecks(ed, check);
   runQuitChecks(ed, check);
   runSaveSettingsChecks(ed, tmp, check);
+  runThemeAndSaveProjectChecks(ed, tmp, check);
   runShortcutChecks(ed, check);
   const fs::path keepRoot = ed.project.root;
   const std::string keepScene = ed.sceneInfo.name;

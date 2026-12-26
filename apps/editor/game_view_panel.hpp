@@ -63,6 +63,7 @@ inline view::Color kPanelFill = view::Rgba(14, 19, 28, 250);
 inline view::Color kButtonFill = view::Rgba(33, 41, 54);
 inline view::Color kButtonOn = view::Rgba(51, 92, 133);
 inline view::Color kText = view::Rgba(233, 234, 238);
+inline view::Color kOnText = view::Rgba(150, 190, 255);
 inline view::Color kTextDim = view::Rgba(143, 144, 153);
 inline view::Color kAccent = view::Rgba(64, 102, 178);
 // Cores da paleta em uso (theme_colors.hpp), refeitas no inicio de draw(): trocar o tema repinta a janela.
@@ -74,6 +75,7 @@ inline void refreshPalette() {
   kButtonFill = c(t.btn);
   kButtonOn = c(t.toggleOn);
   kText = c(t.text);
+  kOnText = c(t.toggleOnText);
   kTextDim = c(t.textDim);
   kAccent = c(t.accent);
 }
@@ -271,7 +273,7 @@ private:
         case Btn::Pause: out.pauseToggle = true; break;
         case Btn::Step: out.stepOnce = true; break;
         case Btn::Shape: out.nextShape = true; break;
-        case Btn::Full: gameFullscreen().request(); break;
+        case Btn::Full: gameFullscreen().toggle(); break;
         case Btn::ExitFull: gameFullscreen().requestExit(); break;
       }
       return true;
@@ -356,7 +358,7 @@ private:
     const float y = bar.y + (bar.h - kBtnH) * 0.5f;
     addButton(out, x, y, v.playing ? T("Stop") : T("Play"), Btn::PlayStop, v.playing);
     if (v.playing) addButton(out, x, y, v.paused ? T("Resume") : T("Pause"), Btn::Pause, v.paused);
-    addButton(out, x, y, T("Full screen"), Btn::Full, false);
+    addButton(out, x, y, T("Full screen"), Btn::Full, gameFullscreen().armed() || gameFullscreen().on());
     addButton(out, x, y, v.shapeLabel, Btn::Shape, false);
     if (v.playing && v.paused) addButton(out, x, y, T("Step"), Btn::Step, false);
     x += 10.f;
@@ -377,7 +379,8 @@ private:
     const float w = painter_.measure(label, kFont) + 18.f;
     const sui::Box b{cursor, y, w, kBtnH};
     out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, active ? kButtonOn : kButtonFill, 4.f);
-    out.text({b.x + b.w * 0.5f, b.y + (b.h - kFont) * 0.5f}, label, kFont, kText, true);
+    if (active) out.rectFilled({b.x + 6.f, b.y + b.h - 3.f}, {b.x + b.w - 6.f, b.y + b.h - 1.f}, kAccent, 1.f);   // sublinhado de 2 px: destaque nao depende so de cor
+    out.text({b.x + b.w * 0.5f, b.y + (b.h - kFont) * 0.5f}, label, kFont, active ? kOnText : kText, true);
     buttons_.push_back({b, id});
     cursor += w + 4.f;
   }
@@ -446,7 +449,6 @@ inline void stepFullscreen(Ed& ed, SDL_Window* w) {
   if (SDL_GetMouseFocus() == w) SDL_GetMouseState(&mx, &my);
   const bool wasOn = fs.on();
   const FullscreenAction action = fs.update(sdlFullscreenWindow(w), {ed.playing, ed.sceneLoads, scriptError, my, static_cast<double>(SDL_GetTicksNS()) * 1e-9});
-  if (action == FullscreenAction::StartPlay) ed.startPlay();
   if (action == FullscreenAction::Failed) {
     ed.statusLine = std::string(T("Full screen failed: ")) + SDL_GetError();
     tool::debug().report("TOOL-E014", tool::Severity::Error, ed.statusLine);

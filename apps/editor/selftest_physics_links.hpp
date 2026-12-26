@@ -103,7 +103,7 @@ inline void selfTestPhysicsLinks(SelfTestContext& t) {
                           Part{checkAirplaneInPlay}, Part{checkHelicopterInPlay}, Part{checkVehicleControllerInPlay}, Part{checkVehicleAdvancedInPlay}, Part{checkVehicleTuningFiles},
                           Part{checkVehicleCenterOfMassInPlay}, Part{checkVehicleJointInPlay}, Part{checkRagdollFalls}, Part{checkRagdollAnimated},
                           Part{checkRagdollAnimator}, Part{checkRagdollHit}, Part{checkRagdollMover}, Part{checkRagdollPivots}, Part{checkRagdollDetail}, Part{checkPhysicsLinkFiles},
-                          Part{checkBodyActivation}, Part{checkBodyCopies}, Part{checkBodySizeAndVoxels}, Part{checkPlayAnimAndVars}, Part{checkMultiCameraPlay}}) {
+                          Part{checkBodyActivation}, Part{checkBodyCopies}, Part{checkBodySizeAndVoxels}, Part{checkPlayAnimAndVars}, Part{checkMultiCameraPlay}, Part{checkAnimAndRigEnabledInPlay}}) {
     fresh();
     part(PhysicsLinkScene{ed}, t.check);
   }

@@ -43,6 +43,11 @@ inline void motion(float x, float y) {
 // Nome sem pasta nem extensao (".mat.json"/".json"): o material de <projeto>/Materials e guardado so pelo nome.
 [[nodiscard]] inline std::string materialNameOf(const std::string& rel) {
   if (rel.rfind("Materials/", 0) != 0 || rel.size() < 16 || rel.compare(rel.size() - 5, 5, ".json") != 0) return {};
+  // Grafos Shader Nodes em Materials/ nao sao MaterialAsset; devem gerar payload "asset-shadergraph".
+  auto endsWith = [&](const char* suf, std::size_t n) {
+    return rel.size() >= n && rel.compare(rel.size() - n, n, suf) == 0;
+  };
+  if (endsWith(".shadernodes.json", 17) || endsWith(".shadergraph.json", 17)) return {};
   std::string n = rel.substr(10, rel.size() - 15);
   if (n.size() > 4 && n.compare(n.size() - 4, 4, ".mat") == 0) n.resize(n.size() - 4);
   return n.find('/') == std::string::npos ? n : std::string();

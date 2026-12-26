@@ -1,6 +1,7 @@
 // Autoteste do documento do Sprite Editor (E5): os pedidos do painel gravam, desfazem e abrem a ajuda.
 #pragma once
 
+#include "asset_refs.hpp"
 #include "editor_view_internal.hpp"
 #include "help_content.hpp"
 
@@ -9,6 +10,39 @@
 void applySpriteRequests(editor::Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor_panel::Requests& r);
 
 namespace editor {
+
+// Regressao BUG-330: sem Sprite selecionado, Cols, Rows e os 9 pivos avisam em ed.statusLine.
+template <class Check>
+inline void runSpriteNoSelectionChecks(Editor& ed, Check&& check) {
+  namespace sp_ = editor::sprite_editor_panel;
+  const tool::Entity before = ed.selected;
+  const std::string statusBefore = ed.statusLine;
+  ed.selected = {};
+
+  ed.statusLine.clear();
+  sp_::Requests colsReq;
+  colsReq.action = sp_::Action::ColsPlus;
+  applySpriteRequests(ed, nullptr, colsReq);
+  check(ed.statusLine.find("No Sprite selected") != std::string::npos,
+        "sprite no selection: Cols change warns in statusLine");
+
+  ed.statusLine.clear();
+  sp_::Requests rowsReq;
+  rowsReq.action = sp_::Action::RowsMinus;
+  applySpriteRequests(ed, nullptr, rowsReq);
+  check(ed.statusLine.find("No Sprite selected") != std::string::npos,
+        "sprite no selection: Rows change warns in statusLine");
+
+  ed.statusLine.clear();
+  sp_::Requests pivotReq;
+  pivotReq.pivotPreset = 4;
+  applySpriteRequests(ed, nullptr, pivotReq);
+  check(ed.statusLine.find("No Sprite selected") != std::string::npos,
+        "sprite no selection: 9-pivot preset warns in statusLine");
+
+  ed.selected = before;
+  ed.statusLine = statusBefore;
+}
 
 // Usa um documento proprio em Assets/ do projeto do autoteste e devolve o editor como estava.
 template <class Check>
@@ -73,7 +107,7 @@ inline void runSpriteDocumentChecks(Editor& ed, Check&& check) {
   check(made2 == "Assets/sprite_doc_2.toolsprite", "sprite convert: never overwrites a file");
   std::ofstream(ed.project.resolve(rel), std::ios::binary) << "x";
   const std::string renamed = "Assets/sprite_new.png";
-  updateReferences(ed, rel, renamed);
+  asset_refs::renameEverywhere(ed, rel, renamed);
   const auto* after = ed.spriteFileOf(*ed.scene.world().get<SpriteRenderer>(ed.selected));
   check(after && after->sheets[0].image == renamed, "renaming the image updates the sprite file");
   std::error_code rec;
@@ -103,6 +137,7 @@ inline void runSpriteDocumentChecks(Editor& ed, Check&& check) {
   ed.spriteDoc = {};
   ed.spriteClip = -1;
   ed.selected = selected;
+  runSpriteNoSelectionChecks(ed, check);
 }
 
 }  // namespace editor

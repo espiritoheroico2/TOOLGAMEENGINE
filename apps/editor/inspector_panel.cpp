@@ -215,7 +215,8 @@ bool InspectorPanel::wantsTextCursor(float x, float y) const {
 }
 
 bool InspectorPanel::handleEvent(const SDL_Event& e) {
-    if (chrome_.handleEvent(e)) return true;
+    // Popup que fez flip para cima sobre a barra de titulo tem prioridade sobre a moldura.
+    if (!(shown_ && hasOpenPopup()) && chrome_.handleEvent(e)) return true;
     if (!shown_) return false;
     // Barra de rolagem: o arraste do polegar segue com o mouse fora do corpo.
     if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT &&
@@ -460,6 +461,21 @@ bool InspectorPanel::hasOpenPopup() const {
     return false;
 }
 
+sui::Box InspectorPanel::popupBox() const {
+    if (!shown_) return {};
+    if (popup_.isOpen()) {
+        const SU::Rect& b = popup_.box();
+        return {origin_.x + b.position.x, origin_.y + b.position.y, b.size.x, b.size.y};
+    }
+    for (const auto& [k, dd] : drops_) {
+        if (dd.control.open) {
+            const SU::Rect b = dd.Popup();
+            return {origin_.x + b.position.x, origin_.y + b.position.y, b.size.x, b.size.y};
+        }
+    }
+    return {};
+}
+
 Elm::Dropdown* InspectorPanel::openDropdown() {
     for (auto& [k, dd] : drops_) if (dd.control.open) return &dd;
     return nullptr;
@@ -472,8 +488,9 @@ bool InspectorPanel::pointer(Elm::PointerPhase phase, float x, float y, SDL_Wind
     // Se uma lista suspensa ou seletor de cor estiver aberto e se estender alem do Inspector (ex.: sobre o Settings),
     // permite clicar nos itens do popup normalmente.
     if (!inWindow && hasOpenPopup()) {
+        if (popup_.isOpen() && popup_.contains(p)) inWindow = true;
         for (const auto& [k, dd] : drops_) {
-            if (dd.control.open && contains(dd.Popup(), p)) { inWindow = true; break; }
+            if (!inWindow && dd.control.open && contains(dd.Popup(), p)) { inWindow = true; break; }
         }
     }
     if (phase == Elm::PointerPhase::Down) {
@@ -681,8 +698,13 @@ void InspectorPanel::applyDrop(Control& c, Elm::PointerPhase phase, SU::Vec2 p) 
 }
 
 SU::Rect InspectorPanel::dropWindow() const {
+    int winW = 0, winH = 0;
+    if (window_ && SDL_GetWindowSize(window_, &winW, &winH) && winW > 0 && winH > 0) {
+        return SU::Rect{{-origin_.x, -origin_.y}, {static_cast<float>(winW), static_cast<float>(winH)}};
+    }
     const float localTop = visible_.y - origin_.y;
-    return SU::Rect{{0.f, localTop}, {width_, 4096.f}};
+    const float h = std::max(720.f, visible_.y + visible_.h - origin_.y);
+    return SU::Rect{{0.f, localTop}, {std::max(width_, 1.f), h}};
 }
 
 Edit::TextFieldStyle InspectorPanel::fieldStyle(const SU::Rect& box) const {

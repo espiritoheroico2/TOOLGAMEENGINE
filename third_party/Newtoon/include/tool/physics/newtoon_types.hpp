@@ -306,6 +306,7 @@ enum BodyStateFlags : uint8_t {
   kBodySleeping = 1u << 2,
   kBodyEnabled = 1u << 3,
   kBodyHasLod = 1u << 4,
+  kBodyBadCol = 1u << 5,
 };
 
 // Armazenamento SoA orientado a dados para os caminhos quentes da fisica (WS-02).
@@ -381,9 +382,14 @@ struct alignas(16) ContactSimdBatch4 {
   uint8_t _pad[15]{};
 };
 
-// Colisor com medida NaN ou infinita nao encosta em nada: quem cria o corpo confere antes.
+// Colisor com medida NaN ou infinita: quem cria o corpo confere antes.
 inline bool HasFiniteSize(const Collider& c) noexcept {
   return c.extents.IsFinite() && c.offset.IsFinite() && c.hullScale.IsFinite() && std::isfinite(c.radius) && std::isfinite(c.halfHeight);
+}
+
+// Colisor com medida valida (finita e nao negativa; halfHeight == -1 e sentinela padrao).
+inline bool HasValidSize(const Collider& c) noexcept {
+  return HasFiniteSize(c) && c.extents.x >= 0.f && c.extents.y >= 0.f && c.extents.z >= 0.f && c.radius >= 0.f;
 }
 
 // Calcula massa/inercia a partir da forma (caixa, cilindro ou esfera solidas).

@@ -413,3 +413,27 @@ TEST(contract_a_car_without_a_driving_wheel_explains_itself) {
   CHECK(s.w.AddVehicle(v) != kNoVehicle);
   CHECK(s.w.LastError().empty());
 }
+
+// ------------------------------------------------------------------ colisor invalido (BUG-279)
+TEST(contract_invalid_collider_does_not_tunnel_and_reports_error) {
+  const float nan = std::nanf("");
+  const float inf = std::numeric_limits<float>::infinity();
+  {
+    Scene s;
+    const Entity b = s.add({0.f, 2.f, 0.f}, {0.5f, nan, 0.5f}, 1.f);
+    s.run(120);
+    CHECK(std::isfinite(s.t[b].position.y));
+    CHECK(s.t[b].position.y > 0.45f);   // nao atravessa o chao (topo em y = 0.5)
+    CHECK(!s.w.LastError().empty());
+    s.c[b].extents = {0.5f, 0.5f, 0.5f};
+    s.run(1);
+    CHECK(s.w.LastError().empty());
+  }
+  {
+    Scene s;
+    const Entity b = s.add({0.f, 2.f, 0.f}, {inf, -0.5f, 0.5f}, 1.f);
+    s.run(120);
+    CHECK(std::isfinite(s.t[b].position.y) && s.t[b].position.y > 0.45f);
+    CHECK(!s.w.LastError().empty());
+  }
+}

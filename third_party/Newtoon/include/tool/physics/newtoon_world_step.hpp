@@ -81,8 +81,9 @@ inline bool PhysicsWorld::Simulate(std::vector<Transform>& tf, std::vector<Rigid
   if (stats.sanitizedBodies > 0 && simError_.empty()) {
     simError_ = "PhysicsWorld::Simulate: corpo com NaN ou infinito na pose, velocidade ou forca; o valor foi zerado";
   }
+  if (badColliders_ > 0) RefreshBadColliders(col);
   if (badColliders_ > 0 && simError_.empty()) {
-    simError_ = "PhysicsWorld::Simulate: colisor com medida NaN ou infinita; o corpo nao encosta em nada";
+    simError_ = "PhysicsWorld::Simulate: colisor com medida invalida (NaN, infinito ou negativa); medida minima aplicada";
   }
   if (steps == 0 && cache_.size() != n) {
     if (Prepare(tf, rb, col, n)) ++stats.broadphaseBuilds;

@@ -419,6 +419,7 @@ class PhysicsWorld {
   struct MobilityFlags {
     std::atomic<bool> statics{false}, dynamics{false}, kinematics{false};
     std::atomic<bool> resting{false};   // mudou um corpo que tem contato em repouso guardado
+    std::atomic<int> badColDelta{0};    // variacao no numero de colisores com medida invalida
   };
 
   struct BroadShared {
@@ -522,6 +523,7 @@ class PhysicsWorld {
   bool RefreshBody(size_t i, const Transform& t, const Rigidbody& r, const Collider& c, MobilityFlags& mob);
   MobilityChange RefreshBodies(const std::vector<Transform>& tf, const std::vector<Rigidbody>& rb,
                                const std::vector<Collider>& col, const std::vector<Entity>* list);
+  void RefreshBadColliders(const std::vector<Collider>& col) noexcept;
   bool UpdateStaticBvh(bool topologyChanged);
   bool UpdateMovingBvh(BVH4& bvh, std::vector<Entity>& entities, const std::vector<Entity>& changed, size_t& refitSteps,
                        uint8_t mask, bool topologyChanged);

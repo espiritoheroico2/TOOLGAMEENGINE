@@ -26,6 +26,8 @@ class Panel {
   [[nodiscard]] View& view() { return view_; }
   // Retangulo da janela no ultimo quadro (para o roteador de paineis).
   [[nodiscard]] ToolEngine::SpriteUi::Rect rect() const { return view_.frameRect(); }
+  [[nodiscard]] bool popupOpen() const { return view_.contextMenuOpen(); }
+  [[nodiscard]] ToolEngine::SpriteUi::Rect popupBox() const { return view_.popupBox(); }
 
   // Eventos do SDL. Devolve true quando a janela usou o evento.
   bool handleEvent(const SDL_Event& e, bool shown) {
@@ -35,14 +37,14 @@ class Panel {
         if (e.button.button == SDL_BUTTON_RIGHT) {
           x_ = e.button.x;
           y_ = e.button.y;
-          if (!inside(x_, y_)) return false;
+          if (!inside(x_, y_) && !view_.contextMenuOpen()) return false;
           rightPressed_ = true;
           return true;
         }
         if (e.button.button != SDL_BUTTON_LEFT) return false;
         x_ = e.button.x;
         y_ = e.button.y;
-        if (!inside(x_, y_)) return false;
+        if (!inside(x_, y_) && !view_.contextMenuOpen()) return false;
         pressed_ = true;
         down_ = true;
         owned_ = true;
@@ -110,6 +112,7 @@ class Panel {
     released_ = false;
     rightPressed_ = false;
 
+    view_.setViewportSize(windowW, windowH);
     const auto packet = view_.Frame(windowW, windowH, in, actions);
     if (!ToolEngine::SpriteUi::Rendering::IsFramePacketValid(packet)) return true;
     return sdl_.draw(renderer, packet);

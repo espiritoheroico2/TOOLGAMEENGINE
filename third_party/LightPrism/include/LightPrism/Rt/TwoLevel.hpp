@@ -293,7 +293,8 @@ inline bool TraceBlas(const TlView& v, uint32_t ii, const Ray& r, float& tMax, b
             const bool ha = ta <= tMax, hb = tb <= tMax;
             if (ha && hb) {
                 const bool aFirst = ta <= tb;
-                stack[sp] = aFirst ? c1 : c0; stackT[sp] = aFirst ? tb : ta; ++sp;
+                // Guarda defensiva para arvore degenerada externa (pilha fixa de 128).
+                if (sp < 128) { stack[sp] = aFirst ? c1 : c0; stackT[sp] = aFirst ? tb : ta; ++sp; }
                 cur = aFirst ? c0 : c1;
                 continue;
             }
@@ -325,7 +326,8 @@ inline bool TraceTlas(const TlView& v, const Ray& r, bool anyHit, TlHit& hit) {
             const bool ha = ta <= tMax, hb = tb <= tMax;
             if (ha && hb) {
                 const bool aFirst = ta <= tb;
-                stack[sp] = aFirst ? c1 : c0; stackT[sp] = aFirst ? tb : ta; ++sp;
+                // Guarda defensiva para arvore degenerada externa (pilha fixa de 128).
+                if (sp < 128) { stack[sp] = aFirst ? c1 : c0; stackT[sp] = aFirst ? tb : ta; ++sp; }
                 cur = aFirst ? c0 : c1;
                 continue;
             }

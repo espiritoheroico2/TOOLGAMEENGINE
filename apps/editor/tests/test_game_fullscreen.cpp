@@ -23,11 +23,11 @@ struct FakeWindow {
 
 editor::FullscreenFrame playing(double now = 0.0, float mouseY = 500.f) { return {true, 1u, false, mouseY, now}; }
 
-// Parado: pede o Play, e so no quadro seguinte (Play ja rodando) a janela muda.
+// Fora do Play: arma, nao inicia Play; ao iniciar Play entra em tela cheia.
 void enter(FS& fs, FakeWindow& win) {
-  fs.request();
-  CHECK(fs.update(win.fns(), {false, 1u, false, 500.f, 0.0}) == A::StartPlay);
-  CHECK(!win.full && !fs.on());
+  if (!fs.armed() && !fs.on()) fs.toggle();
+  CHECK(fs.update(win.fns(), {false, 1u, false, 500.f, 0.0}) == A::None);
+  CHECK(fs.armed() && !win.full && !fs.on());
   CHECK(fs.update(win.fns(), playing()) == A::None);
   CHECK(fs.on() && win.full);
 }
@@ -92,20 +92,33 @@ int main() {
     CHECK(!fs.on());
   }
   {
+    current = "armed_outside_play_and_escape";
+    FS fs; FakeWindow win;
+    fs.toggle();
+    CHECK(fs.armed() && fs.state() == FS::State::Armed);
+    CHECK(fs.update(win.fns(), {false, 1u, false, 500.f, 0.0}) == A::None);
+    CHECK(fs.armed() && !win.full);
+    // Esc em Armed nao e consumido pelo Fullscreen (segue para o editor) e mantem o estado armado.
+    CHECK(!fs.consumeEsc());
+    CHECK(fs.armed() && fs.state() == FS::State::Armed);
+    // Segundo clique desarma para Off.
+    fs.toggle();
+    CHECK(!fs.armed() && fs.state() == FS::State::Off);
+    // Durante Play: toggle entra em On, segundo toggle sai para Off mantendo Play.
+    fs.toggle();
+    CHECK(fs.update(win.fns(), playing()) == A::None);
+    CHECK(fs.on() && win.full);
+    fs.toggle();
+    CHECK(fs.update(win.fns(), playing()) == A::None);
+    CHECK(!fs.on() && !fs.armed() && !win.full);
+  }
+  {
     current = "sdl_refuses_and_play_fails";
     FS fs; FakeWindow win;
     win.refuse = true;
-    fs.request();
+    fs.toggle();
     CHECK(fs.update(win.fns(), playing()) == A::Failed);
-    CHECK(!fs.on() && !win.full);
-    fs.request();
-    CHECK(fs.update(win.fns(), {false, 1u, false, 500.f, 0.0}) == A::StartPlay);
-    CHECK(fs.update(win.fns(), {false, 1u, false, 500.f, 0.0}) == A::None);   // o Play nao comecou: desiste
-    CHECK(fs.state() == FS::State::Off && !win.full);
-    fs.request();
-    CHECK(fs.consumeEsc());   // Esc antes de entrar cancela
-    CHECK(fs.update(win.fns(), playing()) == A::None);
-    CHECK(fs.state() == FS::State::Off && !win.full);
+    CHECK(!fs.on() && !fs.armed() && !win.full);
   }
   {
     current = "bar_shows_at_top_and_hides";

@@ -14,14 +14,13 @@ inline void runFullscreenChecks(Editor& ed, Check&& check) {
                              [&](int& w, int& h, bool& m) { w = width; h = height; m = false; },
                              [&](int w, int h) { width = w; height = h; }};
   GameFullscreen& fs = gameFullscreen();
-  const auto step = [&] {
-    const FullscreenAction a = fs.update(win, {ed.playing, ed.sceneLoads, false, 500.f, 0.0});
-    if (a == FullscreenAction::StartPlay) ed.startPlay();
-  };
-  fs.request();
+  const auto step = [&] { (void)fs.update(win, {ed.playing, ed.sceneLoads, false, 500.f, 0.0}); };
+  fs.toggle();
   step();
+  check(!ed.playing && fs.armed() && !full, "fullscreen: the button arms without starting Play");
+  ed.startPlay();
   step();
-  check(ed.playing && fs.on() && full, "fullscreen: the button starts Play and then enters");
+  check(ed.playing && fs.on() && full, "fullscreen: starting Play enters fullscreen when armed");
   SDL_Event esc{};
   esc.type = SDL_EVENT_KEY_DOWN;
   esc.key.key = SDLK_ESCAPE;
@@ -29,11 +28,11 @@ inline void runFullscreenChecks(Editor& ed, Check&& check) {
   step();
   check(!fs.on() && !full && ed.playing, "fullscreen: Escape leaves and the game keeps playing");
   check(!fullscreenEscape(esc), "fullscreen: Escape in a window goes on to the game");
-  fs.request();
+  fs.toggle();
   step();
   ed.stopPlay();
   step();
-  check(!fs.on() && !full, "fullscreen: Stop leaves");
+  check(!fs.on() && !fs.armed() && !full, "fullscreen: Stop leaves");
 
   // Botao da UI do jogo com o painel ocupando a janela inteira: o clique chega a acao.
   namespace gp = game_view_panel;
