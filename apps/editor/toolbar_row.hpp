@@ -16,7 +16,10 @@
 #include "view_painter.hpp"
 #include "view_shapes.hpp"
 
+#include "SpriteUi/Widgets/Toolbar.hpp"
+
 #include <string>
+#include <string_view>
 
 namespace editor::toolbar_row {
 
@@ -38,35 +41,37 @@ public:
   static constexpr float kGap = 4.f;        // espaco entre botoes
 
   ToolbarRow(view::ShapeList& out, const view::ShapePainter& painter, float x, float y, const Colors& colors)
-      : out_(out), painter_(painter), x_(x), y_(y), c_(colors) {}
+      : out_(out),
+        painter_(painter),
+        c_(colors),
+        layout_({x, y}, {kButtonH, kFontSize, kGap, 14.f, 2.f, 6.f, 10.f},
+                [this](std::string_view t, float s) { return painter_.measure(std::string(t), s); }) {}
 
   // `label` e a chave de traducao (editor::T). Devolve a caixa do botao.
   sui::Box iconButton(const char* label, tool_icons::Icon icon, IconButtonOpts o = {}) {
     const std::string text = editor::T(label);
-    const float w = kButtonH + painter_.measure(text, kFontSize) + 14.f;
-    const sui::Box b{x_, y_, w, kButtonH};
+    const auto p = layout_.NextButton(text, true);
+    const sui::Box b{p.buttonRect.position.x, p.buttonRect.position.y, p.buttonRect.size.x, p.buttonRect.size.y};
     const view::Color ink = o.dim ? c_.textDim : c_.text;
     out_.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, o.active ? c_.fillOn : c_.fill, editor::ui_style::buttonRadius());
     tool_icons::drawIcon(out_, icon, {b.x + 2.f, b.y + 1.f, kButtonH - 2.f, kButtonH - 2.f}, ink);
-    out_.text({b.x + kButtonH + 2.f, b.y + (b.h - kFontSize) * 0.5f}, text, kFontSize, ink);
-    x_ += w + kGap;
+    out_.text({p.textPosition.x, p.textPosition.y}, text, kFontSize, ink);
     return b;
   }
 
   // Linha vertical fina entre grupos de botoes.
   void separator() {
-    x_ += 6.f;
-    out_.line({x_, y_ + 2.f}, {x_, y_ + kButtonH - 2.f}, 1.f, c_.textDim);
-    x_ += 10.f;
+    const auto sep = layout_.NextSeparator();
+    out_.line({sep.position.x, sep.position.y}, {sep.position.x, sep.position.y + sep.size.y}, 1.f, c_.textDim);
   }
 
-  [[nodiscard]] float x() const { return x_; }
+  [[nodiscard]] float x() const { return layout_.CursorX(); }
 
 private:
   view::ShapeList& out_;
   const view::ShapePainter& painter_;
-  float x_, y_;
   Colors c_;
+  ToolEngine::SpriteUi::Widgets::ToolbarRowLayout layout_;
 };
 
 }  // namespace editor::toolbar_row

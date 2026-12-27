@@ -114,6 +114,32 @@ void lostUpDoesNotStick() {
   check(p.held(c) == Names{"jump"}, "o mesmo dedo de novo larga o botao anterior");
 }
 
+// Cancelar um dedo no meio de multi-toque solta so ele, mantendo o outro ativo sem captura presa.
+void fingerCancelAndReleaseDoesNotStick() {
+  const Cells c = screen();
+  Pointers p;
+  Out o;
+  p.handle({K::Down, 1, 20, 100}, c, o);
+  p.handle({K::Down, 2, 190, 100}, c, o);
+  p.handle({K::Cancel, 1, 20, 100}, c, o);
+  check(p.held(c) == Names{"jump"} && o.clicks.empty(), "cancelar dedo 1 mantem dedo 2 e nao clica");
+  p.handle({K::Up, 2, 190, 100}, c, o);
+  check(p.held(c).empty() && o.clicks == Names{"jump"}, "soltar dedo 2 clica e zera capturas");
+}
+
+// Recorte de safe area (notch/barras Android): reduz area util sem nunca gerar largura/altura negativa.
+void safeAreaClamp() {
+  const auto apply = [](Rect b, float l, float t, float r, float bt) -> Rect {
+    const float cl = std::max(0.f, l), ct = std::max(0.f, t);
+    const float cr = std::max(0.f, r), cb = std::max(0.f, bt);
+    return {b.x + cl, b.y + ct, std::max(0.f, b.w - cl - cr), std::max(0.f, b.h - ct - cb)};
+  };
+  const Rect r1 = apply({0.f, 0.f, 1080.f, 2400.f}, 0.f, 80.f, 0.f, 120.f);
+  check(r1.x == 0.f && r1.y == 80.f && r1.w == 1080.f && r1.h == 2200.f, "safe area desconta topo e base");
+  const Rect r2 = apply({0.f, 0.f, 100.f, 100.f}, 80.f, 80.f, 80.f, 80.f);
+  check(r2.w == 0.f && r2.h == 0.f, "safe area exagerada clampa tamanho em zero");
+}
+
 }  // namespace
 
 int main() {
@@ -124,6 +150,8 @@ int main() {
   splitScreenUsesItsOwnImage();
   vanishedButtonIsReleased();
   lostUpDoesNotStick();
+  fingerCancelAndReleaseDoesNotStick();
+  safeAreaClamp();
   if (g_fail == 0) std::printf("game_pointers: ok\n");
   return g_fail == 0 ? 0 : 1;
 }

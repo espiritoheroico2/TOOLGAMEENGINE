@@ -7,11 +7,9 @@
 // Pontos fora de qualquer area registrada ficam com os paineis, que decidem sozinhos.
 // Por isso `mayReceive` devolve true quando nada registrado cobre o ponto.
 
-#include "SpriteUi/Input/InputRouter.hpp"
+#include "SpriteUi/Input/PanelInputSession.hpp"
 
-#include <algorithm>
 #include <cstdint>
-#include <vector>
 
 namespace editor::panel_router {
 
@@ -37,8 +35,8 @@ inline constexpr SU::UIHandle kModalHandle{0xE000000Cu, 1u};        // popup mod
 inline constexpr float kModalZ = 1000.f;
 
 // Id de ponteiro: mouse = 0; dedo SDL = fingerID + 1 (o chamador converte). Captura, dono do clique e hover valem por id.
-using PointerId = std::uint64_t;
-inline constexpr PointerId kMousePointer = 0;
+using PointerId = SU::Input::PointerId;
+inline constexpr PointerId kMousePointer = SU::Input::kMousePointerId;
 
 // Fase do evento de ponteiro e o que fazer com ele num painel (Q-208).
 enum class Phase { Down, Up, Move, Wheel };
@@ -55,96 +53,61 @@ struct Area {
 class PanelRouter {
  public:
   // Limpa o quadro. Registrar na ordem de pintura: quem e registrado depois fica por cima dentro da mesma camada.
-  void beginFrame() {
-    targets_.clear();
-    order_ = 0;
-  }
+  void beginFrame() { session_.BeginFrame(); }
 
   void add(SU::UIHandle handle, Area area, SU::UILayer layer, float zOrder = 0.f) {
-    if (!(area.w > 0.f) || !(area.h > 0.f)) return;
-    SU::Input::HitTarget target;
-    target.handle = handle;
-    target.localSize = {area.w, area.h};
-    target.localToScreen.tx = area.x;
-    target.localToScreen.ty = area.y;
-    target.layer = static_cast<std::int32_t>(layer);
-    target.zOrder = zOrder;
-    target.paintOrder = ++order_;
-    targets_.push_back(target);
+    session_.Add(handle, {{area.x, area.y}, {area.w, area.h}}, layer, zOrder);
   }
 
   // true: o painel `handle` pode receber o ponteiro em (x, y). false: outro painel registrado cobre o ponto.
   [[nodiscard]] bool mayReceive(SU::UIHandle handle, float x, float y) const {
-    const SU::UIHandle top = SU::Input::UIEventRouter::TopmostAt(targets_, {x, y});
-    return !top.IsValid() || top == handle;
+    return session_.MayReceive(handle, {x, y});
   }
 
   // Popup (lista/menu): fundo de captura na tela toda + a propria lista, na camada Popup.
   void addPopup(SU::UIHandle owner, Area screen, Area list) {
-    add(owner, screen, SU::UILayer::Popup);
-    add(owner, list, SU::UILayer::Popup);
+    session_.AddPopup(owner, {{screen.x, screen.y}, {screen.w, screen.h}}, {{list.x, list.y}, {list.w, list.h}});
   }
   // Modal: captura a tela toda acima de qualquer popup.
-  void addModal(SU::UIHandle owner, Area screen) { add(owner, screen, SU::UILayer::Popup, kModalZ); }
+  void addModal(SU::UIHandle owner, Area screen) {
+    session_.AddModal(owner, {{screen.x, screen.y}, {screen.w, screen.h}}, kModalZ);
+  }
 
   // Camada e fundo de captura mais altos registrados: quem os abriu e o dono do ponteiro enquanto estiverem abertos.
-  [[nodiscard]] bool popupOpen() const { return captureOwner().IsValid(); }
-  [[nodiscard]] SU::UIHandle captureOwner() const {
-    const SU::Input::HitTarget* best = nullptr;
-    for (const auto& t : targets_) {
-      if (t.layer < static_cast<std::int32_t>(SU::UILayer::Popup)) continue;
-      if (!best || t.zOrder > best->zOrder || (t.zOrder == best->zOrder && t.paintOrder > best->paintOrder)) best = &t;
-    }
-    return best ? best->handle : SU::UIHandle{};
-  }
+  [[nodiscard]] bool popupOpen() const { return session_.PopupOpen(); }
+  [[nodiscard]] SU::UIHandle captureOwner() const { return session_.CaptureOwner(); }
   // Clique fora da lista de um popup: o dono o recebe (para fechar) e o resto nao o ve.
   [[nodiscard]] bool consumesOutsidePopup(SU::UIHandle owner, float x, float y) const {
-    return captureOwner() == owner && !onPopupList(owner, x, y);
+    return session_.ConsumesOutsidePopup(owner, {x, y});
   }
 
-  // Dono do clique, POR PONTEIRO (mouse = 0, cada dedo = id proprio): do pressionar ao soltar so ele recebe mover/soltar
-  // daquele ponteiro (arraste de slider/barra sai da area do painel). Dois ponteiros ao mesmo tempo nao se atrapalham.
-  void beginPress(SU::UIHandle owner, PointerId id = kMousePointer) {
-    for (auto& p : presses_) if (p.id == id) { p.owner = owner; return; }
-    presses_.push_back({id, owner});
-  }
-  void endPress(PointerId id = kMousePointer) {
-    presses_.erase(std::remove_if(presses_.begin(), presses_.end(), [&](const Press& p) { return p.id == id; }), presses_.end());
-  }
-  [[nodiscard]] SU::UIHandle pressOwner(PointerId id = kMousePointer) const {
-    for (const auto& p : presses_) if (p.id == id) return p.owner;
-    return SU::UIHandle{};
-  }
+  // Dono do clique, POR PONTEIRO (mouse = 0, cada dedo = id proprio).
+  void beginPress(SU::UIHandle owner, PointerId id = kMousePointer) { session_.BeginPress(owner, id); }
+  void endPress(PointerId id = kMousePointer) { session_.EndPress(id); }
+  [[nodiscard]] SU::UIHandle pressOwner(PointerId id = kMousePointer) const { return session_.PressOwner(id); }
 
   // Unica regra de entrega: dono do clique (do mesmo ponteiro) > quem cobre o ponto (camadas) > o painel decide.
   [[nodiscard]] Route route(SU::UIHandle handle, Phase phase, float x, float y, PointerId id = kMousePointer) const {
-    const SU::UIHandle owner = pressOwner(id);
-    const bool deliver = owner.IsValid() ? owner == handle : mayReceive(handle, x, y);
-    if (deliver) return Route::Deliver;
-    return phase == Phase::Move ? Route::HoverOff : Route::Skip;
+    const auto d = session_.Route(handle, toSessionPhase(phase), {x, y}, id);
+    if (d == SU::Input::PanelRouteDecision::Deliver) return Route::Deliver;
+    return d == SU::Input::PanelRouteDecision::HoverOff ? Route::HoverOff : Route::Skip;
   }
 
   // true quando um painel SpriteUI registrado cobre o ponto. Nesse caso os outros paineis nao devem receber o clique.
-  [[nodiscard]] bool coveredBySui(float x, float y) const {
-    return SU::Input::UIEventRouter::TopmostAt(targets_, {x, y}).IsValid();
-  }
+  [[nodiscard]] bool coveredBySui(float x, float y) const { return session_.CoveredByAny({x, y}); }
 
  private:
-  // Ultimo alvo (a lista) do dono do popup: o fundo e o primeiro, a lista vem depois dele.
-  [[nodiscard]] bool onPopupList(SU::UIHandle owner, float x, float y) const {
-    bool first = true;
-    for (const auto& t : targets_) {
-      if (t.handle != owner || t.layer < static_cast<std::int32_t>(SU::UILayer::Popup)) continue;
-      if (first) { first = false; continue; }   // fundo de captura
-      if (x >= t.localToScreen.tx && y >= t.localToScreen.ty && x < t.localToScreen.tx + t.localSize.x && y < t.localToScreen.ty + t.localSize.y) return true;
+  static constexpr SU::Input::PanelPointerPhase toSessionPhase(Phase p) noexcept {
+    switch (p) {
+      case Phase::Down: return SU::Input::PanelPointerPhase::Down;
+      case Phase::Up: return SU::Input::PanelPointerPhase::Up;
+      case Phase::Move: return SU::Input::PanelPointerPhase::Move;
+      case Phase::Wheel: return SU::Input::PanelPointerPhase::Wheel;
     }
-    return false;
+    return SU::Input::PanelPointerPhase::Move;
   }
 
-  std::vector<SU::Input::HitTarget> targets_;
-  struct Press { PointerId id; SU::UIHandle owner; };
-  std::vector<Press> presses_;
-  std::uint64_t order_ = 0;
+  SU::Input::PanelInputSession session_;
 };
 
 }  // namespace editor::panel_router

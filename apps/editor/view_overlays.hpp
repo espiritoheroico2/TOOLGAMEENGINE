@@ -15,6 +15,7 @@
 //   buildCulled:     contorno vermelho dos objetos que a camera de jogo principal nao desenha.
 //   buildPhysics:    contornos dos colisores (esferas e caixas) quando "Draw colliders" esta ligado.
 
+#include "audio_debug_overlay.hpp"
 #include "canvas_text_place.hpp"
 #include "canvas_edit.hpp"
 #include "canvas_elems_model.hpp"
@@ -268,6 +269,37 @@ inline bool elemBox(const CanvasComp& cv, int i, tool::canvas::Rect r, vm::Pixel
   return true;
 }
 
+// Emite idx e seus descendentes ordenados por z crescente, evitando ciclos.
+inline void appendCanvasNodeOrder(const CanvasComp& cv, int idx, const std::vector<std::vector<int>>& children,
+                                  std::vector<char>& visited, std::vector<int>& order) {
+  if (idx < 0 || static_cast<std::size_t>(idx) >= visited.size() || visited[static_cast<std::size_t>(idx)]) return;
+  visited[static_cast<std::size_t>(idx)] = 1;
+  order.push_back(idx);
+  auto kids = children[static_cast<std::size_t>(idx)];
+  std::stable_sort(kids.begin(), kids.end(), [&cv](int a, int b) { return cv.items[a].z < cv.items[b].z; });
+  for (int c : kids) appendCanvasNodeOrder(cv, c, children, visited, order);
+}
+
+// Ordem de desenho do Canvas: ordena por z crescente (empate na ordem da lista), mantendo filhos de uma Window
+// imediatamente apos a Window pai para que nao fiquem atras dela mesmo quando z_filho < z_window.
+inline std::vector<int> canvasDrawOrder(const CanvasComp& cv) {
+  const int n = std::min(cv.count, kMaxUi);
+  std::vector<int> roots;
+  std::vector<std::vector<int>> children(static_cast<std::size_t>(std::max(0, n)));
+  for (int i = 0; i < n; ++i) {
+    const int p = canvas_elems::ParentIndex(cv, i);
+    if (p >= 0 && p < n) children[static_cast<std::size_t>(p)].push_back(i);
+    else roots.push_back(i);
+  }
+  std::stable_sort(roots.begin(), roots.end(), [&cv](int a, int b) { return cv.items[a].z < cv.items[b].z; });
+  std::vector<char> visited(static_cast<std::size_t>(std::max(0, n)), 0);
+  std::vector<int> order;
+  order.reserve(static_cast<std::size_t>(std::max(0, n)));
+  for (int r : roots) appendCanvasNodeOrder(cv, r, children, visited, order);
+  for (int i = 0; i < n; ++i) appendCanvasNodeOrder(cv, i, children, visited, order);
+  return order;
+}
+
 // Um canvas no retangulo r (pixels de janela): fundo, borda e elementos (fracoes do canvas). Os botoes viram acertos
 // em cell.hits quando interactive; a previa da Scene desenha sem acertos.
 inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool interactive, int hoverIdx, std::span<const int> pressed,
@@ -276,10 +308,7 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
   bindCanvasImageLoader();
   const float k = cv.layout.width > 0.f ? r.w / cv.layout.width : 1.f;   // raio e borda acompanham a escala do canvas
   canvas_paint::drawBase(out, {r.x, r.y}, {r.x + r.w, r.y + r.h}, cv.bg, cv.edge, cv.style.radius * k, cv.style.borderWidth * k);
-  // Ordem Z: desenha do de z menor para o maior (o de z maior fica por cima). Empate: a ordem da lista.
-  std::vector<int> order;
-  for (int i = 0; i < cv.count && i < kMaxUi; ++i) order.push_back(i);
-  std::stable_sort(order.begin(), order.end(), [&cv](int p, int q) { return cv.items[p].z < cv.items[q].z; });
+  const std::vector<int> order = canvasDrawOrder(cv);
   for (int i : order) {
     UiElem& it = cv.items[i];
     const float sc = editor::ui_element_scale::clampScale(it.scale);
@@ -550,15 +579,7 @@ inline void buildSceneIcons(Editor& ed, const vm::Projection& proj, view::ShapeL
       }
     }
   });
-  w.eachRead<AudioSource, Transform>([&](tool::Entity e, const AudioSource& a, const Transform& t) {
-    const tool::Vec3 p{t.pos[0], t.pos[1], t.pos[2]};
-    const view::Color col = colorFor(e, view::Rgba(110, 210, 140));
-    circleXZ(proj, p, 0.3f, col, out);
-    if (e == ed.selected && a.spatial) {
-      circleXZ(proj, p, a.minDistance, view::Rgba(110, 210, 140, 120), out);
-      circleXZ(proj, p, a.maxDistance, view::Rgba(110, 210, 140, 60), out);
-    }
-  });
+  audio_debug_overlay::draw(ed, proj, out);
 }
 
 // Colisores: esfera = tres circulos, caixa = doze arestas. Cor pelo tipo de corpo (ou gatilho).

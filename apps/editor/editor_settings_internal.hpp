@@ -91,9 +91,12 @@ enum FormId : int {
   kLitTonemapMode,
   kBg2dR = 880, kBg2dG, kBg2dB,              // cor de fundo da cena 2D (sceneInfo.background), so aparece em cena 2D
   kSndFormat = 890, kSndStereo, kSndMode, kSndNewName, kSndAdd,
+  kSndMaxVoices, kSndHrtf, kSndDoppler, kSndReverb, kSndReverbWet, kSndReverbRoom, kSndLimiter, kSndDebugSources,
   kExpPlatform = 910, kExpAppName, kExpCompress, kExpStrip, kExpOpenWindow,
   kPlatDirectStorage = 920, kPlatShaderCache,
   kTexMode = 930, kTexOnExport, kTexRecompress,   // Optimization And Tools > Texture compression
+  kAndOrientation = 940, kAndSafeArea, kAndDpiScale, kAndTexFormat, kAndAaudio,
+  kAndGfxPreset = 950, kAndGfxScale, kAndGfxSimpleShadows, kAndGfxMaxLights, kAndGfxAa, kAndGfxDisableHeavy, kAndGfxTargetFps,
   kLitSsrRecvBase = 3000, kLitSsrEmitBase = 3100,   // RenderLayers no SSR (id 0..63)
   kSndVolBase = 3200, kSndMuteBase = 3300, kSndDelBase = 3400,
   kLitRtLayerBase = 3700,   // RenderLayers no Ray Tracing (id 0..63)
@@ -192,6 +195,10 @@ void addSoundRows(editor::Editor& ed, editor::settings_form::Rows& rows);
 void addExportRows(editor::Editor& ed, editor::settings_form::Rows& rows);
 
 void addPlatformRows(editor::Editor& ed, editor::settings_form::Rows& rows);
+
+void addAndroidRows(editor::Editor& ed, editor::settings_form::Rows& rows);
+
+void addAndroidGraphicsRows(editor::Editor& ed, editor::settings_form::Rows& rows);
 
 // Linhas da secao Tags. Tags internas, ligacoes, criar ligacao, tags do projeto e renomeacao.
 void addTagsRows(editor::Editor& ed, editor::settings_form::Rows& rows);

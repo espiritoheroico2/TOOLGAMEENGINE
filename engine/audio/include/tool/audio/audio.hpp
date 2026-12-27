@@ -10,6 +10,8 @@
 #include "pss/core/mixer.hpp"
 #include "pss/device/output.hpp"
 #include "pss/formats/decoder.hpp"
+#include "pss/spatial/hrtf.hpp"
+#include "pss/spatial/reverb.hpp"
 #include "tool/core/types.hpp"
 
 #include <filesystem>
@@ -26,7 +28,17 @@ using AudioListener = pss::Listener;
 using AudioVec3 = pss::Vec3;
 
 // Barramentos. Sfx e 1 para ser o padrao de PlayParams.
-inline constexpr BusId kBusMaster = pss::kMasterBus, kBusSfx = 1, kBusMusic = 2, kBusVoice = 3;
+inline constexpr BusId kBusMaster = pss::kMasterBus, kBusSfx = 1, kBusMusic = 2, kBusVoice = 3, kBusAmbient = 4;
+
+struct AudioRuntimeSettings {
+  u32 maxVoices = 256;
+  bool hrtfEnabled = false;
+  f32 dopplerFactor = 1.f;
+  bool reverbEnabled = false;
+  f32 reverbWet = 0.3f;
+  f32 reverbRoomSize = 1.2f; // RT60 em segundos
+  bool limiterEnabled = true;
+};
 
 // Som pronto para tocar varias vezes: curto fica decodificado; longo fica como no arquivo e e decodificado aos poucos.
 struct AudioClip {
@@ -51,6 +63,11 @@ public:
 
   // Padrao: pan estereo. A HRTF entra por cfg.spatializer (quem usa liga pss::spatial).
   explicit AudioSystem(const pss::MixerConfig& cfg = {});
+  explicit AudioSystem(const AudioRuntimeSettings& settings);
+
+  // Atualiza reverb, doppler e parametros em tempo real de forma segura com a thread de audio.
+  void applySettings(const AudioRuntimeSettings& s);
+  const AudioRuntimeSettings& settings() const { return settings_; }
 
   // Nao espera: a thread de saida abre o dispositivo e tenta de novo enquanto nao houver nenhum. Repetir nao faz nada.
   void openDevice(std::unique_ptr<pss::IAudioEndpoint> endpoint = nullptr);
@@ -79,7 +96,11 @@ public:
   void render(f32* stereo, u32 frames) { mixer_.render(stereo, frames); }
 
 private:
+  static pss::MixerConfig buildConfig(pss::MixerConfig cfg, const AudioRuntimeSettings& s, std::shared_ptr<pss::FdnReverb>& reverbOut);
+
   // A ordem importa: o dispositivo e destruido primeiro, porque a thread dele chama o mixer.
+  AudioRuntimeSettings settings_{};
+  std::shared_ptr<pss::FdnReverb> reverb_;
   pss::Mixer mixer_;
   std::unique_ptr<pss::StreamWorker> worker_;   // so nasce com o primeiro som longo
   std::unique_ptr<pss::OutputDevice> device_;

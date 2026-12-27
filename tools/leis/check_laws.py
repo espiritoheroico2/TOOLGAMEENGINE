@@ -75,7 +75,7 @@ def scan(root, today):
             if f.suffix not in CPP:
                 continue
             code = strip(src)
-            for m in re.finditer(r"(?<!reset\()\bnew\s+[A-Za-z_:]|\bdelete\b\s*(?:\[\s*\]\s*)?[A-Za-z_(*]", code):
+            for m in re.finditer(r"(?<!reset\()\bnew\s+[A-Za-z_:]|(?<!operator\s)\bdelete\b\s*(?:\[\s*\]\s*)?[A-Za-z_(*]", code):
                 add("36", rel)
             if "tests" in f.parts:
                 continue
@@ -114,7 +114,7 @@ def self_test():
         ("32", "apps/a.cpp", "// TODO(joao): arrumar ate 2026-12-01\n", True), ("32", "apps/a.cpp", "// andando TODO quadro\n", False),
         ("36", "apps/a.cpp", "auto* p = new Foo();\n", True), ("36", "apps/a.cpp", "delete p;\n", True),
         ("36", "apps/a.cpp", '// new Foo\nauto s = "delete p";\nFoo(const Foo&) = delete;\n', False),
-        ("36", "apps/a.cpp", "deleteAsset(ed); s.reset(new Foo(1));\n", False), ("32", "apps/a.cpp", "// TODO texel tem oclusor\n", False),
+        ("36", "apps/a.cpp", "deleteAsset(ed); s.reset(new Foo(1));\nvoid operator delete(void* p) noexcept;\n", False), ("32", "apps/a.cpp", "// TODO texel tem oclusor\n", False),
         ("136", "tests/a.cpp", "try { f(); } catch (const E&) {}\n", False),
         ("136", "apps/a.cpp", "try { f(); } catch (const E& e) {\n // nada\n}\n", True),
         ("136", "apps/a.cpp", "try { f(); } catch (...) { return 0; }\n", True),

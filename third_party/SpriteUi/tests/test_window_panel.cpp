@@ -258,6 +258,31 @@ void TestPanelItems() {
     CHECK(BuildPanelItems(panel, style, 0.0f, 0).size() == 6);  // Mais a barra de rolagem.
 }
 
+// Window: ContentRect fica abaixo da barra de titulo e BuildWindowItems propaga clipIndex aos itens.
+void TestWindowClipAndContentRect() {
+    const WindowStyle style;
+    Window win;
+    SetUpWindow(win);
+    const Rect content = win.ContentRect();
+    CHECK(content.position.y >= win.border.position.y);
+    CHECK(content.size.x <= win.border.size.x && content.size.y <= win.border.size.y);
+    const auto items = BuildWindowItems(win, style, 0.0f, 0, 7u);
+    CHECK(!items.empty());
+    for (const auto& item : items) CHECK(item.clipIndex == 7u);
+
+    ElementTree tree;
+    const UIHandle root = tree.CreateRoot<Panel>();
+    tree.Get(root)->border = {{0, 0}, {400, 400}};
+    const UIHandle wh = tree.Create<Window>(root);
+    tree.GetAs<Window>(wh)->border = {{50, 50}, {200, 120}};
+    const UIHandle ch = tree.Create<Panel>(wh);
+    tree.Get(ch)->border = {{0, 0}, {500, 500}};
+    tree.Arrange(root, {{0, 0}, {400, 400}});
+    const Rect winContent = tree.Get(wh)->ContentRect();
+    CHECK(tree.Get(ch)->border.position.x >= winContent.position.x);
+    CHECK(tree.Get(ch)->border.position.y >= winContent.position.y);
+}
+
 } // namespace
 
 int main() {
@@ -275,6 +300,7 @@ int main() {
     TestNoScrollWhenContentFitsAndWheel();
     TestChildrenScrollTogether();
     TestPanelItems();
+    TestWindowClipAndContentRect();
 
     std::printf("window and panel: %d checks, %d failed\n", run, failed);
     return failed == 0 ? 0 : 1;

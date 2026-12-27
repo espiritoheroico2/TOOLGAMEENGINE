@@ -3,6 +3,7 @@
 // Regressao headless do SettingsPanel (window_ == nullptr): fallback de viewport e clique em opcao de dropdown
 // fora de rect_ (Down + Up) sem fechar por !inside(x, y).
 #include "settings_panel.hpp"
+#include "project_settings.hpp"
 
 #include <cassert>
 
@@ -64,5 +65,40 @@ int main() {
     if (r.field == sc::Field::Resolution) changedResolution = true;
   }
   assert(changedResolution);
+
+  // Sessoes Android e Graphics Android: ocultas quando exportPlatform != 3, visiveis quando == 3.
+  v.exportPlatform = 0;
+  panel.draw(nullptr, rect, true, v, out);
+  assert(panel.headerBox(editor::settings_model::kTabAndroid).w == 0.f);
+  assert(panel.headerBox(editor::settings_model::kTabGraphicsAndroid).w == 0.f);
+
+  v.exportPlatform = editor::settings_model::kAndroidPlatformIndex;
+  panel.draw(nullptr, rect, true, v, out);
+  assert(panel.headerBox(editor::settings_model::kTabAndroid).w > 0.f);
+  assert(panel.headerBox(editor::settings_model::kTabGraphicsAndroid).w > 0.f);
+
+  // Seguranca: senhas de keystore nunca sao serializadas em project.json.
+  editor::ProjectSettings ps;
+  ps.exportPreset.platform = editor::settings_model::kAndroidPlatformIndex;
+  ps.exportPreset.androidSignRelease = true;
+  const std::string dumped = ps.toJson().dump();
+  assert(dumped.find("password") == std::string::npos);
+  assert(dumped.find("Password") == std::string::npos);
+
+  // 069: round-trip JSON das configuracoes expandidas da PrincipiaSound.
+  editor::ProjectSettings psAudio;
+  psAudio.audio.maxVoices = 64;
+  psAudio.audio.hrtfEnabled = true;
+  psAudio.audio.dopplerFactor = 1.75f;
+  psAudio.audio.reverbEnabled = true;
+  psAudio.audio.reverbWet = 0.45f;
+  psAudio.audio.reverbRoomSize = 3.5f;
+  psAudio.audio.limiterEnabled = false;
+  psAudio.audio.debugAudioSources = true;
+  editor::ProjectSettings psRestored;
+  psRestored.fromJson(psAudio.toJson());
+  assert(psRestored.audio.maxVoices == 64 && psRestored.audio.hrtfEnabled);
+  assert(psRestored.audio.reverbEnabled && psRestored.audio.debugAudioSources);
+  assert(!psRestored.audio.limiterEnabled && psRestored.audio.channels.size() == 5);
   return 0;
 }

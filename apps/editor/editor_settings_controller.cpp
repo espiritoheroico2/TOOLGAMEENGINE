@@ -213,6 +213,14 @@ void addConfigRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   if (!gCfgForm.msg.empty()) rows.push_back(Dim(gCfgForm.msg));
 }
 
+void fillAndroidSettingsRows(editor::Editor& ed, editor::settings_panel::Values& v, bool needAndroid, bool needGfx) {
+  namespace smod = ::editor::settings_model;
+  v.exportPlatform = ed.projSettings.exportPreset.platform;
+  if (v.exportPlatform != smod::kAndroidPlatformIndex) return;
+  if (needAndroid) addAndroidRows(ed, v.form[smod::kTabAndroid]);
+  if (needGfx) addAndroidGraphicsRows(ed, v.form[smod::kTabGraphicsAndroid]);
+}
+
 }  // namespace
 
 editor::settings_panel::Values settingsValues(editor::Editor& ed,
@@ -266,6 +274,7 @@ editor::settings_panel::Values settingsValues(editor::Editor& ed,
   }
   if (need(smod::kTabExport)) v.form[smod::kTabExport] = [&] { editor::settings_form::Rows rows; addExportRows(ed, rows); return rows; }();
   if (need(smod::kTabPlatform)) v.form[smod::kTabPlatform] = [&] { editor::settings_form::Rows rows; addPlatformRows(ed, rows); return rows; }();
+  fillAndroidSettingsRows(ed, v, need(smod::kTabAndroid), need(smod::kTabGraphicsAndroid));
   if (need(smod::kTabRaytracing)) v.form[smod::kTabRaytracing] = [&] { editor::settings_form::Rows rows; addRaytracingRows(ed, rows); return rows; }();
   v.screen = ed.projSettings.screen;
   int fw = 0, fh = 0;

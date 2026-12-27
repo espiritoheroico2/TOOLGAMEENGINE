@@ -20,6 +20,23 @@ TEST(sdl3_window_headless_creates_and_pumps) {
   CHECK(a == 320 && b == 200);
   CHECK(std::string(w.backendName()) == "sdl3");
 }
+
+// 061: criacao/destruicao RAII repetida de SdlWindow (inclusive tamanho minimo) sem vazamento nem crash.
+TEST(sdl3_window_raii_repeated_and_min_size) {
+#ifdef _WIN32
+  _putenv_s("SDL_VIDEODRIVER", "dummy");
+#else
+  setenv("SDL_VIDEODRIVER", "dummy", 1);
+#endif
+  for (int i = 0; i < 4; ++i) {
+    tool::SdlWindow w({"raii", 64, 64, true, false});
+    CHECK(w.ok());
+  }
+  tool::SdlWindow tiny({"tiny", 1, 1, true, false});
+  CHECK(tiny.ok());
+  tool::RawInput in;
+  CHECK(tiny.pump(in));
+}
 #endif
 
 #include "tool/audio/audio.hpp"

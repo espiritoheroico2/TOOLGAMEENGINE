@@ -66,8 +66,7 @@ PlayParams left() {
     return p;
 }
 
-void basics() {
-    const auto src = t::sine(440, 48000, 5000);
+void basicsPlaybackAndFormats(const std::vector<float>& src) {
     {
         Mixer m;
         const auto h = m.play(make(src), left());
@@ -111,6 +110,9 @@ void basics() {
         CHECK_NEAR(o.l[300], 0.5 * std::sqrt(0.5), 1e-6);
         CHECK_NEAR(o.r[300], 0.5 * std::sqrt(0.5), 1e-6);
     }
+}
+
+void basicsBusesAndInvalidParams(const std::vector<float>& src) {
     { // buses em cadeia
         MixerConfig c;
         c.busParents = {0, 1};
@@ -147,6 +149,9 @@ void basics() {
         CHECK(Sound::create(0, 1, {0.0f}, bad) != Status::Ok);
         CHECK(Sound::create(48000, 2, {0.0f}, bad) != Status::Ok);
     }
+}
+
+void basicsLimitsAndVoices(const std::vector<float>& src) {
     { // valores finitos mas absurdos, fila cheia e fade sem fim
         Mixer m;
         PlayParams p;
@@ -183,6 +188,13 @@ void basics() {
         p.priority = 127; // abaixo das quatro
         CHECK(!m.play(s, p) && m.aliveVoices() == 4 && m.stats().stolenVoices == 0);
     }
+}
+
+void basics() {
+    const auto src = t::sine(440, 48000, 5000);
+    basicsPlaybackAndFormats(src);
+    basicsBusesAndInvalidParams(src);
+    basicsLimitsAndVoices(src);
 }
 
 void stealing() {
@@ -650,12 +662,72 @@ void stress() {
     CHECK_LE(m.aliveVoices(), 0u);
 }
 
+// Inf, -Inf e subnormais (denormals) vindos de uma fonte nao podem travar filtros nem sujar a saida.
+void dspNonFiniteAndDenormals() {
+    struct Weird final : ISource {
+        int block = 0;
+        std::uint32_t sampleRate() const noexcept override { return 48000; }
+        std::uint32_t channels() const noexcept override { return 1; }
+        std::uint32_t read(float* d, std::uint32_t n) noexcept override {
+            const float inf = std::numeric_limits<float>::infinity();
+            const float v = block < 4 ? inf : block < 8 ? -inf : block < 16 ? 1e-38f : 0.25f;
+            ++block;
+            std::fill_n(d, n, v);
+            return n;
+        }
+    };
+    Mixer m;
+    PlayParams p = left();
+    p.pitch = 1.25f;
+    p.spatial = true;
+    p.space.position = {10, 0, 0};
+    p.space.minDistance = 10;
+    const auto h = m.play(std::make_shared<Weird>(), p);
+    CHECK(h);
+    m.setOcclusion(h, 0.5f, 1200.0f);
+    const Out o = render(m, 48000);
+    for (float x : o.l) CHECK(std::isfinite(x));
+    for (float x : o.r) CHECK(std::isfinite(x));
+    CHECK_NEAR(o.r.back(), 0.25 * 0.5, 0.03);
+}
+
+// Capacidade minima (2) e skip() sob contencao real produtor/consumidor.
+void ringEdgeCases() {
+    SpscRing<std::uint32_t> r(2);
+    CHECK(r.capacity() == 2);
+    constexpr std::uint32_t total = 400'000;
+    std::thread producer([&] {
+        std::uint32_t buf[3];
+        for (std::uint32_t next = 0; next < total;) {
+            const std::uint32_t n = std::min<std::uint32_t>(3, total - next);
+            for (std::uint32_t i = 0; i < n; ++i) buf[i] = next + i;
+            const auto w = r.write(buf, n);
+            if (w == 0) std::this_thread::yield();
+            next += std::uint32_t(w);
+        }
+    });
+    std::uint32_t expect = 0, wrong = 0, v = 0;
+    for (std::uint32_t step = 0; expect < total; ++step) {
+        if (step % 5 == 0) {
+            const auto sk = r.skip(1 + (step & 1));
+            if (sk == 0) std::this_thread::yield();
+            expect += std::uint32_t(sk);
+        } else {
+            if (r.pop(v)) wrong += (v != expect++);
+            else std::this_thread::yield();
+        }
+    }
+    producer.join();
+    CHECK(wrong == 0 && r.readable() == 0);
+}
+
 } // namespace
 
 int main() {
     { // a propria guarda precisa enxergar uma alocacao
         const AllocGuard g;
-        delete new int(1);
+        auto p = std::make_unique<int>(1);
+        p.reset();
         CHECK(g.ops() == 2);
     }
     basics();
@@ -670,5 +742,7 @@ int main() {
     ring();
     stream();
     stress();
+    dspNonFiniteAndDenormals();
+    ringEdgeCases();
     return t::report("mixer");
 }

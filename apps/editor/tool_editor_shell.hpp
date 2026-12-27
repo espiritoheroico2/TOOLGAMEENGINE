@@ -16,6 +16,8 @@
 //   | BOTTOM (recolhivel): Pintura, cores com alfa, camadas, textura        |
 //   +-----------------------------------------------------------------------+
 
+#include "SpriteUi/Widgets/ToolLayoutShell.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cctype>
@@ -93,64 +95,33 @@ struct ShellLayout {
   bool showBottom = true;
 };
 
-// Calcula as 5 regioes da secao 0 a partir do retangulo interno da janela (`content`).
-// Em janelas muito pequenas, encolhe ou oculta laterais/inferior antes de esmagar a viewport.
+// Calcula as 5 regioes da secao 0 delegando para SpriteUi::Widgets::ComputeShellLayout.
 inline ShellLayout computeLayout(const Box& content, bool bottomOpen, const ShellMetrics& m = {}) {
+  namespace SW = ToolEngine::SpriteUi::Widgets;
+  auto toBox = [](const ToolEngine::SpriteUi::Rect& r) { return Box{r.position.x, r.position.y, r.size.x, r.size.y}; };
+  SW::ShellMetrics nm;
+  nm.topH = m.topH;
+  nm.leftW = m.leftW;
+  nm.rightW = m.rightW;
+  nm.bottomOpenH = m.bottomOpenH;
+  nm.bottomCollapsedH = m.bottomCollapsedH;
+  nm.minViewportW = m.minViewportW;
+  nm.minViewportH = m.minViewportH;
+
+  const SW::ShellLayout n = SW::ComputeShellLayout({{content.x, content.y}, {content.w, content.h}}, bottomOpen, nm);
   ShellLayout out;
-  out.content = content;
-  out.bottomOpen = bottomOpen;
-  if (content.empty()) return out;
-
-  const float topH = std::min(m.topH, content.h);
-  out.top = {content.x, content.y, content.w, topH};
-
-  const float remH = std::max(0.f, content.h - topH);
-  float botH = bottomOpen ? m.bottomOpenH : m.bottomCollapsedH;
-  if (remH - botH < m.minViewportH) {
-    // Se nao cabe aberto, tenta recolhido; se ainda nao cabe, esconde para proteger a viewport.
-    if (bottomOpen && remH - m.bottomCollapsedH >= m.minViewportH) {
-      botH = m.bottomCollapsedH;
-      out.bottomOpen = false;
-    } else if (remH >= m.bottomCollapsedH + 40.f) {
-      botH = m.bottomCollapsedH;
-      out.bottomOpen = false;
-    } else {
-      botH = 0.f;
-      out.showBottom = false;
-      out.bottomOpen = false;
-    }
-  }
-
-  const float midH = std::max(0.f, remH - botH);
-  const float midY = content.y + topH;
-
-  float leftW = m.leftW;
-  float rightW = m.rightW;
-  if (content.w - leftW - rightW < m.minViewportW) {
-    // Prioridade em telas estreitas: preservar a viewport e a barra de manipulacao a esquerda.
-    rightW = std::max(0.f, content.w - leftW - m.minViewportW);
-    if (rightW < 110.f) {
-      rightW = 0.f;
-      out.showRight = false;
-    }
-    if (content.w - leftW < m.minViewportW) {
-      leftW = 0.f;
-      out.showLeft = false;
-    }
-  }
-
-  if (out.showLeft) out.left = {content.x, midY, leftW, midH};
-  if (out.showRight) out.right = {content.x + content.w - rightW, midY, rightW, midH};
-  out.viewport = {content.x + leftW, midY, std::max(0.f, content.w - leftW - rightW), midH};
-
-  if (out.showBottom && botH > 0.f) {
-    out.bottom = {content.x, midY + midH, content.w, botH};
-    const float hdrH = std::min(m.bottomCollapsedH, botH);
-    out.bottomHeader = {out.bottom.x, out.bottom.y, out.bottom.w, hdrH};
-    if (out.bottomOpen && botH > hdrH) {
-      out.bottomBody = {out.bottom.x, out.bottom.y + hdrH, out.bottom.w, botH - hdrH};
-    }
-  }
+  out.content = toBox(n.content);
+  out.top = toBox(n.top);
+  out.left = toBox(n.left);
+  out.viewport = toBox(n.viewport);
+  out.right = toBox(n.right);
+  out.bottom = toBox(n.bottom);
+  out.bottomHeader = toBox(n.bottomHeader);
+  out.bottomBody = toBox(n.bottomBody);
+  out.bottomOpen = n.bottomOpen;
+  out.showLeft = n.showLeft;
+  out.showRight = n.showRight;
+  out.showBottom = n.showBottom;
   return out;
 }
 
@@ -168,17 +139,11 @@ inline std::vector<const ToolSpec*> toolsInZone(const ToolSpec* specs, std::size
 struct LeftBar { float size = 28.f, gap = 4.f, sep = 6.f, pad = 8.f; };
 inline constexpr float kLeftBarMin = 14.f;
 inline LeftBar fitLeftBar(const std::vector<const ToolSpec*>& tools, float height) {
-  LeftBar m;
-  if (tools.empty()) return m;
-  int groups = 0;
+  std::size_t groups = 0;
   for (std::size_t i = 1; i < tools.size(); ++i)
     if (std::string_view(tools[i - 1]->group) != tools[i]->group) ++groups;
-  const float n = static_cast<float>(tools.size());
-  const auto need = [&] { return 2.f * m.pad + n * m.size + (n - 1.f) * m.gap + static_cast<float>(groups) * m.sep; };
-  if (need() <= height) return m;
-  m.gap = 2.f; m.sep = 4.f; m.pad = 4.f;
-  m.size = std::clamp(std::floor(m.size - (need() - height) / n), kLeftBarMin, 28.f);
-  return m;
+  const auto fit = ToolEngine::SpriteUi::Widgets::FitRailBar(tools.size(), groups, height);
+  return {fit.buttonSize, fit.gap, fit.separatorSpace, fit.padding};
 }
 
 // Busca ferramenta pelo id na tabela unica.

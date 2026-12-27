@@ -21,6 +21,7 @@
 #include "SpriteUi/Rendering/RenderFlags.hpp"
 #include "SpriteUi/Rendering/SpriteInstanceGPU.hpp"
 #include "SpriteUi/Text/TextLayout.hpp"
+#include "SpriteUi/Text/TextLayoutCache.hpp"
 #include "SpriteUi/Text/TruetypeAtlas.hpp"
 
 #include <algorithm>
@@ -106,6 +107,9 @@ class Canvas {
     s.evictions = cache_.evictions();
     s.entries = cache_.size();
     return s;
+  }
+  [[nodiscard]] ST::TextCacheStats nativeCacheStats() const {
+    return {hits_, misses_, cache_.evictions(), 0};
   }
   void resetCacheStats() { hits_ = misses_ = 0; cache_.resetEvictions(); }
 

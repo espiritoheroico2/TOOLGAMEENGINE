@@ -75,23 +75,18 @@ HrirSet makeSphericalHeadSet(std::uint32_t rate, std::uint32_t count, float radi
     return s;
 }
 
-HrtfSpatializer::HrtfSpatializer(std::uint32_t rate) : rate_(rate), fft_(kFft) {}
+HrtfSpatializer::HrtfSpatializer(Tag, std::uint32_t rate) : rate_(rate), fft_(kFft) {}
 
-Status HrtfSpatializer::create(const HrirSet& set, std::shared_ptr<HrtfSpatializer>& out) {
-    out.reset();
-    const std::size_t n = set.directions.size(), len = set.length;
-    if (n < kCh || n > 20000 || len == 0 || len > kHrtfTaps || set.sampleRate < 8000 || set.sampleRate > 192000 ||
-        set.left.size() != n * len || set.right.size() != n * len)
-        return Status::InvalidArgument;
-    auto finite = [](const std::vector<float>& v) { return std::all_of(v.begin(), v.end(), [](float x) { return std::isfinite(x); }); };
-    if (!finite(set.left) || !finite(set.right)) return Status::InvalidArgument;
+namespace {
 
-    // Y (n x 16) e a pseudo-inversa (Y'Y + eps I)^-1 Y', por Cholesky.
-    std::vector<double> y(n * kCh), pinv(n * kCh);
+// Calcula Y (n x kCh) e a pseudo-inversa (Y'Y + eps I)^-1 Y' via Cholesky.
+bool computeShPseudoInverse(const HrirSet& set, std::vector<double>& y, std::vector<double>& pinv) {
+    const std::size_t n = set.directions.size();
+    y.assign(n * kCh, 0.0);
+    pinv.assign(n * kCh, 0.0);
     double gram[kCh][kCh] = {};
     for (std::size_t d = 0; d < n; ++d) {
-        const float len2 = dot(set.directions[d], set.directions[d]);
-        if (!(std::fabs(len2 - 1.0f) < 1e-3f)) return Status::InvalidArgument;
+        if (!(std::fabs(dot(set.directions[d], set.directions[d]) - 1.0f) < 1e-3f)) return false;
         float h[kCh];
         sphericalHarmonics(set.directions[d], h);
         for (std::uint32_t i = 0; i < kCh; ++i) y[d * kCh + i] = h[i];
@@ -103,8 +98,7 @@ Status HrtfSpatializer::create(const HrirSet& set, std::shared_ptr<HrtfSpatializ
         for (std::uint32_t j = 0; j <= i; ++j) {
             double s = gram[i][j] + (i == j ? 1e-6 * double(n) : 0.0);
             for (std::uint32_t k = 0; k < j; ++k) s -= l[i][k] * l[j][k];
-            // Pivo quase nulo: as direcoes nao cobrem a esfera.
-            if (i == j && s < 0.01 * double(n)) return Status::InvalidArgument;
+            if (i == j && s < 0.01 * double(n)) return false;   // pivo quase nulo: direcoes nao cobrem a esfera
             l[i][j] = i == j ? std::sqrt(s) : s / l[j][j];
         }
     for (std::size_t d = 0; d < n; ++d) {
@@ -121,54 +115,72 @@ Status HrtfSpatializer::create(const HrirSet& set, std::shared_ptr<HrtfSpatializ
         }
         for (std::uint32_t i = 0; i < kCh; ++i) pinv[d * kCh + i] = x[i];
     }
+    return true;
+}
 
-    std::shared_ptr<HrtfSpatializer> h(new HrtfSpatializer(set.sampleRate));
-    const RealFft& fft = h->fft_;
+// Ajusta uma orelha no dominio SH e grava FIR e espectro no espacializador.
+void fitHrirEar(const RealFft& fft, const std::vector<float>& src, std::size_t n, std::size_t len, std::uint32_t rate,
+                const std::vector<double>& y, const std::vector<double>& pinv, std::vector<float> firOut[kCh],
+                Complex specOut[kCh][kBins]) {
     std::vector<float> time(kFft);
-    std::vector<Complex> bins(kBins), meas(n * kBins);
-    for (int ear = 0; ear < 2; ++ear) {
-        const std::vector<float>& src = ear == 0 ? set.left : set.right;
-        for (std::size_t d = 0; d < n; ++d) {
-            std::fill(time.begin(), time.end(), 0.0f);
-            std::copy_n(src.begin() + std::ptrdiff_t(d * len), len, time.begin());
-            fft.forward(time.data(), meas.data() + d * kBins);
-        }
-        std::vector<Complex> fit(std::size_t(kCh) * kBins);
-        for (std::size_t k = 0; k < kBins; ++k) {
-            const bool magnitude = double(k) * set.sampleRate / kFft > kMagLsHz;
-            double re[kCh] = {}, im[kCh] = {};
-            for (std::size_t d = 0; d < n; ++d) {
-                Complex t = meas[d * kBins + k];
-                if (magnitude) { // magnitude medida, fase do ajuste no bin anterior, avancada pelo atraso dele
-                    double pr = 0, pi = 0, qr = 0, qi = 0;
-                    for (std::uint32_t i = 0; i < kCh; ++i) {
-                        const Complex p = fit[i * kBins + k - 1], q = fit[i * kBins + k - 2];
-                        pr += y[d * kCh + i] * p.re, pi += y[d * kCh + i] * p.im;
-                        qr += y[d * kCh + i] * q.re, qi += y[d * kCh + i] * q.im;
-                    }
-                    const double phase = 2 * std::atan2(pi, pr) - std::atan2(qi, qr);
-                    const double mag = std::hypot(double(t.re), double(t.im));
-                    t = {float(mag * std::cos(phase)), float(mag * std::sin(phase))};
-                }
-                for (std::uint32_t i = 0; i < kCh; ++i) re[i] += pinv[d * kCh + i] * t.re, im[i] += pinv[d * kCh + i] * t.im;
-            }
-            for (std::uint32_t i = 0; i < kCh; ++i) fit[i * kBins + k] = {float(re[i]), float(im[i])};
-        }
-        for (std::uint32_t i = 0; i < kCh; ++i) {
-            std::copy_n(fit.begin() + std::ptrdiff_t(i * kBins), kBins, bins.begin());
-            bins.front().im = bins.back().im = 0;
-            fft.inverse(bins.data(), time.data());
-            std::vector<float>& fir = h->fir_[ear][i];
-            fir.resize(kHrtfTaps);
-            for (std::uint32_t s = 0; s < kHrtfTaps; ++s) {
-                const float fade = s + 16 >= kHrtfTaps ? 0.5f + 0.5f * std::cos(float(kPi) * float(s + 16 - kHrtfTaps) / 16.0f) : 1.0f;
-                fir[s] = time[s] * fade * kLevel;
-            }
-            std::fill(time.begin(), time.end(), 0.0f);
-            std::copy(fir.begin(), fir.end(), time.begin());
-            fft.forward(time.data(), h->spectrum_[ear][i]);
-        }
+    std::vector<Complex> bins(kBins), meas(n * kBins), fit(std::size_t(kCh) * kBins);
+    for (std::size_t d = 0; d < n; ++d) {
+        std::fill(time.begin(), time.end(), 0.0f);
+        std::copy_n(src.begin() + std::ptrdiff_t(d * len), len, time.begin());
+        fft.forward(time.data(), meas.data() + d * kBins);
     }
+    for (std::size_t k = 0; k < kBins; ++k) {
+        const bool magnitude = double(k) * rate / kFft > kMagLsHz;
+        double re[kCh] = {}, im[kCh] = {};
+        for (std::size_t d = 0; d < n; ++d) {
+            Complex t = meas[d * kBins + k];
+            if (magnitude) { // magnitude medida, fase do ajuste no bin anterior, avancada pelo atraso dele
+                double pr = 0, pi = 0, qr = 0, qi = 0;
+                for (std::uint32_t i = 0; i < kCh; ++i) {
+                    const Complex p = fit[i * kBins + k - 1], q = fit[i * kBins + k - 2];
+                    pr += y[d * kCh + i] * p.re, pi += y[d * kCh + i] * p.im;
+                    qr += y[d * kCh + i] * q.re, qi += y[d * kCh + i] * q.im;
+                }
+                const double phase = 2 * std::atan2(pi, pr) - std::atan2(qi, qr);
+                const double mag = std::hypot(double(t.re), double(t.im));
+                t = {float(mag * std::cos(phase)), float(mag * std::sin(phase))};
+            }
+            for (std::uint32_t i = 0; i < kCh; ++i) re[i] += pinv[d * kCh + i] * t.re, im[i] += pinv[d * kCh + i] * t.im;
+        }
+        for (std::uint32_t i = 0; i < kCh; ++i) fit[i * kBins + k] = {float(re[i]), float(im[i])};
+    }
+    for (std::uint32_t i = 0; i < kCh; ++i) {
+        std::copy_n(fit.begin() + std::ptrdiff_t(i * kBins), kBins, bins.begin());
+        bins.front().im = bins.back().im = 0;
+        fft.inverse(bins.data(), time.data());
+        firOut[i].resize(kHrtfTaps);
+        for (std::uint32_t s = 0; s < kHrtfTaps; ++s) {
+            const float fade = s + 16 >= kHrtfTaps ? 0.5f + 0.5f * std::cos(float(kPi) * float(s + 16 - kHrtfTaps) / 16.0f) : 1.0f;
+            firOut[i][s] = time[s] * fade * kLevel;
+        }
+        std::fill(time.begin(), time.end(), 0.0f);
+        std::copy(firOut[i].begin(), firOut[i].end(), time.begin());
+        fft.forward(time.data(), specOut[i]);
+    }
+}
+
+} // namespace
+
+Status HrtfSpatializer::create(const HrirSet& set, std::shared_ptr<HrtfSpatializer>& out) {
+    out.reset();
+    const std::size_t n = set.directions.size(), len = set.length;
+    if (n < kCh || n > 20000 || len == 0 || len > kHrtfTaps || set.sampleRate < 8000 || set.sampleRate > 192000 ||
+        set.left.size() != n * len || set.right.size() != n * len)
+        return Status::InvalidArgument;
+    auto finite = [](const std::vector<float>& v) { return std::all_of(v.begin(), v.end(), [](float x) { return std::isfinite(x); }); };
+    if (!finite(set.left) || !finite(set.right)) return Status::InvalidArgument;
+
+    std::vector<double> y, pinv;
+    if (!computeShPseudoInverse(set, y, pinv)) return Status::InvalidArgument;
+
+    auto h = std::make_shared<HrtfSpatializer>(Tag{}, set.sampleRate);
+    fitHrirEar(h->fft_, set.left, n, len, set.sampleRate, y, pinv, h->fir_[0], h->spectrum_[0]);
+    fitHrirEar(h->fft_, set.right, n, len, set.sampleRate, y, pinv, h->fir_[1], h->spectrum_[1]);
     out = std::move(h);
     return Status::Ok;
 }

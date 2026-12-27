@@ -3,8 +3,12 @@
 #include "test.hpp"
 #include "tool/audio/audio.hpp"
 #include "tool/debug/debug.hpp"
+#if defined(TOOL_TEST_PSS_SPATIAL)
+#include "pss/spatial/hrtf.hpp"
+#endif
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -334,4 +338,110 @@ TEST(audio_long_file_streams) {
 TEST(audio_extensions) {
   for (const char* e : {".wav", ".MP3", ".flac", ".Ogg", ".mka", ".mkv", ".webm"}) CHECK(isAudioExtension(e));
   for (const char* e : {"", "wav", ".wave", ".txt", ".glb"}) CHECK(!isAudioExtension(e));
+}
+
+namespace {
+
+// Simula placa que abre, falha no meio, recusa 1 reabertura e volta a funcionar.
+struct RecoveringDevice final : pss::IAudioEndpoint {
+  std::atomic<int> opens{0}, periods{0}, stage{0};
+  std::vector<f32> buf;
+  bool open(pss::DeviceFormat& fmt, std::string& why) override {
+    const int n = ++opens;
+    if (n == 2) { why = "cabo desconectado"; return false; }
+    fmt = {48000, 2, 480};
+    buf.assign(960, 0.f);
+    if (n >= 3) stage = 2;
+    return true;
+  }
+  bool wait(std::uint32_t& frames, bool& starved) override {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    starved = false;
+    frames = 480;
+    const int p = ++periods;
+    if (stage == 0 && p > 6) { stage = 1; return false; }
+    return true;
+  }
+  float* lock(std::uint32_t) override { return buf.data(); }
+  bool unlock(std::uint32_t) override { return true; }
+  void close() noexcept override {}
+};
+
+} // namespace
+
+TEST(audio_device_loss_and_recovery) {
+  AudioSystem a;
+  auto dev = std::make_unique<RecoveringDevice>();
+  auto* raw = dev.get();
+  a.openDevice(std::move(dev));
+  CHECK(waitFor([&] { a.update(); return a.output() == AudioSystem::Output::Ready && raw->periods > 2; }));
+  CHECK(waitFor([&] { a.update(); return raw->stage == 2 && a.output() == AudioSystem::Output::Ready; }));
+  CHECK(raw->opens >= 3);
+}
+
+TEST(audio_long_loop_abort_and_destroy_safe) {
+  const fs::path dir = tempDir("tool_audio_abort");
+  writeWav(dir / "loop.wav", std::vector<f32>(1000 * 65, 0.25f), 1000);
+  std::string err;
+  const auto clip = loadAudioClip(dir / "loop.wav", &err);
+  fs::remove_all(dir);
+  CHECK(clip && !clip->sound && clip->file);
+  if (!clip) return;
+
+  {
+    AudioSystem a;
+    const VoiceId v = a.play(clip, looping());
+    CHECK(v && a.playing(v));
+    frames(a, 256);
+    a.stop(v);
+    a.update();
+    CHECK(!a.playing(v) && a.activeVoices() == 0);
+    // Destrutor com outro stream longo ainda ativo nao pode travar.
+    CHECK(a.play(clip, looping()));
+    frames(a, 128);
+  }
+}
+
+#if defined(TOOL_TEST_PSS_SPATIAL)
+TEST(audio_hrtf_spatializer_integration) {
+  std::shared_ptr<pss::HrtfSpatializer> hrtf;
+  CHECK(pss::HrtfSpatializer::create(pss::makeSphericalHeadSet(), hrtf) == pss::Status::Ok);
+  pss::MixerConfig cfg;
+  cfg.spatializer = hrtf;
+  AudioSystem a(cfg);
+  a.setListener({});
+  const VoiceId v = a.play(tone(1000, 0.5f), at(2.f, 1.f, 50.f));
+  const auto rightOut = frames(a, 256);
+  f32 eL = 0, eR = 0;
+  for (size_t i = 0; i + 1 < rightOut.size(); i += 2) {
+    eL += rightOut[i] * rightOut[i];
+    eR += rightOut[i + 1] * rightOut[i + 1];
+  }
+  CHECK(eR > 2.f * eL);
+  // Distancia zero deve permanecer finita.
+  a.setPosition(v, {0.f, 0.f, 0.f});
+  for (f32 x : frames(a, 256)) CHECK(std::isfinite(x));
+}
+#endif
+
+TEST(audio_069_runtime_settings_reverb_and_ambient_bus) {
+  AudioRuntimeSettings s;
+  s.maxVoices = 32;
+  s.hrtfEnabled = true;
+  s.dopplerFactor = 1.5f;
+  s.reverbEnabled = true;
+  s.reverbWet = 0.6f;
+  s.reverbRoomSize = 2.0f;
+  s.limiterEnabled = true;
+  AudioSystem a(s);
+  a.setBusVolume(kBusAmbient, 0.5f);
+  pss::PlayParams p;
+  p.bus = kBusAmbient;
+  const VoiceId v = a.play(tone(256, 0.8f), p);
+  CHECK(v);
+  const auto out = frames(a, 4800);
+  CHECK(peak(out) > 0.01f);
+  s.reverbEnabled = false;
+  a.applySettings(s);
+  CHECK(!a.settings().reverbEnabled && a.settings().dopplerFactor == 1.5f);
 }

@@ -275,3 +275,40 @@ TEST(narr_30_samples_runtime_effects) {
     CHECK(spawns == 5 && rt.var("wave") == 2);
   }
 }
+
+TEST(narr_057_entries_and_all_actions) {
+  Quiet q;
+  // Gatilhos input, collision, timer e cleanup + acoes move, spawn, destroy, audio, material, particle, ui, camera, dialogue, quest.
+  const char* graph = R"({"variables":{},"nodes":[
+    {"id":"in","type":"input","key":"F"},
+    {"id":"mv","type":"move","object":"Player","dx":1,"dy":2,"dz":3},
+    {"id":"col","type":"collision","event":"OnBump"},
+    {"id":"au","type":"audio","clip":"sfx_hit"},
+    {"id":"mat","type":"material","object":"Door","material":"Glow"},
+    {"id":"tm","type":"timer","seconds":1.0},
+    {"id":"pt","type":"particle","preset":"Sparks"},
+    {"id":"ui","type":"ui","element":"Hud","text":"Oi"},
+    {"id":"cam","type":"camera","target":"Boss"},
+    {"id":"dlg","type":"dialogue","speaker":"NPC","text":"Ola"},
+    {"id":"qst","type":"quest","quest":"Q1","state":"active"},
+    {"id":"cl","type":"cleanup"},
+    {"id":"dst","type":"destroy","object":"Temp"}
+  ],"links":[
+    {"from":"in","to":"mv"},
+    {"from":"col","to":"au"},{"from":"au","to":"mat"},
+    {"from":"tm","to":"pt"},{"from":"pt","to":"ui"},{"from":"ui","to":"cam"},{"from":"cam","to":"dlg"},{"from":"dlg","to":"qst"},
+    {"from":"cl","to":"dst"}
+  ]})";
+  Program p = build(graph);
+  Runtime rt(p);
+  std::vector<std::string> seen;
+  rt.setActionHandler([&](std::string_view n, std::string_view) { seen.emplace_back(n); });
+  CHECK(rt.fire("Input:F") == 1);
+  CHECK(rt.fire("OnBump") == 1);
+  rt.update(0.6);
+  rt.update(0.6);   // 1.2s >= 1.0s: dispara timer
+  CHECK(rt.fire("Cleanup") == 1);
+  for (const char* want : {"move", "audio", "material", "particle", "ui", "camera", "dialogue", "quest", "destroy"}) {
+    CHECK(std::find(seen.begin(), seen.end(), want) != seen.end());
+  }
+}

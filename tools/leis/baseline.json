@@ -1,16 +1,7 @@
 {
  "13": {
-  "apps/editor/coding_panel.hpp": 1296,
-  "apps/editor/components.hpp": 1542,
-  "apps/editor/console_commands.hpp": 1463,
-  "apps/editor/editor_state.hpp": 3753,
-  "apps/editor/main.cpp": 2238,
-  "apps/editor/scenes_spriteui.hpp": 1219,
-  "apps/editor/shader_graph_panel.hpp": 1755,
-  "apps/editor/sprite_editor_panel.hpp": 1566,
-  "engine/render/include/tool/render/gpu_renderer.hpp": 5021,
-  "engine/render/include/tool/render/soft_renderer.hpp": 1209,
-  "engine/rhi_diligent/src/diligent_device.cpp": 2336,
+  "apps/editor/editor_state.hpp": 1995,
+  "engine/render/include/tool/render/gpu_renderer.hpp": 2001,
   "tests/test_render.cpp": 1410,
   "third_party/SpriteUi/tests/Visual/ElementCaptures.cpp": 1504,
   "third_party/SpriteUi/tests/test_main.cpp": 1637
@@ -18,14 +9,5 @@
  "136": {},
  "15": {},
  "32": {},
- "36": {
-  "engine/platform/src/sdl_window.cpp": 2,
-  "tests/test_ai_core.cpp": 2,
-  "third_party/PrincipiaSound/include/pss/core/spsc_ring.hpp": 1,
-  "third_party/PrincipiaSound/src/core/sound.cpp": 1,
-  "third_party/PrincipiaSound/src/spatial/hrtf.cpp": 1,
-  "third_party/PrincipiaSound/tests/alloc_guard.hpp": 6,
-  "third_party/PrincipiaSound/tests/test_bigfile.cpp": 3,
-  "third_party/PrincipiaSound/tests/test_mixer.cpp": 1
- }
+ "36": {}
 }

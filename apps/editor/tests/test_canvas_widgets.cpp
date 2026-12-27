@@ -3,6 +3,7 @@
 #include "canvas_text.hpp"
 #include "canvas_widgets.hpp"
 #include "components.hpp"
+#include "view_overlays.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -24,6 +25,40 @@ static int countKind(const editor::view::ShapeList& l, editor::view::ShapeKind k
   int n = 0;
   for (const auto& s : l.shapes()) n += s.kind == k ? 1 : 0;
   return n;
+}
+
+// Regressao IR-044-02: filho de Window com z < window.z deve desenhar depois da Window, dentro do clip cliente.
+static void testWindowChildZOrder() {
+  using namespace editor;
+  Editor ed;
+  CanvasComp cv;
+  cv.count = 2;
+  initUiKind(cv.items[0], static_cast<int>(UiKind::Window));
+  std::snprintf(cv.items[0].id, sizeof cv.items[0].id, "%s", "win1");
+  std::snprintf(cv.items[0].text, sizeof cv.items[0].text, "%s", "Janela");
+  cv.items[0].z = 10;
+  cv.items[0].x = 0.1f; cv.items[0].y = 0.1f; cv.items[0].w = 0.5f; cv.items[0].h = 0.5f;
+  initUiKind(cv.items[1], static_cast<int>(UiKind::Panel));
+  std::snprintf(cv.items[1].id, sizeof cv.items[1].id, "%s", "kid1");
+  std::snprintf(cv.items[1].parentId, sizeof cv.items[1].parentId, "%s", "win1");
+  std::snprintf(cv.items[1].text, sizeof cv.items[1].text, "%s", "Filho");
+  cv.items[1].z = 1;   // menor que window.z: ainda assim deve desenhar por cima da Window
+  cv.items[1].x = 0.1f; cv.items[1].y = 0.1f; cv.items[1].w = 0.5f; cv.items[1].h = 0.5f;
+  game_view_panel::Cell cell;
+  view_overlays::drawCanvas(ed, cv, {0.f, 0.f, 800.f, 600.f}, false, -1, {}, cell);
+  const auto& shapes = cell.overlay.shapes();
+  int winTitleIdx = -1, pushIdx = -1, kidTextIdx = -1, popIdx = -1;
+  for (int i = 0; i < static_cast<int>(shapes.size()); ++i) {
+    if (shapes[i].kind == view::ShapeKind::RoundRectTop) winTitleIdx = i;
+    else if (shapes[i].kind == view::ShapeKind::PushClip) pushIdx = i;
+    else if (shapes[i].kind == view::ShapeKind::Text && shapes[i].text == "Filho") kidTextIdx = i;
+    else if (shapes[i].kind == view::ShapeKind::PopClip) popIdx = i;
+  }
+  check(winTitleIdx >= 0 && pushIdx > winTitleIdx && kidTextIdx > pushIdx && popIdx > kidTextIdx,
+        "IR-044-02: filho com z < window.z desenha apos a Window e dentro de PushClip/PopClip");
+  const bool clipInsideWin = pushIdx >= 0 && shapes[pushIdx].a.x > 80.f && shapes[pushIdx].a.y > 60.f &&
+                             shapes[pushIdx].b.x < 480.f && shapes[pushIdx].b.y < 360.f;
+  check(clipInsideWin, "IR-044-02: PushClip respeita a area cliente da Window");
 }
 
 int main() {
@@ -148,6 +183,7 @@ int main() {
   for (int i = 0; i < 12; ++i) std::snprintf(many[i], 32, "Row %d", i);
   const int shown = canvas_widgets::drawListContainer(lc, {0, 0}, {200, 100}, col, 0.f, 15.f, many, 12);
   check(shown > 0 && shown < 12 && countKind(lc, view::ShapeKind::Text) == shown, "ListContainer: so as linhas que cabem");
+  testWindowChildZOrder();
 
   std::printf(g_fail ? "%d falha(s)\n" : "ok\n", g_fail);
   return g_fail ? 1 : 0;

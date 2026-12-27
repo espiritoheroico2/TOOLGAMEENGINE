@@ -5,12 +5,16 @@
 //
 // Padrao: "Azul escuro" (tom das referencias em docs/imagens). A troca pelo usuario vai na aba
 // Configuracoes > Appearance (ligada: as molduras e os paineis SpriteUI leem palette::active() a cada quadro).
+#include "SpriteUi/Core/ThemePalette.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 
 namespace editor::palette {
+
+namespace SU = ToolEngine::SpriteUi;
 
 struct Rgb {
   float r = 0.f, g = 0.f, b = 0.f, a = 1.f;   // sRGB, sem pre-multiplicar
@@ -28,27 +32,25 @@ struct Palette {
   Rgb error;          // erros e avisos
 };
 
-inline constexpr std::size_t kCount = 4;
+[[nodiscard]] constexpr SU::Vec4 toSuiVec4(const Rgb& c) noexcept { return {c.r, c.g, c.b, c.a}; }
+[[nodiscard]] constexpr Rgb fromSuiVec4(const SU::Vec4& v) noexcept { return {v.x, v.y, v.z, v.w}; }
+[[nodiscard]] constexpr SU::Palette toSuiPalette(const Palette& p) noexcept {
+  return {p.name, toSuiVec4(p.panel), toSuiVec4(p.surface), toSuiVec4(p.text), toSuiVec4(p.textDim),
+          toSuiVec4(p.accent), toSuiVec4(p.scroll), toSuiVec4(p.border), toSuiVec4(p.error)};
+}
+[[nodiscard]] constexpr Palette fromSuiPalette(const SU::Palette& p) noexcept {
+  return {p.name, fromSuiVec4(p.panel), fromSuiVec4(p.surface), fromSuiVec4(p.text), fromSuiVec4(p.textDim),
+          fromSuiVec4(p.accent), fromSuiVec4(p.scroll), fromSuiVec4(p.border), fromSuiVec4(p.error)};
+}
 
-// Presets. Ordem fixa: o indice e o que a aba Appearance grava.
-// Paletas refinadas segundo Apple HIG / WCAG AA (contraste >= 4.5:1, superficies com hierarquia limpa, sem saturacao excessiva).
+inline constexpr std::size_t kCount = SU::kPresetPaletteCount;
+
+// Presets derivados diretamente de SpriteUi::kPresetPalettes (ordem fixa gravada pela aba Appearance).
 inline constexpr std::array<Palette, kCount> kPresets{{
-    // Dark blue (padrao): midnight-slate moderno (estilo macOS Sequoia / UE5), sem distorcer cores da viewport 3D.
-    {"Dark blue",
-     {0.075f, 0.088f, 0.118f}, {0.118f, 0.136f, 0.178f}, {0.935f, 0.948f, 0.972f}, {0.615f, 0.660f, 0.745f},
-     {0.220f, 0.560f, 0.980f}, {0.360f, 0.420f, 0.540f}, {0.200f, 0.235f, 0.305f}, {0.960f, 0.360f, 0.360f}},
-    // Graphite: estudio neutro (zero color cast para iluminacao/materiais PBR).
-    {"Graphite",
-     {0.085f, 0.090f, 0.102f}, {0.132f, 0.140f, 0.158f}, {0.935f, 0.940f, 0.952f}, {0.605f, 0.620f, 0.655f},
-     {0.235f, 0.565f, 0.985f}, {0.380f, 0.405f, 0.460f}, {0.220f, 0.232f, 0.260f}, {0.960f, 0.360f, 0.360f}},
-    // Light: tema claro limpo estilo macOS.
-    {"Light",
-     {0.945f, 0.950f, 0.962f}, {0.992f, 0.994f, 0.998f}, {0.095f, 0.105f, 0.125f}, {0.360f, 0.385f, 0.435f},
-     {0.140f, 0.460f, 0.920f}, {0.580f, 0.610f, 0.670f}, {0.800f, 0.815f, 0.845f}, {0.820f, 0.180f, 0.180f}},
-    // Night: OLED profundo para longas sessoes no escuro.
-    {"Night",
-     {0.042f, 0.046f, 0.058f}, {0.082f, 0.090f, 0.110f}, {0.915f, 0.925f, 0.945f}, {0.580f, 0.605f, 0.665f},
-     {0.310f, 0.570f, 1.000f}, {0.320f, 0.355f, 0.430f}, {0.165f, 0.180f, 0.215f}, {0.960f, 0.380f, 0.380f}},
+    fromSuiPalette(SU::kPresetPalettes[0]),
+    fromSuiPalette(SU::kPresetPalettes[1]),
+    fromSuiPalette(SU::kPresetPalettes[2]),
+    fromSuiPalette(SU::kPresetPalettes[3]),
 }};
 
 // Paleta personalizada (Configuracoes > Appearance > Custom). 5 cores-base geram os 8 tokens;
@@ -65,13 +67,12 @@ struct Custom {
 };
 
 inline Rgb mixRgb(const Rgb& a, const Rgb& b, float t) {
-  return Rgb{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1.f};
+  return fromSuiVec4(SU::WithAlpha(SU::MixSrgbStraight(toSuiVec4(a), toSuiVec4(b), t), 1.f));
 }
 
-// HIG / WCAG: escolhe texto escuro ou claro automaticamente para manter contraste >= 4.5:1 sobre destaque (ex.: amarelo High Contrast).
+// HIG / WCAG: escolhe texto escuro ou claro automaticamente para manter contraste >= 4.5:1 sobre destaque.
 inline Rgb textOn(const Rgb& bg) noexcept {
-  const float luma = 0.2126f * bg.r + 0.7152f * bg.g + 0.0722f * bg.b;
-  return luma > 0.45f ? Rgb{0.04f, 0.05f, 0.07f, 1.f} : Rgb{0.97f, 0.98f, 1.0f, 1.f};
+  return fromSuiVec4(SU::ContrastTextOn(toSuiVec4(bg)));
 }
 
 // Tom suave para abas laterais de camadas do usuario (6 cores-base sobre surface, WCAG >= 4.5:1 nos presets).
@@ -87,15 +88,10 @@ inline Rgb layerTabColor(std::uint32_t id, bool selected, const Palette& p) {
 
 // Recalcula os tokens a partir das cores-base (o erro fica como no preset). Usado ao trocar uma cor-base.
 inline void deriveTokens(Custom& c) {
-  const Rgb& bg = c.base[0];
-  c.token[0] = bg;
-  c.token[1] = c.base[1];
-  c.token[2] = c.base[2];
-  c.token[3] = mixRgb(bg, c.base[2], 0.5f);
-  c.token[4] = c.base[3];
-  c.token[5] = c.base[3];
-  c.token[6] = c.base[4];
-  c.token[7] = kPresets[0].error;
+  SU::CustomPalette native{};
+  for (std::size_t i = 0; i < kBaseCount; ++i) native.base[i] = toSuiVec4(c.base[i]);
+  SU::DeriveCustomTokens(native);
+  for (std::size_t i = 0; i < kTokenCount; ++i) c.token[i] = fromSuiVec4(native.token[i]);
 }
 
 // Estado da paleta personalizada. Comeca igual ao padrao (Azul escuro).

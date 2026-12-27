@@ -23,7 +23,7 @@ void Check(bool ok, const char* expr, int line) {
 #define CHECK(expr) Check((expr), #expr, __LINE__)
 
 void TestTabNamesMatchTheBar() {
-  CHECK(kTabCount == 15);
+  CHECK(kTabCount == 17);
   CHECK(std::strcmp(kTabNames[kTabGraphics], "Graphics API") == 0);
   CHECK(std::strcmp(kTabNames[kTabQuality], "Quality") == 0);
   CHECK(std::strcmp(kTabNames[kTabLight], "Light") == 0);
@@ -35,6 +35,19 @@ void TestTabNamesMatchTheBar() {
   CHECK(std::strcmp(kTabNames[kTabRaytracing], "Raytracing") == 0);
   // Reorganizacao do Settings: a categoria 7 virou "Optimization And Tools" (abriga tambem o grupo NTBC).
   CHECK(std::strcmp(kTabNames[kTabOptimization], "Optimization And Tools") == 0);
+  CHECK(std::strcmp(kTabNames[kTabAndroid], "Android") == 0);
+  CHECK(std::strcmp(kTabNames[kTabGraphicsAndroid], "Graphics Android") == 0);
+}
+
+void TestAndroidTabsVisibility() {
+  CHECK(!IsTabVisible(kTabAndroid, 0));
+  CHECK(!IsTabVisible(kTabAndroid, 2));
+  CHECK(IsTabVisible(kTabAndroid, kAndroidPlatformIndex));
+  CHECK(!IsTabVisible(kTabGraphicsAndroid, 0));
+  CHECK(!IsTabVisible(kTabGraphicsAndroid, 2));
+  CHECK(IsTabVisible(kTabGraphicsAndroid, kAndroidPlatformIndex));
+  CHECK(IsTabVisible(kTabGraphics, 0));
+  CHECK(IsTabVisible(kTabGraphics, kAndroidPlatformIndex));
 }
 
 void TestOptimizingLimits() {
@@ -138,6 +151,7 @@ int main() {
   TestShadowQualityRoundTrip();
   TestSplitIndexRoundTrip();
   TestTonemapModeLimits();
+  TestAndroidTabsVisibility();
 
   std::printf("settings model: %d checks, %d failed\n", run, failed);
   return failed == 0 ? 0 : 1;

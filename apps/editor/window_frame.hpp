@@ -108,21 +108,18 @@ class Frame {
   [[nodiscard]] SU::Rect titleRect() const { return SW::WindowFrameTitleRect(frame_, live(), docked_); }
   [[nodiscard]] SU::Rect gripRect() const { return SW::WindowGripRect(header(), Metrics::kGripWidth); }
 
-  // Circulo do "?": logo depois do grip, centralizado na altura do cabecalho.
+  // Circulo do "?": logo depois do grip, delegado a WindowFrameHelpRect.
   [[nodiscard]] SU::Rect helpRect() const {
-    const SU::Rect grip = gripRect();
-    const SU::Rect head = header();
-    const float x = grip.position.x + grip.size.x + Metrics::kHelpGap;
-    const float y = head.position.y + (head.size.y - Metrics::kHelpSize) * 0.5f;
-    return SU::Rect{{x, y}, {Metrics::kHelpSize, Metrics::kHelpSize}};
+    return SW::WindowFrameHelpRect(frame_, live(), docked_, Metrics::kGripWidth + Metrics::kHelpGap);
   }
   // Onde comeca o texto do titulo: depois do circulo do "?".
-  [[nodiscard]] float titleTextX() const { return helpRect().position.x + helpRect().size.x + Metrics::kHelpGap; }
-  // Encaixada: a aba do cabecalho cresce ate caber o titulo e o X (traducoes longas encostavam no botao).
+  [[nodiscard]] float titleTextX() const {
+    return SW::WindowFrameTitleRect(frame_, live(), docked_, Metrics::kGripWidth + Metrics::kHelpGap).position.x;
+  }
+  // Encaixada: a aba do cabecalho cresce ate caber o titulo e o X.
   void fitTitle(float titleWidth) {
-    const SW::WindowFrameMetrics& m = live();
-    const float need = titleTextX() - frame_.position.x + titleWidth + 2.f * m.buttonGap + m.buttonSize + m.buttonInset;
-    metrics_.tabWidth = std::max(SW::WindowFrameMetrics{}.tabWidth, std::ceil(need));
+    metrics_.tabWidth = SW::WindowFrameFitTitleTabWidth(
+        SW::WindowFrameMetrics{}.tabWidth, titleTextX() - frame_.position.x, titleWidth, live());
   }
   [[nodiscard]] bool minimized() const { return minimized_; }
   [[nodiscard]] const SW::WindowFrameMetrics& metrics() const { return live(); }
@@ -196,15 +193,7 @@ class Frame {
   // Acoplada e minimizada nao redimensionam: o tamanho vem do dock ou do cabecalho.
   [[nodiscard]] int edgeAt(SU::Vec2 p) const {
     if (!placed_ || docked_ || minimized_) return 0;
-    const float b = Metrics::kResizeBand;
-    const SU::Rect outer{{frame_.position.x - b, frame_.position.y - b}, {frame_.size.x + 2.f * b, frame_.size.y + 2.f * b}};
-    if (!inside(outer, p)) return 0;
-    int m = 0;
-    if (p.x < frame_.position.x + b) m |= 1;
-    if (p.x >= frame_.position.x + frame_.size.x - b) m |= 2;
-    if (p.y < frame_.position.y + b) m |= 4;
-    if (p.y >= frame_.position.y + frame_.size.y - b) m |= 8;
-    return m;
+    return static_cast<int>(SW::WindowFrameResizeEdgeAt(frame_, live(), p));
   }
   [[nodiscard]] bool resizing() const { return resizing_; }
 
@@ -262,6 +251,10 @@ class Frame {
     SW::WindowFrameMetrics m{};
     m.headerHeight = 30.f;
     m.cornerRadius = editor::ui_style::windowRadius();
+    m.showHelpButton = true;
+    m.helpButtonSize = Metrics::kHelpSize;
+    m.helpGap = Metrics::kHelpGap;
+    m.resizeBand = Metrics::kResizeBand;
     return m;
   }()};
   SU::Rect frame_{};

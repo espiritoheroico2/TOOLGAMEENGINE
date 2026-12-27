@@ -140,7 +140,7 @@ bool SettingsPanel::draw(SDL_Renderer* renderer, sui::Box rect, bool visible, co
     canvas_.clear();
     overlay_.clear();
     steps_.clear();
-    if (v.tab != revealedTab_) {   // abrir uma secao pela janela de Configuracoes a deixa aberta
+    if (v.tab != revealedTab_ && sm::IsTabVisible(v.tab, v.exportPlatform)) {   // abrir uma secao pela janela de Configuracoes a deixa aberta
         revealedTab_ = v.tab;
         open_[static_cast<std::size_t>(v.tab)] = true;
     }
@@ -280,6 +280,10 @@ void SettingsPanel::layoutSections(const Values& v) {
     tips_.clear();   // as dicas sao refeitas a cada passada do layout
     float y = top;
     for (std::size_t i = 0; i < sm::kTabCount; ++i) {
+        if (!sm::IsTabVisible(static_cast<int>(i), v.exportPlatform)) {
+            headers_[i] = sui::Box{};
+            continue;
+        }
         headers_[i] = sui::Box{Metrics::kPad, y, headerW, Metrics::kHeaderH};
         drawHeader(i, y, headerW);
         y += Metrics::kHeaderH + Metrics::kGap;

@@ -2,6 +2,8 @@
 #pragma once
 #include "tool/platform/window.hpp"
 
+#include <memory>
+
 namespace tool {
 
 // Janela SDL3 com suporte a gamepads. O estado interno do SDL fica em Impl (pimpl).
@@ -29,7 +31,7 @@ public:
 
 private:
   struct Impl;
-  Impl* impl_;
+  std::unique_ptr<Impl> impl_;
   bool ok_ = false;
 };
 

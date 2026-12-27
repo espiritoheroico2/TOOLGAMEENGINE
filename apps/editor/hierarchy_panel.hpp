@@ -33,6 +33,7 @@
 #include "i18n.hpp"
 #include "image_io.hpp"
 #include "sui_panel.hpp"
+#include "SpriteUi/Widgets/Portal.hpp"
 #include "ui_style.hpp"
 #include "window_frame.hpp"
 
@@ -332,14 +333,13 @@ class HierarchyPanel {
         return {p.position.x, p.position.y, p.size.x, p.size.y};
     }
 
-    // Caixa do menu de contexto (clique direito), presa dentro da janela SDL (menuWindowRect).
+    // Caixa do menu de contexto (clique direito), presa dentro da janela SDL via ComputeSmartPopoverRect.
     [[nodiscard]] sui::Box contextMenuBox() const {
         const float h = Metrics::kRowH * static_cast<float>(contextItems_.size());
-        const float w = contextTarget_ == hm::NoId ? Metrics::kLayerMenuW : Metrics::kContextMenuW;   // o conjunto pronto e um texto longo
-        const SU::Rect win = menuWindowRect();
-        const float xMax = std::max(win.position.x, win.position.x + win.size.x - w);
-        const float yMax = std::max(win.position.y, win.position.y + win.size.y - h);
-        return {std::clamp(contextX_, win.position.x, xMax), std::clamp(contextY_, win.position.y, yMax), w, h};
+        const float w = contextTarget_ == hm::NoId ? Metrics::kLayerMenuW : Metrics::kContextMenuW;
+        const SU::Rect r = ToolEngine::SpriteUi::Widgets::ComputeSmartPopoverRect(
+            {{contextX_, contextY_}, {0.f, 0.f}}, {w, h}, menuWindowRect(), 0.f);
+        return {r.position.x, r.position.y, r.size.x, r.size.y};
     }
 
     // Caixas V e L no lado direito de uma linha. Retorna o indice da caixa (0 = V, 1 = L) ou -1.

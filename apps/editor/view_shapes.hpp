@@ -12,6 +12,7 @@
 // continuarem valendo sem mudanca.
 
 #include "scene_view_model.hpp"   // Pixel
+#include "SpriteUi/Rendering/ShapeList.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -24,17 +25,17 @@ namespace editor::view {
 using Pixel = scene_view_model::Pixel;
 using Area = scene_view_model::Area;
 
-using Color = std::uint32_t;
+using Color = ToolEngine::SpriteUi::Rendering::ShapeColor;
 
 inline constexpr Color Rgba(int r, int g, int b, int a = 255) {
-  return static_cast<Color>(static_cast<unsigned>(r) | (static_cast<unsigned>(g) << 8) | (static_cast<unsigned>(b) << 16) |
-                            (static_cast<unsigned>(a) << 24));
+  return ToolEngine::SpriteUi::Rendering::PackRgba(
+      static_cast<std::uint8_t>(r), static_cast<std::uint8_t>(g),
+      static_cast<std::uint8_t>(b), static_cast<std::uint8_t>(a));
 }
 
-// Cor a partir de canais 0..1 (valores fora da faixa sao presos), 
+// Cor a partir de canais 0..1 (valores fora da faixa sao presos), delegada ao nativo.
 inline Color rgbaF(float r, float g, float b, float a) {
-  auto q = [](float v) { return static_cast<int>(std::clamp(v, 0.f, 1.f) * 255.f + 0.5f); };
-  return Rgba(q(r), q(g), q(b), q(a));
+  return ToolEngine::SpriteUi::Rendering::PackRgbaF(r, g, b, a);
 }
 
 enum class ShapeKind : std::uint8_t { Line, RoundRect, CircleFilled, Ring, Triangle, Text, Panel, Image, RoundRectTop, PushClip, PopClip };
@@ -64,10 +65,8 @@ struct Shape {
 // Medidas invalidas (<= 0) devolvem a caixa inteira. Exemplo: imagem 200x100 em caixa 100x100 -> 100x50 em y = 25.
 struct FitRect { float x = 0.f, y = 0.f, w = 0.f, h = 0.f; };
 inline FitRect fitAspect(float bw, float bh, float iw, float ih) {
-  if (bw <= 0.f || bh <= 0.f || iw <= 0.f || ih <= 0.f) return {0.f, 0.f, bw, bh};
-  const float s = bw / iw < bh / ih ? bw / iw : bh / ih;
-  const float w = iw * s, h = ih * s;
-  return {(bw - w) * 0.5f, (bh - h) * 0.5f, w, h};
+  const auto r = ToolEngine::SpriteUi::Rendering::FitAspectRect({{0.f, 0.f}, {bw, bh}}, {iw, ih});
+  return {r.position.x, r.position.y, r.size.x, r.size.y};
 }
 
 class ShapeList {

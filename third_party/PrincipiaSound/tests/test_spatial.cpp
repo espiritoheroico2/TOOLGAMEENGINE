@@ -1,6 +1,8 @@
 // HRTF por ambisonics e reverb: matematica, ajuste contra o conjunto de referencia e integracao no mixer.
 #include "alloc_guard.hpp"
 
+#include <limits>
+
 #include "check.hpp"
 #include "pss/core/mixer.hpp"
 #include "pss/spatial/hrtf.hpp"
@@ -236,6 +238,42 @@ void reverb() {
     }
 }
 
+// Distancia zero e polos (elevacao +-90 e atras) nao podem gerar NaN nem dividir por zero.
+void spatialExtremes() {
+    const Vec3 pts[] = {{0, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}};
+    for (const Vec3 pt : pts) {
+        const Ears e = place(pt, true);
+        for (float x : e.l) CHECK(std::isfinite(x));
+        for (float x : e.r) CHECK(std::isfinite(x));
+        CHECK(Ears::energy(e.l) + Ears::energy(e.r) > 0.0);
+    }
+    // Na distancia zero os dois ouvidos recebem energia equilibrada.
+    const Ears zero = place({0, 0, 0}, true);
+    CHECK_NEAR(Ears::energy(zero.l), Ears::energy(zero.r), 1e-4);
+}
+
+// NaN, Inf e subnormais (denormals) no FdnReverb nao podem prender o feedback em estado invalido.
+void reverbNonFiniteAndDenormals() {
+    FdnReverb r(48000, {1.5f, 0.8f, 0.6f});
+    float in[kBlockFrames] = {}, l[kBlockFrames] = {}, right[kBlockFrames] = {};
+    const float inf = std::numeric_limits<float>::infinity();
+    in[0] = std::numeric_limits<float>::quiet_NaN();
+    in[1] = inf;
+    in[2] = -inf;
+    in[3] = 1e-38f;
+    r.process(in, l, right);
+    for (std::uint32_t i = 0; i < kBlockFrames; ++i) {
+        CHECK(std::isfinite(l[i]) && std::isfinite(right[i]));
+    }
+    std::fill_n(in, kBlockFrames, 0.0f);
+    in[0] = 0.5f;
+    for (int b = 0; b < 8; ++b) {
+        r.process(in, l, right);
+        in[0] = 0.0f;
+        for (std::uint32_t i = 0; i < kBlockFrames; ++i) CHECK(std::isfinite(l[i]) && std::isfinite(right[i]));
+    }
+}
+
 } // namespace
 
 int main() {
@@ -243,5 +281,7 @@ int main() {
     fit();
     inMixer();
     reverb();
+    spatialExtremes();
+    reverbNonFiniteAndDenormals();
     return t::report("spatial");
 }

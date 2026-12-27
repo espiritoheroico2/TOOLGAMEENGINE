@@ -74,6 +74,7 @@ inline constexpr std::size_t kAppearanceTab = static_cast<std::size_t>(sm::kTabI
 // Valores que a janela mostra. O main.cpp copia do Editor a cada quadro.
 struct Values {
     int tab = kGraphicsTab;
+    int exportPlatform = 0;   // plataforma selecionada em ExportPreset (3 = Android)
     // Linhas extra de cada secao (settings_form.hpp), desenhadas depois dos controles fixos da secao.
     // Lighting, Game, Optimizing e Language usam so estas linhas; API/Graphics recebe Physics, Tags e Project.
     // Categoria Graphics and API: as linhas dela (bloco FSR) saem logo abaixo da escolha de API, antes de resolucao e escala.
@@ -178,6 +179,9 @@ class SettingsPanel {
 
     // Secao aberta agora? O host so monta as linhas (Values::form) das abertas.
     [[nodiscard]] bool sectionOpen(int tab) const { return open_[static_cast<std::size_t>(tab)]; }
+    [[nodiscard]] sui::Box headerBox(int tab) const {
+        return tab >= 0 && tab < sm::kTabCount ? headers_[static_cast<std::size_t>(tab)] : sui::Box{};
+    }
 
     // Desenha a janela na area `rect` (coordenadas da janela). Os pedidos saem em `out`.
     bool draw(SDL_Renderer* renderer, sui::Box rect, bool visible, const Values& v, sc::Requests& out);

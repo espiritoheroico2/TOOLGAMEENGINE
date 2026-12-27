@@ -547,6 +547,15 @@ void addSoundRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   }
   rows.push_back(Txt(kSndNewName, T("New channel name"), gSndNewChannelName));
   rows.push_back(Btn(kSndAdd, T("Create audio channel")));
+  rows.push_back(Head(T("PrincipiaSound Engine & Debug")));
+  rows.push_back(Slide(kSndMaxVoices, T("Max simultaneous voices"), static_cast<float>(au.maxVoices), 16.f, 512.f, "%.0f"));
+  rows.push_back(Check(kSndHrtf, T("3D spatialization (HRTF)"), au.hrtfEnabled));
+  rows.push_back(Slide(kSndDoppler, T("Doppler factor"), au.dopplerFactor, 0.f, 4.f, "%.2f"));
+  rows.push_back(Check(kSndReverb, T("Reverb (FDN)"), au.reverbEnabled));
+  rows.push_back(Slide(kSndReverbWet, T("Reverb wet mix"), au.reverbWet, 0.f, 1.f, "%.2f"));
+  rows.push_back(Slide(kSndReverbRoom, T("Reverb room size (RT60 s)"), au.reverbRoomSize, 0.1f, 10.f, "%.2f"));
+  rows.push_back(Check(kSndLimiter, T("Limiter protection"), au.limiterEnabled));
+  rows.push_back(Check(kSndDebugSources, T("Debug: show sound sources"), au.debugAudioSources));
 }
 
 void addExportRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
@@ -571,6 +580,33 @@ void addPlatformRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   rows.push_back(Check(kPlatDirectStorage, T("DirectStorage streaming"), pl.directStorage));
   rows.push_back(Check(kPlatShaderCache, T("Persistent GPU shader cache"), pl.shaderCache));
   rows.push_back(Dim(T("Saved in project.json for runtime and exported builds.")));
+}
+
+void addAndroidRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
+  using namespace formrow;
+  using editor::T;
+  const auto& an = ed.projSettings.android;
+  rows.push_back(Head(T("Android Device & Runtime")));
+  rows.push_back(Drop(kAndOrientation, T("Orientation"), {T("Auto"), T("Landscape"), T("Portrait")}, an.orientation));
+  rows.push_back(Check(kAndSafeArea, T("Respect SafeArea"), an.respectSafeArea));
+  rows.push_back(Slide(kAndDpiScale, T("DPI scale"), an.dpiScale, 0.5f, 2.0f));
+  rows.push_back(Drop(kAndTexFormat, T("Mobile texture format"), {"ASTC", "ETC2"}, an.textureFormat));
+  rows.push_back(Check(kAndAaudio, T("AAudio low latency"), an.aaudioLowLatency));
+  rows.push_back(Dim(T("Visible only when Export target platform is Android (ARM64).")));
+}
+
+void addAndroidGraphicsRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
+  using namespace formrow;
+  using editor::T;
+  const auto& ag = ed.projSettings.androidGraphics;
+  rows.push_back(Head(T("Android Graphics Preset")));
+  rows.push_back(Drop(kAndGfxPreset, T("Mobile quality preset"), {T("Mobile Low"), T("Mobile Balanced"), T("Mobile High")}, ag.preset));
+  rows.push_back(Slide(kAndGfxScale, T("Internal resolution scale"), ag.renderScale, 0.5f, 1.0f));
+  rows.push_back(Check(kAndGfxSimpleShadows, T("Simplified shadows"), ag.simpleShadows));
+  rows.push_back(Slide(kAndGfxMaxLights, T("Local lights limit"), static_cast<float>(ag.maxLocalLights), 0.f, 16.f, true));
+  rows.push_back(Drop(kAndGfxAa, T("Mobile anti-aliasing"), {T("Off"), "FXAA", "MSAA 2x"}, ag.aaMode));
+  rows.push_back(Check(kAndGfxDisableHeavy, T("Disable heavy RT/DDGI on mobile"), ag.disableHeavyGiRt));
+  rows.push_back(Drop(kAndGfxTargetFps, T("Target FPS"), {"30 FPS", "60 FPS"}, ag.targetFps));
 }
 
 void addTagsRows(editor::Editor& ed, editor::settings_form::Rows& rows) {

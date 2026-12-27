@@ -1,8 +1,35 @@
 // Teste do modelo do Controlador Narrativo (narrative_model.hpp), sem janela: nos, ligacoes, renomear, bloco fixo
 // da cena, variaveis, compilacao e teste rapido. A janela SpriteUI so chama estas regras.
 #include "narrative_model.hpp"
+#include "narrative_codegen.hpp"
 
 #include <cstdio>
+
+namespace {
+
+void testCodegenArity(int& run, int& failed) {
+  auto chk = [&](bool ok) { ++run; if (!ok) ++failed; };
+  // Transpilador C++ (057 BUG-030/031): sendEvent(3), destroyObject(3), setPosition(5) e spawnCopy.
+  const std::string gText = R"({"variables":{},"nodes":[
+    {"id":"st","type":"start"},
+    {"id":"sp","type":"spawn","object":"Crate"},
+    {"id":"mv","type":"move","object":"Crate","dx":1,"dy":2,"dz":3},
+    {"id":"em","type":"emit","event":"Ping"},
+    {"id":"ds","type":"destroy","object":"Crate"}
+  ],"links":[
+    {"from":"st","to":"sp"},{"from":"sp","to":"mv"},{"from":"mv","to":"em"},{"from":"em","to":"ds"}
+  ]})";
+  tool::Json gJson;
+  chk(tool::Json::parse(gText, gJson));
+  const auto tr = editor::narrative_code::transpile(gJson, "TestCodegen");
+  chk(tr.ok);
+  chk(tr.cppSource.find("ctx->spawnCopy(ctx->host,") != std::string::npos);
+  chk(tr.cppSource.find("ctx->setPosition(ctx->host,") != std::string::npos);
+  chk(tr.cppSource.find("ctx->sendEvent(ctx->host,") != std::string::npos);
+  chk(tr.cppSource.find("ctx->destroyObject(ctx->host,") != std::string::npos);
+}
+
+} // namespace
 #include <string>
 
 namespace {
@@ -91,6 +118,8 @@ int main() {
   CHECK(NarrativeModel::filterNodeTypes("").size() == NarrativeModel::nodeTypes().size());
   CHECK(NarrativeModel::filterNodeTypes("PART") == std::vector<std::string>{"particle"});
   CHECK(NarrativeModel::filterNodeTypes("zzz").empty());
+
+  testCodegenArity(run, failed);
 
   std::printf("%d/%d checks passed\n", run - failed, run);
   return failed == 0 ? 0 : 1;

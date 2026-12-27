@@ -11,17 +11,26 @@
 
 namespace editor::settings_model {
 
-inline constexpr int kTabCount = 15;
+inline constexpr int kTabCount = 17;
+inline constexpr int kAndroidPlatformIndex = 3;
 
 // Categorias da janela, na ordem de cima para baixo (a chave e a mesma usada pela traducao, T(...)). Raytracing fica logo
 // abaixo de Quality, acima de Light. Os menus usam estas constantes, nao numeros fixos.
 inline constexpr int kTabGraphics = 0, kTabQuality = 1, kTabRaytracing = 2, kTabLight = 3, kTabShadows = 4,
                      kTabAdvancedLight = 5, kTabPost = 6, kTabOptimization = 7, kTabPhysics = 8, kTabSound = 9,
-                     kTabInterface = 10, kTabLanguage = 11, kTabProject = 12, kTabExport = 13, kTabPlatform = 14;
+                     kTabInterface = 10, kTabLanguage = 11, kTabProject = 12, kTabExport = 13, kTabPlatform = 14,
+                     kTabAndroid = 15, kTabGraphicsAndroid = 16;
 inline constexpr const char* kTabNames[kTabCount] = {
     "Graphics API", "Quality", "Raytracing", "Light", "Shadows", "Advanced Light",
     "Post Processing", "Optimization And Tools", "Physics", "Sound", "Interface",
-    "Language", "Project", "Export Settings", "Platform Settings"};
+    "Language", "Project", "Export Settings", "Platform Settings",
+    "Android", "Graphics Android"};
+
+// Sessoes Android e Graphics Android ficam ocultas quando a plataforma de exportacao nao e Android (3).
+[[nodiscard]] inline bool IsTabVisible(int tab, int exportPlatform) noexcept {
+    if (tab == kTabAndroid || tab == kTabGraphicsAndroid) return exportPlatform == kAndroidPlatformIndex;
+    return tab >= 0 && tab < kTabCount;
+}
 
 // Limites da aba Optimizing. A escala da interface usa a mesma faixa do tema (70% a 200%);
 // o cache de malhas evita crescer sem limite e o modo ocioso reduz o trabalho entre interacoes.

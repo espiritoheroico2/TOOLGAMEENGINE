@@ -33,7 +33,7 @@ struct SdlWindow::Impl {
 };
 
 // Inicializa SDL (video e gamepad), cria a janela e marca ok_ se deu certo.
-SdlWindow::SdlWindow(const WindowDesc& d) : impl_(new Impl) {
+SdlWindow::SdlWindow(const WindowDesc& d) : impl_(std::make_unique<Impl>()) {
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
     ok_ = false;
     return;
@@ -53,7 +53,6 @@ SdlWindow::~SdlWindow() {
     if (p) SDL_CloseGamepad(p);
   if (impl_->window) SDL_DestroyWindow(impl_->window);
   if (impl_->sdlUp && --gLiveSdlWindows == 0) SDL_Quit();
-  delete impl_;
 }
 
 // Coleta a entrada do quadro: eventos, teclado, mouse e ate kMaxPads gamepads. Eixos em -1..1 e gatilhos em 0..1.

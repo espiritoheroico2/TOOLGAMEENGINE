@@ -498,11 +498,30 @@ bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bool on, 
   return false;
 }
 
+void syncAudioRuntime(editor::Editor& ed) {
+  const auto& au = ed.projSettings.audio;
+  for (std::size_t i = 0; i < au.channels.size() && i < 5; ++i) {
+    const auto bus = static_cast<tool::BusId>(i);
+    ed.audio.setBusVolume(bus, au.channels[i].volume);
+    ed.audio.setBusMuted(bus, au.channels[i].muted);
+  }
+  tool::AudioRuntimeSettings rt;
+  rt.maxVoices = static_cast<tool::u32>(std::clamp(au.maxVoices, 16, 512));
+  rt.hrtfEnabled = au.hrtfEnabled;
+  rt.dopplerFactor = au.dopplerFactor;
+  rt.reverbEnabled = au.reverbEnabled;
+  rt.reverbWet = au.reverbWet;
+  rt.reverbRoomSize = au.reverbRoomSize;
+  rt.limiterEnabled = au.limiterEnabled;
+  ed.audio.applySettings(rt);
+}
+
 bool applySoundFormRequest(editor::Editor& ed, int id, float value, bool on, int index, const std::string& text) {
   if (id >= kSndVolBase && id < kSndVolBase + 32) {
     const std::size_t idx = static_cast<std::size_t>(id - kSndVolBase);
     if (idx < ed.projSettings.audio.channels.size()) {
       ed.projSettings.audio.channels[idx].volume = value;
+      syncAudioRuntime(ed);
       ed.projSettings.save(ed.project);
     }
     return true;
@@ -511,6 +530,7 @@ bool applySoundFormRequest(editor::Editor& ed, int id, float value, bool on, int
     const std::size_t idx = static_cast<std::size_t>(id - kSndMuteBase);
     if (idx < ed.projSettings.audio.channels.size()) {
       ed.projSettings.audio.channels[idx].muted = on;
+      syncAudioRuntime(ed);
       ed.projSettings.save(ed.project);
     }
     return true;
@@ -526,6 +546,14 @@ bool applySoundFormRequest(editor::Editor& ed, int id, float value, bool on, int
   if (id == kSndFormat) { ed.projSettings.audio.format = std::clamp(index, 0, 2); ed.projSettings.save(ed.project); return true; }
   if (id == kSndStereo) { ed.projSettings.audio.stereo = on; ed.projSettings.save(ed.project); return true; }
   if (id == kSndMode) { ed.projSettings.audio.outputMode = std::clamp(index, 0, 2); ed.projSettings.save(ed.project); return true; }
+  if (id == kSndMaxVoices) { ed.projSettings.audio.maxVoices = std::clamp(static_cast<int>(std::lround(value)), 16, 512); syncAudioRuntime(ed); ed.projSettings.save(ed.project); return true; }
+  if (id == kSndHrtf) { ed.projSettings.audio.hrtfEnabled = on; syncAudioRuntime(ed); ed.projSettings.save(ed.project); return true; }
+  if (id == kSndDoppler) { ed.projSettings.audio.dopplerFactor = std::clamp(value, 0.f, 4.f); syncAudioRuntime(ed); ed.projSettings.save(ed.project); return true; }
+  if (id == kSndReverb) { ed.projSettings.audio.reverbEnabled = on; syncAudioRuntime(ed); ed.projSettings.save(ed.project); return true; }
+  if (id == kSndReverbWet) { ed.projSettings.audio.reverbWet = std::clamp(value, 0.f, 1.f); syncAudioRuntime(ed); ed.projSettings.save(ed.project); return true; }
+  if (id == kSndReverbRoom) { ed.projSettings.audio.reverbRoomSize = std::clamp(value, 0.1f, 10.f); syncAudioRuntime(ed); ed.projSettings.save(ed.project); return true; }
+  if (id == kSndLimiter) { ed.projSettings.audio.limiterEnabled = on; syncAudioRuntime(ed); ed.projSettings.save(ed.project); return true; }
+  if (id == kSndDebugSources) { ed.projSettings.audio.debugAudioSources = on; ed.projSettings.save(ed.project); ed.requestViews(); return true; }
   if (id == kSndNewName) { gSndNewChannelName = text; return true; }
   if (id == kSndAdd) {
     if (!gSndNewChannelName.empty() && ed.projSettings.audio.channels.size() < 16) {
@@ -566,6 +594,35 @@ bool applyTexturePlatformFormRequest(editor::Editor& ed, int id, bool on, int in
   return false;
 }
 
+void applyAndroidGraphicsPreset(editor::AndroidGraphicsSettings& g, int preset) {
+  g.preset = std::clamp(preset, 0, 2);
+  if (g.preset == 0) {
+    g.renderScale = 0.6f; g.simpleShadows = true; g.maxLocalLights = 2; g.aaMode = 0; g.disableHeavyGiRt = true; g.targetFps = 0;
+  } else if (g.preset == 1) {
+    g.renderScale = 0.75f; g.simpleShadows = true; g.maxLocalLights = 4; g.aaMode = 1; g.disableHeavyGiRt = true; g.targetFps = 1;
+  } else {
+    g.renderScale = 1.0f; g.simpleShadows = false; g.maxLocalLights = 8; g.aaMode = 2; g.disableHeavyGiRt = true; g.targetFps = 1;
+  }
+}
+
+bool applyAndroidFormRequest(editor::Editor& ed, int id, float value, bool on, int index) {
+  auto& an = ed.projSettings.android;
+  auto& ag = ed.projSettings.androidGraphics;
+  if (id == kAndOrientation) { an.orientation = std::clamp(index, 0, 2); ed.projSettings.save(ed.project); return true; }
+  if (id == kAndSafeArea) { an.respectSafeArea = on; ed.projSettings.save(ed.project); return true; }
+  if (id == kAndDpiScale) { an.dpiScale = std::clamp(value, 0.5f, 2.0f); ed.projSettings.save(ed.project); return true; }
+  if (id == kAndTexFormat) { an.textureFormat = std::clamp(index, 0, 1); ed.projSettings.save(ed.project); return true; }
+  if (id == kAndAaudio) { an.aaudioLowLatency = on; ed.projSettings.save(ed.project); return true; }
+  if (id == kAndGfxPreset) { applyAndroidGraphicsPreset(ag, index); ed.projSettings.save(ed.project); return true; }
+  if (id == kAndGfxScale) { ag.renderScale = std::clamp(value, 0.5f, 1.0f); ed.projSettings.save(ed.project); return true; }
+  if (id == kAndGfxSimpleShadows) { ag.simpleShadows = on; ed.projSettings.save(ed.project); return true; }
+  if (id == kAndGfxMaxLights) { ag.maxLocalLights = std::clamp(static_cast<int>(std::lround(value)), 0, 16); ed.projSettings.save(ed.project); return true; }
+  if (id == kAndGfxAa) { ag.aaMode = std::clamp(index, 0, 2); ed.projSettings.save(ed.project); return true; }
+  if (id == kAndGfxDisableHeavy) { ag.disableHeavyGiRt = on; ed.projSettings.save(ed.project); return true; }
+  if (id == kAndGfxTargetFps) { ag.targetFps = std::clamp(index, 0, 1); ed.projSettings.save(ed.project); return true; }
+  return false;
+}
+
 }  // namespace
 
 }  // namespace settings_controller_detail
@@ -583,5 +640,6 @@ void applyFormRequest(editor::Editor& ed, int id, float value, bool on, int inde
   if (D::applyLightingFormRequest(ed, id, value, on, index)) return;
   if (D::applySoundFormRequest(ed, id, value, on, index, text)) return;
   if (D::applyExportFormRequest(ed, id, on, index, text)) return;
+  if (D::applyAndroidFormRequest(ed, id, value, on, index)) return;
   (void)D::applyTexturePlatformFormRequest(ed, id, on, index);
 }

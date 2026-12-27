@@ -50,6 +50,16 @@ struct ExportPreset {
   int platform = 0;                // indice em kExportPlatforms
   char appName[48] = "MyGame";
   bool compressAssets = true, stripEditorData = true;
+  // Configuracoes de exportacao Android (nunca armazena senhas de keystore em texto puro).
+  char androidApplicationId[96] = "com.example.mygame";
+  int androidVersionCode = 1;
+  char androidVersionName[32] = "1.0.0";
+  int androidMinSdk = 24;
+  int androidTargetSdk = 36;
+  int androidOutputFormat = 0;     // 0=APK, 1=AAB Play Store, 2=Pacote .toolpack
+  char androidKeystorePath[160] = "";
+  char androidKeyAlias[64] = "";
+  bool androidSignRelease = false;
 };
 
 struct AudioChannelDef {
@@ -62,13 +72,118 @@ struct AudioSettings {
   int format = 0;       // 0 = PCM 32-bit Float, 1 = PCM 16-bit, 2 = Compressed (Vorbis/Opus)
   bool stereo = true;   // true = Stereo, false = Mono
   int outputMode = 0;   // 0 = Headset, 1 = Speakers, 2 = TV
-  std::vector<AudioChannelDef> channels{{"Master", 1.f, false}, {"SFX", 1.f, false}, {"Music", 0.8f, false}};
+  int maxVoices = 256;  // 16..512
+  bool hrtfEnabled = false;
+  float dopplerFactor = 1.f;
+  bool reverbEnabled = false;
+  float reverbWet = 0.3f;
+  float reverbRoomSize = 1.2f;
+  bool limiterEnabled = true;
+  bool debugAudioSources = false;
+  std::vector<AudioChannelDef> channels{{"Master", 1.f, false}, {"SFX", 1.f, false}, {"Music", 0.8f, false}, {"Voice", 1.f, false}, {"Ambient", 0.8f, false}};
 };
 
 struct PlatformSettings {
   bool directStorage = true;
   bool shaderCache = true;
 };
+
+struct AndroidSettings {
+  int orientation = 0;       // 0=Auto, 1=Landscape, 2=Portrait
+  bool respectSafeArea = true;
+  float dpiScale = 1.0f;     // 0.5..2.0
+  int textureFormat = 0;     // 0=ASTC, 1=ETC2
+  bool aaudioLowLatency = true;
+};
+
+struct AndroidGraphicsSettings {
+  int preset = 1;            // 0=Mobile Low, 1=Mobile Balanced, 2=Mobile High
+  float renderScale = 0.75f; // 0.5..1.0
+  bool simpleShadows = true;
+  int maxLocalLights = 4;    // 0..16
+  int aaMode = 1;            // 0=Off, 1=FXAA, 2=MSAA 2x
+  bool disableHeavyGiRt = true;
+  int targetFps = 1;         // 0=30 FPS, 1=60 FPS
+};
+
+// Defaults exclusivos de runtime Android isolados fora do target PC.
+inline void applyAndroidRuntimeDefaults(AndroidSettings& a, AndroidGraphicsSettings& g) noexcept {
+#if defined(__ANDROID__) || defined(TOOL_TARGET_ANDROID)
+  a.respectSafeArea = true;
+  a.aaudioLowLatency = true;
+  g.disableHeavyGiRt = true;
+#else
+  (void)a;
+  (void)g;
+#endif
+}
+
+inline void androidPresetToJson(tool::Json& ex, const ExportPreset& p) {
+  ex.set("androidApplicationId", std::string(p.androidApplicationId));
+  ex.set("androidVersionCode", p.androidVersionCode);
+  ex.set("androidVersionName", std::string(p.androidVersionName));
+  ex.set("androidMinSdk", p.androidMinSdk);
+  ex.set("androidTargetSdk", p.androidTargetSdk);
+  ex.set("androidOutputFormat", p.androidOutputFormat);
+  ex.set("androidKeystorePath", std::string(p.androidKeystorePath));
+  ex.set("androidKeyAlias", std::string(p.androidKeyAlias));
+  ex.set("androidSignRelease", p.androidSignRelease);
+}
+
+inline void androidPresetFromJson(const tool::Json& ex, ExportPreset& p) {
+  const std::string appId = ex["androidApplicationId"].asString();
+  if (!appId.empty()) ser::copyStr(p.androidApplicationId, sizeof p.androidApplicationId, appId);
+  p.androidVersionCode = std::clamp(static_cast<int>(ser::num(ex, "androidVersionCode", 1.f)), 1, 999999999);
+  const std::string verName = ex["androidVersionName"].asString();
+  if (!verName.empty()) ser::copyStr(p.androidVersionName, sizeof p.androidVersionName, verName);
+  p.androidMinSdk = std::clamp(static_cast<int>(ser::num(ex, "androidMinSdk", 24.f)), 21, 36);
+  p.androidTargetSdk = std::clamp(static_cast<int>(ser::num(ex, "androidTargetSdk", 36.f)), 24, 36);
+  p.androidOutputFormat = std::clamp(static_cast<int>(ser::num(ex, "androidOutputFormat", 0.f)), 0, 2);
+  ser::copyStr(p.androidKeystorePath, sizeof p.androidKeystorePath, ex["androidKeystorePath"].asString());
+  ser::copyStr(p.androidKeyAlias, sizeof p.androidKeyAlias, ex["androidKeyAlias"].asString());
+  p.androidSignRelease = ser::flag(ex, "androidSignRelease", false);
+}
+
+inline void androidSettingsToJson(tool::Json& j, const AndroidSettings& a, const AndroidGraphicsSettings& g) {
+  tool::Json an = tool::Json::object();
+  an.set("orientation", a.orientation);
+  an.set("respectSafeArea", a.respectSafeArea);
+  an.set("dpiScale", static_cast<double>(a.dpiScale));
+  an.set("textureFormat", a.textureFormat);
+  an.set("aaudioLowLatency", a.aaudioLowLatency);
+  j.set("androidSettings", an);
+
+  tool::Json ag = tool::Json::object();
+  ag.set("preset", g.preset);
+  ag.set("renderScale", static_cast<double>(g.renderScale));
+  ag.set("simpleShadows", g.simpleShadows);
+  ag.set("maxLocalLights", g.maxLocalLights);
+  ag.set("aaMode", g.aaMode);
+  ag.set("disableHeavyGiRt", g.disableHeavyGiRt);
+  ag.set("targetFps", g.targetFps);
+  j.set("androidGraphics", ag);
+}
+
+inline void androidSettingsFromJson(const tool::Json& j, AndroidSettings& a, AndroidGraphicsSettings& g) {
+  if (j.has("androidSettings") && j["androidSettings"].isObject()) {
+    const auto& an = j["androidSettings"];
+    a.orientation = std::clamp(static_cast<int>(ser::num(an, "orientation", 0.f)), 0, 2);
+    a.respectSafeArea = ser::flag(an, "respectSafeArea", true);
+    a.dpiScale = ser::clampNum(an, "dpiScale", 1.f, 0.5f, 2.f);
+    a.textureFormat = std::clamp(static_cast<int>(ser::num(an, "textureFormat", 0.f)), 0, 1);
+    a.aaudioLowLatency = ser::flag(an, "aaudioLowLatency", true);
+  }
+  if (j.has("androidGraphics") && j["androidGraphics"].isObject()) {
+    const auto& ag = j["androidGraphics"];
+    g.preset = std::clamp(static_cast<int>(ser::num(ag, "preset", 1.f)), 0, 2);
+    g.renderScale = ser::clampNum(ag, "renderScale", 0.75f, 0.5f, 1.f);
+    g.simpleShadows = ser::flag(ag, "simpleShadows", true);
+    g.maxLocalLights = std::clamp(static_cast<int>(ser::num(ag, "maxLocalLights", 4.f)), 0, 16);
+    g.aaMode = std::clamp(static_cast<int>(ser::num(ag, "aaMode", 1.f)), 0, 2);
+    g.disableHeavyGiRt = ser::flag(ag, "disableHeavyGiRt", true);
+    g.targetFps = std::clamp(static_cast<int>(ser::num(ag, "targetFps", 1.f)), 0, 1);
+  }
+}
 
 // Modo do projeto escolhido na criacao: 3D (completo), 2D (desativa recursos 3D pesados e trava camera 2D) ou Hibrido.
 enum class ProjectMode : int { Mode3D = 0, Mode2D = 1, Hybrid = 2 };
@@ -105,6 +220,8 @@ struct ProjectSettings {
   EngineSettings engine;
   AudioSettings audio;
   PlatformSettings platform;
+  AndroidSettings android;
+  AndroidGraphicsSettings androidGraphics;
   // Compressao das texturas (Settings > Optimization And Tools, texture_cache.hpp). Bloco "textures" do project.json.
   texture_cache::Mode textureMode = texture_cache::Mode::Quality;
   settings_model::GameScreen screen;   // formato e resolucao do jogo
@@ -167,6 +284,7 @@ struct ProjectSettings {
     j.set("tagLinks", ls);
     ex.set("platform", exportPreset.platform); ex.set("appName", std::string(exportPreset.appName));
     ex.set("compressAssets", exportPreset.compressAssets); ex.set("stripEditorData", exportPreset.stripEditorData);
+    androidPresetToJson(ex, exportPreset);
     j.set("exportPreset", ex); j.set("externalEditor", std::string(externalEditor));
     j.set("name", projectName); j.set("author", author);
     j.set("projectMode", projectMode == ProjectMode::Mode2D ? "2d" : (projectMode == ProjectMode::Hybrid ? "hybrid" : "3d"));
@@ -184,6 +302,14 @@ struct ProjectSettings {
       au.set("format", audio.format);
       au.set("stereo", audio.stereo);
       au.set("outputMode", audio.outputMode);
+      au.set("maxVoices", audio.maxVoices);
+      au.set("hrtfEnabled", audio.hrtfEnabled);
+      au.set("dopplerFactor", static_cast<double>(audio.dopplerFactor));
+      au.set("reverbEnabled", audio.reverbEnabled);
+      au.set("reverbWet", static_cast<double>(audio.reverbWet));
+      au.set("reverbRoomSize", static_cast<double>(audio.reverbRoomSize));
+      au.set("limiterEnabled", audio.limiterEnabled);
+      au.set("debugAudioSources", audio.debugAudioSources);
       Json chs = Json::array();
       for (const auto& c : audio.channels) {
         Json co = Json::object();
@@ -202,6 +328,7 @@ struct ProjectSettings {
       j.set("platformSettings", pl);
     }
     { Json tx = Json::object(); tx.set("compression", static_cast<double>(textureMode)); j.set("textures", tx); }
+    androidSettingsToJson(j, android, androidGraphics);
     return j;
   }
   void fromJson(const tool::Json& j) {
@@ -228,6 +355,7 @@ struct ProjectSettings {
     exportPreset.platform = std::clamp(static_cast<int>(ser::num(ex, "platform", 0.f)), 0, static_cast<int>(kExportPlatforms.size()) - 1);
     ser::copyStr(exportPreset.appName, sizeof exportPreset.appName, ex["appName"].asString().empty() ? "MyGame" : ex["appName"].asString());
     exportPreset.compressAssets = ser::flag(ex, "compressAssets", true); exportPreset.stripEditorData = ser::flag(ex, "stripEditorData", true);
+    androidPresetFromJson(ex, exportPreset);
     engine = EngineSettings::fromJson(j["engine"]);
     if (j.has("renderLayers")) renderLayers.fromJson(j["renderLayers"]);
     else renderLayers.ensureDefault();
@@ -236,6 +364,14 @@ struct ProjectSettings {
       audio.format = std::clamp(static_cast<int>(ser::num(au, "format", 0.f)), 0, 2);
       audio.stereo = ser::flag(au, "stereo", true);
       audio.outputMode = std::clamp(static_cast<int>(ser::num(au, "outputMode", 0.f)), 0, 2);
+      audio.maxVoices = std::clamp(static_cast<int>(ser::num(au, "maxVoices", 256.f)), 16, 512);
+      audio.hrtfEnabled = ser::flag(au, "hrtfEnabled", false);
+      audio.dopplerFactor = ser::clampNum(au, "dopplerFactor", 1.f, 0.f, 4.f);
+      audio.reverbEnabled = ser::flag(au, "reverbEnabled", false);
+      audio.reverbWet = ser::clampNum(au, "reverbWet", 0.3f, 0.f, 1.f);
+      audio.reverbRoomSize = ser::clampNum(au, "reverbRoomSize", 1.2f, 0.1f, 10.f);
+      audio.limiterEnabled = ser::flag(au, "limiterEnabled", true);
+      audio.debugAudioSources = ser::flag(au, "debugAudioSources", false);
       if (au["channels"].isArray() && !au["channels"].items().empty()) {
         audio.channels.clear();
         for (const auto& co : au["channels"].items()) {
@@ -255,6 +391,7 @@ struct ProjectSettings {
     }
     if (j.has("textures") && j["textures"].isObject())   // projeto antigo (sem o bloco, ou com o do NTBC): padrao
       textureMode = static_cast<texture_cache::Mode>(std::clamp(static_cast<int>(ser::num(j["textures"], "compression", 1)), 0, 2));
+    androidSettingsFromJson(j, android, androidGraphics);
   }
   bool save(const Project& p) const { return writeTextFile(p.root / "project.json", toJson().dump()); }
   bool load(const Project& p) {

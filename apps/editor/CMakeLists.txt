@@ -389,6 +389,13 @@ if(TOOL_WITH_SPRITEUI)
   target_link_libraries(editor_project_engine_settings_tests PRIVATE tool::core)
   add_test(NAME Editor.ProjectEngineSettings COMMAND editor_project_engine_settings_tests)
 
+  # 048 Tempo B: ToolbarRow e ShapePainter::setFontScale headless (Lei 47).
+  add_executable(editor_toolbar_row_tests tests/test_toolbar_row.cpp)
+  target_include_directories(editor_toolbar_row_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_compile_definitions(editor_toolbar_row_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
+  target_link_libraries(editor_toolbar_row_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
+  add_test(NAME Editor.ToolbarRow COMMAND editor_toolbar_row_tests)
+
 endif()
 
 add_executable(tool_ui_test ui_test.cpp)
@@ -879,4 +886,12 @@ if(TOOL_WITH_SPRITEUI)
   add_executable(editor_settings_resolution_dropdown_tests tests/test_settings_resolution_dropdown.cpp)
   target_link_libraries(editor_settings_resolution_dropdown_tests PRIVATE SpriteUi::SpriteUI)
   add_test(NAME Editor.SettingsResolutionDropdown COMMAND editor_settings_resolution_dropdown_tests)
+  # Regressao do Dropdown SpriteUI (flip e clamp) e do SettingsPanel headless (Lei 47).
+  add_executable(editor_dropdown_tests tests/test_dropdown.cpp)
+  target_link_libraries(editor_dropdown_tests PRIVATE SpriteUi::SpriteUI)
+  add_test(NAME Editor.Dropdown COMMAND editor_dropdown_tests)
+  add_executable(editor_settings_panel_tests tests/test_settings_panel.cpp)
+  target_include_directories(editor_settings_panel_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_settings_panel_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
+  add_test(NAME Editor.SettingsPanel COMMAND editor_settings_panel_tests)
 endif()

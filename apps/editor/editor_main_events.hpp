@@ -349,14 +349,18 @@ inline void dispatchEditorEvent(MainRuntime& rt, const SDL_Event& e, int& nEvent
   const bool setPopupOpen = p.settings && dockShown(editor::dock_host::Kind::Settings, ed.showSettings) && p.settings->overlayOpen();
   const bool pointerEvt = isPointerEvent(e);
   const float ptrX = pointerEvt ? pointerX(e) : 0.f, ptrY = pointerEvt ? pointerY(e) : 0.f;
-  const editor::panel_router::Phase ptrPhase = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? editor::panel_router::Phase::Down
-                                             : e.type == SDL_EVENT_MOUSE_BUTTON_UP ? editor::panel_router::Phase::Up
-                                             : e.type == SDL_EVENT_MOUSE_WHEEL ? editor::panel_router::Phase::Wheel
-                                                                               : editor::panel_router::Phase::Move;
+  const editor::panel_router::Phase ptrPhase =
+      (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_FINGER_DOWN) ? editor::panel_router::Phase::Down
+      : (e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED)
+          ? editor::panel_router::Phase::Up
+      : e.type == SDL_EVENT_MOUSE_WHEEL ? editor::panel_router::Phase::Wheel
+                                        : editor::panel_router::Phase::Move;
   const editor::panel_router::PointerId ptrId = (e.type >= SDL_EVENT_FINGER_DOWN && e.type <= SDL_EVENT_FINGER_CANCELED)
                                                     ? static_cast<editor::panel_router::PointerId>(e.tfinger.fingerID) + 1u
                                                     : editor::panel_router::kMousePointer;
-  struct PressEnd { bool up; editor::panel_router::PointerId id; ~PressEnd() { if (up) gPanelRouter.endPress(id); } } pressEnd{e.type == SDL_EVENT_MOUSE_BUTTON_UP, ptrId};
+  // Encerra a captura tanto no soltar do mouse quanto no fim/cancelamento de toque (evita trava no gPanelRouter).
+  const bool ptrReleased = e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED;
+  struct PressEnd { bool up; editor::panel_router::PointerId id; ~PressEnd() { if (up) gPanelRouter.endPress(id); } } pressEnd{ptrReleased, ptrId};
   SDL_Event offEvt = e;
   if (offEvt.type == SDL_EVENT_MOUSE_MOTION) offEvt.motion.x = offEvt.motion.y = -1.0e6f;
   const auto gate = [&](ToolEngine::SpriteUi::UIHandle h, auto&& fn, auto&& onBlocked) -> bool {

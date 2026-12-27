@@ -13,7 +13,10 @@ enum class SampleFormat : std::uint8_t { Float32, Int16 };
 
 // PCM intercalado e imutavel, mono ou estereo. Uma instancia serve a quantas vozes quiser.
 class Sound {
+    struct Tag {};   // impede construcao fora de create() mantendo compatibilidade com make_shared
+
 public:
+    explicit Sound(Tag) noexcept = default;
     // Mais de dois canais viram estereo. Amostra NaN ou infinita e recusada.
     // Int16 ocupa metade da memoria; a conversao de volta custa pouco na mixagem.
     static Status create(std::uint32_t sampleRate, std::uint32_t channels, std::vector<float> interleaved,
@@ -29,7 +32,6 @@ public:
     const std::int16_t* i16() const noexcept { return i16_.data(); }
 
 private:
-    Sound() = default;
     std::uint32_t rate_ = 0, channels_ = 0;
     std::size_t frames_ = 0;
     std::vector<float> f32_;

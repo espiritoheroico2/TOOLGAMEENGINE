@@ -84,9 +84,16 @@ inline HelpTopic helpScriptsUiCppTopic() {
   return {"scripts_ui_cpp", "Scripts", "UI & Canvas in C++", "UI e Canvas em C++", kHelpScriptsUiCppEn, kHelpScriptsUiCppPt};
 }
 
-inline std::vector<HelpTopic> helpScriptTopics() {
-  return {{"script_examples", "Scripts", "Scripts: examples (C++)", "Scripts: exemplos (C++)",
-joinHelp({R"H(# Before you start
+// Junta um array estatico de trechos usando joinHelp, mantendo o corpo das funcoes de topico curto (Lei 34).
+template <std::size_t N>
+inline const char* joinHelpArr(const char* const (&parts)[N]) {
+  static std::list<std::string> pool;
+  std::string joined;
+  for (std::size_t i = 0; i < N; ++i) joined += parts[i] ? parts[i] : "";
+  return pool.emplace_back(std::move(joined)).c_str();
+}
+
+static const char* const kHelpScriptExamplesEn[] = {R"H(# Before you start
 Scripts are optional: an object has no script until you press "Add Script" in the Inspector. You need Visual Studio with C++ installed.
 To try an example:
 1. Select an object. Inspector > ToolObject Script > Add Script > Edit script.
@@ -393,8 +400,8 @@ Adding or removing components from code. An object copied during Play (spawnCopy
 - ctx->pos, ctx->rot and ctx->scale are the object's transform: change them directly. Rotation is in degrees.
 - Names are exact: "Alvo" is not "alvo".
 - lookupPos returns false when the object does not exist: check it before using the position.
-- Functions from other languages do not exist here: use ToolScript_Start, ToolScript_Update and ToolScript_OnEvent.)H"}),
-joinHelp({R"H(# Antes de começar
+- Functions from other languages do not exist here: use ToolScript_Start, ToolScript_Update and ToolScript_OnEvent.)H"};
+static const char* const kHelpScriptExamplesPt[] = {R"H(# Antes de começar
 Scripts são opcionais: um objeto só tem script depois que você aperta "Adicionar Script" no Inspetor. Você precisa do Visual Studio com C++ instalado.
 Para testar um exemplo:
 1. Selecione um objeto. Inspetor > ToolObject Script > Adicionar Script > Editar script.
@@ -701,10 +708,9 @@ Adicionar ou remover componentes pelo código. Um objeto copiado durante o jogo 
 - ctx->pos, ctx->rot e ctx->scale são o transform do objeto: mude-os direto. A rotação é em graus.
 - Os nomes são exatos: "Alvo" não é "alvo".
 - lookupPos devolve false quando o objeto não existe: confira antes de usar a posição.
-- Funções de outras linguagens não existem aqui: use ToolScript_Start, ToolScript_Update e ToolScript_OnEvent.)H"})},
+- Funções de outras linguagens não existem aqui: use ToolScript_Start, ToolScript_Update e ToolScript_OnEvent.)H"};
 
-  {"tutorial_fps", "Scripts", "Tutorial: make an FPS game", "Tutorial: criar um jogo de FPS",
-joinHelp({R"H(# What you will build
+static const char* const kHelpTutorialFpsEn[] = {R"H(# What you will build
 A small first-person shooting range: walk with WASD, look with the mouse, shoot with F, and hit a target that turns red.
 You need Visual Studio with C++. Read "Getting started" first.
 # 1. Create the objects
@@ -735,8 +741,8 @@ If something does not work, open the Console and press "Check scripts": each pro
 # Advanced
 The scripts move objects without physics, so the bullet and the player go through walls. For real collisions give the objects a Physics body.
 - Ammo: keep a number in the Player script and shoot only while it is above zero.
-- Enemies: create them with spawnCopy, as in the "Projectile and shoot" examples, and send them events with sendEvent.)H"}),
-joinHelp({R"H(# O que você vai construir
+- Enemies: create them with spawnCopy, as in the "Projectile and shoot" examples, and send them events with sendEvent.)H"};
+static const char* const kHelpTutorialFpsPt[] = {R"H(# O que você vai construir
 Um estande de tiro em primeira pessoa: anda com WASD, olha com o mouse, atira com F e acerta um alvo que fica vermelho.
 Você precisa do Visual Studio com C++. Leia "Primeiros passos" antes.
 # 1. Crie os objetos
@@ -767,10 +773,9 @@ Se algo não funcionar, abra o Console e clique em "Verificar scripts": cada pro
 # Avançado
 Os scripts movem os objetos sem física, então a bala e o jogador atravessam paredes. Para colisão de verdade, dê um Corpo físico aos objetos.
 - Munição: guarde um número no script do Player e só atire enquanto ele for maior que zero.
-- Inimigos: crie com spawnCopy, como nos exemplos de "Projétil e tiro", e mande eventos com sendEvent.)H"})},
+- Inimigos: crie com spawnCopy, como nos exemplos de "Projétil e tiro", e mande eventos com sendEvent.)H"};
 
-  {"tutorial_doors", "Scripts", "Tutorial: doors that open with E", "Tutorial: portas que abrem com E",
-joinHelp({R"H(# What you will build
+static const char* const kHelpTutorialDoorsEn[] = {R"H(# What you will build
 A door that slides up when you stand near it (less than 2.5 m) and press E. An event named "abrir" (for example from another script) opens it too.
 # 1. Create the objects
 1. File > New scene... It already has a Ground and a camera. Delete the Cube.
@@ -792,8 +797,8 @@ Press Play, walk toward the door and press E. The door slides up 3 m. Too far aw
 # Advanced
 The scripts move objects without physics, so the player walks through the closed door. To block the way, give the door a Kinematic physics body and move the player with "Tool: Move" on a Dynamic body instead of the walk script.
 - Two doors: copy the object and rename it. The script uses the object's own position, so each door works alone.
-- Locked door: check a key in your script before setting open to true.)H"}),
-joinHelp({R"H(# O que você vai construir
+- Locked door: check a key in your script before setting open to true.)H"};
+static const char* const kHelpTutorialDoorsPt[] = {R"H(# O que você vai construir
 Uma porta que sobe quando você fica perto dela (menos de 2,5 m) e aperta E. Um evento chamado "abrir" (por exemplo, de outro script) também abre a porta.
 # 1. Crie os objetos
 1. Arquivo > Nova cena... Ela já vem com um Ground (chão) e uma câmera. Apague o Cube.
@@ -815,7 +820,18 @@ Aperte Tocar, ande até a porta e aperte E. A porta sobe 3 m. Se estiver longe, 
 # Avançado
 Os scripts movem os objetos sem física, então o jogador atravessa a porta fechada. Para bloquear a passagem, dê à porta um corpo físico Cinemático e mova o jogador com "Tool: Move" num corpo Dinâmico, no lugar do script de andar.
 - Duas portas: copie o objeto e renomeie. O script usa a posição do próprio objeto, então cada porta funciona sozinha.
-- Porta trancada: confira uma chave no seu script antes de colocar open como verdadeiro.)H"})}, helpScriptsUiCppTopic()};
+- Porta trancada: confira uma chave no seu script antes de colocar open como verdadeiro.)H"};
+
+inline std::vector<HelpTopic> helpScriptTopics() {
+  return {
+    {"script_examples", "Scripts", "Scripts: examples (C++)", "Scripts: exemplos (C++)",
+     joinHelpArr(kHelpScriptExamplesEn), joinHelpArr(kHelpScriptExamplesPt)},
+    {"tutorial_fps", "Scripts", "Tutorial: make an FPS game", "Tutorial: criar um jogo de FPS",
+     joinHelpArr(kHelpTutorialFpsEn), joinHelpArr(kHelpTutorialFpsPt)},
+    {"tutorial_doors", "Scripts", "Tutorial: doors that open with E", "Tutorial: portas que abrem com E",
+     joinHelpArr(kHelpTutorialDoorsEn), joinHelpArr(kHelpTutorialDoorsPt)},
+    helpScriptsUiCppTopic()
+  };
 }
 
 }  // namespace editor

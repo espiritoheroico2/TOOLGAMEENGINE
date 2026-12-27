@@ -67,10 +67,47 @@ AudioClipPtr loadAudioClip(const std::filesystem::path& path, std::string* err) 
   }
 }
 
+pss::MixerConfig AudioSystem::buildConfig(pss::MixerConfig cfg, const AudioRuntimeSettings& s,
+                                        std::shared_ptr<pss::FdnReverb>& reverbOut) {
+  if (cfg.busParents.empty()) cfg.busParents = {0, 0, 0, 0}; // Master(0) + SFX(1), Music(2), Voice(3), Ambient(4)
+  cfg.maxVoices = std::clamp(s.maxVoices, u32{1}, u32{512});
+  cfg.limiterCeiling = s.limiterEnabled ? 0.98f : 1.0f;
+  if (s.hrtfEnabled && !cfg.spatializer) {
+    std::shared_ptr<pss::HrtfSpatializer> hrtf;
+    if (pss::HrtfSpatializer::create(pss::makeSphericalHeadSet(cfg.sampleRate), hrtf) == pss::Status::Ok) cfg.spatializer = hrtf;
+  }
+  if (!cfg.sends[0]) {
+    reverbOut = std::make_shared<pss::FdnReverb>(
+        cfg.sampleRate, pss::ReverbParams{std::clamp(s.reverbRoomSize, 0.1f, 10.f), 0.6f, s.reverbEnabled ? std::clamp(s.reverbWet, 0.f, 1.f) : 0.f});
+    cfg.sends[0] = reverbOut;
+  }
+  return cfg;
+}
+
 AudioSystem::AudioSystem(const pss::MixerConfig& cfg) : mixer_(cfg) {
   pss::AirParams air;
   air.absorption = 0.f;   // as cenas foram feitas sem o ar abafar os agudos; a biblioteca ligaria por padrao
   mixer_.setAir(air);
+}
+
+AudioSystem::AudioSystem(const AudioRuntimeSettings& s)
+    : settings_(s), mixer_(buildConfig({}, s, reverb_)) {
+  pss::AirParams air;
+  air.absorption = 0.f;
+  mixer_.setAir(air);
+}
+
+void AudioSystem::applySettings(const AudioRuntimeSettings& s) {
+  settings_.maxVoices = std::clamp(s.maxVoices, u32{1}, u32{512});
+  settings_.hrtfEnabled = s.hrtfEnabled;
+  settings_.dopplerFactor = fit(s.dopplerFactor, 0.f, 4.f, 1.f);
+  settings_.reverbEnabled = s.reverbEnabled;
+  settings_.reverbWet = fit(s.reverbWet, 0.f, 1.f, 0.3f);
+  settings_.reverbRoomSize = fit(s.reverbRoomSize, 0.1f, 10.f, 1.2f);
+  settings_.limiterEnabled = s.limiterEnabled;
+  if (reverb_) {
+    reverb_->setParams({settings_.reverbRoomSize, 0.6f, settings_.reverbEnabled ? settings_.reverbWet : 0.f});
+  }
 }
 
 void AudioSystem::openDevice(std::unique_ptr<pss::IAudioEndpoint> endpoint) {
@@ -97,6 +134,8 @@ VoiceId AudioSystem::play(const AudioClipPtr& clip, PlayParams p) {
     return {};
   }
   p = sane(std::move(p), mixer_.busCount());
+  p.space.dopplerFactor = fit(p.space.dopplerFactor * settings_.dopplerFactor, 0.f, 10.f, 1.f);
+  if (settings_.reverbEnabled && p.send[0] == 0.f) p.send[0] = 1.f;
   if (clip->sound) return mixer_.play(clip->sound, p);
 
   std::unique_ptr<pss::IDecoder> decoder;

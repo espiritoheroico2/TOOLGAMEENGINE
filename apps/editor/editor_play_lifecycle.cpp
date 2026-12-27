@@ -52,6 +52,15 @@ void Editor::startPlay() {
   startAnimators();
   startRigs();
   playing = true; paused = false; stepOnce = false; sunRuntime = 0.f; objectInbox.clear(); narrPending.clear();
+  {
+    const auto& au = projSettings.audio;
+    for (std::size_t i = 0; i < au.channels.size() && i < 5; ++i) {
+      audio.setBusVolume(static_cast<tool::BusId>(i), au.channels[i].volume);
+      audio.setBusMuted(static_cast<tool::BusId>(i), au.channels[i].muted);
+    }
+    audio.applySettings({static_cast<tool::u32>(std::clamp(au.maxVoices, 16, 512)), au.hrtfEnabled,
+                         au.dopplerFactor, au.reverbEnabled, au.reverbWet, au.reverbRoomSize, au.limiterEnabled});
+  }
   updateListener();
   scene.world().each<AudioSource>([&](tool::Entity e, AudioSource& a) { if (a.playOnStart) playSource(e); });
   { tool::CpuPassScope cs(gpuDev.get(), "play:narrative"); startNarrative(); }

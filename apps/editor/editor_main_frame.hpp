@@ -470,8 +470,9 @@ inline void drawPassConsoleAndFooterTools(MainRuntime& rt, int pass) {
   if (p.exportUi && onPass(DK::Export)) {
     tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:Export");
     auto& ex = ed.projSettings.exportPreset;
-    if (!editor::platformAvailable(ex.platform))
+    if (!editor::platformAvailable(ex.platform) && ex.platform != editor::settings_model::kAndroidPlatformIndex)
       for (int i = 0; i < static_cast<int>(editor::kExportPlatforms.size()); ++i) if (editor::platformAvailable(i)) { ex.platform = i; break; }
+    p.exportUi->setPreset(&ex);
     if (!p.exportUi->draw(rt.renderer, rt.window, dockShown(DK::Export, ed.showExport), ex.platform, ed.projSettings.missingInfo(), editor::I18n::get().code())) {
       tool::logError(std::string("Export SpriteUI render failed: ") + SDL_GetError()); p.exportUi.reset();
     } else {

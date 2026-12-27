@@ -28,7 +28,10 @@ struct HrirSet {
 HrirSet makeSphericalHeadSet(std::uint32_t sampleRate = 48000, std::uint32_t directions = 480, float headRadius = 0.0875f);
 
 class HrtfSpatializer final : public ISpatializer {
+    struct Tag {};   // impede construcao fora de create() mantendo compatibilidade com make_shared
+
 public:
+    explicit HrtfSpatializer(Tag, std::uint32_t rate);
     // InvalidArgument se o conjunto estiver incompleto, com poucas direcoes ou direcoes que nao cobrem a esfera.
     static Status create(const HrirSet& set, std::shared_ptr<HrtfSpatializer>& out);
 
@@ -41,7 +44,6 @@ public:
     const float* filter(std::uint32_t ear, std::uint32_t channel) const noexcept { return fir_[ear][channel].data(); }
 
 private:
-    explicit HrtfSpatializer(std::uint32_t rate);
     static constexpr std::size_t kFft = 2 * kHrtfTaps, kBins = kFft / 2 + 1;
     const std::uint32_t rate_;
     RealFft fft_;

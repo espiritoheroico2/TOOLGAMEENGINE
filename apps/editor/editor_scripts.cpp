@@ -328,103 +328,90 @@ static void applySpriteCmd(Editor& ed, const ScriptHost::Cmd& c) {
   syncSpriteMesh(w, t);
 }
 
+namespace {
+
+void applyScriptCompCmd(tool::Scene& scene, tool::Entity t, const ScriptHost::Cmd& c) {
+  tool::ToolObject object = scene.object(t);
+  const bool add = c.kind == ScriptHost::CmdKind::AddComp;
+  if (c.b == "MeshRenderer") {
+    if (add) object.tryAdd<MeshRenderer>(MeshRenderer{});
+    else object.remove<MeshRenderer>();
+  } else if (c.b == "AudioSource") {
+    if (add) object.tryAdd<AudioSource>(AudioSource{});
+    else object.remove<AudioSource>();
+  } else if (c.b == "ParticleFxComp" || c.b == "ParticleComp") {   // "ParticleComp" (nome antigo) continua aceito e vira ParticleFxComp
+    if (add) object.tryAdd<ParticleFxComp>(ParticleFxComp{});
+    else object.remove<ParticleFxComp>();
+  } else if (c.b == "PhysicsComp") {
+    if (add) object.tryAdd<PhysicsComp>(PhysicsComp{});
+    else object.remove<PhysicsComp>();
+  } else if (c.b == "CameraComp") {
+    if (add) object.tryAdd<CameraComp>(CameraComp{});
+    else object.remove<CameraComp>();
+  } else {
+    tool::logWarn("addComponent/removeComponent: '" + c.b + "' is not available from scripts (MeshRenderer, AudioSource, ParticleFxComp, PhysicsComp, CameraComp).");
+  }
+}
+
+void applyScriptMotionOrMatCmd(Editor& ed, tool::Entity t, const ScriptHost::Cmd& c) {
+  using K = ScriptHost::CmdKind;
+  if (c.kind == K::SetPos || c.kind == K::SetRot) {
+    if (Transform* tr = ed.scene.object(t).component<Transform>()) {
+      if (c.kind == K::SetPos) { moveBody(ed.play, t, tr->pos, tr->rot, c.v, tr->rot); std::memcpy(tr->pos, c.v, sizeof tr->pos); }
+      else { moveBody(ed.play, t, tr->pos, tr->rot, tr->pos, c.v); std::memcpy(tr->rot, c.v, sizeof tr->rot); }
+    }
+    return;
+  }
+  if (c.kind == K::SetVel || c.kind == K::AddImpulse) {
+    const bool vel = c.kind == K::SetVel;
+    const auto apply = [&] { return vel ? setBodyVelocity(ed.play, t, c.v) : addBodyImpulse(ed.play, t, c.v); };
+    if (!apply() && (syncPlayBodies(ed), !apply()))   // copia deste quadro: o corpo nasce aqui
+      ed.scriptHost.warn(nullptr, "TOOL-S010", std::string(vel ? "setVelocity" : "addImpulse") + ": o objeto '" + ed.scriptHost.labelOf(c.a) +
+          "' nao tem corpo dinamico neste Play (Inspector > Physics > Dynamic)");
+    return;
+  }
+  MeshRenderer* mr = ed.scene.object(t).component<MeshRenderer>();
+  if (!mr) return;
+  if (c.kind == K::SetColor) {
+    for (int i = 0; i < 3; ++i) mr->color[i] = std::clamp(c.v[i], 0.f, 1.f);
+  } else if (c.b == "roughness") mr->roughness = std::clamp(c.v[0], 0.f, 1.f);
+  else if (c.b == "metallic") mr->metallic = std::clamp(c.v[0], 0.f, 1.f);
+  else if (c.b == "emissive") mr->emissiveIntensity = std::max(0.f, c.v[0]);
+  else if (c.b == "opacity") mr->opacity = std::clamp(c.v[0], 0.f, 1.f);
+}
+
+void applySingleScriptCmd(Editor& ed, const ScriptHost::Cmd& c) {
+  using K = ScriptHost::CmdKind;
+  auto& w = ed.scene.world();
+  switch (c.kind) {
+    case K::Send: ed.sendEvent(c.a, c.b); break;
+    case K::SetActive: ed.setActiveByName(c.a, c.flag); break;
+    case K::Instantiate: ed.spawnCopy(c.a, c.b, c.flag ? c.v : nullptr); break;
+    case K::Destroy:
+      if (c.delay > 0.f) { ed.scriptDelayed.push_back({c.a, c.delay}); break; }
+      { const tool::Entity t = ed.findByName(c.a); if (w.alive(t)) ed.destroy(t); }
+      break;
+    case K::AddComp:
+    case K::RemoveComp:
+      if (const tool::Entity t = ed.findByName(c.a); w.alive(t)) applyScriptCompCmd(ed.scene, t, c);
+      break;
+    case K::Motor: case K::Drive: case K::Ragdoll: case K::Fly: applyLinkCmd(ed, c); break;
+    case K::SpritePlay: case K::SpriteSet: applySpriteCmd(ed, c); break;
+    case K::SetPos: case K::SetRot: case K::SetVel: case K::AddImpulse: case K::SetColor: case K::SetMat:
+      if (const tool::Entity t = ed.findByName(c.a); w.alive(t)) applyScriptMotionOrMatCmd(ed, t, c);
+      break;
+  }
+}
+
+}  // namespace
+
 // Pedidos de componente: so os tipos seguros de trocar durante o Play (corpo de fisica e luz exigem novo Play).
 void Editor::applyScriptCmds() {
-  using K = ScriptHost::CmdKind;
-  auto& w = scene.world();
   for (int pass = 0; pass < 8 && !scriptHost.cmds.empty(); ++pass) {
     std::vector<ScriptHost::Cmd> batch;
     batch.swap(scriptHost.cmds);
     scriptHost.clearBorn();
-    for (const ScriptHost::Cmd& c : batch) {
-      switch (c.kind) {
-        case K::Send: sendEvent(c.a, c.b); break;
-        case K::SetActive: setActiveByName(c.a, c.flag); break;
-        case K::Instantiate: spawnCopy(c.a, c.b, c.flag ? c.v : nullptr); break;
-        case K::Destroy:
-          if (c.delay > 0.f) { scriptDelayed.push_back({c.a, c.delay}); break; }
-          { const tool::Entity t = findByName(c.a); if (w.alive(t)) destroy(t); }
-          break;
-        case K::AddComp:
-        case K::RemoveComp: {
-          const tool::Entity t = findByName(c.a);
-          if (!w.alive(t)) break;
-          tool::ToolObject object = scene.object(t);
-          const bool add = c.kind == K::AddComp;
-          if (c.b == "MeshRenderer") {
-            if (add) object.tryAdd<MeshRenderer>(MeshRenderer{});
-            else object.remove<MeshRenderer>();
-          } else if (c.b == "AudioSource") {
-            if (add) object.tryAdd<AudioSource>(AudioSource{});
-            else object.remove<AudioSource>();
-          } else if (c.b == "ParticleFxComp" || c.b == "ParticleComp") {   // "ParticleComp" (nome antigo) continua aceito e vira ParticleFxComp
-            if (add) object.tryAdd<ParticleFxComp>(ParticleFxComp{});
-            else object.remove<ParticleFxComp>();
-          } else if (c.b == "PhysicsComp") {
-            if (add) object.tryAdd<PhysicsComp>(PhysicsComp{});
-            else object.remove<PhysicsComp>();
-          } else if (c.b == "CameraComp") {
-            if (add) object.tryAdd<CameraComp>(CameraComp{});
-            else object.remove<CameraComp>();
-          } else {
-            tool::logWarn("addComponent/removeComponent: '" + c.b + "' is not available from scripts (MeshRenderer, AudioSource, ParticleFxComp, PhysicsComp, CameraComp).");
-          }
-          break;
-        }
-        case K::SetPos: {
-          const tool::Entity t = findByName(c.a);
-          if (!w.alive(t)) break;
-          if (Transform* tr = scene.object(t).component<Transform>()) {
-            moveBody(play, t, tr->pos, tr->rot, c.v, tr->rot);
-            std::memcpy(tr->pos, c.v, sizeof tr->pos);
-          }
-          break;
-        }
-        case K::SetRot: {
-          const tool::Entity t = findByName(c.a);
-          if (!w.alive(t)) break;
-          if (Transform* tr = scene.object(t).component<Transform>()) {
-            moveBody(play, t, tr->pos, tr->rot, tr->pos, c.v);
-            std::memcpy(tr->rot, c.v, sizeof tr->rot);
-          }
-          break;
-        }
-        case K::Motor:
-        case K::Drive:
-        case K::Ragdoll:
-        case K::Fly: applyLinkCmd(*this, c); break;
-        case K::SpritePlay:
-        case K::SpriteSet: applySpriteCmd(*this, c); break;
-        case K::SetVel:
-        case K::AddImpulse: {
-          const tool::Entity t = findByName(c.a);
-          if (!w.alive(t)) break;
-          const bool vel = c.kind == K::SetVel;
-          const auto apply = [&] { return vel ? setBodyVelocity(play, t, c.v) : addBodyImpulse(play, t, c.v); };
-          if (!apply() && (syncPlayBodies(*this), !apply()))   // copia deste quadro: o corpo nasce aqui
-            scriptHost.warn(nullptr, "TOOL-S010", std::string(vel ? "setVelocity" : "addImpulse") + ": o objeto '" + scriptHost.labelOf(c.a) +
-                "' nao tem corpo dinamico neste Play (Inspector > Physics > Dynamic)");
-          break;
-        }
-        case K::SetColor: {
-          const tool::Entity t = findByName(c.a);
-          if (!w.alive(t)) break;
-          if (MeshRenderer* mr = scene.object(t).component<MeshRenderer>()) for (int i = 0; i < 3; ++i) mr->color[i] = std::clamp(c.v[i], 0.f, 1.f);
-          break;
-        }
-        case K::SetMat: {   // setMaterialValue: so as propriedades aceitas pelo host (ver cbSetMat)
-          const tool::Entity t = findByName(c.a);
-          if (!w.alive(t)) break;
-          MeshRenderer* mr = scene.object(t).component<MeshRenderer>();
-          if (!mr) break;
-          if (c.b == "roughness") mr->roughness = std::clamp(c.v[0], 0.f, 1.f);
-          else if (c.b == "metallic") mr->metallic = std::clamp(c.v[0], 0.f, 1.f);
-          else if (c.b == "emissive") mr->emissiveIntensity = std::max(0.f, c.v[0]);
-          else if (c.b == "opacity") mr->opacity = std::clamp(c.v[0], 0.f, 1.f);
-          break;
-        }
-      }
-    }
+    for (const ScriptHost::Cmd& c : batch) applySingleScriptCmd(*this, c);
   }
   if (!scriptHost.cmds.empty()) {
     tool::logWarn("Scripts: too many chained events in one frame; the rest was dropped.");

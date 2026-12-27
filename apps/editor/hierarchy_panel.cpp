@@ -250,16 +250,10 @@ sui::Box HierarchyPanel::subMenuBox() const {
         for (std::size_t i = 0; i < contextItems_.size(); ++i) if (contextItems_[i].cmd == kCtxAddElem) at = static_cast<int>(i);
         rowY = parent.y + Metrics::kRowH * static_cast<float>(at);
     }
-    // Abre a direita do item na viewport SDL; se nao couber, abre a esquerda sem sobrepor o pai.
-    const SU::Rect win = menuWindowRect();
-    const float winRight = win.position.x + win.size.x;
-    float x = parent.x + parent.w;
-    if (x + w > winRight) {
-        const float leftX = parent.x - w;
-        x = leftX >= win.position.x ? leftX : std::clamp(x, win.position.x, std::max(win.position.x, winRight - w));
-    }
-    const float yMax = std::max(win.position.y, win.position.y + win.size.y - h);
-    return {x, std::clamp(rowY, win.position.y, yMax), w, h};
+    // Abre a direita do item na viewport SDL; se nao couber, vira a esquerda via ComputeSubmenuRect.
+    const SU::Rect r = ToolEngine::SpriteUi::Widgets::ComputeSubmenuRect(
+        {{parent.x, rowY}, {parent.w, Metrics::kRowH}}, {w, h}, menuWindowRect(), 0.f);
+    return {r.position.x, r.position.y, r.size.x, r.size.y};
 }
 
 void HierarchyPanel::syncCreateDropdown() {

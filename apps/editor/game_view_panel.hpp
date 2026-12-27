@@ -182,6 +182,35 @@ public:
     rect_ = body;
     bare_ = true;
   }
+  void setBody(sui::Box body, SDL_Window* win) { setBody(applyWindowSafeArea(win, body)); }
+
+  // Margens de area segura (notch e barras de gestos no Android) sobre o retangulo do jogo.
+  struct SafeAreaInsets {
+    float left = 0.f, top = 0.f, right = 0.f, bottom = 0.f;
+  };
+  static sui::Box applySafeAreaInsets(sui::Box body, SafeAreaInsets in) {
+    const float l = std::max(0.f, in.left), t = std::max(0.f, in.top);
+    const float r = std::max(0.f, in.right), b = std::max(0.f, in.bottom);
+    return {body.x + l, body.y + t, std::max(0.f, body.w - l - r), std::max(0.f, body.h - t - b)};
+  }
+  static sui::Box applyWindowSafeArea(SDL_Window* win, sui::Box body) {
+#if defined(__ANDROID__) || defined(TOOL_TARGET_ANDROID)
+    if (!win) return body;
+    int w = 0, h = 0;
+    SDL_Rect safe{};
+    if (!SDL_GetWindowSize(win, &w, &h) || w <= 0 || h <= 0 || !SDL_GetWindowSafeArea(win, &safe)) return body;
+    const SafeAreaInsets in{
+        static_cast<float>(safe.x),
+        static_cast<float>(safe.y),
+        static_cast<float>(w - (safe.x + safe.w)),
+        static_cast<float>(h - (safe.y + safe.h)),
+    };
+    return applySafeAreaInsets(body, in);
+#else
+    (void)win;
+    return body;
+#endif
+  }
   [[nodiscard]] bool hovered() const { return visible_ && rect_.contains(mouse_.x, mouse_.y); }   // ponteiro sobre o painel (foco do RT)
 
   // Desenha a moldura (fora do --player) e o corpo na area `rect_`. Os cliques de UI saem em `out`.

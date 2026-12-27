@@ -9,13 +9,13 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Medida | Valor |
 |---|---:|
 | **Bugs identificados** | **355** |
-| **Bugs corrigidos** | **313** (88,2%) |
-| Corrigidos em parte | 8 |
-| Abertos | 22 |
+| **Bugs corrigidos** | **322** (90,7%) |
+| Corrigidos em parte | 9 |
+| Abertos | 12 |
 | Antigos, a reconferir | 12 |
 | Suspeitas sem prova (fora da conta) | 12 |
 | **Taxa de ocorrência por dia de trabalho** | **8,5** (42 dias com commit) |
-| **Taxa de ocorrência a cada 100 commits** | **109,6** (324 commits) |
+| **Taxa de ocorrência a cada 100 commits** | **108,9** (326 commits) |
 
 ### Por área
 
@@ -24,14 +24,14 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Editor e UI | 96 | 93 | 1 | 1 | 1 | 96,9% |
 | Render | 70 | 57 | 2 | 5 | 6 | 81,4% |
 | Física | 40 | 39 | 1 | 0 | 0 | 97,5% |
-| Scripts e Narrative | 34 | 27 | 0 | 7 | 0 | 79,4% |
-| Cena e arquivos | 34 | 31 | 1 | 2 | 0 | 91,2% |
-| Testes e build | 29 | 23 | 1 | 3 | 2 | 79,3% |
+| Scripts e Narrative | 34 | 32 | 0 | 2 | 0 | 94,1% |
+| Cena e arquivos | 34 | 33 | 1 | 0 | 0 | 97,1% |
+| Testes e build | 29 | 24 | 1 | 2 | 2 | 82,8% |
 | Light Prism e RT | 23 | 17 | 2 | 2 | 2 | 73,9% |
 | Partículas | 7 | 6 | 0 | 0 | 1 | 85,7% |
 | Sprite Editor | 4 | 4 | 0 | 0 | 0 | 100,0% |
 | Editor | 4 | 4 | 0 | 0 | 0 | 100,0% |
-| Exportação | 3 | 1 | 0 | 2 | 0 | 33,3% |
+| Exportação | 3 | 2 | 1 | 0 | 0 | 66,7% |
 | Importação | 3 | 3 | 0 | 0 | 0 | 100,0% |
 | Animação | 2 | 2 | 0 | 0 | 0 | 100,0% |
 | Canvas | 2 | 2 | 0 | 0 | 0 | 100,0% |
@@ -45,7 +45,7 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Período | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
 | Versões 0.4 a 1.0 | 98 | 82 | 5 | 0 | 11 | 83,7% |
-| 2026-12 | 257 | 231 | 3 | 22 | 1 | 89,9% |
+| 2026-12 | 257 | 240 | 4 | 12 | 1 | 93,4% |
 
 <!-- numeros: fim -->
 
@@ -93,8 +93,8 @@ python tools/docs/bugcout.py
 | BUG-310 | 2026-12-24 | Scripts e Narrative | Animator com arquivo ilegível é ignorado no Play sem nenhum aviso. | Corrigido | [Processo 009](../processos/009_EDITOR_PLAY.md) |
 | BUG-311 | 2026-12-24 | Cena e arquivos | Caminho de Narrative ou de código da cena com mais de 160 letras é apagado ao abrir, sem aviso. | Corrigido | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
 | BUG-312 | 2026-12-24 | Cena e arquivos | O editor grava cena maior que 8 MB, mas não consegue abri-la de volta. | Corrigido | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
-| BUG-314 | 2026-12-24 | Cena e arquivos | Depois do Stop, a ordem dos objetos na cena salva se inverte. Nada se perde, mas o arquivo muda sem motivo. | Aberto | [Changelog](CHANGELOG.md) |
-| BUG-316 | 2026-12-24 | Scripts e Narrative | O primeiro Play compila um script de cada vez e chama o ambiente do Visual Studio em todos: 7 scripts novos travaram o editor por 50 s. Depois ficam em cache. | Aberto | [Exemplo Plataforma2D](../../samples/Plataforma2D/LEIA-ME.md) |
+| BUG-314 | 2026-12-24 | Cena e arquivos | Depois do Stop, a ordem dos objetos na cena salva se inverte. Nada se perde, mas o arquivo muda sem motivo. | Corrigido | `project.hpp:1100` (`reuseInOrder`) |
+| BUG-316 | 2026-12-24 | Scripts e Narrative | O primeiro Play compila um script de cada vez e chama o ambiente do Visual Studio em todos: 7 scripts novos travaram o editor por 50 s. Depois ficam em cache. | Corrigido | `script_compiler.hpp:147,236` (`vcvars64` cache + `compileMany`) |
 | BUG-317 | 2026-12-24 | Render | A borda de baixo de um sprite vaza como uma linha fina no topo, porque a textura sempre se repete. No exemplo, o recorte do sprite foi encolhido meio pixel. | Corrigido | [Exemplo Plataforma2D](../../samples/Plataforma2D/LEIA-ME.md) |
 | BUG-318 | 2026-12-24 | Física 2D | A Tool "On Collision" não funciona com corpos 2D: o mundo 2D gera os eventos e ninguém lê. | Corrigido | [Flow](../flow/006_CRIACAO_DE_JOGOS_2D.md) |
 | BUG-319 | 2026-12-24 | Animação | Um sprite com nome de animação que não existe fica parado, sem aviso. | Corrigido | [Flow](../flow/006_CRIACAO_DE_JOGOS_2D.md) |
@@ -105,23 +105,23 @@ python tools/docs/bugcout.py
 | BUG-324 | 2026-12-24 | Editor | Ctrl+Z e Ctrl+S no Sprite Editor ou no Mesh Editor agem também na cena. | Corrigido | [Flow](../flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md) |
 | BUG-325 | 2026-12-24 | Sprite Editor | Mudar colunas ou linhas apaga nomes, pivôs e colisores dos recortes, e as animações passam a apontar para outros quadros. | Corrigido | [Flow](../flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md) |
 | BUG-326 | 2026-12-24 | Editor | O botão "?" do Sprite Editor e do Mesh Editor não faz nada. | Corrigido | [Flow](../flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md) |
-| BUG-010 | 2026-12-24 | Testes e build | Um teste do autoteste estourava o limite de tempo quando três partes rodavam ao mesmo tempo. | Aberto | [CHANGELOG](CHANGELOG.md) |
+| BUG-010 | 2026-12-24 | Testes e build | Um teste do autoteste estourava o limite de tempo quando três partes rodavam ao mesmo tempo. | Corrigido | [Processo 061](../processos/061_LEI36_BUG010_TESTES_ORFAOS.md) |
 | BUG-011 | 2026-12-24 | Render | No Bistro, com luz pontual no bar, o editor dá travadas ao andar e editar. | Aberto | [Plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) |
 | BUG-012 | 2026-12-24 | Render | A sombra por ray tracing das luzes pontuais sai clara ou escura demais, porque ignora a cor do material e tira no máximo 75% da luz. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
 | BUG-013 | 2026-12-24 | Render | Com mapas de sombra e sombra por raio ligados juntos, a sombra das luzes pontuais escurece duas vezes. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
 | BUG-014 | 2026-12-24 | Render | A sombra por raio ignora a opção de cada luz de não projetar sombra. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
 | BUG-015 | 2026-12-24 | Render | A sombra por raio considera só as 32 primeiras luzes, e não as mais importantes. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
 | BUG-017 | 2026-12-24 | Editor e UI | Um texto com {nome} dentro de entradas de inventário, lista ou menu do Canvas não mostra o valor da variável. | Corrigido | [Processo 040](../processos/040_FLOW_CANVAS_E_NARRATIVE_SCRIPTS.md) |
-| BUG-018 | 2026-12-24 | Scripts e Narrative | Um script preso em laço infinito obriga a fechar o editor. | Aberto | [Plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) |
+| BUG-018 | 2026-12-24 | Scripts e Narrative | Um script preso em laço infinito obriga a fechar o editor. | Corrigido | `script_interrupt.hpp:1-58` (`EXCEPTION_SINGLE_STEP`) |
 | BUG-019 | 2026-12-24 | Scripts e Narrative | Objetos com o mesmo script dividem as variáveis static, e um altera a vida do outro. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
 | BUG-020 | 2026-12-24 | Scripts e Narrative | Com nomes repetidos, o comando do script no próprio objeto acerta outro objeto. | Corrigido | [Processo 042](../processos/042_FLOW_OBJETOS_SCRIPTS_E_COPIAS.md) |
 | BUG-021 | 2026-12-24 | Scripts e Narrative | Comando dado a um objeto criado no mesmo quadro é descartado. | Corrigido | [Processo 042](../processos/042_FLOW_OBJETOS_SCRIPTS_E_COPIAS.md) |
-| BUG-022 | 2026-12-24 | Scripts e Narrative | Buscar objeto por nome fica muito lento em cenas com muitos objetos. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| BUG-022 | 2026-12-24 | Scripts e Narrative | Buscar objeto por nome fica muito lento em cenas com muitos objetos. | Corrigido | `script_targets.hpp:28-43` (`ScriptNameIndex` O(1)) |
 | BUG-023 | 2026-12-24 | Scripts e Narrative | Apagar ou copiar com nome errado no script não mostra aviso. | Corrigido | [Processo 042](../processos/042_FLOW_OBJETOS_SCRIPTS_E_COPIAS.md) |
 | BUG-024 | 2026-12-24 | Scripts e Narrative | O tempo lido pelo script não volta a zero a cada Play. | Corrigido | [Processo 042](../processos/042_FLOW_OBJETOS_SCRIPTS_E_COPIAS.md) |
-| BUG-025 | 2026-12-24 | Scripts e Narrative | O exemplo da Help faz objetos com índices distantes 256 dividirem o mesmo estado. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| BUG-025 | 2026-12-24 | Scripts e Narrative | O exemplo da Help faz objetos com índices distantes 256 dividirem o mesmo estado. | Corrigido | `help_samples.hpp:44-76` (`tool::state<T>`) |
 | BUG-026 | 2026-12-24 | Scripts e Narrative | A cópia de um modelo desativado nasce desativada, o que impede usar um molde escondido. | Corrigido | [Processo 042](../processos/042_FLOW_OBJETOS_SCRIPTS_E_COPIAS.md) |
-| BUG-027 | 2026-12-24 | Scripts e Narrative | Cada cópia criada durante o jogo grava e apaga um arquivo de script no disco. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| BUG-027 | 2026-12-24 | Scripts e Narrative | Cada cópia criada durante o jogo grava e apaga um arquivo de script no disco. | Corrigido | `editor_scripts.cpp:285` + `object_factory.cpp:134` (`shareScript`) |
 | BUG-028 | 2026-12-24 | Scripts e Narrative | O Play recusa blocos que o editor oferece, e 16 das 30 amostras do Narrative são rejeitadas. | Corrigido | [Processo 057](../processos/057_BUGCOUT_NARRATIVE_BLOCOS.md) |
 | BUG-029 | 2026-12-24 | Scripts e Narrative | As outras 14 amostras do Narrative rodam sem executar nenhuma ação. | Corrigido | [Processo 057](../processos/057_BUGCOUT_NARRATIVE_BLOCOS.md) |
 | BUG-030 | 2026-12-24 | Scripts e Narrative | O C++ gerado ao salvar o grafo do Narrative não compila em 12 das 30 amostras. | Corrigido | [Processo 057](../processos/057_BUGCOUT_NARRATIVE_BLOCOS.md) |
@@ -140,9 +140,9 @@ python tools/docs/bugcout.py
 | BUG-043 | 2026-12-23 | Física | Os blocos de voxel não acompanham o movimento feito por script. | Corrigido | [Processo 060](../processos/060_BUGCOUT_FISICA_PLAY.md) |
 | BUG-044 | 2026-12-23 | Editor e UI | Desfazer o Apply Transform devolve a malha, mas não a posição, rotação e escala do objeto. | Corrigido | [Processo 043](../processos/043_PAINTER_INSPECTOR_DROP_E_MESH_EDITOR.md) |
 | BUG-045 | 2026-12-23 | Editor e UI | Se outro programa mudar a imagem enquanto há pintura guardada, salvar apaga essa mudança sem aviso. | Corrigido | [Plano 09](../planos/09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) |
-| BUG-046 | 2026-12-23 | Cena e arquivos | Animação: o pivô gravado em cada recorte é ignorado no Play e o personagem treme. | Aberto | [Plano 10](../planos/10_PLANO_ANIMACAO.md) |
-| BUG-047 | 2026-12-23 | Exportação | Exportar o jogo trava a janela do editor. | Aberto | [Plano 05](../planos/05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) |
-| BUG-048 | 2026-12-23 | Exportação | O jogo exportado com scripts não roda em um PC sem Visual Studio. | Aberto | [Plano 05](../planos/05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) |
+| BUG-046 | 2026-12-23 | Cena e arquivos | Animação: o pivô gravado em cada recorte é ignorado no Play e o personagem treme. | Corrigido | `sprite_play.hpp:58-78` (`framePivot` + `usePivot`) |
+| BUG-047 | 2026-12-23 | Exportação | Exportar o jogo trava a janela do editor. | Parcial | `export_panel.hpp:87` (`std::async`; falta barra/Cancelar) |
+| BUG-048 | 2026-12-23 | Exportação | O jogo exportado com scripts não roda em um PC sem Visual Studio. | Corrigido | `export.hpp:97` + `script_compiler.hpp:204` (`shippedScripts`) |
 | BUG-049 | 2026-12-14 | Render | Com o limite de FPS ligado, o tempo de quadro alternava entre 8 e 26 ms sob carga da placa de vídeo. | Parcial | [CHANGELOG](CHANGELOG.md) |
 | BUG-050 | 2026-12-13 | Light Prism e RT | O editor congelava por vários segundos ao compilar os shaders de ray tracing. | Parcial | [CHANGELOG](CHANGELOG.md) |
 | BUG-051 | 2026-12-13 | Testes e build | O teste de oclusão no Vulkan falhava de forma intermitente. | Aberto | [CHANGELOG](CHANGELOG.md) |

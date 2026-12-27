@@ -40,8 +40,7 @@ namespace Elm = ToolEngine::SpriteUi::Elements;
 inline constexpr int kRingSides = 24;   // lados de um circulo desenhado so com linhas
 
 inline SU::Vec4 premultiplied(Color c) {
-  return sui::Srgb(static_cast<float>(c & 0xffu) / 255.f, static_cast<float>((c >> 8) & 0xffu) / 255.f,
-                   static_cast<float>((c >> 16) & 0xffu) / 255.f, static_cast<float>((c >> 24) & 0xffu) / 255.f);
+  return SR::UnpackRgbaToLinearPremultiplied(c);
 }
 
 inline SDL_FColor straight(Color c) {
@@ -207,6 +206,9 @@ struct PaintList {
 class ShapePainter {
 public:
   explicit ShapePainter(const sui::TextAtlasSet& text) : text_{text} {}
+
+  // Escala de fonte aplicada a todas as medicoes e textos do ShapePainter (padrao 1.0).
+  void setFontScale(float scale) { text_.setFontScale(scale); }
 
   // Largura de um texto na fonte `size` (pixels), para alinhar botoes e legendas antes de desenhar.
   [[nodiscard]] float measure(const std::string& s, float size) const { return text_.layout(s, size).size.x; }

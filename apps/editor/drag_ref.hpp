@@ -3,6 +3,8 @@
 // Global de proposito: cada painel so ve o proprio evento (roteador de ponteiro), mas o arraste cruza paineis.
 // Tipos de payload: "asset-material", "asset-image", "asset-mesh", "asset-audio", "asset-sprite", "asset-anim" (.toolanim), "asset-rig" (.toolrig) (data = caminho relativo) e "hier-entity" (data = nome).
 #pragma once
+#include "SpriteUi/Widgets/DragDrop.hpp"
+
 #include <cmath>
 #include <string>
 #include <utility>
@@ -33,12 +35,7 @@ inline void motion(float x, float y) {
 [[nodiscard]] inline bool active() { return st().active; }
 // true se o payload serve a uma lista de tipos aceitos separados por espaco (ex.: "asset-image hier-entity").
 [[nodiscard]] inline bool accepts(const std::string& types) {
-  const std::string& t = st().type;
-  for (size_t p = 0; (p = types.find(t, p)) != std::string::npos; p += t.size()) {
-    const bool lo = p == 0 || types[p - 1] == ' ', hi = p + t.size() == types.size() || types[p + t.size()] == ' ';
-    if (lo && hi) return true;
-  }
-  return false;
+  return ToolEngine::SpriteUi::Widgets::AcceptsTypeList(types, st().type);
 }
 // Nome sem pasta nem extensao (".mat.json"/".json"): o material de <projeto>/Materials e guardado so pelo nome.
 [[nodiscard]] inline std::string materialNameOf(const std::string& rel) {

@@ -126,10 +126,7 @@ inline HelpTopic help2dCanvasTopic() {
   return {"canvas", "Windows", "Canvas (screen UI)", "Canvas (interface na tela)", kHelp2dCanvasEn, kHelp2dCanvasPt};
 }
 
-inline std::vector<HelpTopic> help2dTopics() {
-  return {
-  {"game_2d", "Basics", "Making a 2D game", "Como montar um jogo 2D",
-R"H(# The basics
+inline constexpr const char* kHelp2dGame2dEn = R"H(# The basics
 A 2D game uses five things. Each one has a single job.
 - 2D scene: the flat world, X goes right and Y goes up. Z only decides depth for the camera.
 - Camera 2D: what the player sees, without perspective.
@@ -174,8 +171,8 @@ A button with the name of an action presses that action, and still sends its eve
 - On the ground: self.body.grounded(). Speed: self.body.velocityX() and velocityY().
 - Is it an enemy? tool::Object(ctx, name).hasTag("inimigo").
 - Score: self.game.add("moedas", 1). The Canvas shows it with {moedas}. Create the variable in the Narrative Controller first.
-- Without code: the "On Collision" tool also works with 2D bodies.)H",
-R"H(# O básico
+- Without code: the "On Collision" tool also works with 2D bodies.)H";
+inline constexpr const char* kHelp2dGame2dPt = R"H(# O básico
 Um jogo 2D usa cinco coisas. Cada uma tem um trabalho só.
 - Cena 2D: o mundo plano, X vai para a direita e Y para cima. O Z só decide a profundidade para a câmera.
 - Câmera 2D: o que o jogador vê, sem perspectiva.
@@ -220,12 +217,9 @@ Um botão com o nome de uma ação aperta essa ação, e continua mandando o eve
 - Está no chão: self.body.grounded(). Velocidade: self.body.velocityX() e velocityY().
 - É inimigo? tool::Object(ctx, nome).hasTag("inimigo").
 - Placar: self.game.add("moedas", 1). O Canvas mostra com {moedas}. Antes, crie a variável no Controlador Narrativo.
-- Sem código: a ferramenta "On Collision" também funciona com corpos 2D.)H"},
+- Sem código: a ferramenta "On Collision" também funciona com corpos 2D.)H";
 
-  help2dCanvasTopic(),
-
-  {"sprite_editor", "Windows", "Sprite Editor", "Editor de Sprite",
-R"H(# The basics
+inline constexpr const char* kHelp2dSpriteEn = R"H(# The basics
 A sprite sheet is one picture with many drawings side by side. Here you cut it into frames and make animations. The buttons inside the window are in English.
 1. Press "+ Create" > Sprite and pick your sheet in the Inspector, field "Image".
 2. Open Window > Sprite Editor. The sheet appears.
@@ -268,8 +262,8 @@ Tab "Col": Box or Circle per frame. To use them in the game, the object needs a 
 - If the .sprite.json is broken, the editor warns, makes a .bak copy and saves nothing. "Save sprite" recreates the file.
 - The "Alpha" button finds the drawings by transparency. "Apply" turns them into slices, which can then be clip frames.
 - Make the window bigger if the strip at the bottom is missing.
-Wheel zooms, right or middle button drags the view. The other tools on the left paint: Pencil, Brush, Eraser, Fill, Line, Rectangle.)H",
-R"H(# O básico
+Wheel zooms, right or middle button drags the view. The other tools on the left paint: Pencil, Brush, Eraser, Fill, Line, Rectangle.)H";
+inline constexpr const char* kHelp2dSpritePt = R"H(# O básico
 Uma folha de sprites é uma imagem com vários desenhos lado a lado. Aqui você corta a folha em quadros e faz animações. Os botões de dentro da janela estão em inglês.
 1. Aperte "+ Criar" > Sprite e escolha a folha no Inspector, campo "Imagem".
 2. Abra Janela > Editor de Sprite. A folha aparece.
@@ -312,10 +306,9 @@ Aba "Col": Box ou Circle por quadro. Para usar no jogo, o objeto precisa de um a
 - Se o .sprite.json estiver estragado, o editor avisa, faz uma cópia .bak e não grava nada. "Save sprite" recria o arquivo.
 - O botão "Alpha" acha os desenhos pela transparência. "Apply" transforma cada um em recorte, que pode ser quadro de clipe.
 - Aumente a janela se a fila de baixo não aparecer.
-A rodinha aproxima, o botão direito ou o do meio arrasta a vista. As outras ferramentas à esquerda pintam: Pencil, Brush, Eraser, Fill, Line, Rectangle.)H"},
+A rodinha aproxima, o botão direito ou o do meio arrasta a vista. As outras ferramentas à esquerda pintam: Pencil, Brush, Eraser, Fill, Line, Rectangle.)H";
 
-  {"mesh_editor", "Windows", "Mesh Editor", "Editor de malha",
-R"H(# The basics
+inline constexpr const char* kHelp2dMeshEn = R"H(# The basics
 A mesh is the shape of a 3D object, made of points (vertices), lines (edges) and faces. Here you reshape it.
 1. Press "+ Create" > Cube and keep it selected.
 2. Open Window > Edit Mesh. The cube appears alone.
@@ -339,8 +332,8 @@ Props (views, smooth or flat shading), Mod (mirror, decimate), UV (checker), Mat
 - "Export OBJ" and "Export glTF" write to Meshes/export_mesh.obj and .gltf. The next export overwrites them: rename the file if you want to keep it.
 - Ctrl+Z acts on the window under the mouse: over this one it undoes here, over the scene it undoes the scene.
 - A locked object cannot be edited.
-- There is no paint brush here yet.)H",
-R"H(# O básico
+- There is no paint brush here yet.)H";
+inline constexpr const char* kHelp2dMeshPt = R"H(# O básico
 Uma malha é a forma de um objeto 3D, feita de pontos (vértices), linhas (arestas) e faces. Aqui você muda essa forma.
 1. Aperte "+ Criar" > Cubo e deixe o cubo selecionado.
 2. Abra Janela > Editar malha. O cubo aparece sozinho.
@@ -364,9 +357,10 @@ Props (vistas, sombreamento liso ou facetado), Mod (espelho, simplificar), UV (x
 - "Export OBJ" e "Export glTF" gravam Meshes/export_mesh.obj e .gltf. A próxima exportação grava por cima: renomeie o arquivo se quiser guardar.
 - Ctrl+Z vale para a janela embaixo do mouse: em cima desta, desfaz aqui; em cima da cena, desfaz a cena.
 - Objeto travado não pode ser editado.
-- Ainda não há pincel de pintura aqui.)H"},
+- Ainda não há pincel de pintura aqui.)H";
 
-  {"tutorial_platform_2d", "Scripts", "Tutorial: a 2D platform hero", "Tutorial: herói de plataforma 2D",
+inline HelpTopic help2dTutorialTopic() {
+  return {"tutorial_platform_2d", "Scripts", "Tutorial: a 2D platform hero", "Tutorial: herói de plataforma 2D",
 joinHelp({R"H(# What you will build
 A square hero that walks, jumps, picks up a coin and shows the score. The complete game, with enemies and animation, is the folder samples/Plataforma2D: on the start screen use "Open folder".
 You need Visual Studio with C++ installed to compile scripts.
@@ -438,7 +432,16 @@ O script já soma 1 com self.game.add. Para fazer com blocos: troque essa linha 
 - Mais moedas: copie o objeto Moeda. Cada cópia funciona sozinha.
 - Câmera que segue: leia o Camera.tool.cpp em samples/Plataforma2D.
 - Animação: veja o tópico "Editor de Sprite". O herói do exemplo é um objeto com três animações, e o Heroi.tool.cpp escolhe uma com self.sprite.play.
-- Inimigos: dê uma tag a eles e leia o Heroi.tool.cpp da mesma pasta.)H"})},
+- Inimigos: dê uma tag a eles e leia o Heroi.tool.cpp da mesma pasta.)H"})})};
+}
+
+inline std::vector<HelpTopic> help2dTopics() {
+  return {
+    {"game_2d", "Basics", "Making a 2D game", "Como montar um jogo 2D", kHelp2dGame2dEn, kHelp2dGame2dPt},
+    help2dCanvasTopic(),
+    {"sprite_editor", "Windows", "Sprite Editor", "Editor de Sprite", kHelp2dSpriteEn, kHelp2dSpritePt},
+    {"mesh_editor", "Windows", "Mesh Editor", "Editor de malha", kHelp2dMeshEn, kHelp2dMeshPt},
+    help2dTutorialTopic(),
   };
 }
 

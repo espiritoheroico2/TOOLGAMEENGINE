@@ -22,7 +22,7 @@ class SpscRing {
 public:
     // A capacidade real e a potencia de dois >= minCapacity.
     explicit SpscRing(std::size_t minCapacity)
-        : capacity_(std::bit_ceil(std::max<std::size_t>(minCapacity, 2))), data_(new T[capacity_]) {}
+        : capacity_(std::bit_ceil(std::max<std::size_t>(minCapacity, 2))), data_(std::make_unique<T[]>(capacity_)) {}
 
     std::size_t capacity() const noexcept { return capacity_; }
 

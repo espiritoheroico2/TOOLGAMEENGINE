@@ -60,7 +60,7 @@ Status Sound::create(std::uint32_t sampleRate, std::uint32_t channels, std::vect
         data.shrink_to_fit();
         channels = 2;
     }
-    std::shared_ptr<Sound> s(new Sound);
+    auto s = std::make_shared<Sound>(Tag{});
     s->rate_ = sampleRate;
     s->channels_ = channels;
     s->frames_ = frames;

@@ -22,6 +22,8 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <future>
 #include <string>
 #include <vector>
@@ -115,6 +117,9 @@ class Panel {
   // Moldura padrao (titulo, "?", X, grip, dock). O host registra no dock e le consumeClose()/consumeHelp().
   framed::Chrome& chrome() { return chrome_; }
 
+  // Vincula o ExportPreset do projeto para edicao dos campos Android quando platform == 3.
+  void setPreset(ExportPreset* preset) { preset_ = preset; }
+
   // Uma vez por quadro: comeca a exportacao pedida e mostra o resultado quando ela acaba.
   void update(Editor& ed, bool requested) {
     if (requested && !job_.valid()) {
@@ -149,6 +154,10 @@ class Panel {
         if (!body_.contains(e.wheel.mouse_x, e.wheel.mouse_y)) return Action::None;
         scroll_ = ui_scrollbar::clampScroll(scroll_ - e.wheel.y * kScrollStep, contentH_, body_.h);
         return Action::Consumed;
+      case SDL_EVENT_TEXT_INPUT:
+        return handleTextInput(e.text.text);
+      case SDL_EVENT_KEY_DOWN:
+        return handleKeyDown(e.key.key);
       default:
         return Action::None;
     }
@@ -175,7 +184,7 @@ class Panel {
     theme_ = sui::Theme{};   // paleta em uso (Configuracoes > Appearance)
     colors_ = Colors{};
     const float w = body.w;
-    std::string key = std::to_string(editor::theme_colors::Signature()) + "#" + std::to_string(platform) + "|" + language + "|" + std::to_string(w) + "|" + result_ + (resultOk_ ? "1" : "0") + (job_.valid() ? "e" : "");
+    std::string key = std::to_string(editor::theme_colors::Signature()) + "#" + std::to_string(platform) + "|" + language + "|" + std::to_string(w) + "|" + result_ + (resultOk_ ? "1" : "0") + (job_.valid() ? "e" : "") + androidCacheKey(platform);
     for (const std::string& m : missing) key += "|" + m;
     if (!built_ || key != builtKey_) rebuild(platform, missing, language, w, key);
     scroll_ = ui_scrollbar::clampScroll(scroll_, contentH_, body_.h);
@@ -189,28 +198,171 @@ class Panel {
     bool enabled = false;
   };
 
+  struct AndroidFieldBox {
+    int id = 0;   // 0=AppId, 1=VerName, 2=VerCode-, 3=VerCode+, 4=MinSdk-, 5=MinSdk+, 6=TargetSdk-, 7=TargetSdk+, 8=Fmt, 9=Sign, 10=Keystore, 11=Alias
+    float x = 0.f, y = 0.f, w = 0.f, h = 0.f;
+  };
+
   [[nodiscard]] static bool inside(float x, float y, float left, float top, float w, float h) {
     return x >= left && y >= top && x < left + w && y < top + h;
   }
 
-  // Clique esquerdo no corpo: escolhe plataforma ou pede exportar. Clique em area vazia e consumido.
+  [[nodiscard]] std::string androidCacheKey(int platform) const {
+    if (platform != settings_model::kAndroidPlatformIndex || !preset_) return {};
+    return "|" + std::string(preset_->androidApplicationId) + "|" + std::to_string(preset_->androidVersionCode) + "|" +
+           std::string(preset_->androidVersionName) + "|" + std::to_string(preset_->androidMinSdk) + "|" +
+           std::to_string(preset_->androidTargetSdk) + "|" + std::to_string(preset_->androidOutputFormat) + "|" +
+           std::string(preset_->androidKeystorePath) + "|" + std::string(preset_->androidKeyAlias) + "|" +
+           (preset_->androidSignRelease ? "1" : "0") + "|" + std::to_string(editingField_);
+  }
+
+  static void detectAndroidEnv(bool& hasRoot, bool& hasNdk, std::string& summary) {
+    std::error_code ec;
+    const char* envHome = std::getenv("ANDROID_HOME");
+    const char* envNdk = std::getenv("ANDROID_NDK_HOME");
+    const bool cAndroid = fs::exists("C:\\ANDROID", ec);
+    hasRoot = cAndroid || (envHome && envHome[0] && fs::exists(envHome, ec));
+    hasNdk = (envNdk && envNdk[0] && fs::exists(envNdk, ec)) || (cAndroid && fs::exists("C:\\ANDROID\\ndk", ec));
+    if (cAndroid) summary = "C:\\ANDROID";
+    else if (envHome && envHome[0]) summary = envHome;
+    else summary = "C:\\ANDROID / ANDROID_HOME";
+  }
+
+  Action pressAndroid(float lx, float ly) {
+    if (!preset_) return Action::Consumed;
+    for (const AndroidFieldBox& b : androidBoxes_) {
+      if (!inside(lx, ly, b.x, b.y, b.w, b.h)) continue;
+      if (b.id == 0 || b.id == 1 || b.id == 10 || b.id == 11) {
+        editingField_ = b.id;
+        return Action::Consumed;
+      }
+      editingField_ = -1;
+      if (b.id == 2) preset_->androidVersionCode = std::max(1, preset_->androidVersionCode - 1);
+      else if (b.id == 3) preset_->androidVersionCode = std::min(999999999, preset_->androidVersionCode + 1);
+      else if (b.id == 4) preset_->androidMinSdk = std::max(21, preset_->androidMinSdk - 1);
+      else if (b.id == 5) preset_->androidMinSdk = std::min(preset_->androidTargetSdk, preset_->androidMinSdk + 1);
+      else if (b.id == 6) preset_->androidTargetSdk = std::max(preset_->androidMinSdk, preset_->androidTargetSdk - 1);
+      else if (b.id == 7) preset_->androidTargetSdk = std::min(36, preset_->androidTargetSdk + 1);
+      else if (b.id == 8) preset_->androidOutputFormat = (preset_->androidOutputFormat + 1) % 3;
+      else if (b.id == 9) preset_->androidSignRelease = !preset_->androidSignRelease;
+      return Action::Platform;
+    }
+    editingField_ = -1;
+    return Action::None;
+  }
+
+  Action handleTextInput(const char* txt) {
+    if (!preset_ || editingField_ < 0 || !txt || !txt[0]) return Action::None;
+    char* dst = nullptr;
+    std::size_t cap = 0;
+    if (editingField_ == 0) { dst = preset_->androidApplicationId; cap = sizeof preset_->androidApplicationId; }
+    else if (editingField_ == 1) { dst = preset_->androidVersionName; cap = sizeof preset_->androidVersionName; }
+    else if (editingField_ == 10) { dst = preset_->androidKeystorePath; cap = sizeof preset_->androidKeystorePath; }
+    else if (editingField_ == 11) { dst = preset_->androidKeyAlias; cap = sizeof preset_->androidKeyAlias; }
+    if (!dst) return Action::None;
+    const std::size_t cur = std::strlen(dst);
+    const std::size_t add = std::strlen(txt);
+    if (cur + add < cap) std::memcpy(dst + cur, txt, add + 1);
+    return Action::Platform;
+  }
+
+  Action handleKeyDown(SDL_Keycode key) {
+    if (!preset_ || editingField_ < 0) return Action::None;
+    if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_ESCAPE) {
+      editingField_ = -1;
+      return Action::Consumed;
+    }
+    if (key == SDLK_BACKSPACE) {
+      char* dst = editingField_ == 0 ? preset_->androidApplicationId : editingField_ == 1 ? preset_->androidVersionName : editingField_ == 10 ? preset_->androidKeystorePath : preset_->androidKeyAlias;
+      const std::size_t len = std::strlen(dst);
+      if (len > 0) dst[len - 1] = '\0';
+      return Action::Platform;
+    }
+    return Action::None;
+  }
+
+  // Clique esquerdo no corpo: escolhe plataforma, edita Android ou pede exportar. Clique em area vazia e consumido.
   Action press(float x, float y, int& platform) {
     const float lx = x - body_.x, ly = y - body_.y + scroll_;
     for (std::size_t i = 0; i < rows_.size(); ++i) {
       const Row& r = rows_[i];
       if (!r.enabled || !inside(lx, ly, kPad, r.y, width_, r.h)) continue;
+      editingField_ = -1;
       const int chosen = static_cast<int>(i);
       if (platform == chosen) return Action::Consumed;
       platform = chosen;
       return Action::Platform;
     }
+    if (platform == settings_model::kAndroidPlatformIndex) {
+      const Action a = pressAndroid(lx, ly);
+      if (a != Action::None) return a;
+    }
     if (buttonEnabled_ && inside(lx, ly, kPad, button_.y, width_, kButtonH)) return Action::Export;
     return Action::Consumed;
+  }
+
+  void drawAndroidTextField(float& y, float width, const char* label, const char* val, int fieldId) {
+    const float lh = canvas_.lineHeight(kFont);
+    const float labelW = std::min(160.f, width * 0.42f);
+    const float boxX = kPad + labelW + 8.f;
+    const float boxW = std::max(80.f, width - labelW - 8.f);
+    canvas_.addText(kPad, y + (kRowH - lh) * 0.5f, label, kFont, theme_.textDim, labelW);
+    canvas_.addSolid(boxX, y, boxW, kRowH, editingField_ == fieldId ? colors_.rowSelected : colors_.row, 0.25f);
+    const char* shown = (val && val[0]) ? val : "(empty)";
+    canvas_.addText(boxX + 6.f, y + (kRowH - lh) * 0.5f, shown, kFont, (val && val[0]) ? theme_.text : theme_.textDim, boxW - 12.f);
+    androidBoxes_.push_back({fieldId, boxX, y, boxW, kRowH});
+    y += kRowH + 4.f;
+  }
+
+  void drawAndroidStepper(float& y, float width, const char* label, int val, int decId, int incId) {
+    const float lh = canvas_.lineHeight(kFont);
+    const float labelW = std::min(160.f, width * 0.42f);
+    const float btnW = 28.f;
+    const float boxX = kPad + labelW + 8.f;
+    canvas_.addText(kPad, y + (kRowH - lh) * 0.5f, label, kFont, theme_.textDim, labelW);
+    canvas_.addSolid(boxX, y, btnW, kRowH, colors_.row, 0.25f);
+    canvas_.addText(boxX + 9.f, y + (kRowH - lh) * 0.5f, "-", kFont, theme_.text, btnW);
+    androidBoxes_.push_back({decId, boxX, y, btnW, kRowH});
+    canvas_.addText(boxX + btnW + 10.f, y + (kRowH - lh) * 0.5f, std::to_string(val), kFont, theme_.text, 70.f);
+    const float incX = boxX + btnW + 76.f;
+    canvas_.addSolid(incX, y, btnW, kRowH, colors_.row, 0.25f);
+    canvas_.addText(incX + 8.f, y + (kRowH - lh) * 0.5f, "+", kFont, theme_.text, btnW);
+    androidBoxes_.push_back({incId, incX, y, btnW, kRowH});
+    y += kRowH + 4.f;
+  }
+
+  void drawAndroidSection(float& y, float width) {
+    if (!preset_) return;
+    const float lh = canvas_.lineHeight(kFont);
+    y += kPad;
+    canvas_.addSolid(kPad, y, width, 1.f, theme_.divider, 0.2f);
+    y += kPad;
+    canvas_.addText(kPad, y, T("Android"), kFont, theme_.text, width);
+    y += lh + kGap;
+    bool hasRoot = false, hasNdk = false;
+    std::string envPath;
+    detectAndroidEnv(hasRoot, hasNdk, envPath);
+    const std::string envMsg = std::string(T("Android SDK")) + ": " + envPath + " (" + (hasRoot ? T("Found") : T("Missing")) + ", NDK: " + (hasNdk ? T("Found") : T("Missing")) + ")";
+    y += canvas_.addParagraph(kPad, y, envMsg, kFont - 1.f, hasRoot ? colors_.ok : colors_.warning, width) + kGap;
+    drawAndroidTextField(y, width, T("Application ID"), preset_->androidApplicationId, 0);
+    drawAndroidTextField(y, width, T("Version name"), preset_->androidVersionName, 1);
+    drawAndroidStepper(y, width, T("Version code"), preset_->androidVersionCode, 2, 3);
+    drawAndroidStepper(y, width, T("Min SDK"), preset_->androidMinSdk, 4, 5);
+    drawAndroidStepper(y, width, T("Target SDK"), preset_->androidTargetSdk, 6, 7);
+    static const char* const kFormats[3] = {"APK", "AAB (Play Store)", ".toolpack"};
+    drawAndroidTextField(y, width, T("Output format"), kFormats[std::clamp(preset_->androidOutputFormat, 0, 2)], 8);
+    drawAndroidTextField(y, width, T("Sign release"), preset_->androidSignRelease ? T("Yes") : T("No"), 9);
+    if (preset_->androidSignRelease) {
+      drawAndroidTextField(y, width, T("Keystore path"), preset_->androidKeystorePath, 10);
+      drawAndroidTextField(y, width, T("Key alias"), preset_->androidKeyAlias, 11);
+    }
+    y += canvas_.addParagraph(kPad, y, T("Security: keystore passwords are never saved in project.json."), kFont - 1.f, colors_.warning, width) + kGap;
   }
 
   // Monta o texto e a posicao dos controles (coordenadas do corpo, sem rolagem). Roda so quando algo que aparece muda (plataforma, idioma, faltantes, resultado).
   void rebuild(int platform, const std::vector<std::string>& missing, const std::string& language, float panelW, const std::string& key) {
     canvas_.clear();
+    androidBoxes_.clear();
     built_ = true;
     builtKey_ = key;
     width_ = panelW - 2.f * kPad;
@@ -223,11 +375,12 @@ class Panel {
     bool anyUnavailable = false;
     for (std::size_t i = 0; i < rows_.size(); ++i) {
       const bool ok = platformAvailable(static_cast<int>(i));
+      const bool selectable = ok || static_cast<int>(i) == settings_model::kAndroidPlatformIndex;
       anyUnavailable |= !ok;
-      rows_[i] = {y, kRowH, ok};
+      rows_[i] = {y, kRowH, selectable};
       const bool selected = platform == static_cast<int>(i);
       if (selected) canvas_.addSolid(kPad, y, width, kRowH, colors_.rowSelected, 0.3f);
-      const SU::Vec4 color = !ok ? theme_.textDim : theme_.text;
+      const SU::Vec4 color = !selectable ? theme_.textDim : theme_.text;
       canvas_.addText(kPad + kRowInset, y + (kRowH - lh) * 0.5f, kExportPlatforms[i], kFont, color, width - 2.f * kRowInset);
       y += kRowH + 2.f;
     }
@@ -235,6 +388,7 @@ class Panel {
       y += kGap;
       y += canvas_.addParagraph(kPad, y, T("Not available in this build yet. Android, Web and UWP need their own toolchains."), kFont - 1.f, theme_.textDim, width);
     }
+    if (platform == settings_model::kAndroidPlatformIndex) drawAndroidSection(y, width);
 
     y += kPad;
     canvas_.addSolid(kPad, y, width, 1.f, theme_.divider, 0.2f);
@@ -310,6 +464,9 @@ class Panel {
   std::uint64_t frameId_ = 0;
 
   std::array<Row, kExportPlatforms.size()> rows_{};
+  std::vector<AndroidFieldBox> androidBoxes_;
+  ExportPreset* preset_ = nullptr;
+  int editingField_ = -1;
   SU::Vec2 button_{};
   bool buttonEnabled_ = false;
   float width_ = 0.f;
