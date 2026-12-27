@@ -255,10 +255,12 @@ bool SettingsPanel::pointer(Elm::PointerPhase phase, float x, float y) {
         return true;
     }
     if (phase == Elm::PointerPhase::Down && colorGroupPointer(p)) return true;   // amostra de cor das linhas (Sol, Ceu...)
-    if (phase == Elm::PointerPhase::Up && sectionPointer(p)) return true;
-    if (phase == Elm::PointerPhase::Up && paletteRowPointer(p)) return true;
-    if (appearanceSliderPointer(phase, p)) return true;
-    if (phase == Elm::PointerPhase::Down && scrollbarPointer(p)) return true;
+    if (!pointInOpenPopup(x, y)) {
+        if (phase == Elm::PointerPhase::Up && sectionPointer(p)) return true;
+        if (phase == Elm::PointerPhase::Up && paletteRowPointer(p)) return true;
+        if (appearanceSliderPointer(phase, p)) return true;
+        if (phase == Elm::PointerPhase::Down && scrollbarPointer(p)) return true;
+    }
     if (formPointer(phase, p)) return true;
     if (!open_[kGraphicsTab] && !open_[kQualityTab]) return true;
     if (open_[kGraphicsTab] && phase == Elm::PointerPhase::Down && stepperClick(p)) return true;

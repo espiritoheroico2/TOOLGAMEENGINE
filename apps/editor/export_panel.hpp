@@ -85,13 +85,19 @@ struct Colors {
   }
 };
 
+// Retorna true se o caminho estiver vazio ou contiver apenas espacos.
+inline bool isBlankPath(const std::string& p) {
+  return p.find_first_not_of(" \t\r\n") == std::string::npos;
+}
+
 // Para o Play e grava a cena; a copia dos arquivos e a compilacao ficam em outra thread, com copias do que precisam.
 inline std::future<xp::Result> startExport(Editor& ed) {
   auto& ex = ed.projSettings.exportPreset;
+  const fs::path outRoot = editorFolder() / "Export";
+  if (isBlankPath(outRoot.string())) return {};
   if (ed.playing) ed.stopPlay();   // exporta a cena parada, como esta salva
   ed.saveScene();
   ed.projSettings.save(ed.project);
-  const fs::path outRoot = editorFolder() / "Export";
   return std::async(std::launch::async, [proj = ed.project, s = ed.projSettings, platform = ex.platform, dir = editorFolder(), outRoot,
                                          scripts = sceneScriptSources(ed.project)] {
     return xp::exportGame(proj, s, platform, dir, editorExeName(), outRoot, scripts);
@@ -123,9 +129,15 @@ class Panel {
   // Uma vez por quadro: comeca a exportacao pedida e mostra o resultado quando ela acaba.
   void update(Editor& ed, bool requested) {
     if (requested && !job_.valid()) {
+      const fs::path outRoot = editorFolder() / "Export";
+      if (isBlankPath(outRoot.string())) {
+        result_ = T("Choose a destination folder before exporting.");
+        resultOk_ = false;
+        return;
+      }
       job_ = startExport(ed);
-      result_ = T("Exporting... You can keep using the editor.");
-      resultOk_ = true;
+      result_ = job_.valid() ? T("Exporting... You can keep using the editor.") : T("Choose a destination folder before exporting.");
+      resultOk_ = job_.valid();
     }
     if (!job_.valid() || job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
     const Outcome out = describe(job_.get());
@@ -396,7 +408,9 @@ class Panel {
     canvas_.addText(kPad, y, T("Output folder:"), kFont, theme_.textDim, width);
     y += lh + 2.f;
     const fs::path outRoot = editorFolder() / "Export";
-    y += canvas_.addParagraph(kPad, y, outRoot.string(), kFont, theme_.text, width) + kGap;
+    const bool hasOutDir = !isBlankPath(outRoot.string());
+    y += canvas_.addParagraph(kPad, y, hasOutDir ? outRoot.string() : T("Choose a destination folder before exporting."), kFont,
+                              hasOutDir ? theme_.text : colors_.warning, width) + kGap;
 
     if (!missing.empty()) {
       std::string list;
@@ -408,7 +422,7 @@ class Panel {
       y += canvas_.addParagraph(kPad, y, std::string(T("Fill in the Editor info first (File > Editor info). Missing:")) + " " + list, kFont, colors_.warning, width) + kGap;
     }
 
-    buttonEnabled_ = missing.empty() && platformAvailable(platform) && !job_.valid();
+    buttonEnabled_ = missing.empty() && hasOutDir && platformAvailable(platform) && !job_.valid();
     y += kGap;
     button_ = {kPad, y};
     canvas_.addSolid(kPad, y, width, kButtonH, buttonEnabled_ ? colors_.button : colors_.buttonOff, 0.3f);

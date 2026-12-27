@@ -1,6 +1,18 @@
 #include "diligent_device_internal.hpp"
 
 namespace tool::rhi {
+namespace {
+void warnVulkanDynStorage(Backend kind, const PipelineDesc& d) {
+  if (kind != Backend::Vulkan) return;
+  constexpr size_t kVulkanAmdMaxDynStorageBuffers = 8;
+  const size_t totalStorage = d.storageNames.size() + d.storageRWNames.size();
+  if (totalStorage > kVulkanAmdMaxDynStorageBuffers) {
+    debug().report("TOOL-W175", Severity::Warning,
+      "pipeline Vulkan '" + d.name + "' declara " + std::to_string(totalStorage) +
+      " storage buffers dinamicos (limite seguro AMD: " + std::to_string(kVulkanAmdMaxDynStorageBuffers) + ")");
+  }
+}
+} // namespace
 
 // Abre (ou cria) o cache em %LOCALAPPDATA%\ToolEngine\shadercache\<api>_v<versao>_<diligent>.bin e carrega o arquivo.
 void DiligentDevice::initShaderCache() {
@@ -257,6 +269,7 @@ PipelineId DiligentDevice::createComputePipeline(const PipelineDesc& d) {
   PipelineData pd;
   cpso->CreateShaderResourceBinding(&pd.srb, true);
   pd.compute = true;
+  warnVulkanDynStorage(kind, d);
   cachePipelineVars(pd, d);
   pipelines_[h.index] = std::move(pd);
   return h;
@@ -330,6 +343,7 @@ PipelineId DiligentDevice::createPipeline(const PipelineDesc& d) {
   put(h.index, Kind::Pipeline, pso, 0);
   PipelineData pd;
   pso->CreateShaderResourceBinding(&pd.srb, true);
+  warnVulkanDynStorage(kind, d);
   cachePipelineVars(pd, d);
   pipelines_[h.index] = std::move(pd);
   return h;

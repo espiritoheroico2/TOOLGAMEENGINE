@@ -16,7 +16,7 @@ class Sound {
     struct Tag {};   // impede construcao fora de create() mantendo compatibilidade com make_shared
 
 public:
-    explicit Sound(Tag) noexcept = default;
+    explicit Sound(Tag) noexcept {}
     // Mais de dois canais viram estereo. Amostra NaN ou infinita e recusada.
     // Int16 ocupa metade da memoria; a conversao de volta custa pouco na mixagem.
     static Status create(std::uint32_t sampleRate, std::uint32_t channels, std::vector<float> interleaved,

@@ -432,7 +432,7 @@ O script já soma 1 com self.game.add. Para fazer com blocos: troque essa linha 
 - Mais moedas: copie o objeto Moeda. Cada cópia funciona sozinha.
 - Câmera que segue: leia o Camera.tool.cpp em samples/Plataforma2D.
 - Animação: veja o tópico "Editor de Sprite". O herói do exemplo é um objeto com três animações, e o Heroi.tool.cpp escolhe uma com self.sprite.play.
-- Inimigos: dê uma tag a eles e leia o Heroi.tool.cpp da mesma pasta.)H"})})};
+- Inimigos: dê uma tag a eles e leia o Heroi.tool.cpp da mesma pasta.)H"})};
 }
 
 inline std::vector<HelpTopic> help2dTopics() {

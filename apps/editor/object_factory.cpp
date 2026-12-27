@@ -7,7 +7,8 @@ tool::Entity ObjectFactory::make(tool::Scene& scene, const char* name, bool with
   tool::World& w = scene.world();
   tool::Entity e = w.create();
   Name n;
-  std::snprintf(n.text, sizeof n.text, "%s", name);
+  const std::string finalName = uniqueEntityName(w, name ? name : "Object");
+  std::snprintf(n.text, sizeof n.text, "%s", finalName.c_str());
   w.add<Name>(e, n);
   w.add<RenderLayerComp>(e, RenderLayerComp{kDefaultRenderLayerId});
   scene_layers::born(w, e);
@@ -145,7 +146,13 @@ tool::Entity ObjectFactory::duplicate(Editor& ed, tool::Entity e, bool shareScri
   std::vector<tool::Entity> clones(order.size());
   tool::TagMask principal;
   for (const tool::TagId id : ed.tagIdsFor("Principal")) principal.set(id);
-  for (std::size_t i = 0; i < order.size(); ++i) clones[i] = cloneEntity(w, order[i], principal);
+  for (std::size_t i = 0; i < order.size(); ++i) {
+    clones[i] = cloneEntity(w, order[i], principal);
+    if (auto* nm = w.get<Name>(clones[i])) {
+      const std::string u = uniqueEntityName(w, nm->text);
+      std::snprintf(nm->text, sizeof nm->text, "%s", u.c_str());
+    }
+  }
   tool::Entity c = clones[0];
   if (!shareScript) cloneScript(ed.scene, ed.project, c);
   if (auto* t = w.get<Transform>(c)) t->pos[0] += 0.5f;

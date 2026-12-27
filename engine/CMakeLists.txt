@@ -4,7 +4,7 @@ function(tool_module name)
   cmake_parse_arguments(M "" "" "DEPS" ${ARGN})
   add_library(tool_${name} INTERFACE)
   target_include_directories(tool_${name} INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/${name}/include)
-  target_link_libraries(tool_${name} INTERFACE tool_warnings ${M_DEPS})
+  target_link_libraries(tool_${name} INTERFACE tool_warnings tool_cxx_standard ${M_DEPS})
   add_library(tool::${name} ALIAS tool_${name})
 endfunction()
 

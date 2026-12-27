@@ -16,6 +16,7 @@
 //   buildPhysics:    contornos dos colisores (esferas e caixas) quando "Draw colliders" esta ligado.
 
 #include "audio_debug_overlay.hpp"
+#include "editor_hier.hpp"
 #include "canvas_text_place.hpp"
 #include "canvas_edit.hpp"
 #include "canvas_elems_model.hpp"

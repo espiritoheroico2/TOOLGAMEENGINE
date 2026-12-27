@@ -182,8 +182,12 @@ void GpuRenderer::setSssPrismatic(bool enabled, Vec3 shadow, Vec3 neutral, Vec3 
 
 void GpuRenderer::setSssProfiles(const SssProfileGPU* profiles, u32 count, bool anyPhysicalSss) {
   sssProfilesCpu_.fill(SssProfileGPU{});
+  if (profiles && count > 64u) {
+    debug().report("TOOL-W176", Severity::Warning,
+      "SssProfileGPU: limite de 64 perfis excedido (" + std::to_string(count - 64u) + " truncado(s))");
+  }
   const u32 n = profiles ? std::min(count, 64u) : 0u;
-  if (n > 0) std::memcpy(sssProfilesCpu_.data(), profiles, static_cast<size_t>(n) * sizeof(SssProfileGPU));
+  if (n > 0u) std::memcpy(sssProfilesCpu_.data(), profiles, static_cast<size_t>(n) * sizeof(SssProfileGPU));
   sssCallerCount_ = n;
   sssCallerAnyPhysical_ = anyPhysicalSss;
   sssCallerSet_ = true;

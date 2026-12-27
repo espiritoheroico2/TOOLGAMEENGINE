@@ -5,6 +5,17 @@
 
 > Nas entradas antigas, nomes e caminhos de documentos são históricos: os concluídos foram arquivados em 22/12/2026 (ver [`../00_INDICE.md`](../00_INDICE.md)).
 
+## Não lançado — 2026-12-27 (Pontos 0–4, Lei 36 zerada, SpriteUI Tempo B, testes de som e redução de monólitos)
+
+**Estado:** Build Release 27/12 (`ToolEditor.exe` EXIT 0); **198/199** `ctest` passando (`editor_selftest` 1.647/1.647; único pendente: 3 linhas em `test_hierarchy_model.cpp:289`). Verificador automático: `check_laws.py` = `13: 5, 15: 0, 32: 0, 36: 0, 136: 0 | pioras: 0`.
+
+- **Monólitos reduzidos (Lei 13: 13 → 5):** saíram da lista `main.cpp` (2.207L → 189L, `013`), `diligent_device.cpp` (6 `.cpp` ≤ 800L, `019`), `soft_renderer.hpp` (1.119L, `019`), `console_commands.hpp` (1.100L, `053`), `coding_panel.hpp` (1.070L, `053`), `sprite_editor_panel.hpp` (756L, `055`), `shader_graph_panel.hpp` (975L, `055`) e `scenes_spriteui.hpp` (1.159L, `017`). Restam em produção apenas `gpu_renderer.hpp` (**2.001L**, antes 5.020L) e `editor_state.hpp` (**1.995L**, antes 3.540L).
+- **Lei 36 zerada (`36: 8 → 0`, `061`):** RAII em `sdl_window`, `spsc_ring`, `sound`, `hrtf` e `test_mixer` + filtro de `operator new/delete` em `check_laws.py`. Corrigido `BUG-010` e registrados 3 testes órfãos (`Editor.Dropdown`, `Editor.SettingsPanel`, `test_rhi_buffer_range.cpp`).
+- **SpriteUI nativo (`048`, Tempo A + Tempo B 100%):** recursos do editor promovidos para `third_party/SpriteUi/` (53/53) e adotados em `apps/editor/` sem dependência reversa.
+- **Testes automatizados de som e novos recursos (`065`):** suítes para `PrincipiaSound` (DSP, NaN/Inf/denormals, HRTF, `SpscRing`), `AudioSystem`, `Narrative` (`057`), `Auto-Canvas`, `applyReorder` e `ToolbarRow`.
+- **Pontos 1–4 (Android e Som):** Touch Android (`FINGER_*` + `SafeArea` com guard Android) e auditoria `PrincipiaSound`/`LightPrism` (`067`); seção Android no Export (sem senhas em JSON) e sessões `Android` / `Graphics Android` condicionais (`platform == 3`) em Settings (`068`); Debug Visual de Som (`audio_debug_overlay.hpp`) e configurações expandidas da `PrincipiaSound` (buses, `maxVoices`, HRTF, Doppler, Reverb, Limiter) (`069`).
+- **Governança e planejamento:** triagem completa de `Inovações e Recursos para MGE.docx` em [`../estudos/TRIAGEM_INOVACOES_MGE.md`](../estudos/TRIAGEM_INOVACOES_MGE.md); backlog `PRESENTE_DE_NATAL.md` (`PN-01`..`PN-21`) e Plano 32 (C++23, `070`) em revisão pelo Juiz.
+
 ## Não lançado — 2026-12-24, sétimo lote (jogos 2D: plano 21, lote 3)
 
 **Estado:** em andamento. Build 35 sem erro; processador 173/173; placa de vídeo 18/18; SpriteUI 48/48; autoteste sem falha em 1.543 verificações. FPS e Bistro não verificados.

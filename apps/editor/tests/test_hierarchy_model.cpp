@@ -2,6 +2,7 @@
 // Sem janela. Roda no ctest como Editor.HierarchyModel.
 #include "components.hpp"
 #include "hierarchy_model.hpp"
+#include "object_factory.hpp"
 
 #include <cstdio>
 #include <string>
@@ -278,15 +279,20 @@ void TestHierOrderPersistence() {
     const auto* oa = sc2.world().get<editor::HierOrder>(loaded[0]);
     const auto* ob = sc2.world().get<editor::HierOrder>(loaded[1]);
     CHECK(oa && oa->order == 10 && ob && ob->order == 2);
-    // Cena antiga sem "hierOrder": fallback deterministico para e.index
+    // Cena antiga sem "hierOrder": nao inventa componente (idempotencia JSON) e faz fallback deterministico para e.index
     tool::Json legacy = tool::Json::array();
     tool::Json lj = tool::Json::object();
     lj.set("name", std::string("Legacy"));
     legacy.push(lj);
     tool::Scene sc3;
     const auto legLoaded = editor::loadAllEntities(sc3, legacy);
+    CHECK(legLoaded.size() == 1);
     const auto* ol = legLoaded.empty() ? nullptr : sc3.world().get<editor::HierOrder>(legLoaded[0]);
-    CHECK(ol && ol->order == static_cast<int>(legLoaded[0].index));
+    CHECK(ol == nullptr);
+    const int fallbackOrder = ol ? ol->order : static_cast<int>(legLoaded[0].index);
+    CHECK(fallbackOrder == static_cast<int>(legLoaded[0].index));
+    const tool::Json resaved = editor::saveEntity(sc3, legLoaded[0]);
+    CHECK(!resaved.has("hierOrder"));
 }
 
 }  // namespace
@@ -303,6 +309,19 @@ void TestFirstEntityIsSelectable() {
     CHECK(m.Selected() == NoId);
     (void)m.Select(first);
     CHECK(m.Selected() == first);
+}
+
+void TestUniqueEntityName() {
+    tool::Scene sc;
+    tool::World& w = sc.world();
+    CHECK(editor::uniqueEntityName(w, "Cube") == "Cube");
+    const tool::Entity a = w.create();
+    w.add<editor::Name>(a, editor::Name{"Cube"});
+    CHECK(editor::uniqueEntityName(w, "Cube") == "Cube(1)");
+    const tool::Entity b = w.create();
+    w.add<editor::Name>(b, editor::Name{"Cube(1)"});
+    CHECK(editor::uniqueEntityName(w, "Cube") == "Cube(2)");
+    CHECK(editor::uniqueEntityName(w, "Cube(1)") == "Cube(2)");
 }
 
 int main() {
@@ -327,6 +346,7 @@ int main() {
     TestFirstEntityIsSelectable();
     TestReorderSiblingsAndFirstChild();
     TestHierOrderPersistence();
+    TestUniqueEntityName();
 
     std::printf("hierarchy model: %d checks, %d failed\n", run, failed);
     return failed == 0 ? 0 : 1;

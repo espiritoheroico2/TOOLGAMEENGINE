@@ -1,7 +1,7 @@
 # Tudo o que editor_state.hpp e components.hpp incluem da engine. Quem inclui esses cabecalhos liga este alvo, e um modulo novo
 # entra num lugar so.
 add_library(tool_editor_engine INTERFACE)
-target_link_libraries(tool_editor_engine INTERFACE tool::scene tool::canvas tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod tool::particles tool::ai tool::anim)
+target_link_libraries(tool_editor_engine INTERFACE tool_cxx_standard tool::scene tool::canvas tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod tool::particles tool::ai tool::anim)
 
 # Metodos do Editor que sairam dos cabecalhos (plano 14, lote E1). Os defines e links sao PUBLIC de proposito: o layout de
 # Editor muda com TOOL_EDITOR_GPU, entao quem liga esta biblioteca tem de compilar igual a ela.
@@ -106,6 +106,7 @@ if(TOOL_WITH_SPRITEUI)
   # Paleta da SpriteUI: padrao, fallback e contraste do texto (sem janela, sem SpriteUI).
   add_executable(sui_palette_tests tests/test_sui_palette.cpp)
   target_include_directories(sui_palette_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(sui_palette_tests PRIVATE SpriteUi::SpriteUI)
   add_test(NAME Editor.SuiPalette COMMAND sui_palette_tests)
 
   # Simplificacao de malha (faces removidas sem buracos, bordas e quinas preservadas).
@@ -295,7 +296,7 @@ if(TOOL_WITH_SPRITEUI)
   # Fatiamento por alfa do Sprite Editor (sprite_slicing.hpp): funcao pura, sem SDL nem janela.
   add_executable(editor_sprite_slicing_tests tests/test_sprite_slicing.cpp)
   target_include_directories(editor_sprite_slicing_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-  target_link_libraries(editor_sprite_slicing_tests PRIVATE tool::sprite)
+  target_link_libraries(editor_sprite_slicing_tests PRIVATE tool::sprite SpriteUi::SpriteUI)
   add_test(NAME Editor.SpriteSlicing COMMAND editor_sprite_slicing_tests)
 
   # Divisoes da folha de sprites (sprite_sheet_overlay.hpp): contorno, numero, faixas e grade.
@@ -319,12 +320,13 @@ if(TOOL_WITH_SPRITEUI)
   # Casca 4-zonas, registro unico de ferramentas e UndoStack (tool_editor_shell.hpp, plano 53).
   add_executable(editor_tool_shell_tests tests/test_tool_editor_shell.cpp)
   target_include_directories(editor_tool_shell_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_tool_shell_tests PRIVATE SpriteUi::SpriteUI)
   add_test(NAME Editor.ToolEditorShell COMMAND editor_tool_shell_tests)
 
   # Sprite Editor 1.0 (sprite_slicing.hpp + sprite_paint.hpp, plano 53): fatiamento, pivo, colisor, pintura, camadas e Undo.
   add_executable(editor_sprite_editor_10_tests tests/test_sprite_editor_10.cpp)
   target_include_directories(editor_sprite_editor_10_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-  target_link_libraries(editor_sprite_editor_10_tests PRIVATE tool::sprite)
+  target_link_libraries(editor_sprite_editor_10_tests PRIVATE tool::sprite SpriteUi::SpriteUI)
   add_test(NAME Editor.SpriteEditor10 COMMAND editor_sprite_editor_10_tests)
 
   # Mesh Editor 1.0 (mesh_edit.hpp + mesh_editor_panel.hpp, plano 53): selecao, topologia, modificadores, UV, materiais e IO.
@@ -393,13 +395,16 @@ if(TOOL_WITH_SPRITEUI)
   add_executable(editor_toolbar_row_tests tests/test_toolbar_row.cpp)
   target_include_directories(editor_toolbar_row_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_compile_definitions(editor_toolbar_row_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
-  target_link_libraries(editor_toolbar_row_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
+  target_link_libraries(editor_toolbar_row_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine tool::core)
   add_test(NAME Editor.ToolbarRow COMMAND editor_toolbar_row_tests)
 
 endif()
 
 add_executable(tool_ui_test ui_test.cpp)
 target_link_libraries(tool_ui_test PRIVATE tool::core)
+if(TARGET SpriteUi::SpriteUI)
+  target_link_libraries(tool_ui_test PRIVATE SpriteUi::SpriteUI)
+endif()
 add_test(NAME ui_editor COMMAND tool_ui_test)
 
 # Presets do visual em JSON (ui_presets.hpp): ida e volta, limites, leitura tolerante e arquivos.
@@ -448,6 +453,9 @@ add_test(NAME Editor.LoadSpinner COMMAND editor_load_spinner_tests)
 # Transicoes da interface e troca de tema suave (ui_anim.hpp, sui_palette.hpp): funcoes puras, sem janela.
 add_executable(editor_ui_anim_tests tests/test_ui_anim.cpp)
 target_include_directories(editor_ui_anim_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+if(TARGET SpriteUi::SpriteUI)
+  target_link_libraries(editor_ui_anim_tests PRIVATE SpriteUi::SpriteUI)
+endif()
 add_test(NAME Editor.UiAnim COMMAND editor_ui_anim_tests)
 
 # Ritmo dos quadros (frame_pacing.hpp): funcao pura, sem janela.
@@ -458,6 +466,9 @@ add_test(NAME Editor.FramePacing COMMAND editor_frame_pacing_tests)
 # Barra de rolagem unica (ui_scrollbar.hpp): geometria e arraste puros, sem janela.
 add_executable(editor_ui_scrollbar_tests tests/test_ui_scrollbar.cpp)
 target_include_directories(editor_ui_scrollbar_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+if(TARGET SpriteUi::SpriteUI)
+  target_link_libraries(editor_ui_scrollbar_tests PRIVATE SpriteUi::SpriteUI)
+endif()
 add_test(NAME Editor.UiScrollbar COMMAND editor_ui_scrollbar_tests)
 
 if(TOOL_WITH_SPRITEUI)
@@ -696,7 +707,7 @@ add_test(NAME Editor.CanvasRadius COMMAND editor_canvas_radius_tests)
 # Recursos novos do Canvas (canvas_text/widgets/paint + components): campos no JSON, quebra de linha, sombra e elementos compostos.
 add_executable(editor_canvas_widgets_tests tests/test_canvas_widgets.cpp)
 target_include_directories(editor_canvas_widgets_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(editor_canvas_widgets_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
+target_link_libraries(editor_canvas_widgets_tests PRIVATE tool_editor_state)
 add_test(NAME Editor.CanvasWidgets COMMAND editor_canvas_widgets_tests)
 
 # Atributo //[visible] dos scripts (script_vars.hpp): leitura, tipos, troca do valor no codigo e JSON da cena. Sem janela.
@@ -858,6 +869,9 @@ add_test(NAME Editor.ShaderGraph COMMAND editor_shader_graph_tests)
 add_executable(editor_shader_bake_tests tests/test_shader_bake.cpp)
 target_include_directories(editor_shader_bake_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(editor_shader_bake_tests PRIVATE tool_editor_engine)
+if(TARGET SpriteUi::SpriteUI)
+  target_link_libraries(editor_shader_bake_tests PRIVATE SpriteUi::SpriteUI)
+endif()
 add_test(NAME Editor.ShaderBake COMMAND editor_shader_bake_tests)
 
 # Plano 01: Result<T,E>, CommandHistory, TransformDeltaCmd, CompositeCmd e ActionRegistry. Sem janela.
@@ -892,6 +906,6 @@ if(TOOL_WITH_SPRITEUI)
   add_test(NAME Editor.Dropdown COMMAND editor_dropdown_tests)
   add_executable(editor_settings_panel_tests tests/test_settings_panel.cpp)
   target_include_directories(editor_settings_panel_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-  target_link_libraries(editor_settings_panel_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
+  target_link_libraries(editor_settings_panel_tests PRIVATE tool_editor_state tool::core)
   add_test(NAME Editor.SettingsPanel COMMAND editor_settings_panel_tests)
 endif()

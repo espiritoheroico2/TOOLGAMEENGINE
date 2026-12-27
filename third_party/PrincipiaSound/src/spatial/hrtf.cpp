@@ -10,6 +10,7 @@ constexpr double kPi = std::numbers::pi;
 constexpr std::uint32_t kCh = kMaxSpatialChannels;
 constexpr double kMagLsHz = 2000.0; // acima disto o ouvido usa pouco a fase: ajusta so a magnitude
 constexpr float kLevel = 0.70710678f; // mesma altura do pan estereo no centro
+constexpr std::size_t kFft = 2 * kHrtfTaps, kBins = kFft / 2 + 1;
 } // namespace
 
 void sphericalHarmonics(Vec3 d, float y[kMaxSpatialChannels]) noexcept {

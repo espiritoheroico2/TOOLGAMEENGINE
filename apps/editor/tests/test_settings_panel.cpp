@@ -9,7 +9,9 @@
 
 namespace {
 
+namespace sui = editor::sui;
 using SettingsPanel = editor::settings_panel::SettingsPanel;
+using Values = editor::settings_panel::Values;
 namespace sc = editor::settings_changes;
 
 SDL_Event mouseBtn(std::uint32_t type, float x, float y) {
@@ -29,9 +31,9 @@ int main() {
   sui::SpriteUiSdlRenderer sdl;
   SettingsPanel panel{text, sdl};
 
-  sc::Values v;
+  Values v;
   v.tab = 0;   // Graphics and API (tem combo resolution)
-  v.resolution = 0;
+  v.screen.resMode = 0;
 
   // Painel pequeno: lista do combo se estende alem da borda inferior de rect_.
   const sui::Box rect{40.f, 40.f, 360.f, 180.f};
@@ -62,7 +64,7 @@ int main() {
   panel.draw(nullptr, rect, true, v, out);
   bool changedResolution = false;
   for (const auto& r : out) {
-    if (r.field == sc::Field::Resolution) changedResolution = true;
+    if (r.field == sc::Field::ResMode) changedResolution = true;
   }
   assert(changedResolution);
 

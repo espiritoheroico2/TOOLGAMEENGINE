@@ -368,7 +368,7 @@ private:
     const editor::scene_view_model::Pixel hc{help.position.x + help.size.x * 0.5f, help.position.y + help.size.y * 0.5f};
     const editor::palette::Rgb hb = editor::window_help_icon::BubbleRgb(help);
     out.circleFilled(hc, help.size.x * 0.5f, view::rgbaF(hb.r, hb.g, hb.b, 1.f));
-    out.text({hc.x, hc.y - kFont * 0.62f}, "?", kFont, kText, true);
+    out.textMiddle(hc, "?", kFont, kText, true);
     const float tx = frame_.titleTextX();
     const float ty = head.position.y + (head.size.y - kTitleFont) * 0.5f;
     out.text({tx, ty}, editor::T("Game"), kTitleFont, kText);

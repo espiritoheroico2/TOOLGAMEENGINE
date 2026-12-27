@@ -2610,6 +2610,7 @@
     "Reverb wet mix": "Mistura do reverb (wet)",
     "Reverb room size (RT60 s)": "Tamanho da sala do reverb (RT60 s)",
     "Limiter protection": "Proteção de limitador",
-    "Debug: show sound sources": "Debug: mostrar fontes de som"
+    "Debug: show sound sources": "Debug: mostrar fontes de som",
+    "Choose a destination folder before exporting.": "Escolha uma pasta de destino antes de exportar."
   }
 }

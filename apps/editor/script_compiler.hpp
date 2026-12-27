@@ -208,7 +208,12 @@ inline bool compileCppToDll(const std::string& source, std::filesystem::path& dl
   const std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "ToolEngine_CppScripts";
   std::filesystem::create_directories(cacheDir, ec);
   const std::filesystem::path incDir = findEngineIncludeDir();
-  std::string keyText = source;
+#if defined(TOOL_CXX23_ENABLED)
+  constexpr const char* kCppStdFlag = "/std:c++23preview";
+#else
+  constexpr const char* kCppStdFlag = "/std:c++20";
+#endif
+  std::string keyText = std::string(kCppStdFlag) + "\n" + source;
   for (const char* h : {"script.hpp", "script_state.hpp", "native_script_api.hpp"}) keyText += fileText(incDir / "tool" / "core" / h);   // mudou a camada: recompila
   const std::string key = hex64(scriptSourceHash(keyText)), stem = "script_" + key;
   dllOut = cacheDir / (stem + ".dll");
@@ -225,7 +230,7 @@ inline bool compileCppToDll(const std::string& source, std::filesystem::path& dl
     out << source;
   }
   const std::string incFlag = incDir.empty() ? std::string() : (" /I\"" + incDir.string() + "\"");
-  const DWORD exitCode = runHidden(cl.exe.c_str(), "cl /nologo /LD /O2 /EHsc /std:c++20" + incFlag + " \"" + srcFile.string() + "\" /Fe:\"" +
+  const DWORD exitCode = runHidden(cl.exe.c_str(), std::string("cl /nologo /LD /O2 /EHsc ") + kCppStdFlag + incFlag + " \"" + srcFile.string() + "\" /Fe:\"" +
                                    part(".dll").string() + "\" /Fo:\"" + part(".obj").string() + "\"", part(".log"), 60000, cl.env);
   bool ok = exitCode == 0 && std::filesystem::exists(part(".dll"), ec);
   if (ok) {

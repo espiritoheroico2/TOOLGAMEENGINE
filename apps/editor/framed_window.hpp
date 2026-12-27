@@ -146,7 +146,7 @@ class Chrome {
     const view::Pixel hc{help.position.x + help.size.x * 0.5f, help.position.y + help.size.y * 0.5f};
     const editor::palette::Rgb hb = editor::window_help_icon::BubbleRgb(help);
     out.circleFilled(hc, help.size.x * 0.5f, view::rgbaF(hb.r, hb.g, hb.b, 1.f));
-    out.text({hc.x, hc.y - editor::ui_style::uiFont(kFont) * 0.62f}, "?", editor::ui_style::uiFont(kFont), titleText_, true);   // texto ancorado no topo
+    out.textMiddle(hc, "?", editor::ui_style::uiFont(kFont), titleText_, true);
     const float tx = frame_.titleTextX();
     const float ty = head.position.y + (head.size.y - editor::ui_style::uiFont(kTitleFont)) * 0.5f;
     out.text({tx, ty}, title, editor::ui_style::uiFont(kTitleFont), titleText_);

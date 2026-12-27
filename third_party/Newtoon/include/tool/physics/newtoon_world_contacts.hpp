@@ -214,8 +214,9 @@ inline void PhysicsWorld::NarrowPhase(const StepIO& io) {
   const size_t pairCount = pairs_.size();
   narrowResults_.resize(pairCount);
   JobSystem::Get().ParallelFor(pairCount, 128, [&](size_t b, size_t e) {
-    std::vector<Pt> localPts;
-    localPts.reserve(16);
+    thread_local std::vector<Pt> localPts;
+    if (localPts.capacity() < 16) localPts.reserve(16);
+    localPts.clear();
     for (size_t idx = b; idx < e; ++idx) {
       auto& res = narrowResults_[idx];
       res.count = 0;

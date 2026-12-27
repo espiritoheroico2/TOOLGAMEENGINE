@@ -97,10 +97,26 @@ private:
       if (!scene_.empty() && !file_.empty()) {
         std::error_code ec;
         std::filesystem::create_directories(file_.parent_path(), ec);
-        std::ofstream f(file_, std::ios::binary | std::ios::trunc);
+        std::filesystem::path tmp = file_;
+        tmp += ".tmp";
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         f.write(scene_.data(), static_cast<std::streamsize>(scene_.size()));
+        f.flush();
+        const bool ok = f.good();
         f.close();
-        if (f) h.saved = file_;
+        if (ok && !f.fail()) {
+          std::filesystem::rename(tmp, file_, ec);
+          if (ec) {
+            std::error_code ec2;
+            std::filesystem::remove(file_, ec2);
+            ec.clear();
+            std::filesystem::rename(tmp, file_, ec);
+          }
+          if (!ec) h.saved = file_;
+          else std::filesystem::remove(tmp, ec);
+        } else {
+          std::filesystem::remove(tmp, ec);
+        }
       }
       if (onHang_) onHang_(h);
       lk.lock();

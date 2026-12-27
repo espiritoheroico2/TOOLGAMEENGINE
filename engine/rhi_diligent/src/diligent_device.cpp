@@ -89,7 +89,6 @@ void DiligentDevice::present() {
   presentTimes_.flush = msSince(t); t = Clock::now();
   if (swapchain && (kind != Backend::GLES || presentToWindow_)) {
     swapchain->Present(vsync_ ? 1u : 0u);
-    if (kind == Backend::Vulkan) ctx->Flush();
   }
   presentTimes_.swap = msSince(t); t = Clock::now();
   ctx->FinishFrame();

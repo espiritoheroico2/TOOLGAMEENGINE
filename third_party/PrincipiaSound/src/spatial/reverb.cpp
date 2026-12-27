@@ -41,17 +41,22 @@ void FdnReverb::process(const float* in, float* left, float* right) noexcept {
     const float wet0 = wetNow_, wet1 = wet_.load(std::memory_order_relaxed);
     wetNow_ = wet1;
     for (std::uint32_t n = 0; n < kBlockFrames; ++n) {
-        float x = in[n];
+        // Sanitiza NaN/Inf e zera subnormais na entrada para nao envenenar os buffers de atraso.
+        float x = std::isfinite(in[n]) ? in[n] : 0.0f;
+        if (std::fabs(x) < 1e-20f) x = 0.0f;
         for (Delay& d : diffuser_) { // passa-tudo: adensa os primeiros ecos
-            const float z = d.buf[d.at], v = x + kAllpass * z;
+            const float z = std::isfinite(d.buf[d.at]) ? d.buf[d.at] : 0.0f;
+            float v = x + kAllpass * z;
+            if (!std::isfinite(v) || std::fabs(v) < 1e-20f) v = 0.0f;
             d.buf[d.at] = v;
             x = z - kAllpass * v;
             d.at = d.at + 1 == d.buf.size() ? 0 : d.at + 1;
         }
         float s[kLines], sum = 0;
         for (int i = 0; i < kLines; ++i) {
-            const float out = line_[i].buf[line_[i].at];
+            const float out = std::isfinite(line_[i].buf[line_[i].at]) ? line_[i].buf[line_[i].at] : 0.0f;
             state_[i] = (1.0f - pole_[i]) * out + pole_[i] * state_[i];
+            if (!std::isfinite(state_[i]) || std::fabs(state_[i]) < 1e-20f) state_[i] = 0.0f;
             s[i] = state_[i] * gain_[i];
             sum += s[i];
         }

@@ -39,7 +39,7 @@ void testAutoCanvasHelper(SelfTestContext& t) {
   ed.scene.world().each<ed_::CanvasComp>([&](tool::Entity, ed_::CanvasComp&) { ++before; });
 
   editor::hierarchy_panel::Requests req;
-  req.actions.push_back({editor::hierarchy_panel::Act::AddElem, editor::hierarchy_model::NoId, editor::hierarchy_model::NoId, "", {}, 0});
+  req.emplace_back(editor::hierarchy_panel::Act::AddElem, editor::hierarchy_model::NoId, editor::hierarchy_model::NoId, 0);
   applyHierarchyRequests(ed, req);
   const tool::Entity c1 = ed.selected;
   check(ed.scene.world().alive(c1) && ed.scene.world().has<ed_::CanvasComp>(c1), "044 Auto-Canvas: AddElem sem selecao cria Canvas");
@@ -57,21 +57,21 @@ void testAutoCanvasHelper(SelfTestContext& t) {
 void testHierarchyReorderLockHelper(SelfTestContext& t) {
   const SelfTestCheck& check = t.check;
   Editor& ed = t.ed;
-  const tool::Entity a = ed.makeEmpty("ReordA");
-  const tool::Entity b = ed.makeEmpty("ReordB");
+  const tool::Entity a = ed.make("ReordA");
+  const tool::Entity b = ed.make("ReordB");
   ed.scene.world().add<ed_::Locked>(a, ed_::Locked{});
 
+  const auto idA = editor::hierarchy_model::MakeId(a.index, a.generation);
+  const auto idB = editor::hierarchy_model::MakeId(b.index, b.generation);
   editor::hierarchy_panel::Requests req;
-  req.actions.push_back({editor::hierarchy_panel::Act::Reorder, hierarchyKey(a), hierarchyKey(b), "", {}, 1});
+  req.emplace_back(editor::hierarchy_panel::Act::Reorder, idA, idB, 1);
   applyHierarchyRequests(ed, req);
   check(!ed.statusLine.empty(), "046 Reorder: objeto bloqueado recusa reordenacao");
 
   ed.scene.world().remove<ed_::Locked>(a);
-  const size_t undoBefore = ed.undoCount();
+  ed.undoReset();
   applyHierarchyRequests(ed, req);
-  check(ed.undoCount() >= undoBefore, "046 Reorder: desbloqueado registra no historico");
-  ed.undo();
-  ed.redo();
+  check(ed.undo() && ed.redo(), "046 Reorder: desbloqueado desfaz e refaz no historico");
   ed.destroy(b);
   ed.destroy(a);
 }
@@ -294,9 +294,12 @@ void testLightMeshAndSsp(SelfTestContext& t) {
   const auto* sl2 = ed.scene.world().get<SssLocalComp>(e2);
   check(mr2 && mr2->sspEnabled, "MeshRenderer: sspEnabled JSON round-trip");
   check(sl2 && sl2->curve.enabled && std::abs(sl2->curve.wrap - 0.72f) < 1e-3f, "SssLocalComp: local SSP curve JSON round-trip");
-  check(settings_model::kTabCount == 15 && settings_model::kTabRaytracing == 2 && settings_model::kTabLight == 3 &&
-            settings_model::kTabShadows == 4 && std::strcmp(settings_model::kTabNames[settings_model::kTabRaytracing], "Raytracing") == 0,
-        "settings_model: 15 Settings categories, Raytracing right after Quality, then Light and Shadows");
+  check(settings_model::kTabCount == 17 && settings_model::kTabRaytracing == 2 && settings_model::kTabLight == 3 &&
+            settings_model::kTabShadows == 4 && std::strcmp(settings_model::kTabNames[settings_model::kTabRaytracing], "Raytracing") == 0 &&
+            settings_model::kTabAndroid == 15 && settings_model::kTabGraphicsAndroid == 16 &&
+            std::strcmp(settings_model::kTabNames[settings_model::kTabAndroid], "Android") == 0 &&
+            std::strcmp(settings_model::kTabNames[settings_model::kTabGraphicsAndroid], "Graphics Android") == 0,
+        "settings_model: 17 Settings categories, Raytracing right after Quality, then Light and Shadows, plus Android and Graphics Android");
   const float packed = tool::render::packShaderInfo(false, 0, 0.f, 0.f, 3u, true);
   check((static_cast<std::uint32_t>(packed + 0.5f) & (1u << 21)) != 0u, "packShaderInfo: sspEnabled sets bit 21");
 }

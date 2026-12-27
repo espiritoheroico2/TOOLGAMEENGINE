@@ -75,7 +75,11 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float d
   protegido -= dt;
 
   float quer = 0.0f;
-  if (livre) quer = fmaxf(-1.0f, fminf(1.0f, self.input.axis("moveX") + (tecla(ctx, "Right", "Right") ? 1.0f : 0.0f) - (tecla(ctx, "Left", "Left") ? 1.0f : 0.0f)));
+  if (livre) {
+    quer = self.input.axis("moveX");
+    if (quer == 0.0f) quer = (tecla(ctx, "D", "Right") ? 1.0f : 0.0f) - (tecla(ctx, "A", "Left") ? 1.0f : 0.0f);
+    quer = fmaxf(-1.0f, fminf(1.0f, quer));
+  }
   if (protegido < 1.2f) self.body.impulse((quer * velocidade - vx) * fminf(1.0f, 12.0f * dt), 0, 0);   // massa 1; o empurrao do dano dura 0,3 s
   if (quer != 0.0f) self.sprite.flip = quer < 0.0f;       // olha para onde anda
 

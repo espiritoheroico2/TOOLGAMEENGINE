@@ -19,9 +19,10 @@ void testCodegenArity(int& run, int& failed) {
   ],"links":[
     {"from":"st","to":"sp"},{"from":"sp","to":"mv"},{"from":"mv","to":"em"},{"from":"em","to":"ds"}
   ]})";
-  tool::Json gJson;
-  chk(tool::Json::parse(gText, gJson));
-  const auto tr = editor::narrative_code::transpile(gJson, "TestCodegen");
+  const auto gJson = tool::Json::parse(gText);
+  chk(gJson.has_value());
+  if (!gJson) return;
+  const auto tr = editor::narrative_code::transpile(*gJson, "TestCodegen");
   chk(tr.ok);
   chk(tr.cppSource.find("ctx->spawnCopy(ctx->host,") != std::string::npos);
   chk(tr.cppSource.find("ctx->setPosition(ctx->host,") != std::string::npos);

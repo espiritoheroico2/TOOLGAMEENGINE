@@ -1,4 +1,12 @@
-# ToolEngine (nome de trabalho)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/imagens/malus%20logotipo%20inverted%20fundo%20preto.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/imagens/malus%20logotipo%20inverted%20fundo%20branco.png">
+    <img alt="MGE — Malus Game Engine" src="docs/imagens/malus%20logotipo%20inverted%20fundo%20preto.png" width="220">
+  </picture>
+</p>
+
+# MGE — Malus Game Engine *(ToolEngine)*
 
 *[English version](README_EN.md)*
 
@@ -48,17 +56,17 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 - **Som próprio:** Principia Sound System (`third_party/PrincipiaSound`), com WAV, MP3, FLAC, Ogg Vorbis e o áudio de MKV/WebM.
 - **Narrative Controller + Narrative Code:** editor de grafos com 33 tipos de blocos, [30 fluxos prontos](docs/NARRATIVE_30_FLUXOS.md) e geração de código C++ em 6 fases.
 - **Console e MCP:** console com comandos, canal externo por pipe nomeado e ponte MCP (`ToolEditor.exe --mcp`) com acesso confinado aos arquivos do projeto.
-- **Testes:** `tests/` (núcleo), `apps/editor/tests/` (editor), `apps/gpu_test`, `ToolEditor --selftest` e fuzzers em `tests/fuzz/`. No build Release de 26/12/2026: **195 de 195** testes executados no `ctest` (1 pulado: `window_api_switch`), incluindo 18 de GPU, 188 de física (`tool_physics_tests`), `Laws.Check`/`Laws.SelfTest` e **1.632 verificações do `editor_selftest` sem nenhuma falha** (82,8 s). `--selftest-suite` roda uma parte só. O AddressSanitizer passou no núcleo em 23/12 (preset `asan-msvc`) e não foi repetido.
+- **Testes:** `tests/` (núcleo), `apps/editor/tests/` (editor), `apps/gpu_test`, `ToolEditor --selftest` e fuzzers em `tests/fuzz/`. No build Release de 27/12/2026: **198 de 199** testes executados no `ctest` (1 pulado: `window_api_switch`; 1 ajuste pendente de 3 linhas em `Editor.HierarchyModel` para idempotência JSON), incluindo 18 de GPU, 188 de física (`tool_physics_tests`), `Pss.spatial`/`Pss.mixer`, `Editor.SettingsPanel`, `Laws.Check`/`Laws.SelfTest` (Leis 15, 32, 36 e 136 zeradas) e **1.647 verificações do `editor_selftest` sem nenhuma falha**. `--selftest-suite` roda uma parte só. O AddressSanitizer passou no núcleo em 23/12 (preset `asan-msvc`) e não foi repetido.
 
 ## Pontos fracos
 
 - **Celular e toque:** o jogo aceita até 10 dedos, botões na tela, e os scripts leem ações (teclado, controle e toque) com `self.input`. Falta testar com tela de toque e controle de verdade, falta o analógico na tela, e não há exportação para Android. A lista está no [plano 23](docs/planos/23_PLANO_MOBILE_E_TOUCH.md).
-- **Bugs conhecidos:** 355 registrados, 300 corrigidos (84,5%) e 35 abertos; os demais estão corrigidos em parte ou a reconferir. A lista completa está no [BUGCOUT](docs/referencia/BUGCOUT.md).
+- **Bugs conhecidos:** 355 registrados, **322 corrigidos (90,7%)** e **12 abertos**; os demais estão corrigidos em parte ou a reconferir. A lista completa está no [BUGCOUT](docs/referencia/BUGCOUT.md).
 - **NTBC desativado:** a compressão própria perdia em qualidade para um BC1 simples. O código que lê `.ntbc` antigo continua, mas o editor não gera mais esses arquivos.
 - **Memória no Vulkan:** o editor quase vazio usa 359 MB de RAM, contra 251 MB no Direct3D 12. Antes eram 874 MB: o FSR 4 era preparado na abertura, mesmo desligado.
 - **OpenGL é um modo de compatibilidade:** sem ray tracing, sem Entity Manager na GPU e sem tempo de GPU, e mais lento que Vulkan e D3D12.
 - **Som sem escuta:** a biblioteca nova passa nos testes automáticos, mas ninguém ainda comparou o resultado de ouvido.
-- **Arquivos muito grandes:** restam **7 arquivos de produção** acima de 1.200 linhas (`gpu_renderer.hpp` com 4.884, `editor_state.hpp` com 3.453, `main.cpp` com 2.207, `shader_graph_panel.hpp` com 1.755, `console_commands.hpp` com 1.371, `sprite_editor_panel.hpp` com 1.351 e `coding_panel.hpp` com 1.296 — `diligent_device.cpp`, `scenes_spriteui.hpp` e `soft_renderer.hpp` já saíram da dívida em 26/12). Um verificador (`tools/leis/check_laws.py`) impede que cresçam.
+- **Arquivos muito grandes:** restam apenas **2 arquivos de produção** acima de 1.200 linhas (`gpu_renderer.hpp` com 2.001 e `editor_state.hpp` com 1.995; os outros 8 — `main.cpp`, `diligent_device.cpp`, `shader_graph_panel.hpp`, `console_commands.hpp`, `sprite_editor_panel.hpp`, `coding_panel.hpp`, `scenes_spriteui.hpp` e `soft_renderer.hpp` — já saíram da dívida da Lei 13). Um verificador (`tools/leis/check_laws.py`) impede que cresçam.
 - **Animação esquelética:** o importador glTF ignora ossos, animações e parte das texturas (embutidas, metálico/rugosidade e oclusão) (`engine/assets/include/tool/assets/gltf.hpp`), o skinning roda só na CPU e não há timeline.
 - **Frame generation** não está integrada; a opção aparece desabilitada.
 - **Espelho planar:** partículas não entram no reflexo.

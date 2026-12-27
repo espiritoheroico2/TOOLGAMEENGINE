@@ -14,6 +14,14 @@ endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+option(TOOL_CXX23 "Habilitar C++23 nos alvos proprios da MGE" OFF)
+add_library(tool_cxx_standard INTERFACE)
+if(TOOL_CXX23)
+  target_compile_options(tool_cxx_standard INTERFACE
+    $<$<CXX_COMPILER_ID:MSVC>:/std:c++23preview>
+    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-std=c++23>)
+  target_compile_definitions(tool_cxx_standard INTERFACE TOOL_CXX23_ENABLED=1)
+endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 

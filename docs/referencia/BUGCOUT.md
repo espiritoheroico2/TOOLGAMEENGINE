@@ -75,9 +75,51 @@ python tools/docs/bugcout.py
 
 | Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
 |---|---|---|---|---|---|
+| BUG-288 | 2026-12-24 | Scripts e Narrative | [P1] Fora do MCP, a janela de script do objeto e o Play com script novo travam o editor por alguns segundos enquanto compilam. | Aberto | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
+| BUG-011 | 2026-12-24 | Render | [P0] No Bistro, com luz pontual no bar, o editor dá travadas ao andar e editar. | Aberto | [Plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) |
+| BUG-012 | 2026-12-24 | Render | [P1] A sombra por ray tracing das luzes pontuais sai clara ou escura demais, porque ignora a cor do material e tira no máximo 75% da luz. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
+| BUG-013 | 2026-12-24 | Render | [P1] Com mapas de sombra e sombra por raio ligados juntos, a sombra das luzes pontuais escurece duas vezes. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
+| BUG-014 | 2026-12-24 | Render | [P1] A sombra por raio ignora a opção de cada luz de não projetar sombra. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
+| BUG-015 | 2026-12-24 | Render | [P1] A sombra por raio considera só as 32 primeiras luzes, e não as mais importantes. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
+| BUG-019 | 2026-12-24 | Scripts e Narrative | [P1] Objetos com o mesmo script dividem as variáveis static, e um altera a vida do outro. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| BUG-035 | 2026-12-23 | Light Prism e RT | [P2] Os modos de depuração "Irradiance" e "Probe State" mostravam só a posição das sondas, com cor fixa. | Aberto | [CHANGELOG](CHANGELOG.md) |
+| BUG-038 | 2026-12-23 | Editor e UI | [P2] No Mesh Editor, o arrasto ficava lento em malhas acima de 40 mil triângulos. | Aberto | [CHANGELOG](CHANGELOG.md) |
+| BUG-039 | 2026-12-23 | Cena e arquivos | Uma textura que falhou ao carregar ficava ausente até reabrir o projeto (o vigia de arquivos ainda não a recarrega sozinho). | Parcial | [CHANGELOG](CHANGELOG.md) |
+| BUG-040 | 2026-12-23 | Light Prism e RT | [P0] Com ray tracing por hardware, a luz rebatida sai errada e diferente do modo por software, porque a direção da superfície é inventada (GI e reflexos). | Aberto | [Plano 08](../planos/08_PLANO_GI_LIGHTPRISM_V2.md) |
+| BUG-047 | 2026-12-23 | Exportação | Exportar o jogo trava a janela do editor. | Parcial | `export_panel.hpp:87` (`std::async`; falta barra/Cancelar) |
+| BUG-049 | 2026-12-14 | Render | Com o limite de FPS ligado, o tempo de quadro alternava entre 8 e 26 ms sob carga da placa de vídeo. | Parcial | [CHANGELOG](CHANGELOG.md) |
+| BUG-050 | 2026-12-13 | Light Prism e RT | O editor congelava por vários segundos ao compilar os shaders de ray tracing. | Parcial | [CHANGELOG](CHANGELOG.md) |
+| BUG-051 | 2026-12-13 | Testes e build | [P1] O teste de oclusão no Vulkan falhava de forma intermitente. | Aberto | [CHANGELOG](CHANGELOG.md) |
+| BUG-052 | 1.0.0 | Física | Cilindro, cone, cápsula e prismas ganhavam um colisor em forma de caixa. | Parcial | [CHANGELOG](CHANGELOG.md) |
+| BUG-053 | 1.0.0 | Editor e UI | Um pedaço de voxel sem malha não podia ser selecionado com o clique. | Parcial | [CHANGELOG](CHANGELOG.md) |
+| BUG-054 | 0.9-beta | Render | O D3D12 ainda precisa de uma janela oculta para não vazar memória de descritores, ao custo de cerca de 1,2 ms por quadro. | Parcial | [CHANGELOG](CHANGELOG.md) |
+| BUG-055 | 0.7.19-beta | Testes e build | O teste de ECS com muitas esferas derrubava o editor, e a causa não foi reproduzida nem confirmada. | Parcial | [CHANGELOG](CHANGELOG.md) |
+| BUG-056 | 0.7.18-beta | Light Prism e RT | Scene e Game apagavam o mapa de sombra uma da outra; na CPU foi corrigido, na GPU ele ainda é compartilhado. | Parcial | [CHANGELOG](CHANGELOG.md) |
+| BUG-057 | 2026-12-13 | Testes e build | [P1] O teste isolado da grade de sondas da Light Prism falhava. | Aberto | [Processo 007](../processos/007_LIGHT_PRISM.md) |
+
+## 5. Antigos, a reconferir
+
+| Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
+|---|---|---|---|---|---|
+| BUG-059 | 2026-12-09 | Testes e build | O editor não compilava no preset sem a biblioteca gráfica Diligent. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-060 | antes da 1.0 | Render | Com Game e Scene abertas, a sombra era refeita a cada quadro porque o reaproveitamento nunca funcionava. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-061 | 0.7.19-beta | Render | O shader principal voltou a passar do limite de 8 buffers dinâmicos do Vulkan (usa 9). | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-062 | 0.7.19-beta | Editor e UI | Campos de texto se apagavam sozinhos, e o problema ainda não foi reproduzido. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-063 | 0.7.18-beta | Render | Gizmos e sobreposições podem parecer deslocados da imagem enquanto a câmera se move. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-064 | 0.7.18-beta | Render | Os shaders ainda geram avisos X4000 de variável possivelmente não inicializada. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-065 | 0.7.18-beta | Render | No OpenGL, o bloom e a sombra de luz pontual ficam diferentes do Vulkan. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-066 | 0.7.18-beta | Render | Na GPU, o céu não entra no bloom, ao contrário do que acontece na CPU. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-067 | 0.7.16-beta | Light Prism e RT | A sombra de luz pontual fica incompleta quando o objeto está muito perto da luz. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-068 | 0.7.14-beta | Light Prism e RT | Em mundos grandes, o mapa de sombra pode cortar as sombras dos chunks de blocos. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-069 | 0.7.12-beta | Partículas | As partículas passaram a aparecer na frente de paredes que deveriam escondê-las. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-070 | 0.7.2-beta | Testes e build | O verificador de memória acusou um vazamento de 96 bytes em bibliotecas de terceiros, que continua. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+
+## 6. Corrigidos
+
+| Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
+|---|---|---|---|---|---|
 | BUG-279 | 2026-12-24 | Física | Um colisor com medida inválida (NaN) faz o corpo atravessar o chão sem nenhum aviso. | Corrigido | [Processo 039](../processos/039_BUGCOUT_NEWTOON_MESH_SPRITE.md) |
 | BUG-280 | 2026-12-24 | Light Prism e RT | Com Scene e Game abertas, o limite de luzes por região da tela nunca se ajusta. | Corrigido | [Processo 007](../processos/007_LIGHT_PRISM.md) |
-| BUG-288 | 2026-12-24 | Scripts e Narrative | Fora do MCP, a janela de script do objeto e o Play com script novo travam o editor por alguns segundos enquanto compilam. | Aberto | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
 | BUG-298 | 2026-12-24 | Cena e arquivos | Ao fechar o editor, se salvar a cena falhar, o aviso só aparece no log e o editor fecha. | Corrigido | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
 | BUG-299 | 2026-12-24 | Editor e UI | Falha ao gravar as configurações do editor não avisa ninguém. | Corrigido | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
 | BUG-300 | 2026-12-24 | Cena e arquivos | Renomear um arquivo perde as ligações de normal map, script, Animator, Rig, Canvas e das texturas dentro dos materiais. | Corrigido | [Processo 056](../processos/056_BUGCOUT_ASSETS_RENAME_DUPLICATE.md) |
@@ -106,14 +148,8 @@ python tools/docs/bugcout.py
 | BUG-325 | 2026-12-24 | Sprite Editor | Mudar colunas ou linhas apaga nomes, pivôs e colisores dos recortes, e as animações passam a apontar para outros quadros. | Corrigido | [Flow](../flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md) |
 | BUG-326 | 2026-12-24 | Editor | O botão "?" do Sprite Editor e do Mesh Editor não faz nada. | Corrigido | [Flow](../flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md) |
 | BUG-010 | 2026-12-24 | Testes e build | Um teste do autoteste estourava o limite de tempo quando três partes rodavam ao mesmo tempo. | Corrigido | [Processo 061](../processos/061_LEI36_BUG010_TESTES_ORFAOS.md) |
-| BUG-011 | 2026-12-24 | Render | No Bistro, com luz pontual no bar, o editor dá travadas ao andar e editar. | Aberto | [Plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) |
-| BUG-012 | 2026-12-24 | Render | A sombra por ray tracing das luzes pontuais sai clara ou escura demais, porque ignora a cor do material e tira no máximo 75% da luz. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
-| BUG-013 | 2026-12-24 | Render | Com mapas de sombra e sombra por raio ligados juntos, a sombra das luzes pontuais escurece duas vezes. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
-| BUG-014 | 2026-12-24 | Render | A sombra por raio ignora a opção de cada luz de não projetar sombra. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
-| BUG-015 | 2026-12-24 | Render | A sombra por raio considera só as 32 primeiras luzes, e não as mais importantes. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
 | BUG-017 | 2026-12-24 | Editor e UI | Um texto com {nome} dentro de entradas de inventário, lista ou menu do Canvas não mostra o valor da variável. | Corrigido | [Processo 040](../processos/040_FLOW_CANVAS_E_NARRATIVE_SCRIPTS.md) |
 | BUG-018 | 2026-12-24 | Scripts e Narrative | Um script preso em laço infinito obriga a fechar o editor. | Corrigido | `script_interrupt.hpp:1-58` (`EXCEPTION_SINGLE_STEP`) |
-| BUG-019 | 2026-12-24 | Scripts e Narrative | Objetos com o mesmo script dividem as variáveis static, e um altera a vida do outro. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
 | BUG-020 | 2026-12-24 | Scripts e Narrative | Com nomes repetidos, o comando do script no próprio objeto acerta outro objeto. | Corrigido | [Processo 042](../processos/042_FLOW_OBJETOS_SCRIPTS_E_COPIAS.md) |
 | BUG-021 | 2026-12-24 | Scripts e Narrative | Comando dado a um objeto criado no mesmo quadro é descartado. | Corrigido | [Processo 042](../processos/042_FLOW_OBJETOS_SCRIPTS_E_COPIAS.md) |
 | BUG-022 | 2026-12-24 | Scripts e Narrative | Buscar objeto por nome fica muito lento em cenas com muitos objetos. | Corrigido | `script_targets.hpp:28-43` (`ScriptNameIndex` O(1)) |
@@ -129,52 +165,16 @@ python tools/docs/bugcout.py
 | BUG-032 | 2026-12-24 | Scripts e Narrative | O clique de um botão do Canvas não chega ao script. | Corrigido | [Processo 040](../processos/040_FLOW_CANVAS_E_NARRATIVE_SCRIPTS.md) |
 | BUG-033 | 2026-12-24 | Scripts e Narrative | O evento emitido por um bloco do Narrative não chega ao script. | Corrigido | [Processo 040](../processos/040_FLOW_CANVAS_E_NARRATIVE_SCRIPTS.md) |
 | BUG-034 | 2026-12-23 | Editor e UI | No painel Cenas, os botões "Apagar", "Recarregar" e "Guardar" apareciam cortados na largura padrão. | Corrigido | [Processo 041](../processos/041_PAINTER_SCENES_E_ASSETS_ASSIGN.md) |
-| BUG-035 | 2026-12-23 | Light Prism e RT | Os modos de depuração "Irradiance" e "Probe State" mostravam só a posição das sondas, com cor fixa. | Aberto | [CHANGELOG](CHANGELOG.md) |
 | BUG-036 | 2026-12-23 | Editor e UI | No Mesh Editor, o UV Checker só acendia o botão, sem efeito. | Corrigido | [Processo 043](../processos/043_PAINTER_INSPECTOR_DROP_E_MESH_EDITOR.md) |
 | BUG-037 | 2026-12-23 | Editor e UI | No Mesh Editor, o pivô "Cursor 3D" era sempre a origem. | Corrigido | [Processo 043](../processos/043_PAINTER_INSPECTOR_DROP_E_MESH_EDITOR.md) |
-| BUG-038 | 2026-12-23 | Editor e UI | No Mesh Editor, o arrasto ficava lento em malhas acima de 40 mil triângulos. | Aberto | [CHANGELOG](CHANGELOG.md) |
-| BUG-039 | 2026-12-23 | Cena e arquivos | Uma textura que falhou ao carregar ficava ausente até reabrir o projeto (o vigia de arquivos ainda não a recarrega sozinho). | Parcial | [CHANGELOG](CHANGELOG.md) |
-| BUG-040 | 2026-12-23 | Light Prism e RT | Com ray tracing por hardware, a luz rebatida sai errada e diferente do modo por software, porque a direção da superfície é inventada (GI e reflexos). | Aberto | [Plano 08](../planos/08_PLANO_GI_LIGHTPRISM_V2.md) |
 | BUG-041 | 2026-12-23 | Física | Mudar a escala de um objeto por script não muda o colisor. | Corrigido | [Processo 060](../processos/060_BUGCOUT_FISICA_PLAY.md) |
 | BUG-042 | 2026-12-23 | Física | Objeto criado por cópia durante o jogo não tem corpo físico. | Corrigido | [Processo 060](../processos/060_BUGCOUT_FISICA_PLAY.md) |
 | BUG-043 | 2026-12-23 | Física | Os blocos de voxel não acompanham o movimento feito por script. | Corrigido | [Processo 060](../processos/060_BUGCOUT_FISICA_PLAY.md) |
 | BUG-044 | 2026-12-23 | Editor e UI | Desfazer o Apply Transform devolve a malha, mas não a posição, rotação e escala do objeto. | Corrigido | [Processo 043](../processos/043_PAINTER_INSPECTOR_DROP_E_MESH_EDITOR.md) |
 | BUG-045 | 2026-12-23 | Editor e UI | Se outro programa mudar a imagem enquanto há pintura guardada, salvar apaga essa mudança sem aviso. | Corrigido | [Plano 09](../planos/09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) |
 | BUG-046 | 2026-12-23 | Cena e arquivos | Animação: o pivô gravado em cada recorte é ignorado no Play e o personagem treme. | Corrigido | `sprite_play.hpp:58-78` (`framePivot` + `usePivot`) |
-| BUG-047 | 2026-12-23 | Exportação | Exportar o jogo trava a janela do editor. | Parcial | `export_panel.hpp:87` (`std::async`; falta barra/Cancelar) |
 | BUG-048 | 2026-12-23 | Exportação | O jogo exportado com scripts não roda em um PC sem Visual Studio. | Corrigido | `export.hpp:97` + `script_compiler.hpp:204` (`shippedScripts`) |
-| BUG-049 | 2026-12-14 | Render | Com o limite de FPS ligado, o tempo de quadro alternava entre 8 e 26 ms sob carga da placa de vídeo. | Parcial | [CHANGELOG](CHANGELOG.md) |
-| BUG-050 | 2026-12-13 | Light Prism e RT | O editor congelava por vários segundos ao compilar os shaders de ray tracing. | Parcial | [CHANGELOG](CHANGELOG.md) |
-| BUG-051 | 2026-12-13 | Testes e build | O teste de oclusão no Vulkan falhava de forma intermitente. | Aberto | [CHANGELOG](CHANGELOG.md) |
-| BUG-052 | 1.0.0 | Física | Cilindro, cone, cápsula e prismas ganhavam um colisor em forma de caixa. | Parcial | [CHANGELOG](CHANGELOG.md) |
-| BUG-053 | 1.0.0 | Editor e UI | Um pedaço de voxel sem malha não podia ser selecionado com o clique. | Parcial | [CHANGELOG](CHANGELOG.md) |
-| BUG-054 | 0.9-beta | Render | O D3D12 ainda precisa de uma janela oculta para não vazar memória de descritores, ao custo de cerca de 1,2 ms por quadro. | Parcial | [CHANGELOG](CHANGELOG.md) |
-| BUG-055 | 0.7.19-beta | Testes e build | O teste de ECS com muitas esferas derrubava o editor, e a causa não foi reproduzida nem confirmada. | Parcial | [CHANGELOG](CHANGELOG.md) |
-| BUG-056 | 0.7.18-beta | Light Prism e RT | Scene e Game apagavam o mapa de sombra uma da outra; na CPU foi corrigido, na GPU ele ainda é compartilhado. | Parcial | [CHANGELOG](CHANGELOG.md) |
-| BUG-057 | 2026-12-13 | Testes e build | O teste isolado da grade de sondas da Light Prism falhava. | Aberto | [Processo 007](../processos/007_LIGHT_PRISM.md) |
 | BUG-058 | 2026-12-13 | Testes e build | O teste isolado de dois níveis da Light Prism falhava. | Corrigido | [Processo 007](../processos/007_LIGHT_PRISM.md) |
-
-## 5. Antigos, a reconferir
-
-| Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
-|---|---|---|---|---|---|
-| BUG-059 | 2026-12-09 | Testes e build | O editor não compilava no preset sem a biblioteca gráfica Diligent. | Reconferir | [CHANGELOG](CHANGELOG.md) |
-| BUG-060 | antes da 1.0 | Render | Com Game e Scene abertas, a sombra era refeita a cada quadro porque o reaproveitamento nunca funcionava. | Reconferir | [CHANGELOG](CHANGELOG.md) |
-| BUG-061 | 0.7.19-beta | Render | O shader principal voltou a passar do limite de 8 buffers dinâmicos do Vulkan (usa 9). | Reconferir | [CHANGELOG](CHANGELOG.md) |
-| BUG-062 | 0.7.19-beta | Editor e UI | Campos de texto se apagavam sozinhos, e o problema ainda não foi reproduzido. | Reconferir | [CHANGELOG](CHANGELOG.md) |
-| BUG-063 | 0.7.18-beta | Render | Gizmos e sobreposições podem parecer deslocados da imagem enquanto a câmera se move. | Reconferir | [CHANGELOG](CHANGELOG.md) |
-| BUG-064 | 0.7.18-beta | Render | Os shaders ainda geram avisos X4000 de variável possivelmente não inicializada. | Reconferir | [CHANGELOG](CHANGELOG.md) |
-| BUG-065 | 0.7.18-beta | Render | No OpenGL, o bloom e a sombra de luz pontual ficam diferentes do Vulkan. | Reconferir | [CHANGELOG](CHANGELOG.md) |
-| BUG-066 | 0.7.18-beta | Render | Na GPU, o céu não entra no bloom, ao contrário do que acontece na CPU. | Reconferir | [CHANGELOG](CHANGELOG.md) |
-| BUG-067 | 0.7.16-beta | Light Prism e RT | A sombra de luz pontual fica incompleta quando o objeto está muito perto da luz. | Reconferir | [CHANGELOG](CHANGELOG.md) |
-| BUG-068 | 0.7.14-beta | Light Prism e RT | Em mundos grandes, o mapa de sombra pode cortar as sombras dos chunks de blocos. | Reconferir | [CHANGELOG](CHANGELOG.md) |
-| BUG-069 | 0.7.12-beta | Partículas | As partículas passaram a aparecer na frente de paredes que deveriam escondê-las. | Reconferir | [CHANGELOG](CHANGELOG.md) |
-| BUG-070 | 0.7.2-beta | Testes e build | O verificador de memória acusou um vazamento de 96 bytes em bibliotecas de terceiros, que continua. | Reconferir | [CHANGELOG](CHANGELOG.md) |
-
-## 6. Corrigidos
-
-| Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
-|---|---|---|---|---|---|
 | BUG-016 | 2026-12-24 | Editor e UI | O objeto selecionado fica 25% mais claro mesmo com o contorno de seleção desligado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-348 | 2026-12-26 | Editor e UI | Dropdown longo no Inspector ou Settings que se estende sobre outra janela fechava ao clicar na última opção. | Corrigido | [Processo 033](../processos/033_PAINTER_DROPDOWN_E_FULLSCREEN.md) |
 | BUG-349 | 2026-12-26 | Editor e UI | O botão Fullscreen iniciava o Play automaticamente em vez de armar tela cheia para o próximo Play. | Corrigido | [Processo 033](../processos/033_PAINTER_DROPDOWN_E_FULLSCREEN.md) |

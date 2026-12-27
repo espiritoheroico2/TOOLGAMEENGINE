@@ -20,16 +20,17 @@ void check(bool ok, const char* msg) {
 } // namespace
 
 int main() {
-  editor::view::ShapePainter painter;
+  editor::sui::TextAtlasSet text;
 #ifdef EDITOR_FONT_PATH
-  painter.initFont(EDITOR_FONT_PATH);
+  text.load(EDITOR_FONT_PATH, 1.0f);
 #endif
+  editor::view::ShapePainter painter{text};
   editor::view::ShapeList out;
   const editor::toolbar_row::Colors colors{
-      editor::view::rgba(40, 40, 45, 255),
-      editor::view::rgba(70, 110, 180, 255),
-      editor::view::rgba(235, 235, 240, 255),
-      editor::view::rgba(140, 140, 150, 255),
+      editor::view::Rgba(40, 40, 45, 255),
+      editor::view::Rgba(70, 110, 180, 255),
+      editor::view::Rgba(235, 235, 240, 255),
+      editor::view::Rgba(140, 140, 150, 255),
   };
 
   painter.setFontScale(1.0f);
@@ -41,7 +42,7 @@ int main() {
   check(b1.w > 0.f && b1.h == editor::toolbar_row::ToolbarRow::kButtonH, "ToolbarRow cria caixa valida para botao");
   check(b2.x > b1.x + b1.w, "separator avanca o cursor horizontal");
   check(row1.x() >= b2.x + b2.w, "cursor final acompanha o ultimo botao");
-  check(!out.empty(), "ShapeList recebe primitivas sem janela SDL");
+  check(!out.shapes().empty(), "ShapeList recebe primitivas sem janela SDL");
 
   painter.setFontScale(1.5f);
   const float w15 = painter.measure("Pivot", 12.f);

@@ -2,39 +2,39 @@
 
 Resumo executivo do que a teia mostra **hoje**. Maximo cerca de uma pagina. O Seeker reescreve o corpo a cada lote relevante; quem coordena confere.
 
-**Atualizado em:** 2026-12-27
-**Runtime da ultima passagem:** Gemini/Hydrogen (Medium)
+**Atualizado em:** 2026-12-27 (Varredura `SK-01`..`SK-25` + correcoes pre-build)
+**Runtime da ultima passagem:** Gemini/Seeker-1 e Seeker-2
 
 ## Estado em uma frase
 
-Teia com 8 areas visitadas (6 limpas, 2 com divida menor); `check_laws.py` zerado em Leis 15/32/36/136 (`pioras: 0`).
+Varredura sistematica `SK-01`..`SK-25` concluida em todo o repositorio (`VARREDURA_2026_12_27_A_D.md` e `VARREDURA_2026_12_27_E_G.md`); `check_laws.py` (`13: 5, 15: 0, 32: 0, 36: 0, 136: 0 | pioras: 0`), `check_include_cycles.py` (`589 arquivos, 0 ciclos`), `check_translations.py` (`0 sem traducao`), `check_mirror.py` (`24 espelhados, 0 divergentes`), `check_bindings.py` e `build_glsl.py --check` (`43 arquivos`) todos **exit 0**.
 
 ## Fios principais (hipoteses e provas)
 
-- **[prova]** `check_laws.py` passou com 0 pioras (`13: 5, 15: 0, 32: 0, 36: 0, 136: 0`) e `--self-test` 21/21 — `tools/leis/baseline.json` — 2026-12-27.
-- **[prova]** `IR-062-01` (`editor_view_sprite.cpp`, 26 funcoes, maior 62L) e `IR-061-01` (`selftest_light.cpp`, 948L, 22 funcoes, maior 79L) fechadas no Lote 003; `check_laws.py` com `pioras: 0` — 2026-12-27.
-- **[prova]** `IR-061-03` (`hrtf.cpp` maior 44L, `test_mixer.cpp` maior 68L) e `help_2d.hpp` (maior 74L) / `help_scripts.hpp` (maior 11L) zerados no Lote 004 — 2026-12-27.
-- **[prova]** `IR-044-02` corrigida via `canvasDrawOrder` (`apps/editor/view_overlays.hpp:271-308`) com teste `testWindowChildZOrder` (`apps/editor/tests/test_canvas_widgets.cpp:27-59`) e `check_laws.py` com `pioras: 0` — 2026-12-27.
-- **[hipotese]** Execucao real em runtime (`ctest`, `ToolEditor.exe --selftest`, `spriteui_tests.py`) nao foi rodada neste lote; validade binaria depende do ultimo build do Coordenador.
+- **[prova]** `SK-16` corrigido em `apps/editor/editor_scene_file.cpp:96`: `undoStack.rebase(st)` reaproveita o snapshot ja capturado, eliminando a 2a serializacao JSON completa no Stop.
+- **[prova]** `PN-01` (`object_factory.hpp/.cpp` + `TestUniqueEntityName`), `PN-02` (`out.textMiddle(hc, "?", ..., true)` em 5 janelas + fix de texto solto em `scene_view_panel.cpp:216`) e `PN-03` (`export_panel.hpp` + traducao `en/pt-BR/es`) aplicados em 27/12; `editor_hierarchy_model_tests` sem risco de `LNK2019` (`inline` no header).
+- **[prova]** `SK-04` (shaders Light Prism): os 24 espelhados em `assets/shaders/lightprism/` estao em paridade com `third_party/LightPrism/shaders/`. Os 3 extras em `Projeto Final/assets/shaders/lightprism/Common/` (`ClusterLighting.hlsli`, `PointShadow.hlsli`, `Shadow.hlsli`) tem adaptacoes da engine e foram preservados fora do espelho.
+- **[prova]** `SK-24` (Console/Pipe e MCP): **APTO** — Named Pipe local, CSPRNG 32 B (`BCryptGenRandom`), limites `console_proto.hpp:23-26`, confinamento e bloqueio de symlinks/reparse points em `mcp_files.hpp:136-145,270`.
+- **[prova]** `SK-19` (PrincipiaSound): mixer `render()` lock-free e allocation-free (`SpscRing`, `FlushDenormals`). Opus/AAC/AC-3/DTS/TrueHD/ALAC retornam `false` em `canDecode()` (`decoder.cpp:45-50`).
+- **[hipotese]** Build Release e `ctest` 199/199 em execucao pelo coordenador; resultados de runtime (`SK-06` RAM Vulkan, custo por veiculo `SK-17`, duracao exata de `tool_tests` `SK-25`) aguardam medicao.
 
-## Dividas em aberto (da teia)
+## Dividas criticas abertas (da varredura `SK-01`..`SK-25`)
 
-| Area | Irregularidade / lei | Desde | Gravidade |
-|------|----------------------|-------|-----------|
-| editor / Sprite Editor | `strip_` oculta em janela pequena (`sprite_editor_panel.hpp:308`) | 2026-12-27 | cheira mal |
-| testes / selftest / ctest | 2 arquivos de teste no baseline Lei 13 (`test_render.cpp`, `test_main.cpp`) | 2026-12-27 | cheira mal |
-| editor / Hierarchy e Canvas | `hierarchy_panel.cpp:331` (`onDown` 121L — aguarda `hierarchy_panel.hpp`) e `view_overlays.hpp` (3 funcoes > 80L) | 2026-12-27 | atrapalha |
-| audio / PrincipiaSound | `hrtf.cpp:80` (95L) e `test_mixer.cpp:69` (118L) > 80L (Lei 34) | 2026-12-27 | atrapalha |
+| Area | Irregularidade / prova | Desde | Gravidade |
+|------|------------------------|-------|-----------|
+| scripts / watchdog | `SK-23`: `.recovery` gravado com `std::ios::trunc` direto (nao atomico) em `script_watchdog.hpp:96-99` | 2026-12-27 | critica |
+| testes / CI | `SK-25`: zero workflows em `.github/`; `asan-msvc` herda `base` (`TOOL_WITH_EDITOR=OFF`); `test_script_objects.cpp` compila DLL real dentro de `tool_tests` | 2026-12-27 | alta |
+| RHI / Vulkan | `SK-05`: double-flush pre e pos-`Present` no Vulkan (`diligent_device.cpp:88,92`) trava piso do p99 (~8,9 ms); `DynamicHeapSize` padrao 64 MiB (`rhi.hpp:424`) | 2026-12-27 | alta |
+| Newtoon / fisica 3D | `SK-17`: `std::vector<Pt> localPts` alocado em loop paralelo (`newtoon_world_contacts.hpp:217-218`, Lei 25); determinismo cobre so caixas/esferas | 2026-12-27 | media |
+| assets / glTF / anim | `SK-22`: `gltf.hpp:10,268,458-459` ignora `animations`, `skins`, GLB embutido e `metallicRoughness`/`occlusion`; skinning 100% CPU (`rig.hpp:133`) | 2026-12-27 | media |
+| 2D / Plataforma2D | `SK-20`: typo `Heroi.tool.cpp:78` (`tecla(ctx,"Right","Right")` somado a `axis("moveX")`); 1o Play bloqueia ~50 s | 2026-12-27 | media |
+| monolitos (Lei 13) | `SK-09`: restam apenas 2 monolitos de producao (`gpu_renderer.hpp` 2.001L, `editor_state.hpp` 1.995L) + 3 de teste | 2026-12-27 | alta |
 
-## Pontos cegos prioritarios
+## Ultimo veredito
 
-Ver `TEIA.md`. Prioridade alinhada ao plano 28 e Lei 4: `core / handles`, `ecs`, `rhi / rhi_diligent`, `gpu_renderer` (2001L), `editor_state` (1995L), `Newtoon` (2D e 3D), `2D / Plataforma2D`.
-
-## Ultimo veredito de lote
-
-Lote 004 (2026-12-27): **APTO COM DIVIDA** (8.8/10 — `IR-061-03`, `help_2d.hpp` e `help_scripts.hpp` fechados; `audio / PrincipiaSound` promovida a `limpo`; `hierarchy_panel.cpp:331` bloqueado porque `hierarchy_panel.hpp` nao foi liberado na lista fechada).
+Varredura `SK-01`..`SK-25` (2026-12-27): **concluida (somente leitura)** + correcoes pontuais (`SK-16`, `PN-01`..`PN-03`, `scene_view_panel.cpp:216`).
 
 ## Proximos passos sugeridos (nao sao ordem)
 
-1. Lote de limpeza de Lei 34 para as 3 funcoes restantes em `editor_view_sprite.cpp` e fatiamento de `selftest_light.cpp`.
-2. Lote de auditoria em `core / handles` + `ecs` + `rhi / rhi_diligent` + `Newtoon` (pontos cegos de base).
+1. Confirmar build Release e `ctest` 199/199.
+2. Seguir ordem de prioridades revisada em `docs/planos/00_MASTER_INDICE_E_ROADMAP.md` (secao 2.1): fechar `017`/`018` + bugs P0/P1 + `SK-23`/`SK-25` -> `RenderGraph`/C++23 Etapa 1 -> Presente de Natal N1/N2 -> N3/N4 + Android APK.

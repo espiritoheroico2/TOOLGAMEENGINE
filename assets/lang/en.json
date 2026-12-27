@@ -48,6 +48,7 @@
     "Reverb wet mix": "Reverb wet mix",
     "Reverb room size (RT60 s)": "Reverb room size (RT60 s)",
     "Limiter protection": "Limiter protection",
-    "Debug: show sound sources": "Debug: show sound sources"
+    "Debug: show sound sources": "Debug: show sound sources",
+    "Choose a destination folder before exporting.": "Choose a destination folder before exporting."
   }
 }

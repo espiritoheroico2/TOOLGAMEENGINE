@@ -1,14 +1,51 @@
 #pragma once
 
 // Fabrica de objetos da cena (Passo 1b do Processo 017): sem estado proprio, recebe a cena e o projeto.
+#include "components.hpp"
 #include "tool/scene/scene.hpp"
 
+#include <cctype>
+#include <cstdio>
 #include <string>
+#include <string_view>
 
 namespace editor {
 
 class Project;
 struct Editor;
+
+// Remove sufixo numerico final "(N)" para que duplicar "Cube(1)" gere "Cube(2)" e nao "Cube(1)(1)".
+inline std::string_view stripNumericSuffix(std::string_view s) {
+  if (s.size() < 4 || s.back() != ')') return s;
+  const std::size_t open = s.rfind('(');
+  if (open == std::string_view::npos || open == 0 || open + 2 >= s.size()) return s;
+  for (std::size_t i = open + 1; i + 1 < s.size(); ++i) {
+    if (!std::isdigit(static_cast<unsigned char>(s[i]))) return s;
+  }
+  return s.substr(0, open);
+}
+
+// Gera nome unico na cena: "Cube", "Cube(1)", "Cube(2)"... respeitando o limite de Name::text.
+inline std::string uniqueEntityName(const tool::World& w, std::string_view desired) {
+  constexpr std::size_t kMaxLen = sizeof(Name::text) - 1;
+  auto taken = [&](std::string_view candidate) {
+    bool found = false;
+    w.eachRead<Name>([&](tool::Entity, const Name& n) {
+      if (!found && candidate == n.text) found = true;
+    });
+    return found;
+  };
+  const std::string initial(desired.substr(0, kMaxLen));
+  if (!taken(initial)) return initial;
+  const std::string_view base = stripNumericSuffix(desired);
+  for (int i = 1; i < 100000; ++i) {
+    const std::string suffix = "(" + std::to_string(i) + ")";
+    const std::size_t keep = suffix.size() < kMaxLen ? (kMaxLen - suffix.size()) : 0;
+    const std::string candidate = std::string(base.substr(0, keep)) + suffix;
+    if (!taken(candidate)) return candidate;
+  }
+  return initial;
+}
 
 struct ObjectFactory {
   static tool::Entity make(tool::Scene& scene, const char* name, bool withTransform = true);

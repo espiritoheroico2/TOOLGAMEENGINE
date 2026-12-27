@@ -93,7 +93,7 @@ bool Editor::restoreState(const UndoState& st) {
   const auto ents = loadAllEntities(scene, *j);
   if (st.selected >= 0 && static_cast<size_t>(st.selected) < ents.size()) selected = ents[static_cast<size_t>(st.selected)];
   interactingPrev = false;
-  undoStack.rebase(captureState());
+  undoStack.rebase(st);   // reaproveita o snapshot ja capturado (evita 2a serializacao JSON inteira no Stop)
   requestViews();
   return true;
 }
