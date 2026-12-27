@@ -97,7 +97,7 @@ float4 SsrMain(VSOut i) : SV_Target {
   float metal = float((zb >> 4u) & 3u) / 3.0;
   // Fresnel de Schlick com F0 de dieletrico (0.04) ou de metal (1.0). Sem albedo no GBuf, o metal reflete tudo.
   float F0 = lerp(0.04, 1.0, metal);
-  float fresnel = F0 + (1.0 - F0) * pow(1.0 - NdotV, 5.0);
+  float fresnel = F0 + (1.0 - F0) * pow(saturate(1.0 - NdotV), 5.0);
   // Superficie rugosa espalha a luz: o reflexo some suavemente acima de RoughCutoff para evitar ruido em paredes foscas.
   float span = max(0.05, RoughCutoff - 0.15);
   float glossy = 1.0 - SmoothStep01((rough - 0.15) / span);

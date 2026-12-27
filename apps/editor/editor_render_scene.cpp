@@ -670,7 +670,7 @@ struct RenderSceneCtx {
     ed.fallbackToCpu("Software (CPU) - " + ed.gpu.lastError());
     return false;
   }
-  if (ctx.shadows) { ed.shadowSigs.recordGpu(ctx.sigNow); if (ed.gpu.shadowPassSkipped()) ++ed.prof.counters.shadowReused; }
+  if (ctx.shadows) { ed.shadowSigs.recordGpu(ctx.vi, ctx.sigNow); if (ed.gpu.shadowPassSkipped()) ++ed.prof.counters.shadowReused; }
   if (ctx.depthGrid) {
     for (std::size_t i = 0; i < editor::game_grid::kBatchCount; ++i) {
       const tool::Mesh& mesh = ctx.depthGrid->MeshAt(i);

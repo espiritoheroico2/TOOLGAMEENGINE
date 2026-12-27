@@ -28,6 +28,23 @@ void testCodegenArity(int& run, int& failed) {
   chk(tr.cppSource.find("ctx->setPosition(ctx->host,") != std::string::npos);
   chk(tr.cppSource.find("ctx->sendEvent(ctx->host,") != std::string::npos);
   chk(tr.cppSource.find("ctx->destroyObject(ctx->host,") != std::string::npos);
+
+  // Regressao CB-NAR-01/02/03: escape de type/id/graphName e desambiguacao de variaveis colidentes.
+  const std::string badGraph = R"({"variables":{"hp!":10,"hp?":20},"nodes":[
+    {"id":"st\n//x","type":"start"},
+    {"id":"nd","type":"bad\"type\n"}
+  ],"links":[{"from":"st\n//x","to":"nd"}]})";
+  const auto badJson = tool::Json::parse(badGraph);
+  chk(badJson.has_value());
+  if (badJson) {
+    const auto r = editor::narrative_code::transpile(*badJson, "Grafo\nQuebra");
+    chk(r.ok);
+    chk(r.cppSource.find("v_hp =") != std::string::npos);
+    chk(r.cppSource.find("v_hp_2 =") != std::string::npos);
+    chk(r.cppSource.find("bad\\\"type\\n") != std::string::npos);
+    chk(r.cppSource.find("Grafo Quebra") != std::string::npos);
+    chk(r.cppSource.find("// [node: st //x") != std::string::npos);
+  }
 }
 
 } // namespace

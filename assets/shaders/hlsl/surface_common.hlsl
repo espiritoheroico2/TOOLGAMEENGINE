@@ -18,7 +18,7 @@ float3 ToolEvalGlossyClearcoat(float3 N, float3 V, float3 L, float3 lightColor) 
   float a2 = a * a;
   float denom = (NoH * NoH) * (a2 - 1.0) + 1.0;
   float D = a2 / max(3.14159265 * denom * denom, 1e-5);
-  float F = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);
+  float F = 0.04 + 0.96 * pow(saturate(1.0 - NoV), 5.0);
   return lightColor * (D * F * 0.25) * NoL;
 }
 
@@ -38,7 +38,7 @@ float3 ToolEvalReflectiveEnv(float3 N, float3 V, float3 albedo, float rough) {
 
 // 4 = Hologram / Fresnel Rim: borda luminosa + scanlines no espaco de mundo
 float3 ToolEvalHologram(float3 N, float3 V, float3 worldPos, float3 baseCol) {
-  float rim = pow(1.0 - saturate(dot(N, V)), 2.5);
+  float rim = pow(saturate(1.0 - saturate(dot(N, V))), 2.5);
   float scan = 0.72 + 0.28 * sin(worldPos.y * 24.0);
   return baseCol * (0.35 + rim * 2.6) * scan;
 }

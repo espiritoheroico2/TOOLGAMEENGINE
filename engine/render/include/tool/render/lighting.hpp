@@ -562,7 +562,9 @@ private:
       const Light& l = *cand[i];
       ShadowLight sl;
       sl.source = static_cast<u32>(&l - lights.data());
-      sl.type = l.type; sl.position = l.position; sl.range = std::max(0.05f, l.range); sl.nearZ = 0.05f;
+      sl.type = l.type; sl.position = l.position; sl.range = std::max(0.05f, l.range);
+      // BUG-067: nearZ proporcional ao alcance para nao recortar geometria proxima em luzes curtas.
+      sl.nearZ = std::clamp(sl.range * 0.005f, 0.01f, 0.05f);
       if (l.type == LightType::Point) {
         sl.faces = 6;
         for (u32 f = 0; f < 6; ++f)

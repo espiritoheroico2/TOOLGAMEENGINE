@@ -9,22 +9,30 @@
 namespace editor {
 
 struct ShadowSignatures {
-  std::uint64_t gpu = 0;
-  bool gpuValid = false;
+  std::array<std::uint64_t, 2> gpu{0, 0};
+  std::array<bool, 2> gpuValid{false, false};
   std::array<std::uint64_t, 2> cpu{0, 0};
   std::array<bool, 2> cpuValid{false, false};
   std::array<std::uint64_t, 2> pointCpu{0, 0};
   std::array<bool, 2> pointCpuValid{false, false};
 
-  void invalidateGpu() noexcept { gpuValid = false; }
+  void invalidateGpu() noexcept { gpuValid = {false, false}; }
 
   void invalidateView(int vi) noexcept {
-    gpuValid = false;
-    if (vi >= 0 && vi < 2) cpuValid[static_cast<std::size_t>(vi)] = false;
+    if (vi < 0 || vi >= 2) return;
+    const std::size_t i = static_cast<std::size_t>(vi);
+    gpuValid[i] = false;
+    cpuValid[i] = false;
   }
 
   void invalidatePoint(int vi) noexcept {
     if (vi >= 0 && vi < 2) pointCpuValid[static_cast<std::size_t>(vi)] = false;
+  }
+
+  bool matchesGpu(int vi, std::uint64_t sig) const noexcept {
+    if (vi < 0 || vi >= 2) return false;
+    const std::size_t i = static_cast<std::size_t>(vi);
+    return gpuValid[i] && gpu[i] == sig;
   }
 
   bool matchesCpu(int vi, std::uint64_t sig) const noexcept {
@@ -47,9 +55,11 @@ struct ShadowSignatures {
     return dx * dx + dy * dy + dz * dz <= reach * reach;
   }
 
-  void recordGpu(std::uint64_t sig) noexcept {
-    gpu = sig;
-    gpuValid = true;
+  void recordGpu(int vi, std::uint64_t sig) noexcept {
+    if (vi < 0 || vi >= 2) return;
+    const std::size_t i = static_cast<std::size_t>(vi);
+    gpu[i] = sig;
+    gpuValid[i] = true;
   }
 
   void recordCpu(int vi, std::uint64_t sig) noexcept {

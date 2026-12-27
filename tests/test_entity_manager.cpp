@@ -386,3 +386,26 @@ TEST(proxy_reflection_bits_keep_sprite_options) {
   CHECK(((v >> tool::render::kProxyReflShift) & 3u) == 0u);
   CHECK((v & tool::render::kProxyTexAlphaBit) != 0u);
 }
+
+TEST(em_rejects_singular_matrix_and_cleans_moved_list) {
+  Mat4 zeroScale = Mat4::identity();
+  zeroScale.m[0][0] = 0.f;
+  CHECK(!tool::render::isAffineFinite(zeroScale));
+  CHECK(tool::render::isAffineFinite(Mat4::identity()));
+
+  EntityManager em;
+  em.setMotionTracking(true);
+  Mesh cube = makeCube();
+  const EmMeshId mesh = em.registerMesh(cube, false);
+  int tex = 1;
+  EmMaterialKey mk; mk.albedo = &tex;
+  const EmMaterialId mat = em.registerMaterial(mk);
+  const ProxyHandle a = em.add(descAt(mesh, mat, 0.f, 1u));
+  const ProxyHandle b = em.add(descAt(mesh, mat, 2.f, 2u));
+  em.advanceMotion();
+  CHECK(em.setWorld(a, Mat4::translation({5.f, 0.f, 0.f})));
+  CHECK(em.movedList().size() == 1);
+  CHECK(em.remove(a));
+  CHECK(em.alive(b) && em.movedList().empty());
+  CHECK(!em.movedThisFrame(em.denseIndex(b)));
+}

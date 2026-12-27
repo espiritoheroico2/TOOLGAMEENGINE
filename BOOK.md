@@ -9,6 +9,12 @@
 ---
 
 ## Pistas de Contexto Atuais (Breadcrumbs)
+- **Escopo Ativo (2026-12-27 — Ondas 1 e 2: 31 Bugs Corrigidos + Suíte `check_engine_invariants.py`):**
+  - **31 bugs fechados (`BUG-356`..`BUG-383` + `BUG-056`, `BUG-060`, `BUG-067`):**
+    - **2 P0:** `BUG-373` (UAF em `em_sync.cpp`) e `BUG-379` (normal falsa remanescente em `rt_refl.hlsl:179,238`, substituída por `RtHitNormalWorld` com `BvhVerts` em `t6` e transposta inversa; `BUG-383`).
+    - **Light Prism / Shaders:** `BUG-380` (stack buffer overflow evitado em `ddgi_pass.cpp:217-218`), `BUG-381` (`pow(saturate(1.0 - ...))` em **11 shaders** HLSL + 43 `.430.glsl` regenerados), `BUG-382` (guardas em `engine_point_shadow.hlsli`).
+    - **Sombras / Editor / Shader Graph / Sprite / Undo:** `BUG-056`/`060` (`gpu[2]` por vista em `shadow_signatures.hpp`), `BUG-067` (`nearZ` proporcional em `lighting.hpp:565`), `CB-B01`..`B07` (`shader_graph.hpp`, `shader_bake.hpp`, `editor_view_sprite.cpp`, `editor_scene_file.cpp`).
+  - **Nova suíte automatizada em Python:** `tools/tests/check_engine_invariants.py` (**7/7 invariantes OK em `< 1 s`**). Todos os verificadores (`build_glsl.py --check`, `check_bindings.py`, `check_mirror.py`, `check_laws.py` = `13: 2, pioras: 0`) em `exit 0`.
 - **Escopo Ativo (2026-12-27 — Fase 1 ZERO Monólitos, C++23 nos Alvos Próprios da MGE e Bugs P0 Zerados):**
   - **C++23 adotado nos alvos próprios da MGE (`TOOL_CXX23`, `stdcpp23` validado no MSVC `14.51` — Processo `070`, Plano `32`):** terceiros preservados isolados em C++17/20 (`DiligentCore`, `LightPrism`, `SDL3`, `glslang`, `SPIRV-Tools`). Etapas 2 e 3 entregues em `engine/core/include/tool/core/cpp23_compat.hpp`: `FlatMap`/`FlatSet` (`motion_vectors.hpp`, `mesh_simplify.hpp`, `events.hpp`), `Expected` (`inflate.hpp`), `MoveOnlyFn` (`parallel.hpp`), `byteswap` (`sha256.hpp`), `toUnderlying` (`frame_graph.hpp`, `render_stats.hpp`), `[[assume]]`/`unreachable` e `captureStacktrace()` (`!defined(__ANDROID__)`), cobertos por `tests/test_cpp23_primitives.cpp`.
   - **Fase 1 concluída — ZERO monólitos de produção:** `gpu_renderer.hpp` **`1.133L`** e `editor_state.hpp` **`1.193L`** (Processos `017` e `018` arquivados em `docs/finalizados/`), `tests/test_render.cpp` dividido (`745L` + `test_render_lighting.cpp` `685L`), **`check_laws.py`: `13: 2, 15: 0, 32: 0, 36: 0, 136: 0 | pioras: 0`** (restam apenas 2 testes em `third_party/SpriteUi/tests/`). `pass_snapshot_test` **`max 0`** em Vulkan, D3D12 e OpenGL.

@@ -2,12 +2,12 @@
 
 Resumo executivo do que a teia mostra **hoje**. Maximo cerca de uma pagina. O Seeker reescreve o corpo a cada lote relevante; quem coordena confere.
 
-**Atualizado em:** 2026-12-27 (Varredura `SK-01`..`SK-25` + correcoes pre-build)
+**Atualizado em:** 2026-12-27 (Ondas 1 e 2 + Processos `017`/`018`/`070` C++23 + `check_engine_invariants.py`)
 **Runtime da ultima passagem:** Gemini/Seeker-1 e Seeker-2
 
 ## Estado em uma frase
 
-Varredura sistematica `SK-01`..`SK-25` concluida em todo o repositorio (`VARREDURA_2026_12_27_A_D.md` e `VARREDURA_2026_12_27_E_G.md`); `check_laws.py` (`13: 5, 15: 0, 32: 0, 36: 0, 136: 0 | pioras: 0`), `check_include_cycles.py` (`589 arquivos, 0 ciclos`), `check_translations.py` (`0 sem traducao`), `check_mirror.py` (`24 espelhados, 0 divergentes`), `check_bindings.py` e `build_glsl.py --check` (`43 arquivos`) todos **exit 0**.
+**0 pontos cegos** na Teia e **0 monólitos de produção** na Lei 13 (`check_laws.py`: `13: 2, 15: 0, 32: 0, 36: 0, 136: 0 | pioras: 0`); `gpu_renderer.hpp` caiu para `1.133L`, `TOOL_CXX23` Etapas 0–3 concluídas (`cpp23_compat.hpp`), Ondas 1 e 2 corrigiram 31 bugs (`BUG-356`..`BUG-383`) e a nova suíte `tools/tests/check_engine_invariants.py` (7 invariantes) está ativa.
 
 ## Fios principais (hipoteses e provas)
 
@@ -28,7 +28,9 @@ Varredura sistematica `SK-01`..`SK-25` concluida em todo o repositorio (`VARREDU
 | Newtoon / fisica 3D | `SK-17`: `std::vector<Pt> localPts` alocado em loop paralelo (`newtoon_world_contacts.hpp:217-218`, Lei 25); determinismo cobre so caixas/esferas | 2026-12-27 | media |
 | assets / glTF / anim | `SK-22`: `gltf.hpp:10,268,458-459` ignora `animations`, `skins`, GLB embutido e `metallicRoughness`/`occlusion`; skinning 100% CPU (`rig.hpp:133`) | 2026-12-27 | media |
 | 2D / Plataforma2D | `SK-20`: typo `Heroi.tool.cpp:78` (`tecla(ctx,"Right","Right")` somado a `axis("moveX")`); 1o Play bloqueia ~50 s | 2026-12-27 | media |
-| monolitos (Lei 13) | `SK-09`: restam apenas 2 monolitos de producao (`gpu_renderer.hpp` 2.001L, `editor_state.hpp` 1.995L) + 3 de teste | 2026-12-27 | alta |
+| Narrative / particles | Fechados nas Ondas 1 e 2 (`CACA_BUGS_2026_12_27_A.md` e `CACA_BUGS_ECS_EM_2026_12_27.md`) — **0 pontos cegos** | 2026-12-27 | validando |
+| testes / invariantes | Nova suíte `tools/tests/check_engine_invariants.py` (7 invariantes automáticas) ativa | 2026-12-27 | limpo |
+| monolitos (Lei 13) | `gpu_renderer.hpp` (`1.133L`) e `editor_state.hpp` saíram da Lei 13 (`13: 2`, apenas testes!) | 2026-12-27 | limpo |
 
 ## Ultimo veredito
 

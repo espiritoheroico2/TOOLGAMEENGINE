@@ -80,7 +80,12 @@ inline bool isAffineFinite(const Mat4& m) {
   float sum = 0.f;
   for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) sum += m.m[c][r];
   if (!std::isfinite(sum)) return false;
-  return std::abs(m.m[0][3]) <= 1e-5f && std::abs(m.m[1][3]) <= 1e-5f && std::abs(m.m[2][3]) <= 1e-5f && std::abs(m.m[3][3] - 1.f) <= 1e-5f;
+  if (!(std::abs(m.m[0][3]) <= 1e-5f && std::abs(m.m[1][3]) <= 1e-5f && std::abs(m.m[2][3]) <= 1e-5f && std::abs(m.m[3][3] - 1.f) <= 1e-5f)) return false;
+  for (int c = 0; c < 3; ++c) {
+    const float lenSq = m.m[c][0] * m.m[c][0] + m.m[c][1] * m.m[c][1] + m.m[c][2] * m.m[c][2];
+    if (!(lenSq > 1e-12f)) return false;
+  }
+  return true;
 }
 
 // Empacota forca do normal map (0..2) e alpha cutoff (0..1) em UM float exato (24 bits): forcaQ*1024 + cutoffQ, cada metade 0..1023.
@@ -393,10 +398,13 @@ public:
       slotDense_[slotOf_[d]] = d;
       dirty_[d] = 0;                  // a marca antiga pertencia ao removido
       markDirty(d, kDirtyFull);       // o movido ocupa um indice novo na GPU
-      if (motion_) {                  // a memoria de movimento acompanha o proxy que mudou de indice
+      if (motion_) {                  // a memoria de movimento acompanha o proxy que mudou de indice sem manter entrada velha de d/last
+        movedList_.erase(std::remove_if(movedList_.begin(), movedList_.end(), [d, last](u32 idx) { return idx == d || idx == last; }), movedList_.end());
         prevWorld_[d] = prevWorld_[last]; movedAt_[d] = movedAt_[last];
         if (movedAt_[d] == motionTick_) movedList_.push_back(d);
       }
+    } else if (motion_) {
+      movedList_.erase(std::remove(movedList_.begin(), movedList_.end(), d), movedList_.end());
     }
     world_.pop_back(); params_.pop_back(); mesh_.pop_back(); mat_.pop_back(); group_.pop_back();
     flags_.pop_back(); owner_.pop_back(); slotOf_.pop_back(); dirty_.pop_back();   // entradas velhas na lista de sujos sao ignoradas em takeUpdates

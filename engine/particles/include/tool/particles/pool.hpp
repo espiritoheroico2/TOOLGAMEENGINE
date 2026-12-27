@@ -43,14 +43,14 @@ struct Chunk {
   }
   // Remove a particula `i` trocando-a pela ultima viva. Nao mexe nos contadores do pool.
   void removeAt(u32 i) { if (i + 1 != count) copy(i, count - 1); --count; }
-  // Remove todas as particulas com idade >= vida (laco de compactacao). Devolve quantas saiu.
+  // Remove todas as particulas com !(idade < vida) (inclui NaN, evitando slot zumbi). Devolve quantas sairam.
   u32 compactDead() {
     u32 dead = 0;
-    for (u32 i = 0; i < count; ++i) dead += (age[i] >= life[i]) ? 1u : 0u;   // pre-contagem vetorizavel: sem mortas, sai logo
+    for (u32 i = 0; i < count; ++i) dead += !(age[i] < life[i]) ? 1u : 0u;   // pre-contagem vetorizavel: sem mortas, sai logo
     if (dead == 0) return 0;
     u32 i = 0;
     while (i < count) {
-      if (age[i] >= life[i]) removeAt(i);   // a ultima viva ocupa o lugar e e reavaliada
+      if (!(age[i] < life[i])) removeAt(i);   // a ultima viva ocupa o lugar e e reavaliada
       else ++i;
     }
     return dead;

@@ -455,12 +455,12 @@ float4 PSMain(VSOut i) : SV_Target {
     float3 sunL = Globals.hasSun != 0u ? -SunLight.direction : normalize(float3(0.4, 0.8, 0.3));
     float3 sunC = Globals.hasSun != 0u ? SunLight.color * SunLight.intensity : float3(1.0, 1.0, 1.0);
     float3 coatSpec = ToolEvalGlossyClearcoat(N, s.V, sunL, sunC);
-    float fresnelCoat = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);
+    float fresnelCoat = 0.04 + 0.96 * pow(saturate(1.0 - NoV), 5.0);
     float3 coatEnv = ToolEvalReflectiveEnv(N, s.V, float3(1.0, 1.0, 1.0), 0.06) * fresnelCoat * 0.55;
     color += (coatSpec + coatEnv) * clearcoat;
   }
   if (transmission > 0.004f) {
-    float fresnelGlass = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);
+    float fresnelGlass = 0.04 + 0.96 * pow(saturate(1.0 - NoV), 5.0);
     float3 glassEnv = ToolEvalReflectiveEnv(N, s.V, lerp(albedo, float3(1.0, 1.0, 1.0), fresnelGlass), max(s.roughness * 0.5, 0.04));
     color = lerp(color, glassEnv * 0.85 + color * 0.35, transmission);
     outAlpha = lerp(outAlpha, clamp(fresnelGlass * 0.85 + 0.14, 0.14, 0.96), transmission);

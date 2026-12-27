@@ -4,7 +4,9 @@
 // Ids de malha, material e textura sao gravados como numero; kNone vira -1. A semente (u64) vai como string decimal,
 // para nao perder bits acima de 2^53 (double).
 #pragma once
+#include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -184,7 +186,8 @@ inline Json toJson(const SpawnDesc& s) {
 inline SpawnDesc spawnFromJson(const Json& j) {
   SpawnDesc s;
   s.rate = static_cast<f32>(num(j, "rate", s.rate));
-  s.maxParticles = static_cast<u32>(num(j, "max_particles", s.maxParticles));
+  const double rawMax = num(j, "max_particles", s.maxParticles);
+  s.maxParticles = std::isfinite(rawMax) ? static_cast<u32>(std::clamp(rawMax, 0.0, 10000000.0)) : s.maxParticles;
   s.shape = shapeFrom(str(j, "shape", "point"));
   s.radius = static_cast<f32>(num(j, "radius", s.radius));
   s.boxHalf = vec3(j, "box_half", s.boxHalf);
@@ -254,7 +257,10 @@ inline Material materialFromJson(const Json& j) {
   m.name = str(j, "name", m.name);
   const Json& c = j["color"];
   if (c.isArray() && c.items().size() == 4) {
-    for (u32 i = 0; i < 4; ++i) m.color[i] = static_cast<f32>(c.items()[i].asNumber(m.color[i]));
+    for (u32 i = 0; i < 4; ++i) {
+      const double v = c.items()[i].asNumber(m.color[i]);
+      m.color[i] = std::isfinite(v) ? static_cast<f32>(v) : m.color[i];
+    }
   }
   m.alpha = static_cast<f32>(num(j, "alpha", m.alpha));
   m.textureSlot = id(j, "texture", m.textureSlot);

@@ -410,7 +410,7 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
     const float3 V = normalize(eye.xyz - P);
     const float NdotV = saturate(dot(N, V));
     const float F0 = lerp(0.04, 1.0, metal);
-    const float fresnel = F0 + (1.0 - F0) * pow(1.0 - NdotV, 5.0);
+    const float fresnel = F0 + (1.0 - F0) * pow(saturate(1.0 - NdotV), 5.0);
     const float span = max(0.05, sizeParams.z - 0.15);
     const float glossy = 1.0 - SmoothStep01((rough - 0.15) / span);
     const float weight = fresnel * glossy * skyColor.w;

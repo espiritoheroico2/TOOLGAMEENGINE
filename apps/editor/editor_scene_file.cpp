@@ -89,9 +89,11 @@ bool Editor::restoreState(const UndoState& st) {
     tool::debug().report("TOOL-E018", tool::Severity::Error, "undo or Stop: the saved copy of the scene is not valid (" + std::to_string(st.data.size()) + " bytes)");
     return false;
   }
-  motionTeleport(); clearScene(scene, true); selected = {};   // (true = mantem a cidade WB) undo/redo/Stop: a cena volta de um salto
+  boundsCache_.clear();
+  motionTeleport(); clearScene(scene, true); selected = {}; isolatedRoot = {};   // (true = mantem a cidade WB) undo/redo/Stop: a cena volta de um salto
   const auto ents = loadAllEntities(scene, *j);
   if (st.selected >= 0 && static_cast<size_t>(st.selected) < ents.size()) selected = ents[static_cast<size_t>(st.selected)];
+  emReset();
   interactingPrev = false;
   undoStack.rebase(st);   // reaproveita o snapshot ja capturado (evita 2a serializacao JSON inteira no Stop)
   requestViews();

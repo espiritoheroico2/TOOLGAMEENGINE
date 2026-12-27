@@ -487,7 +487,7 @@ void GpuRenderer::startRtWarm() {
     addCompute("sunvis.hlsl", "SunVisCS", "sunvis.cs", true, std::move(svp));
     addShader("sunvis_copy.hlsl", rhi::ShaderStage::Pixel, "SunVisCopyPS", "sunvis.copy.ps", false);
     rhi::PipelineDesc rrp; rrp.name = "rt_refl";
-    rrp.uniformNames = {"RtReflCB"}; rrp.textureNames = {"GBuf", "Src"}; rrp.storageNames = {"RtInst", "RtLights", "LpEm"};
+    rrp.uniformNames = {"RtReflCB"}; rrp.textureNames = {"GBuf", "Src"}; rrp.storageNames = {"RtInst", "RtLights", "LpEm", "BvhVerts"};
     rrp.storageRWNames = {"RtReflOut"}; rrp.accelNames = {"SceneTlas"};
     addCompute("rt_refl.hlsl", "RtReflCS", "rt_refl.cs", true, std::move(rrp));
   }
@@ -550,7 +550,7 @@ void GpuRenderer::buildRtReflPipeline(rhi::IDevice& dev, const std::string& hlsl
     pipes_.rtReflCs = dev.createShader(rrs);
     if (!pipes_.rtReflCs.isNull()) {
       rhi::PipelineDesc rrp; rrp.cs = pipes_.rtReflCs; rrp.name = "rt_refl";
-      rrp.uniformNames = {"RtReflCB"}; rrp.textureNames = {"GBuf", "Src"}; rrp.storageNames = {"RtInst", "RtLights", "LpEm"};
+      rrp.uniformNames = {"RtReflCB"}; rrp.textureNames = {"GBuf", "Src"}; rrp.storageNames = {"RtInst", "RtLights", "LpEm", "BvhVerts"};
       rrp.storageRWNames = {"RtReflOut"}; rrp.accelNames = {"SceneTlas"};
       pipes_.rtReflPipe = dev.createPipeline(rrp);
     }

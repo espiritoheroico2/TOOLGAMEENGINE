@@ -509,7 +509,11 @@ void GpuRenderer::dispatchRtPass(const Mat4& view, rhi::TextureId srcTex, rhi::T
   } else {
     cl->setPipeline(pipes_.rtReflPipe); cl->setUniform(0, pipes_.rtReflCb);
     cl->setTexture(0, gbuf_); cl->setTexture(1, srcTex);
-    cl->setStorage(0, rtInstBuf_); cl->setStorage(1, rtLightsBuf_); cl->setStorage(2, lpEmBuf_);
+    if (lpBvhVerts_.isNull()) {
+      if (!ensureBuffer(lpBvhVerts_, lpBvhVertsCap_, 1, sizeof(f32) * 4)) return;
+      const f32 zero4[4]{0.f, 0.f, 0.f, 0.f}; dev_->updateBuffer(lpBvhVerts_, zero4, sizeof zero4);
+    }
+    cl->setStorage(0, rtInstBuf_); cl->setStorage(1, rtLightsBuf_); cl->setStorage(2, lpEmBuf_); cl->setStorage(3, lpBvhVerts_);
     cl->setStorageRW(0, rtReflBuf_); cl->setAccel(0, tlas_);
   }
   cl->dispatch((rtW + 7u) / 8u, (rtH + 7u) / 8u, 1);

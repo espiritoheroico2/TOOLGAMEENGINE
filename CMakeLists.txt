@@ -48,6 +48,9 @@ if(TOOL_PYTHON)
   # Leis que uma maquina confere (docs/140_LEIS_DE_ENGENHARIA.md); a divida antiga so pode diminuir.
   add_test(NAME Laws.Check COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/leis/check_laws.py)
   add_test(NAME Laws.SelfTest COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/leis/check_laws.py --self-test)
+  # Invariantes rapidos em Python (sem build C++): camadas, shader RT/HLSL, CMake terceiros e links de governanca.
+  add_test(NAME Engine.PythonInvariants COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/tests/check_engine_invariants.py)
+  add_test(NAME Engine.PythonInvariantsSelfTest COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/tests/check_engine_invariants.py --self-test)
 endif()
 add_compile_definitions(TOOL_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_compile_definitions(TOOL_DYNAMIC_HEAP_MB=${TOOL_DYNAMIC_HEAP_MB})

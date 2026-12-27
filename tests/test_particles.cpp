@@ -1,5 +1,6 @@
 // Testes do nucleo CPU de particulas (pool, emissor, modulos, determinismo, paralelismo).
 #include <cmath>
+#include <limits>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -385,6 +386,16 @@ TEST(particles_json_v2) {
 
 // ---- P-B: presets, ida e volta do JSON, taxa de amostragem da turbulencia, soft particles e ordenacao de quads ----
 TEST(particles_presets_load_and_roundtrip) {
+  {
+    // Regressao CB-PAR-01: NaN em age ou life deve ser removido por compactDead() (sem slot zumbi).
+    Chunk ch;
+    ch.count = 3;
+    ch.age[0] = std::numeric_limits<f32>::quiet_NaN(); ch.life[0] = 1.0f;
+    ch.age[1] = 0.2f; ch.life[1] = 1.0f;
+    ch.age[2] = 0.1f; ch.life[2] = std::numeric_limits<f32>::quiet_NaN();
+    const u32 removed = ch.compactDead();
+    CHECK(removed == 2 && ch.count == 1 && ch.age[0] == 0.2f);
+  }
   for (const char* name : kPresetNames) {
     auto fx = effectFromText(presetJson(name));
     CHECK(fx.has_value());

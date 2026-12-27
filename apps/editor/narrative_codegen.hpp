@@ -74,6 +74,16 @@ inline std::string escapeCppString(const std::string& s) {
   return out;
 }
 
+inline std::string sanitizeCommentText(const std::string& s) {
+  std::string out;
+  out.reserve(s.size());
+  for (char c : s) {
+    if (c == '\r' || c == '\n') out.push_back(' ');
+    else out.push_back(c);
+  }
+  return out;
+}
+
 inline std::string fmtFloat(double v) {
   std::ostringstream oss;
   oss << std::fixed << std::setprecision(3) << v << "f";
@@ -251,8 +261,8 @@ inline void emitSimpleActionNode(const tool::Json& n, const std::string& t, cons
                           : !n["element"].asString().empty() ? (n["element"].asString() + "|" + n["text"].asString())
                           : !n["speaker"].asString().empty() ? (n["speaker"].asString() + "|" + n["text"].asString())
                           : (n["quest"].asString() + "|" + n["state"].asString());
-    emit("if (ctx && ctx->sendEvent) ctx->sendEvent(ctx->host, \"*\", \"Narrative:" + t + ":" + escapeCppString(arg) + "\");");
-    emit("if (ctx && ctx->logInfo) ctx->logInfo(ctx->host, \"[" + t + "] " + escapeCppString(arg) + "\");");
+    emit("if (ctx && ctx->sendEvent) ctx->sendEvent(ctx->host, \"*\", \"Narrative:" + escapeCppString(t) + ":" + escapeCppString(arg) + "\");");
+    emit("if (ctx && ctx->logInfo) ctx->logInfo(ctx->host, \"[" + escapeCppString(t) + "] " + escapeCppString(arg) + "\");");
   }
 }
 
@@ -266,7 +276,7 @@ inline void emitNodeChain(const GraphIndex& idx, const std::string& id, const st
   const tool::Json& n = *itNode->second;
   const std::string t = n["type"].asString();
   const int startLine = static_cast<int>(lines.size()) + 1;
-  lines.push_back(indent + "// [node: " + id + " | type: " + t + "]");
+  lines.push_back(indent + "// [node: " + sanitizeCommentText(id) + " | type: " + sanitizeCommentText(t) + "]");
   auto adjIt = idx.adj.find(id);
   const std::vector<Edge> emptyEdges;
   const std::vector<Edge>& edges = (adjIt != idx.adj.end()) ? adjIt->second : emptyEdges;
@@ -305,7 +315,7 @@ inline void emitPhaseStateAndStart(const GraphIndex& idx, const std::string& gra
                                    const std::vector<const tool::Json*>& initRoots,
                                    std::vector<std::string>& lines, TranspileResult& res) {
   lines.push_back("// ============================================================================");
-  lines.push_back("// Gerado automaticamente pelo Narrative Code — Grafo: " + graphName);
+  lines.push_back("// Gerado automaticamente pelo Narrative Code — Grafo: " + sanitizeCommentText(graphName));
   lines.push_back("// Hierarquia inata: 1.State -> 2.Start -> 3.Input/Triggers -> 4.Update -> 5.Events -> 6.Cleanup");
   lines.push_back("// ============================================================================");
   lines.push_back("#include <tool/core/native_script_api.hpp>");
@@ -313,7 +323,14 @@ inline void emitPhaseStateAndStart(const GraphIndex& idx, const std::string& gra
   lines.push_back("");
   lines.push_back("// === FASE 1: DECLARACOES E ESTADO ===");
   lines.push_back("struct NarrativeState {");
-  for (const auto& [name, val] : idx.vars) lines.push_back("  float v_" + sanitizeIdent(name, "var") + " = " + fmtFloat(val) + ";");
+  std::set<std::string> usedVars;
+  for (const auto& [name, val] : idx.vars) {
+    const std::string base = sanitizeIdent(name, "var");
+    std::string uniq = base;
+    for (int suf = 2; !usedVars.insert(uniq).second; ++suf) uniq = base + "_" + std::to_string(suf);
+    if (uniq != base) res.warnings.push_back("Variavel '" + name + "' renomeada para 'v_" + uniq + "' por colisao apos sanitizacao.");
+    lines.push_back("  float v_" + uniq + " = " + fmtFloat(val) + ";");
+  }
   for (const tool::Json* n : idx.allNodes) {
     const std::string t = (*n)["type"].asString();
     const std::string sid = sanitizeIdent((*n)["id"].asString(), "n");

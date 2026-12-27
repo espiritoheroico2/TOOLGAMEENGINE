@@ -215,7 +215,8 @@ bool DdgiPass::uploadProbes(rhi::IDevice& dev, Cascade& c, const Desc& desc, con
       !growBuffer(dev, c.rayOutBuf, c.rayCap, static_cast<size_t>(count) * desc.raysPerProbe, 32u, rhi::BufferUsage::StorageRW, false)) return false;
   dev.updateBuffer(c.probeListBuf, packed_.data(), static_cast<size_t>(count) * sizeof(u32));
   std::array<u32, kMaxListedProbes> list{};
-  std::memcpy(list.data(), packed_.data(), static_cast<size_t>(count) * sizeof(u32));
+  const size_t copyCount = std::min<size_t>({static_cast<size_t>(count), packed_.size(), kMaxListedProbes});
+  std::memcpy(list.data(), packed_.data(), copyCount * sizeof(u32));
   dev.updateBuffer(c.probeListCb, list.data(), sizeof list);
 
   const Settings& s = settings_;

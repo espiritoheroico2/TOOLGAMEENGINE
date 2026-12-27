@@ -5,6 +5,17 @@
 
 > Nas entradas antigas, nomes e caminhos de documentos são históricos: os concluídos foram arquivados em 22/12/2026 (ver [`../00_INDICE.md`](../00_INDICE.md)).
 
+## Não lançado — 2026-12-27, segundo lote (Ondas 1 e 2 de caça/correção de bugs: 31 bugs + invariantes Python)
+
+**Estado:** `check_engine_invariants.py` (**0 erros / 7 invariantes OK em < 1 s**), `build_glsl.py --check` (`43 arquivos`), `check_bindings.py` (`exit 0`), `check_mirror.py` (`24 espelhados, 0 divergentes`), `check_laws.py` (`13: 2, 15: 0, 32: 0, 36: 0, 136: 0 | pioras: 0`). Build/ctest em execução.
+
+- **Ondas 1 e 2 (`BUG-356`..`BUG-383` + `BUG-056`, `BUG-060`, `BUG-067` = 31 bugs corrigidos):**
+  - **2 P0 eliminados:** `BUG-373` (UAF em `em_sync.cpp`) e `BUG-379` (normal inventada remanescente em `assets/shaders/hlsl/rt_refl.hlsl:179,238`, substituída por `RtHitNormalWorld` com `BvhVerts` em `t6` e transposta inversa `mul(nObj, (float3x3)w2o)`, incluindo `BUG-383`).
+  - **Light Prism / Shaders:** `BUG-380` (clamp `copyCount <= kMaxListedProbes` em `ddgi_pass.cpp:217-218`, eliminando risco de stack buffer overflow), `BUG-381` (`pow(saturate(1.0 - ...))` em **11 shaders** HLSL + regeneração de 43 `.430.glsl`), `BUG-382` (guardas `slot < pointShadowCount` / `LP_MAX_POINT_SHADOWS` e `max(L.params.z, 1.0)` em `engine_point_shadow.hlsli`).
+  - **Sombras por vista & `nearZ` (Lote 2 do `072`):** `BUG-056` / `BUG-060` (`ShadowSignatures::gpu[2]` / `gpuValid[2]` isolados por vista Scene vs Game em `shadow_signatures.hpp` e `editor_render_scene.cpp:673`) e `BUG-067` (`sl.nearZ = std::clamp(sl.range * 0.005f, 0.01f, 0.05f)` em `lighting.hpp:565`).
+  - **Editor / Shader Graph / Bake / Sprite / Undo (`CB-B01`..`B07`):** `Op::Clamp` com `lo <= hi`, `sgSafeNormalize` no codegen HLSL/GLSL, `Op::NormalMap` degenerado retornando `cx.tbn[2]`, `BakeCache` comparando `mtime + file_size` e revalidando falhas, guardas `sliceCols/Rows` e `px->w/h` em `editor_view_sprite.cpp`, e invalidação de `boundsCache_`/`isolatedRoot`/`emReset()` em `restoreState()`.
+  - **Nova suíte de invariantes Python:** `tools/tests/check_engine_invariants.py` cobrindo **7/7 invariantes em `< 1 s`**.
+
 ## Não lançado — 2026-12-27 (Pontos 0–4, Lei 36 zerada, SpriteUI Tempo B, testes de som e redução de monólitos)
 
 **Estado:** Build Release 27/12 (`ToolEditor.exe` EXIT 0); **198/199** `ctest` passando (`editor_selftest` 1.647/1.647; único pendente: 3 linhas em `test_hierarchy_model.cpp:289`). Verificador automático: `check_laws.py` = `13: 5, 15: 0, 32: 0, 36: 0, 136: 0 | pioras: 0`.

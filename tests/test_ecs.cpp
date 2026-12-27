@@ -352,3 +352,10 @@ TEST(audit_ecs_renew_invalid_handle_no_alloc_and_nested_parallel) {
   });
   CHECK(sum.load() == 64 * 16);
 }
+
+TEST(ecs_for_each_dense_bounds_safe_on_destroy) {
+  World w;
+  for (int i = 0; i < 8; ++i) { const Entity e = w.create(); w.add<Pos>(e, static_cast<f32>(i), 0.f); }
+  w.forEachDense<Pos>([&](Entity e, Pos&) { w.destroy(e); });
+  CHECK(w.storageCount<Pos>() < 8);
+}

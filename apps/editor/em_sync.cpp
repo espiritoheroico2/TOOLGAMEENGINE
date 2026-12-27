@@ -81,7 +81,8 @@ void Editor::updateRegionStreaming(const tool::Vec3& focusPos) {
   const auto cv = std::as_const(w).denseView<VoxelChunk>();
   const auto sv = std::as_const(w).denseView<SolidBodyComp>();
   const std::uint64_t sig = (static_cast<std::uint64_t>(mv.n + cv.n * 31u + sv.n * 131u) << 32) ^ static_cast<std::uint64_t>(std::lround(rSize * 10.f)) ^
-                            (static_cast<std::uint64_t>(std::lround(loadR)) << 12) ^ (static_cast<std::uint64_t>(std::lround(unloadR)) << 22);
+                            (static_cast<std::uint64_t>(std::lround(loadR)) << 12) ^ (static_cast<std::uint64_t>(std::lround(unloadR)) << 22) ^
+                            (w.epochOf<Transform>() * 0x9E3779B97F4A7C15ull);
   if (emStreamWasOn_ && frx == emStreamFocusRx_ && frz == emStreamFocusRz_ && sig == emStreamSig_) return;
   emStreamWasOn_ = true;
   emStreamFocusRx_ = frx; emStreamFocusRz_ = frz; emStreamSig_ = sig;
@@ -166,6 +167,8 @@ void Editor::emSyncScene() {
   // Os ponteiros de malha/textura guardados nos proxies ficam velhos se um asset saiu do cache ou uma malha interna mudou: recomeca limpo.
   const bool assetsChanged = emKeyValid_ && (key[6] != emKey_[6] || key[8] != emKey_[8]);
   if (assetsChanged) {
+    gpu.setEntityManager(nullptr);   // BUG-373: limpa ponteiro cru antes de destruir emStore_
+    emPrevSelected_ = {};
     if (emStore_) {
       for (auto& b : emStaticBatches_) {
         if (!b.h.isNull()) emStore_->remove(b.h);

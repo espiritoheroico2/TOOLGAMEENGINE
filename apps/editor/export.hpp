@@ -27,10 +27,35 @@ namespace xp {
 
 struct Result { bool ok = false; fs::path folder; std::string err; uintmax_t bytes = 0; size_t files = 0, compressed = 0; };
 
-// Nome seguro para arquivo e pasta: letras, numeros, espaco, "-" e "_" (o resto sai). Nunca vazio.
+inline char translitLatin1(unsigned char b) {
+  if (b >= 0xC0 && b <= 0xC5) return 'A';
+  if (b == 0xC7) return 'C';
+  if (b >= 0xC8 && b <= 0xCB) return 'E';
+  if (b >= 0xCC && b <= 0xCF) return 'I';
+  if (b == 0xD1) return 'N';
+  if (b >= 0xD2 && b <= 0xD6) return 'O';
+  if (b >= 0xD9 && b <= 0xDC) return 'U';
+  if (b >= 0xE0 && b <= 0xE5) return 'a';
+  if (b == 0xE7) return 'c';
+  if (b >= 0xE8 && b <= 0xEB) return 'e';
+  if (b >= 0xEC && b <= 0xEF) return 'i';
+  if (b == 0xF1) return 'n';
+  if (b >= 0xF2 && b <= 0xF6) return 'o';
+  if (b >= 0xF9 && b <= 0xFC) return 'u';
+  return 0;
+}
+
+// Nome seguro para arquivo e pasta: letras (com transliteracao de acentos UTF-8 comuns), numeros, espaco, "-" e "_".
 inline std::string baseName(const std::string& product) {
   std::string out;
-  for (unsigned char c : product) if ((c < 128 && std::isalnum(c)) || c == '-' || c == '_' || c == ' ') out += static_cast<char>(c);
+  for (size_t i = 0; i < product.size(); ++i) {
+    const unsigned char c = static_cast<unsigned char>(product[i]);
+    if ((c < 128 && std::isalnum(c)) || c == '-' || c == '_' || c == ' ') out += static_cast<char>(c);
+    else if (c == 0xC3 && i + 1 < product.size()) {
+      const char t = translitLatin1(static_cast<unsigned char>(product[++i] + 0x40));
+      if (t) out += t;
+    }
+  }
   while (!out.empty() && out.back() == ' ') out.pop_back();
   if (out.size() > 40) out.resize(40);
   return out.empty() ? std::string("Game") : out;
@@ -92,8 +117,13 @@ inline Result exportGame(const Project& proj, const ProjectSettings& s, int plat
   if (ec) { r.err = "Could not copy the executable."; return r; }
   if (!win) fs::permissions(folder / exeName, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec | fs::perms::others_read | fs::perms::others_exec, ec);
   if (win) { // DLLs ao lado do editor (SDL3 e o que mais o build tiver copiado)
-    for (fs::directory_iterator it(editorDir, ec), end; !ec && it != end; it.increment(ec))
-      if (it->is_regular_file(ec) && it->path().extension() == ".dll") { fs::copy_file(it->path(), folder / it->path().filename(), fs::copy_options::overwrite_existing, ec); }
+    for (fs::directory_iterator it(editorDir, ec), end; !ec && it != end; it.increment(ec)) {
+      if (it->is_regular_file(ec) && it->path().extension() == ".dll") {
+        fs::copy_file(it->path(), folder / it->path().filename(), fs::copy_options::overwrite_existing, ec);
+        if (ec) { r.err = "Could not copy DLL " + it->path().filename().string() + "."; return r; }
+      }
+    }
+    if (ec) { r.err = "Could not enumerate DLLs in editor directory."; return r; }
   }
   if (!copyTree(editorDir / "assets", folder / "assets", r.err, r.bytes, r.files)) return r;
   if (!copyTree(proj.root, folder / "Data" / "Project", r.err, r.bytes, r.files)) return r;
@@ -112,9 +142,16 @@ inline Result exportGame(const Project& proj, const ProjectSettings& s, int plat
   }
 
   // Atalho para abrir o jogo: o proprio executavel recebe --player e entra no modo de jogo.
-  if (win) writeTextFile(folder / "Play.bat", "@echo off\r\ncd /d \"%~dp0\"\r\nstart \"\" \"" + exeName + "\" --player\r\n");
-  else { writeTextFile(folder / "play.sh", "#!/bin/sh\ncd \"$(dirname \"$0\")\" || exit 1\nexec \"./" + exeName + "\" --player\n");
-         fs::permissions(folder / "play.sh", fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec | fs::perms::others_read | fs::perms::others_exec, ec); }
+  if (win) {
+    if (!writeTextFile(folder / "Play.bat", "@echo off\r\ncd /d \"%~dp0\"\r\nstart \"\" \"" + exeName + "\" --player\r\n")) {
+      r.err = "Could not write Play.bat."; return r;
+    }
+  } else {
+    if (!writeTextFile(folder / "play.sh", "#!/bin/sh\ncd \"$(dirname \"$0\")\" || exit 1\nexec \"./" + exeName + "\" --player\n")) {
+      r.err = "Could not write play.sh."; return r;
+    }
+    fs::permissions(folder / "play.sh", fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec | fs::perms::others_read | fs::perms::others_exec, ec);
+  }
 
   // export.json: dados do Editor info (o que o Windows mostra nas propriedades do arquivo fica aqui tambem).
   const std::time_t now = std::time(nullptr);

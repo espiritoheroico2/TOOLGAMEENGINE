@@ -249,7 +249,9 @@ public:
     if (std::apply([](auto*... s) { return ((s == nullptr) || ...); }, storages)) return;
     std::apply([&](const Storage<Ts>*... st) {
       const auto& idx = smallestIndices(st...);
-      for (u32 i : idx) {
+      const size_t n = idx.size();
+      for (size_t k = 0; k < n && k < idx.size(); ++k) {
+        const u32 i = idx[k];
         if (dormant_[i] || !ids_.aliveIndex(i) || !(st->has(i) && ...)) continue;
         fn(Entity{i, ids_.generationOf(i)}, static_cast<const Ts&>(st->data[st->sparse[i]])...);
       }
@@ -262,7 +264,7 @@ public:
     if (!st) return;
     st->touchBulk();
     const size_t n = st->data.size();
-    for (size_t p = 0; p < n; ++p) {
+    for (size_t p = 0; p < n && p < st->data.size(); ++p) {
       const u32 i = st->denseIdx[p];
       if (dormant_[i] || !ids_.aliveIndex(i)) continue;
       fn(Entity{i, ids_.generationOf(i)}, st->data[p]);
@@ -276,7 +278,7 @@ public:
     st->touchBulk();
     const size_t n = st->data.size();
     tool::parallelFor(n, grain, [&](size_t b, size_t e) {
-      for (size_t p = b; p < e; ++p) {
+      for (size_t p = b; p < e && p < st->data.size(); ++p) {
         const u32 i = st->denseIdx[p];
         if (dormant_[i] || !ids_.aliveIndex(i)) continue;
         fn(Entity{i, ids_.generationOf(i)}, st->data[p]);
@@ -296,7 +298,7 @@ public:
       if (perEntity) (st->touch(), ...); else (st->touchBulk(), ...);
       // Copia local apenas se houver risco de mutacao estrutural; para hot-loops paralelos, le direto de idx.
       tool::parallelFor(idx.size(), grain, [&](size_t b, size_t e) {
-        for (size_t k = b; k < e; ++k) {
+        for (size_t k = b; k < e && k < idx.size(); ++k) {
           const u32 i = idx[k];
           if (dormant_[i] || !ids_.aliveIndex(i) || !(st->has(i) && ...)) continue;
           if (perEntity) (st->markAt(i), ...);

@@ -309,7 +309,7 @@ float4 PSSurfaceResidue(VSOut i) : SV_Target {
   float3 H = normalize(sunDir + V);
   float specPow = lerp(8.0, 96.0, wetness * (1.0 - roughness * 0.5));
   float spec = pow(saturate(dot(N, H)), specPow) * wetness * 1.4;
-  float fresnel = pow(1.0 - saturate(dot(N, V)), 4.0) * wetness * 0.35;
+  float fresnel = pow(saturate(1.0 - saturate(dot(N, V))), 4.0) * wetness * 0.35;
   float ndl = saturate(dot(N, sunDir) * 0.5 + 0.5);
   float3 baseLin = SrgbToLinear(i.col.rgb);
   float3 lit = baseLin * (sunCol * sunInt * ndl + ambCol) + sunCol * sunInt * spec + ambCol * fresnel;

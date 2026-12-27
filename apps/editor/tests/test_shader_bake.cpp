@@ -201,6 +201,22 @@ int main() {
     CHECK(oldMat.shader == "unlit" && oldMat.shaderGraph.empty() && oldMat.bakeRes == 512);
   }
 
+  // 6. CB-B06: falha transitoria no mesmo segundo nao deve travar BakeCache como nullptr.
+  {
+    std::error_code ec;
+    const auto tmpDir = std::filesystem::temp_directory_path() / "tool_shader_bake_retry_test";
+    std::filesystem::remove_all(tmpDir, ec);
+    std::filesystem::create_directories(tmpDir, ec);
+    const auto file = tmpDir / "retry.shadernodes.json";
+    { std::ofstream f(file); f << "{invalid"; }
+    sb::BakeCache cache;
+    CHECK(cache.get(file.string(), 16, 10.0, {}) == nullptr);
+    { std::ofstream f(file); f << sg::toJson(sg::defaultGraph()).dump(); }
+    // Mesmo timestamp (10.1s < 11.0s): deve recuperar sem esperar 1 s nem ficar preso em failed.
+    CHECK(cache.get(file.string(), 16, 10.1, {}) != nullptr);
+    std::filesystem::remove_all(tmpDir, ec);
+  }
+
   std::printf("%d checks, %d failed\n", run, failed);
   return failed == 0 ? 0 : 1;
 }

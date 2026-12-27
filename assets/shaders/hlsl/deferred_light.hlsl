@@ -214,7 +214,7 @@ float4 PSMain(VSOut i) : SV_Target {
     float3 sunL = Globals.hasSun != 0u ? -SunLight.direction : normalize(float3(0.4f, 0.8f, 0.3f));
     float3 sunC = Globals.hasSun != 0u ? SunLight.color * SunLight.intensity : float3(1.0f, 1.0f, 1.0f);
     float3 coatSpec = ToolEvalGlossyClearcoat(N, s.V, sunL, sunC);
-    float fresnelCoat = 0.04f + 0.96f * pow(1.0f - NoV, 5.0f);
+    float fresnelCoat = 0.04f + 0.96f * pow(saturate(1.0f - NoV), 5.0f);
     float3 coatEnv = ToolEvalReflectiveEnv(N, s.V, float3(1.0f, 1.0f, 1.0f), 0.06f) * fresnelCoat * 0.55f;
     color += (coatSpec + coatEnv) * clearcoat;
   }

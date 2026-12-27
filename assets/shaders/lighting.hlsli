@@ -48,7 +48,7 @@ float GeometrySmith(float NdotV, float NdotL, float roughness) {
   float gv = NdotV / (NdotV * (1.0 - k) + k), gl = NdotL / (NdotL * (1.0 - k) + k);
   return gv * gl;
 }
-float3 FresnelSchlick(float cosTheta, float3 F0) { return F0 + (1.0 - F0) * pow(1.0 - cosTheta, 5.0); }
+float3 FresnelSchlick(float cosTheta, float3 F0) { return F0 + (1.0 - F0) * pow(saturate(1.0 - cosTheta), 5.0); }
 
 // Fracao de luz (0 = sombra, 1 = iluminado) no ponto P. Espelha SoftRenderer::sunVisibility().
 float ShadowFactor(float3 P, float3 N, float ndl) {

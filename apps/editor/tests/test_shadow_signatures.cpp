@@ -20,28 +20,32 @@ void check(bool ok, const char* expr, int line) {
 
 void testInitialState() {
   editor::ShadowSignatures s;
-  CHECK(!s.gpuValid);
+  CHECK(!s.gpuValid[0] && !s.gpuValid[1]);
   CHECK(!s.cpuValid[0] && !s.cpuValid[1]);
   CHECK(!s.pointCpuValid[0] && !s.pointCpuValid[1]);
+  CHECK(!s.matchesGpu(0, 0) && !s.matchesGpu(1, 0));
   CHECK(!s.matchesCpu(0, 0) && !s.matchesCpu(1, 0));
   CHECK(!s.matchesPointCpu(0, 0) && !s.matchesPointCpu(1, 0));
 }
 
 void testGpuAndCpuIsolation() {
   editor::ShadowSignatures s;
-  s.recordGpu(0x1234ull);
-  CHECK(s.gpuValid && s.gpu == 0x1234ull);
+  s.recordGpu(0, 0x1234ull);
+  s.recordGpu(1, 0x5678ull);
+  CHECK(s.matchesGpu(0, 0x1234ull) && s.matchesGpu(1, 0x5678ull));
+  CHECK(!s.matchesGpu(0, 0x5678ull) && !s.matchesGpu(1, 0x1234ull));
   s.recordCpu(0, 0xAAAAull);
   CHECK(s.matchesCpu(0, 0xAAAAull));
   CHECK(!s.matchesCpu(0, 0xBBBBull));
   CHECK(!s.matchesCpu(1, 0xAAAAull));
   s.recordCpu(1, 0xCCCCull);
   CHECK(s.matchesCpu(1, 0xCCCCull));
+  // Invalidar vista 0 (Scene) nao deve apagar a assinatura GPU/CPU da vista 1 (Game) (BUG-056/BUG-060).
   s.invalidateView(0);
-  CHECK(!s.gpuValid && !s.cpuValid[0] && s.cpuValid[1]);
-  s.recordGpu(0x9999ull);
+  CHECK(!s.gpuValid[0] && s.gpuValid[1] && !s.cpuValid[0] && s.cpuValid[1]);
+  s.recordGpu(0, 0x9999ull);
   s.invalidateGpu();
-  CHECK(!s.gpuValid && s.matchesCpu(1, 0xCCCCull));
+  CHECK(!s.gpuValid[0] && !s.gpuValid[1] && s.matchesCpu(1, 0xCCCCull));
 }
 
 void testPointAndBounds() {

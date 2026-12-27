@@ -616,7 +616,12 @@ inline Result evaluate(const Graph& g, const Plan& pl, const Context& cx) {
       case Op::Add: { const Val a = inV(n, 0, vt), b = inV(n, 1, vt); for (std::size_t c = 0; c < 4; ++c) o.v[c] = a.v[c] + b.v[c]; break; }
       case Op::Mix: { const Val a = inV(n, 0, vt), b = inV(n, 1, vt), t = inV(n, 2, Ty::Float); for (std::size_t c = 0; c < 4; ++c) o.v[c] = a.v[c] + (b.v[c] - a.v[c]) * t.v[0]; break; }
       case Op::Sine: { const Val a = inV(n, 0, vt); for (std::size_t c = 0; c < 4; ++c) o.v[c] = std::sin(a.v[c]); break; }
-      case Op::Clamp: { const Val a = inV(n, 0, vt); for (std::size_t c = 0; c < 4; ++c) o.v[c] = std::clamp(a.v[c], n.param[0], n.param[1]); break; }
+      case Op::Clamp: {
+        const Val a = inV(n, 0, vt);
+        const float lo = std::min(n.param[0], n.param[1]), hi = std::max(n.param[0], n.param[1]);
+        for (std::size_t c = 0; c < 4; ++c) o.v[c] = std::clamp(a.v[c], lo, hi);
+        break;
+      }
       case Op::Ssp: {
         const Val a = inV(n, 0, Ty::V3);
         const float wrap = std::clamp(n.param[0], 0.f, 1.f);
@@ -641,8 +646,8 @@ inline Result evaluate(const Graph& g, const Plan& pl, const Context& cx) {
         float w[3];
         for (std::size_t c = 0; c < 3; ++c) w[c] = tx * cx.tbn[0][c] + ty * cx.tbn[1][c] + tz * cx.tbn[2][c];
         const float len = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
-        const float inv = len > 1e-8f ? 1.f / len : 0.f;
-        o = mkVal(Ty::V3, w[0] * inv, w[1] * inv, w[2] * inv);
+        if (len > 1e-8f) o = mkVal(Ty::V3, w[0] / len, w[1] / len, w[2] / len);
+        else o = mkVal(Ty::V3, cx.tbn[2][0], cx.tbn[2][1], cx.tbn[2][2]);
         break;
       }
       case Op::Noise: case Op::Voronoi: case Op::Checker: {
@@ -894,7 +899,7 @@ inline std::string generate(const Graph& g, bool hlsl) {
         // Amostra uma vez, desempacota (rgb*2-1), aplica a forca em xy e leva da tangente para o mundo pela TBN.
         body += "  float4 " + id + "_s = " + (slot < 0 ? std::string("float4(0.5, 0.5, 1.0, 1.0)") : sampleE(slot, tiledUv(n, 0, 2, 3))) + ";\n";
         const std::string t = "float3((" + id + "_s.xy * 2.0 - 1.0) * " + inE(n, 1, Ty::Float) + ", " + id + "_s.z * 2.0 - 1.0)";
-        e = hlsl ? "normalize(mul(" + t + ", tbn))" : "normalize(tbn * " + t + ")";
+        e = hlsl ? "sgSafeNormalize(mul(" + t + ", tbn))" : "sgSafeNormalize(tbn * " + t + ")";
         break;
       }
       case Op::Noise: case Op::Voronoi: case Op::Checker: {
@@ -930,12 +935,13 @@ inline std::string generate(const Graph& g, bool hlsl) {
   body += "  roughness = " + inE(on, kOutRoughness, Ty::Float) + ";\n";
   body += "  metallic = " + inE(on, kOutMetallic, Ty::Float) + ";\n";
   body += "  opacity = " + inE(on, kOutOpacity, Ty::Float) + ";\n";
-  body += "  normal = normalize(" + inE(on, kOutNormal, Ty::V3) + ");\n";
+  body += "  normal = sgSafeNormalize(" + inE(on, kOutNormal, Ty::V3) + ");\n";
   body += "}\n";
 
   std::string s;
   s += hlsl ? "// Gerado pelo Shader Nodes (HLSL). Nao editar a mao: altere o grafo e gere de novo.\n"
             : "// Gerado pelo Shader Nodes (GLSL). Nao editar a mao: altere o grafo e gere de novo.\n";
+  s += "float3 sgSafeNormalize(float3 v) { float d = dot(v, v); return d > 1e-12 ? normalize(v) : float3(0.0, 0.0, 1.0); }\n";
   if (needHash || needValue || needGrad || needVor) s += kHelperHash;
   if (needValue) s += kHelperValue;
   if (needGrad) s += kHelperGradient;

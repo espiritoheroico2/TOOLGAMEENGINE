@@ -168,19 +168,22 @@ class BakeCache {
     Entry& e = map_[key];
     e.absPath = absPath;
     e.res = res;
-    if (!e.checked || (nowSeconds - e.checkedAt) >= 1.0) {
+    if (!e.checked || e.failed || (nowSeconds - e.checkedAt) >= 1.0) {
       std::error_code ec;
       const auto mt = std::filesystem::last_write_time(absPath, ec);
+      std::error_code fec;
+      const std::uintmax_t fsz = ec ? 0u : std::filesystem::file_size(absPath, fec);
       e.checkedAt = nowSeconds;
-      if (ec) {
+      if (ec || fec) {
         forgetEntry(e, onForget);
         e.ready = false;
         e.failed = true;
         e.checked = true;
         return nullptr;
       }
-      if (!e.checked || mt != e.mtime) {
+      if (!e.checked || e.failed || mt != e.mtime || fsz != e.fileSize) {
         e.mtime = mt;
+        e.fileSize = fsz;
         e.ready = false;
         e.failed = false;
       }
@@ -247,6 +250,7 @@ class BakeCache {
   struct Entry {
     std::string absPath;
     std::filesystem::file_time_type mtime{};
+    std::uintmax_t fileSize = 0;
     double checkedAt = 0.0;
     int res = 512;
     bool checked = false, ready = false, failed = false;

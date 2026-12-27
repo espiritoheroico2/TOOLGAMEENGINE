@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -584,4 +585,20 @@ TEST(particles_ecs_million_step_time_budget) {
   std::printf("    (build de debug: orcamento de tempo nao enforcado; medir em Release)\n");
 #endif
   CHECK(e != nullptr && e->pool.alive() == kMillion);   // nenhuma particula perdida durante os passos
+}
+
+TEST(particles_ecs_json_clamps_and_nonfinite_color) {
+  const auto neg = json_io::emitterFromText(R"({"spawn":{"max_particles":-50}})");
+  const auto huge = json_io::emitterFromText(R"({"spawn":{"max_particles":999999999}})");
+  CHECK(neg.has_value() && neg->spawn.maxParticles == 0u);
+  CHECK(huge.has_value() && huge->spawn.maxParticles == 10000000u);
+  Json matJ = Json::object();
+  Json col = Json::array();
+  col.push(Json(0.5));
+  col.push(Json(std::numeric_limits<double>::quiet_NaN()));
+  col.push(Json(std::numeric_limits<double>::infinity()));
+  col.push(Json(1.0));
+  matJ.set("color", col);
+  const Material m = json_io::materialFromJson(matJ);
+  CHECK(m.color[0] == 0.5f && std::isfinite(m.color[1]) && std::isfinite(m.color[2]) && m.color[3] == 1.0f);
 }

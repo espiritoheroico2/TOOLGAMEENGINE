@@ -405,6 +405,22 @@ int main() {
     CHECK(static_cast<int>(sg::addableOps().size()) == sg::kOpCount);
   }
 
+  // CB-B01 (Clamp com min > max nao gera UB) e CB-B02 (codegen usa sgSafeNormalize).
+  {
+    sg::Graph g = sg::defaultGraph();
+    const int c = g.add(Op::Clamp);
+    g.nodes[static_cast<std::size_t>(c)].inl[0] = {0.5f, 0.5f, 0.5f, 0.5f};
+    g.nodes[static_cast<std::size_t>(c)].param[0] = 0.8f;   // min > max invertido
+    g.nodes[static_cast<std::size_t>(c)].param[1] = 0.2f;
+    CHECK(g.connect(c, g.outputId(), sg::kOutRoughness));
+    const sg::Plan pl = sg::makePlan(g);
+    CHECK(pl.ok);
+    const sg::Result r = sg::evaluate(g, pl, sg::Context{});
+    CHECK(r.roughness >= 0.2f && r.roughness <= 0.8f);
+    const std::string hlsl = sg::generateHlsl(g);
+    CHECK(hlsl.find("sgSafeNormalize") != std::string::npos);
+  }
+
   std::printf("%d checks, %d failed\n", run, failed);
   return failed == 0 ? 0 : 1;
 }

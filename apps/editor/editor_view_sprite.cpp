@@ -537,11 +537,14 @@ void applySpriteComponentUpdates(Editor& ed, tool::World& w, tool::Entity sel, e
     if (gone) ed.statusLine = std::to_string(gone) + " animation frames removed (their slice no longer exists)";
     changed = true;
   }
-  if (changed) sp->sliceIndex = std::clamp(sp->sliceIndex, 0, sp->sliceCols * sp->sliceRows - 1);
+  if (changed) {
+    const int maxIdx = std::max(0, std::max(1, sp->sliceCols) * std::max(1, sp->sliceRows) - 1);
+    sp->sliceIndex = std::clamp(sp->sliceIndex, 0, maxIdx);
+  }
   if (r.pickFrame >= 0 && r.pickFrame < sp->sliceCols * sp->sliceRows) { sp->sliceIndex = r.pickFrame; sp->useUvRect = false; changed = true; }
   // Clique numa regiao do modo Alfa: o frame vira o retangulo normalizado dela (0..1 da imagem).
   if (r.pickRegion >= 0 && static_cast<std::size_t>(r.pickRegion) < gSpriteRegions.size()) {
-    if (const tool::Texture* px = ed.lib.texture(sp->texturePath())) {
+    if (const tool::Texture* px = ed.lib.texture(sp->texturePath()); px && px->w > 0 && px->h > 0) {
       const auto& reg = gSpriteRegions[static_cast<std::size_t>(r.pickRegion)];
       const float fw = static_cast<float>(px->w), fh = static_cast<float>(px->h);
       sp->useUvRect = true;

@@ -2,7 +2,7 @@
 
 > Medido em 23/12/2026, no código posterior ao commit `1097b3a`, **com o build de 23/12**. Leis: [`140_LEIS_DE_ENGENHARIA.md`](../140_LEIS_DE_ENGENHARIA.md). Ordem de trabalho: [plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
 
-> **Conferido em 27/12/2026 (varredura estática sem build):** `python tools/leis/check_laws.py` = `13: 5, 15: 0, 32: 0, 36: 0, 136: 0 | pioras: 0`. Monólitos da Lei 13 caíram de 13 para **5** (apenas **2** arquivos de produção: `gpu_renderer.hpp` 2.001L e `editor_state.hpp` 1.995L; os outros 3 são arquivos de teste). **Lei 36 zerada (`36: 0`).** As demais classificações sem nova medição permanecem de 23/12.
+> **Conferido em 27/12/2026 (varredura estática sem build):** `python tools/leis/check_laws.py` = `13: 2, 15: 0, 32: 0, 36: 0, 136: 0 | pioras: 0`. Monólitos da Lei 13 caíram de 13 para **2** (**0 arquivos de produção**; `gpu_renderer.hpp` em `1.133L` e `editor_state.hpp` abaixo de `1.200L`). **Lei 36 zerada (`36: 0`).** Nova suíte automática `tools/tests/check_engine_invariants.py` (7 invariantes) automatiza verificações de Leis 15/16 (0 includes cruzados), balanço HLSL, regressão de normal falsa/Fresnel `NaN`, higiene CRT/C++23 de terceiros, links de governança e unicidade de IDs do `BUGCOUT.md`. As demais classificações sem nova medição permanecem de 23/12.
 
 **A engine ainda não cumpre as leis.** Das 100 obrigatórias, 13 estão cumpridas, 34 em parte, 17 não, e 32 nunca foram medidas.
 

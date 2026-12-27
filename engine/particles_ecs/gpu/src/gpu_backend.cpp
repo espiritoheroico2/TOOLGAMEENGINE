@@ -84,7 +84,7 @@ void main(uint3 id : SV_DispatchThreadID) {
 )";
 }
 
-// Marca as vivas: age < life (a CPU mata quando age >= life; o NaN cai no mesmo lado).
+// Marca as vivas: age < life (NaN retorna false e e descartado, igual a CPU).
 const char* const kFlagsSource = R"(
 StructuredBuffer<uint> Attr;
 StructuredBuffer<uint> ParU;
@@ -96,7 +96,7 @@ void main(uint3 id : SV_DispatchThreadID) {
   uint cap = ParU[4];
   float age = asfloat(Attr[6u * cap + i]);
   float life = asfloat(Attr[7u * cap + i]);
-  Keep[i] = (age >= life) ? 0u : 1u;
+  Keep[i] = (age < life) ? 1u : 0u;
 }
 )";
 
@@ -349,7 +349,8 @@ void GpuBackend::spawn(EmitterComponent& e, u32 count) {
   }
   const u32 first = e.pool.alive();
   cpuBackend().spawn(e, count);
-  upload(s, e, first, count);
+  const u32 spawned = e.pool.alive() > first ? (e.pool.alive() - first) : 0u;
+  if (spawned > 0u) upload(s, e, first, spawned);
   s.alive = e.pool.alive();
   const f32 lmin = std::min(e.desc.spawn.lifeMin, e.desc.spawn.lifeMax);
   if (!(lmin > 0.0f) || !std::isfinite(lmin)) s.minLife = 0.0f;

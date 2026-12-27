@@ -23,7 +23,7 @@ cbuffer RtReflCB : register(b0) {
 struct RtInstInfo {
   float4 albedoRough;   // rgb = albedo linear, w = roughness
   float4 emissiveMetal; // rgb = emissive linear, w = metallic
-  float4 layer;         // reservado (mantem layout de 48 bytes)
+  float4 layer;         // x >= 0.5 => double-sided; y = asfloat(triOffset) em BvhVerts (0xFFFFFFFFu = ausente)
 };
 
 struct RtLocalLight {
@@ -46,7 +46,23 @@ RaytracingAccelerationStructure SceneTlas : register(t4);
 // Emissor para a amostragem direta do GI (mesmo layout de RtEmTri em gpu_renderer.hpp; lista vinda da BVH do Light Prism).
 struct LpEmTri { float4 v0; float4 e1; float4 e2; float4 emis; };
 StructuredBuffer<LpEmTri> LpEm : register(t5);
+StructuredBuffer<float4> BvhVerts : register(t6);
 RWStructuredBuffer<RtPixelOut> RtReflOut : register(u0);
+
+float3 RtHitNormalWorld(uint triOffset, uint primIdx, float3x4 w2o, float3 rayDir) {
+  if (triOffset == 0xFFFFFFFFu) return -normalize(rayDir);
+  const uint tri = triOffset + primIdx;
+  const float3 v0 = BvhVerts[tri * 3u + 0u].xyz;
+  const float3 v1 = BvhVerts[tri * 3u + 1u].xyz;
+  const float3 v2 = BvhVerts[tri * 3u + 2u].xyz;
+  const float3 nObj = cross(v1 - v0, v2 - v0);
+  // Transposta da inversa para escala nao-uniforme: (W2O)^T * nObj == mul(nObj, W2O)
+  const float3 nW = mul(nObj, (float3x3)w2o);
+  const float len2 = dot(nW, nW);
+  float3 hitN = (len2 > 1e-20) ? (nW * rsqrt(len2)) : -normalize(rayDir);
+  if (dot(hitN, rayDir) > 0.0) hitN = -hitN;
+  return hitN;
+}
 
 float SmoothStep01(float t) { t = saturate(t); return t * t * (3.0 - 2.0 * t); }
 
@@ -120,7 +136,7 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
     const float3 V = normalize(eye.xyz - P);
     const float NdotV = saturate(dot(N, V));
     const float F0 = lerp(0.04, 1.0, metal);
-    const float fresnel = F0 + (1.0 - F0) * pow(1.0 - NdotV, 5.0);
+    const float fresnel = F0 + (1.0 - F0) * pow(saturate(1.0 - NdotV), 5.0);
     const float span = max(0.05, sizeParams.z - 0.15);
     const float glossy = 1.0 - SmoothStep01((rough - 0.15) / span);
     const float weight = fresnel * glossy * skyColor.w;
@@ -176,7 +192,7 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
 
         if (!usedScreen) {
           const RtInstInfo info = RtInst[hitInst];
-          const float3 hitN = normalize(lerp(-R, float3(0.0, 1.0, 0.0), 0.35));
+          const float3 hitN = RtHitNormalWorld(asuint(info.layer.y), rq.CommittedPrimitiveIndex(), rq.CommittedWorldToObject3x4(), R);
           float sunVis = 1.0;
           if (sunColor.w > 0.5 && dot(hitN, sunDir.xyz) > 0.0) {
             RayDesc sray;
@@ -235,7 +251,7 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
         const float hitT = gq.CommittedRayT();
         const float3 hitP = gray.Origin + dir * hitT;
         const RtInstInfo info = RtInst[gq.CommittedInstanceID()];
-        const float3 hitN = normalize(lerp(-dir, float3(0.0, 1.0, 0.0), 0.35));
+        const float3 hitN = RtHitNormalWorld(asuint(info.layer.y), gq.CommittedPrimitiveIndex(), gq.CommittedWorldToObject3x4(), dir);
         float sunVis = 1.0;
         if (sunColor.w > 0.5 && dot(hitN, sunDir.xyz) > 0.0) {
           RayDesc sray;
