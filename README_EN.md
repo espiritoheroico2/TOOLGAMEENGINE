@@ -2,7 +2,7 @@
 
 *[Versão em português](README.md), the main one.*
 
-A lightweight multi-API 3D engine in C++20, with a full editor drawn entirely with SpriteUI (no Dear ImGui). The core and its tests build with no external dependencies.
+A lightweight multi-API 3D engine in C++23 (scoped opt-in via `TOOL_CXX23` with C++20 fallback and `third_party/*` kept on C++17/20), with a full editor drawn entirely with SpriteUI (no Dear ImGui). The core and its tests build with no external dependencies.
 
 > **Status:** version 1.0.0, experimental · Author: João Vitor Dias da Silva
 

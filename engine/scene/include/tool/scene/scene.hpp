@@ -186,8 +186,12 @@ private:
 
 class Scene {
 public:
+#if defined(__cpp_explicit_this_parameter) && __cpp_explicit_this_parameter >= 202110L
+  template <class Self> auto&& world(this Self&& self) noexcept { return std::forward<Self>(self).world_; }
+#else
   World& world() { return world_; }
   const World& world() const { return world_; }
+#endif
   TagRegistry& tags() { return tags_; }
   EventBus& events() { return events_; }
   PoolStats stats() const { return stats_; }

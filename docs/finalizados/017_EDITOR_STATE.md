@@ -118,6 +118,104 @@ A coordenação leu o diff do `editor_state.hpp` e registrou o teste no CMake. O
   - **Fora de escopo (proibido tocar):** `gpu_renderer.hpp`, `diligent_device.cpp`, `soft_renderer.hpp`.
 
 ### 11.3 Testes e Verificações Previstas
+
+---
+
+## 12. Plano Final — Extração de `renderScene()`, `ShadowSignatures` e Fechamento da Lei 13 (< 1.200L)
+
+> **Data:** 27/12/2026 · **Status:** **PLANO PRONTO PARA JULGAMENTO DO JUIZ** (nenhum arquivo C++ editado ainda).
+> **Base atual medida:** `apps/editor/editor_state.hpp` = **1.995 linhas** (`renderScene` em L1122–L1910 = **789 linhas**); `tests/test_render.cpp` = **1.410 linhas**.
+
+### 12.1 Objetivo e Resultado de Linhas Esperado
+
+Tirar `apps/editor/editor_state.hpp` da Lei 13 (`<= 1.200L`) e zerar a dívida de `tests/test_render.cpp`, **sem alterar nenhuma assinatura pública do `Editor` nem comportamento visual/funcional**, com todas as funções novas `<= 80L` (Lei 34).
+
+| Arquivo | Linhas hoje | Linhas após | Papel |
+|---|---:|---:|---|
+| `apps/editor/editor_state.hpp` | **1.995** | **~1.180** | Só declaração de `renderScene(...)` + membro `ShadowSignatures shadowSigs;` |
+| `apps/editor/shadow_signatures.hpp` *(novo)* | 0 | ~75 | Classe pura `ShadowSignatures` (sem GPU/SDL), encapsulando `sigGpu`, `sigCpu[2]`, `psigCpu[2]` e flags |
+| `apps/editor/editor_render_scene.cpp` *(novo)* | 0 | ~790 (em funções <= 80L) | Corpo de `Editor::renderScene(...)` fatiado em helpers privados/internos |
+| `apps/editor/tests/test_shadow_signatures.cpp` *(novo)* | 0 | ~90 | Teste unitário CPU-only para `ShadowSignatures` (`Editor.ShadowSignatures`) |
+| `apps/editor/editor_api_init.cpp` (L231) | 1 linha | 1 linha | `sigGpuValid = false;` → `shadowSigs.invalidateGpu();` (único uso externo encontrado no repo) |
+| `apps/editor/CMakeLists.txt` | +2 linhas | +2 linhas | Registrar `editor_render_scene.cpp` em `tool_editor_state` e `test_shadow_signatures.cpp` no `ctest` |
+
+### 12.2 Desenho de `ShadowSignatures` (`apps/editor/shadow_signatures.hpp`)
+
+Campos migrados de `editor_state.hpp`:
+- Linha `379`: `sigGpu`, `sigCpu[2]`, `sigGpuValid`, `sigCpuValid[2]`
+- Linha `549`: `psigCpu[2]`, `psigCpuValid[2]`
+
+Interface mínima (sem alocação, sem GPU, `<= 80L` total):
+```cpp
+namespace editor {
+
+struct ShadowSignatures {
+  std::uint64_t gpu = 0;
+  bool gpuValid = false;
+  std::array<std::uint64_t, 2> cpu{0, 0};
+  std::array<bool, 2> cpuValid{false, false};
+  std::array<std::uint64_t, 2> pointCpu{0, 0};
+  std::array<bool, 2> pointCpuValid{false, false};
+
+  void invalidateGpu() noexcept { gpuValid = false; }
+  void invalidateView(int vi) noexcept {
+    if (vi < 0 || vi >= 2) return;
+    gpuValid = false;
+    cpuValid[static_cast<std::size_t>(vi)] = false;
+  }
+  void invalidatePoint(int vi) noexcept {
+    if (vi >= 0 && vi < 2) pointCpuValid[static_cast<std::size_t>(vi)] = false;
+  }
+  bool matchesCpu(int vi, std::uint64_t sig) const noexcept;
+  bool matchesPointCpu(int vi, std::uint64_t sig) const noexcept;
+  void recordGpu(std::uint64_t sig) noexcept;
+  void recordCpu(int vi, std::uint64_t sig) noexcept;
+  void recordPointCpu(int vi, std::uint64_t sig) noexcept;
+};
+
+} // namespace editor
+```
+
+**Callers externos verificados (`Select-String` em `apps/editor/*.hpp,*.cpp`):**
+- Único caller fora de `renderScene()`: `apps/editor/editor_api_init.cpp:231` (`sigGpuValid = false;` → `shadowSigs.invalidateGpu();`).
+
+### 12.3 Fatiamento de `Editor::renderScene(...)` (`apps/editor/editor_render_scene.cpp`)
+
+O bloco `editor_state.hpp:1122-1910` (789 linhas) é movido para `apps/editor/editor_render_scene.cpp` mantendo a assinatura `const tool::u8* Editor::renderScene(const tool::Camera& cam, int w, int h, int vi, std::size_t gameGridSlot)` intacta, decomposto em helpers coesos **todos <= 80 linhas** (Lei 34):
+
+1. `prepareSceneLightsAndWindows(...)` — `collectLights`, ajuste `cam.ortho`/`meshStudioView`, `windows`, atualização de `shadowSigs` (`L1127–L1175`).
+2. `emitObjectDrawables(...)` — despacho de `MeshRenderer` (subnós/parts, `MeshSlotsComp`, malha LOD/override + `applyLocalSssToMaterial` + `applyUvChecker`, `L1180–L1233`).
+3. `collectEmissiveTriangles(...)` — extração dos triângulos emissivos `rt2Emissive_` (`L1234–L1255`).
+4. `syncGpuCullAndMotion(...)` — `setGpuCulling` e `gpuMotion` (`L1256–L1280+`).
+5. `syncLightPrismBvh(...)` — atualização de `rtSig_`, `rtFlat_`, `setLightPrismBvh` (`L1535–L1630`).
+6. `renderSceneGpuPath(...)` — submissão ao `gpu`, atualização de `shadowSigs.recordGpu(...)` e contadores de profiler.
+7. `renderSceneCpuPath(...)` — caminho `SoftRenderer`, checagem `matchesCpu`/`matchesPointCpu`, `setRayTracingFx` e contadores (`L1855–L1910`).
+8. `Editor::renderScene(...)` — orquestrador curto (`<= 60L`) chamando os helpers na mesma ordem exata de execução.
+
+### 12.4 Teste Unitário Novo (`apps/editor/tests/test_shadow_signatures.cpp`)
+
+Teste headless CPU-only registrado como `Editor.ShadowSignatures`:
+- Estado inicial inválido (`gpuValid == false`, `cpuValid[0..1] == false`, `pointCpuValid[0..1] == false`).
+- `recordGpu` + `invalidateGpu`.
+- `recordCpu(0, 0xA)` não invalida nem casa com vista `1`; `matchesCpu(0, 0xA)` verdadeiro e `0xB` falso.
+- `invalidateView(0)` limpa `gpuValid` e `cpuValid[0]` mantendo `cpuValid[1]`.
+- `recordPointCpu` + `invalidatePoint` isolados por vista e protegidos contra índice fora de `0..1` (`-1`, `2`).
+
+### 12.5 Plano Enxuto para `tests/test_render.cpp` (1.410L → 2 arquivos <= 800L)
+
+1. Manter `tests/test_render.cpp` com as linhas `1–745` (`math_*`, `lightrig_*`, `rhi_*`, `soft_renderer_*`, `shadows_*`, `postfx_*`, `upscale_*`, `fxaa_*`, `texture_*`, `occlusion_*`, `bloom_*`, `mipmap_*` → **~745L**, `<= 800L`).
+2. Mover as linhas `746–1410` para `tests/test_render_lighting.cpp` (`rhi_null_sampler_and_mips`, `restir_*`, `shadow_atlas_*`, `cascade_cache_*`, `probe_grid_*`, `tonemap_*`, `lighting_*`, `sss_*`, `entity_manager_proxy_params_*`, `rhi_null_device_mrt_*` → **~665L**, `<= 800L`).
+3. Registrar `test_render_lighting.cpp` no target `tool_tests` em `tests/CMakeLists.txt` (sem alterar nenhum `TEST(...)` nem `CHECK(...)`).
+4. Validar que `tool_tests` e `Core.SingleThread` mantêm a mesma contagem de testes e que `check_laws.py` cai de `13: 5` para **`13: 3`** (com `editor_state.hpp` e `test_render.cpp` fora da Lei 13).
+
+### 12.6 Critérios de Aceite e Rollback
+
+- [ ] `apps/editor/editor_state.hpp <= 1.200L` (previsto `~1.180L`).
+- [ ] Todas as funções novas em `editor_render_scene.cpp` e `shadow_signatures.hpp` com `<= 80L` (Lei 34).
+- [ ] `check_laws.py` sem pioras (`13` caindo de `5` para `3`); `check_include_cycles.py` com `0 ciclos`.
+- [ ] `Editor.ShadowSignatures`, `editor_selftest` (1.647/1.647) e `ctest` (200/200) verdes.
+- [ ] Comparação visual (D3D12/Vulkan/OpenGL) idêntica antes e depois.
+- **Como reverter:** um único revert do lote (`editor_render_scene.cpp`, `shadow_signatures.hpp`, `test_shadow_signatures.cpp`, `editor_state.hpp`, `editor_api_init.cpp:231`, `CMakeLists.txt` e `test_render_lighting.cpp`).
 - `apps/editor/tests/test_object_factory.cpp` (`<= 80L`): testa `ObjectFactory::make`, `makeMesh`, `makeCamera` (criação automática do filho `Audio Listener` + tag `Principal`), `makeCamera2D`, `makeCanvas`, `makeGlobalLight`, `makePointLight`, `makeAudio`.
 - Após `SENTENÇA: APROVADO`: rodar `python tools/leis/check_laws.py` e `python tools/leis/function_lines.py` em todos os arquivos criados/editados (sem builds e sem git de escrita).
 - **NÃO VERIFICADO (regra do ciclo):** compilação e execução de `ctest` aguardam janela de build do Coordenador.

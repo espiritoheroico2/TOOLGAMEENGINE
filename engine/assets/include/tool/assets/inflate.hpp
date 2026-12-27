@@ -9,6 +9,7 @@
 //  * todo acesso a entrada/saida e conferido; qualquer inconsistencia devolve false (fail-closed);
 //  * o Adler-32 do trailer e conferido, entao dados corrompidos sao rejeitados.
 #pragma once
+#include "tool/core/cpp23_compat.hpp"
 #include "tool/core/types.hpp"
 
 #include <string>
@@ -225,19 +226,25 @@ inline u32 adler32(const u8* d, size_t n) {
   return (b << 16) | a;
 }
 
-// Fluxo zlib completo: cabecalho de 2 bytes + DEFLATE + Adler-32.
-inline bool zlibDecompress(const u8* in, size_t n, std::vector<u8>& out, size_t maxOut, std::string* err = nullptr) {
-  auto fail = [&](const char* m) { if (err) *err = m; return false; };
-  if (n < 6) return fail("zlib: fluxo curto demais");
-  if ((in[0] & 0x0F) != 8 || ((in[0] << 8) | in[1]) % 31 != 0) return fail("zlib: cabecalho invalido");
-  if (in[1] & 0x20) return fail("zlib: dicionario predefinido nao suportado");
-  out.clear();
+inline Expected<std::vector<u8>, std::string> zlibDecompressExpected(const u8* in, size_t n, size_t maxOut) {
+  std::vector<u8> out;
+  if (n < 6) return makeUnexpected(std::string("zlib: fluxo curto demais"));
+  if ((in[0] & 0x0F) != 8 || ((in[0] << 8) | in[1]) % 31 != 0) return makeUnexpected(std::string("zlib: cabecalho invalido"));
+  if (in[1] & 0x20) return makeUnexpected(std::string("zlib: dicionario predefinido nao suportado"));
   size_t used = 0;
-  if (!inflateRaw(in + 2, n - 2, out, maxOut, &used)) return fail("zlib: dados DEFLATE invalidos ou acima do limite");
-  if (2 + used + 4 > n) return fail("zlib: falta o trailer Adler-32");
+  if (!inflateRaw(in + 2, n - 2, out, maxOut, &used)) return makeUnexpected(std::string("zlib: dados DEFLATE invalidos ou acima do limite"));
+  if (2 + used + 4 > n) return makeUnexpected(std::string("zlib: falta o trailer Adler-32"));
   const u8* t = in + 2 + used;
-  const u32 want = (static_cast<u32>(t[0]) << 24) | (static_cast<u32>(t[1]) << 16) | (static_cast<u32>(t[2]) << 8) | t[3];
-  if (want != adler32(out.data(), out.size())) return fail("zlib: Adler-32 nao confere (dados corrompidos)");
+  const u32 want = loadBE32(t);
+  if (want != adler32(out.data(), out.size())) return makeUnexpected(std::string("zlib: Adler-32 nao confere (dados corrompidos)"));
+  return out;
+}
+
+// Fluxo zlib completo: cabecalho de 2 bytes + DEFLATE + Adler-32 (assinatura retrocompativel).
+inline bool zlibDecompress(const u8* in, size_t n, std::vector<u8>& out, size_t maxOut, std::string* err = nullptr) {
+  auto res = zlibDecompressExpected(in, n, maxOut);
+  if (!res) { if (err) *err = res.error(); return false; }
+  out = std::move(res.value());
   return true;
 }
 

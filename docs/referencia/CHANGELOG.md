@@ -14,7 +14,7 @@
 - **SpriteUI nativo (`048`, Tempo A + Tempo B 100%):** recursos do editor promovidos para `third_party/SpriteUi/` (53/53) e adotados em `apps/editor/` sem dependência reversa.
 - **Testes automatizados de som e novos recursos (`065`):** suítes para `PrincipiaSound` (DSP, NaN/Inf/denormals, HRTF, `SpscRing`), `AudioSystem`, `Narrative` (`057`), `Auto-Canvas`, `applyReorder` e `ToolbarRow`.
 - **Pontos 1–4 (Android e Som):** Touch Android (`FINGER_*` + `SafeArea` com guard Android) e auditoria `PrincipiaSound`/`LightPrism` (`067`); seção Android no Export (sem senhas em JSON) e sessões `Android` / `Graphics Android` condicionais (`platform == 3`) em Settings (`068`); Debug Visual de Som (`audio_debug_overlay.hpp`) e configurações expandidas da `PrincipiaSound` (buses, `maxVoices`, HRTF, Doppler, Reverb, Limiter) (`069`).
-- **Governança e planejamento:** triagem completa de `Inovações e Recursos para MGE.docx` em [`../estudos/TRIAGEM_INOVACOES_MGE.md`](../estudos/TRIAGEM_INOVACOES_MGE.md); backlog `PRESENTE_DE_NATAL.md` (`PN-01`..`PN-21`) e Plano 32 (C++23, `070`) em revisão pelo Juiz.
+- **Governança e planejamento:** triagem completa de `Inovações e Recursos para MGE.docx` em [`../estudos/TRIAGEM_INOVACOES_MGE.md`](../estudos/TRIAGEM_INOVACOES_MGE.md); backlog `PRESENTE_DE_NATAL.md` (`PN-01`..`PN-21`) e Plano 32 (C++23 escopado via `TOOL_CXX23` + `cpp23_compat.hpp`, `070`, Etapas 0–3 concluídas em 27/12 com `third_party/*` mantido em C++17/20 e fallback C++20).
 
 ## Não lançado — 2026-12-24, sétimo lote (jogos 2D: plano 21, lote 3)
 

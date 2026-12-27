@@ -143,3 +143,80 @@ O número "antes" do tempo de quadro será medido no passo 1, junto com as image
 - Compilação C++ e execução do `tool_tests` / `test_gpu_geometry_cache.cpp` (regra absoluta: sem builds automáticas nesta etapa).
 - Comparação visual com as imagens de referência do Passo 1 em Vulkan, D3D12 e OpenGL.
 
+---
+
+## 12. Plano Final — Extração de `end()` e Fechamento da Lei 13 (`< 1.200L`)
+
+> **Estado:** somente planejamento (submetido ao Juiz antes de qualquer edição C++/HLSL). Base medida em `HEAD` de 27/12/2026: `engine/render/include/tool/render/gpu_renderer.hpp` com **2.001 linhas**, `GpuRenderer::end()` em **L387–L1277 (891 linhas)**.
+
+### 12.1 Contexto dos `.cpp` já extraídos (padrão `059`)
+
+| Arquivo | Linhas | Papel |
+|---|---:|---|
+| `engine/render/src/gpu_renderer_init.cpp` | 735 | Inicialização, shaders e pipelines |
+| `engine/render/src/gpu_renderer_passes_aux.cpp` | 762 | Passes auxiliares (mirror, sky, sunvis, mv, hi-z) |
+| `engine/render/src/gpu_renderer_resources.cpp` | 632 | Upload/buffers, `setSssProfiles`, hot-reload |
+| `engine/render/src/gpu_renderer_rt_accel.cpp` | 528 | BLAS/TLAS e aceleração RT |
+
+### 12.2 Estrutura de extração (`end()` → 2 TUs, todas funções `<= 80L`)
+
+Para evitar novo arquivo acima de 800L e manter zero violação da **Lei 34 (`<= 80L`)**, o corpo de `GpuRenderer::end()` é dividido em **2 arquivos `.cpp` novos**, com um struct local `EndFrameState` (ou `FrameEndCtx`) trafegando `view`, `proj`, `vp`, `cameraFrustum`, `fc`, `useDeferred`, `opaqueCount`, `outW`, `outH`, `want` e flags de passe entre etapas:
+
+#### A. `engine/render/src/gpu_renderer_end.cpp` (~410L estimadas)
+| Função / método privado | Linhas est. | Origem em `gpu_renderer.hpp` | Responsabilidade |
+|---|---:|---|---|
+| `GpuRenderer::end()` | ~32 | L387–L1277 | Orquestrador puro: valida `open_`/`dev_`, chama etapas em ordem fixa e atualiza `drawCount_` |
+| `sortDrawsByMesh()` | ~25 | L393–L408 | Ordena `sortKeys_`/`sortOrder_`, atualiza `MirrorDraw::drawIndex` e aplica permutação in-place |
+| `setupEndCameraAndMotion()` | ~40 | L409–L430 | Calcula `view`/`proj`/`vp`/`cameraFrustum`, decide `mvOn_`, notifica `em_->setMotionTracking` |
+| `buildFrustumQueues()` | ~65 | L431–L520 | Culling paralelo de frustum e classificação em filas opaca/transparente/mirror |
+| `renderShadowStages()` | ~70 | L521–L697 | Cascatas direcionais e sombras Point/Spot (`gpuZone("shadow")`) |
+| `prepareMainFrameAndCull()` | ~55 | L698–L731 | Upload `frameCb`, culling EM (frustum + tamanho + LOD + Hi-Z) |
+| `renderPrepassAndAo()` | ~65 | L732–L810 | Prepass de profundidade, `sunvis`, SSAO/GTAO e vetores de movimento |
+| `planDeferredAndOpaqueQueues()` | ~55 | L811–L908 | Split `deferOk`/`defFwdQueue_`, `planQueuedBatches` e empacotamento paralelo do SSBO |
+
+#### B. `engine/render/src/gpu_renderer_end_passes.cpp` (~480L estimadas)
+| Função / método privado | Linhas est. | Origem em `gpu_renderer.hpp` | Responsabilidade |
+|---|---:|---|---|
+| `runEndCullAndMirror()` | ~35 | L909–L920 | Compute culling + `renderMirrorPass` |
+| `renderOpaqueDeferredPass()` | ~75 | L921–L1020 | Passe opaco deferred/G-buffer + lighting pass |
+| `renderOpaqueForwardPass()` | ~75 | L1021–L1110 | Passe opaco Forward+ / `defFwdQueue_` e fechamento de `opaqueZone` |
+| `renderSkyAndTransparent()` | ~65 | L1111–L1200 | Skybox + fila transparente ordenada |
+| `renderSssAndPostEffects()` | ~65 | L1201–L1230 | SSS, passes auxiliares (`p.zone`), partículas |
+| `renderVolumetricAndBloom()` | ~50 | L1231–L1250 | Volumétrico + bloom |
+| `renderUpscaleAndFinalPost()` | ~60 | L1251–L1277 | FSR 1 / FSR 4, FXAA, PostFX, `releaseImports()` |
+
+*(Nota: se algum sub-bloco passar de 75L na implementação real, fatiar em helper estático interno no mesmo `.cpp` com `<= 55L`.)*
+
+### 12.3 Arquivos alterados e projeção de linhas
+
+| Arquivo | Mudança | Linhas antes → depois |
+|---|---|---:|
+| `engine/render/include/tool/render/gpu_renderer.hpp` | Corpo de `end()` substituído por `void end();` + declarações dos helpers privados | **2.001L → ~1.125L** (`-876L`, **`-43,8%`**) |
+| `engine/render/src/gpu_renderer_end.cpp` | Novo (orquestração, câmera, culling, sombras, prepass/AO) | 0 → ~410L |
+| `engine/render/src/gpu_renderer_end_passes.cpp` | Novo (mirror, opaco, sky, transparent, SSS, volumétrico, bloom, FSR, FXAA, PostFX) | 0 → ~480L |
+| `engine/CMakeLists.txt` | Adicionar os 2 `.cpp` em `tool_render_passes` | +2 linhas |
+| `tests/test_gpu_renderer_end_order.cpp` | Novo teste unitário sem GPU (contrato de ordem/estado) | 0 → ~110L |
+| `tests/CMakeLists.txt` | Registrar `test_gpu_renderer_end_order.cpp` no `tool_tests` | +1 linha |
+
+- **Lei 13 (`<= 1.200L`):** `gpu_renderer.hpp` cai para **~1.125L** (folga de ~75L abaixo do teto de 1.200L e dentro da meta `<= 1.150L`).
+- **Lei 34 (`<= 80L`):** todas as funções novas e `end()` ficam `<= 75L`.
+- **Assinaturas públicas:** **ZERO** alteração (mantém `void end();` e todo o restante da API intacto).
+- **Membros de dados:** zero campos adicionados/removidos em `GpuRenderer` (contexto transitório vive na stack em `FrameEndCtx`).
+
+### 12.4 Novo teste unitário sem GPU (contrato de orquestração)
+
+- **Arquivo:** `tests/test_gpu_renderer_end_order.cpp` (registrado em `tool_tests`, sem janela e sem GPU).
+- **Escopo:** mock mínimo de `rhi::IDevice` registrando eventos de pipeline/zone/update/release e testando:
+  1. `end()` sem `begin()` (`!open_`) é no-op seguro (zero chamadas ao `IDevice`).
+  2. Ordenação `sortDrawsByMesh` preserva ordem estável para mesma chave e atualiza `MirrorDraw::drawIndex` corretamente após permutação.
+  3. Ordem determinística das etapas/zonas de frame (`shadow` → `upload` → `cull` → `prepass` → `opaque` → `transparent` → `bloom` → `fxaa` → `Post-processing`) e `releaseImports()` sempre executado ao final.
+  4. `drawCount_` igual à soma exata de `opaquePlan_.batches.size() + emDraws_ + (useDeferred ? defFwdPlan_.batches.size() : 0)`.
+
+### 12.5 Dependência obrigatória (Passo 1) e critérios de aceite
+
+1. **Gate pré/pós-execução:** rodar `pass_snapshot_test.exe` **antes e depois** da extração nas **3 APIs (D3D12, Vulkan e OpenGL)** — saída visual e hashes de passes devem ser idênticos (zero regressão).
+2. **`python tools/leis/check_laws.py`:** `pioras: 0` e **`gpu_renderer.hpp` removido da lista da Lei 13** (cai de `13: 5` para `13: 4` no projeto).
+3. **`python tools/leis/function_lines.py engine/render`:** nenhuma função nova `> 80L`.
+4. **Testes:** `tool_tests` (incluindo `test_gpu_renderer_end_order.cpp`), `gpu_test` e `gpu_window_smoke` verdes nas 3 APIs.
+
+

@@ -8,7 +8,7 @@ struct DdgiRtInstInfo
 {
     float4 albedoRough;   // rgb = albedo linear, w = roughness
     float4 emissiveMetal; // rgb = emissive linear, w = metallic
-    float4 layer;         // x >= 0.5 => double-sided
+    float4 layer;         // x >= 0.5 => double-sided; y = asfloat(triOffset) em BvhVerts (0xFFFFFFFFu = ausente)
 };
 
 cbuffer DdgiProbeListCB : register(b1)
@@ -22,9 +22,26 @@ StructuredBuffer<PointLight>       g_PointLights  : register(t2);
 StructuredBuffer<SpotLight>        g_SpotLights   : register(t3);
 StructuredBuffer<float4>           g_ProbeState   : register(t4);
 Texture2D<float4>                  g_PrevIrrAtlas : register(t5);
+StructuredBuffer<float4>           BvhVerts       : register(t6);
 SamplerState                       g_LinearClamp  : register(s0);
 
 RWStructuredBuffer<ProbeRayResult> g_RayOut       : register(u0);
+
+float3 DdgiDxrHitNormalWorld(uint triOffset, uint primIdx, float3x4 w2o, float3 rayDir)
+{
+    if (triOffset == 0xFFFFFFFFu) return -normalize(rayDir);
+    uint tri = triOffset + primIdx;
+    float3 v0 = BvhVerts[tri * 3u + 0u].xyz;
+    float3 v1 = BvhVerts[tri * 3u + 1u].xyz;
+    float3 v2 = BvhVerts[tri * 3u + 2u].xyz;
+    float3 nObj = cross(v1 - v0, v2 - v0);
+    // Transposta da inversa para escala nao-uniforme: (W2O)^T * nObj == mul(nObj, W2O)
+    float3 nW = mul(nObj, (float3x3)w2o);
+    float len2 = dot(nW, nW);
+    float3 hitN = (len2 > 1e-20f) ? (nW * rsqrt(len2)) : -normalize(rayDir);
+    if (dot(hitN, rayDir) > 0.0f) hitN = -hitN;
+    return hitN;
+}
 
 DDGI_DECLARE_SAMPLE_IRRADIANCE_ONLY(DdgiSampleTraceIrradiance, g_PrevIrrAtlas, g_ProbeState, g_LinearClamp)
 
@@ -100,7 +117,7 @@ void main(uint3 id : SV_DispatchThreadID)
         const bool doubleSided = (instInfo.layer.x >= 0.5f);
         // Manter como !(frente || dupla): "!dupla && !frente" da sempre verso no D3D12 (medido na RX 6500 XT, raio a raio).
         const bool isBack = !(rq.CommittedTriangleFrontFace() || doubleSided);
-        float3 hitN = normalize(lerp(-dir, float3(0.0f, 1.0f, 0.0f), 0.35f));
+        float3 hitN = DdgiDxrHitNormalWorld(asuint(instInfo.layer.y), rq.CommittedPrimitiveIndex(), rq.CommittedWorldToObject3x4(), dir);
 
         if (isBack)
         {

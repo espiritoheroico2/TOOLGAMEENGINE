@@ -53,7 +53,7 @@ void DdgiPass::init(rhi::IDevice& dev, const Sources& src, rhi::ShaderId fullscr
   trace.immutableSamplers = {{"g_LinearClamp", {rhi::FilterMode::Bilinear, rhi::AddressMode::Clamp, rhi::AddressMode::Clamp, 1}}};
   tracePipe_ = computePipeline(dev, trace);
   trace.cs = traceRaysCs_; trace.name = "ddgi_trace_dxr";
-  trace.storageNames = {"g_RtInst", "g_PointLights", "g_SpotLights", "g_ProbeState"};
+  trace.storageNames = {"g_RtInst", "g_PointLights", "g_SpotLights", "g_ProbeState", "BvhVerts"};
   trace.accelNames = {"g_SceneTlas"};
   traceRaysPipe_ = computePipeline(dev, trace);
 
@@ -249,6 +249,7 @@ void DdgiPass::recordTrace(rhi::ICommandList& cl, const Cascade& c, const Scene&
     for (rhi::BufferId b : {scene.tlasNodes, scene.bvhNodes, scene.bvhVerts, scene.instances}) cl.setStorage(slot++, b);
   }
   for (rhi::BufferId b : {scene.points, scene.spots, c.probeStateBuf}) cl.setStorage(slot++, b);
+  if (rays && !scene.bvhVerts.isNull()) cl.setStorage(slot++, scene.bvhVerts);
   cl.setTexture(0, c.irrAtlas);
   cl.setStorageRW(0, c.rayOutBuf);
   if (rays) cl.setAccel(0, scene.tlas);

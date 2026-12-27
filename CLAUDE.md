@@ -23,6 +23,7 @@ Fale em português do Brasil. O usuário (João) decide; as leis abaixo valem pa
 - **Exclusões** vão para `C:\Notused`, com o mesmo caminho e com confirmação.
 - **`Meu Jogo2`** pode ser aberto e medido, nunca salvo.
 - Não ligue o cache nativo de pipelines do Diligent (`DILIGENT_NO_ARCHIVER` fica como está).
+- Padrão C++ nos alvos próprios da MGE: **C++23** via `TOOL_CXX23` (`/std:c++23preview` no MSVC, `-std=c++23` no Clang/GCC, fallback C++20 em `cpp23_compat.hpp`). `third_party/*` permanece em C++17/20 (nunca usar `/std:c++latest`).
 - Encerre só processos que você abriu.
 
 ## Subagentes

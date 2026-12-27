@@ -307,6 +307,7 @@ void GpuRenderer::buildDrawSunAccel() {
     info.albedoRough[0] = d.mat.albedo.x; info.albedoRough[1] = d.mat.albedo.y; info.albedoRough[2] = d.mat.albedo.z; info.albedoRough[3] = d.mat.roughness;
     info.emissiveMetal[0] = d.mat.emissive.x; info.emissiveMetal[1] = d.mat.emissive.y; info.emissiveMetal[2] = d.mat.emissive.z; info.emissiveMetal[3] = d.mat.metallic;
     info.layer[0] = d.mat.doubleSided ? 1.f : 0.f;
+    { const u32 noTriOffset = 0xFFFFFFFFu; std::memcpy(&info.layer[1], &noTriOffset, sizeof(u32)); }
     rtInstCpu_.push_back(info);
   }
 }
@@ -368,6 +369,7 @@ void GpuRenderer::buildEmSunAccel(u64 uid, u64 cSer, u64 lSer, bool needNonCaste
       info.albedoRough[0] = pr.color[0]; info.albedoRough[1] = pr.color[1]; info.albedoRough[2] = pr.color[2]; info.albedoRough[3] = pr.roughness;
       info.emissiveMetal[0] = pr.emissive[0]; info.emissiveMetal[1] = pr.emissive[1]; info.emissiveMetal[2] = pr.emissive[2]; info.emissiveMetal[3] = pr.metallic;
       info.layer[0] = em_->material(em_->materialAt(p)).doubleSided ? 1.f : 0.f;
+      { const u32 noTriOffset = 0xFFFFFFFFu; std::memcpy(&info.layer[1], &noTriOffset, sizeof(u32)); }
       emRtInstCpu_.push_back(info);
     }
     emAccelUid_ = uid; emAccelContentSerial_ = cSer; emAccelLayoutSerial_ = lSer;

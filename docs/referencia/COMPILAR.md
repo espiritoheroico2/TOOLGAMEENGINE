@@ -28,7 +28,7 @@ SDL3, SpriteUi, LightPrism, Newtoon, PrincipiaSound (som), stb e miniaudio (som 
 **Oficiais** (usados e conferidos no Windows): `editor-gpu-dx12`, que gera o editor entregue, e `asan-msvc`.
 **Sem garantia:** os outros. Nenhum tem execucao registrada nesta fase do projeto; os de Clang/GCC, Linux e macOS nunca foram verificados aqui.
 
-Comandos: `cmake --preset <nome> && cmake --build --preset <nome>`. CMake 3.25 ou mais novo.
+Comandos: `cmake --preset <nome> && cmake --build --preset <nome>`. CMake 3.25 ou mais novo. Os alvos próprios da MGE suportam **C++23** via `-DTOOL_CXX23=ON` (`/std:c++23preview` no MSVC, `-std=c++23` no Clang/GCC, com fallback C++20 via `cpp23_compat.hpp`); `third_party/*` permanece em C++17/20.
 
 `TOOL_OUTPUT_TO_FINAL` (ligada por padrao) grava o editor em `Projeto Final/`. Desligada, grava em `<pasta de build>/Projeto Final`, sem tocar no executavel principal.
 

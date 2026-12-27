@@ -2,6 +2,7 @@
 // Evita eventos disparando juntos por engano: grupos de exclusao mutua,
 // one-shot atomico, cooldown, limite de profundidade, ciclos e deduplicacao.
 #pragma once
+#include "tool/core/cpp23_compat.hpp"
 #include "tool/core/types.hpp"
 #include "tool/debug/debug.hpp"
 
@@ -90,11 +91,11 @@ public:
   }
 
 private:
-  std::unordered_map<EventId, EventRule> rules_;
-  std::unordered_set<u32> busyGroups_;
-  std::unordered_set<EventId> consumed_;
-  std::unordered_set<u64> seenMessages_;
-  std::unordered_map<EventId, double> lastFire_;
+  FlatMap<EventId, EventRule> rules_;
+  FlatSet<u32> busyGroups_;
+  FlatSet<EventId> consumed_;
+  FlatSet<u64> seenMessages_;
+  FlatMap<EventId, double> lastFire_;
   std::vector<EventId> chain_;
 };
 

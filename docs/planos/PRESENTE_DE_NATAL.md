@@ -12,8 +12,8 @@ Antes de puxar itens do Presente de Natal, este é o retrato exato da fila ativa
 
 ### Processos já entregues e validados no build de 27/12 (aguardando arquivamento/fechamento)
 - **Monólitos eliminados da Lei 13 (8 de 10):** `013` (`main.cpp` 189L), `019` (`diligent_device.cpp` 257L / `soft_renderer.hpp` 1.119L), `053` (`console_commands.hpp` 1.100L / `coding_panel.hpp` 1.070L), `055` (`sprite_editor_panel.hpp` 756L / `shader_graph_panel.hpp` 975L), `scenes_spriteui.hpp` (1.159L).
-- **Entregas funcionais e bugs:** `031`, `033`, `034`, `036`–`044`, `046`, `048` (SpriteUI Tempo A+B 100%), `056`–`062` (Lei 36 zerada), `065` (Testes de Som), `067`–`069` (Pontos 1–4: Touch Android, Export/Settings Android condicionais, Debug Visual de Som + PrincipiaSound).
-- **Build Release 27/12:** `ToolEditor.exe` compilado `EXIT 0`, **198/199** `ctest` passando (`editor_selftest` 1.647/1.647; único pendente: 3 linhas em `test_hierarchy_model.cpp:289`).
+- **Entregas funcionais e bugs:** `031`, `033`, `034`, `036`–`044`, `046`, `048` (SpriteUI Tempo A+B 100% — Plano `26` arquivado), `056`–`062` (Lei 36 zerada), `065` (Testes de Som — Plano `31` arquivado), `067`–`069` (Pontos 1–4: Touch Android, Export/Settings Android condicionais, Debug Visual de Som + PrincipiaSound).
+- **Build Release 27/12:** `ToolEditor.exe` compilado `EXIT 0`, **199/199** `ctest` passando (`editor_selftest` 1.647/1.647; **35 processos arquivados** em `docs/finalizados/`).
 
 ### Processos abertos / em espera de decisão ou base
 | Processo | Tema | Estado atual |
@@ -33,18 +33,18 @@ Antes de puxar itens do Presente de Natal, este é o retrato exato da fila ativa
 
 ### Nível 1 — Fácil (escopo localizado, baixo risco, entrega rápida)
 
-- **PN-01 · Incremento automático de nomes na Hierarchy**
+- **[x] Concluído em 27/12 — PN-01 · Incremento automático de nomes na Hierarchy**
   - Ao criar objetos com o mesmo nome na Hierarchy, numerar automaticamente: `cube`, `cube(1)`, `cube(2)`...
-- **PN-02 · Alinhamento visual da barra de janela e botão `?` (Help)**
+- **[x] Concluído em 27/12 — PN-02 · Alinhamento visual da barra de janela e botão `?` (Help)**
   - Revisar encaixes visuais quebrados da interface do editor e corrigir o alinhamento do botão `?` (Help) na barra superior das janelas.
-- **PN-03 · Caminho de destino obrigatório na Exportação + nome e ícone do executável**
-  - Tornar obrigatório informar a pasta de destino na janela de Exportação; gerar executável com nome personalizado (ou nome do jogo) e permitir trocar o ícone do projeto na janela de exportação.
+- **[x] Parcial (Concluído em 27/12: pasta obrigatória) — PN-03 · Caminho de destino obrigatório na Exportação + nome e ícone do executável**
+  - Pasta de destino obrigatória entregue em 27/12. **Falta:** gerar executável com nome personalizado (ou nome do jogo) e permitir trocar o ícone do projeto na janela de exportação.
 - **PN-04 · Margem do Canvas afastada das bordas da tela + slider configurável**
   - Evitar que o Canvas nasça esticado colado às bordas da tela; criar margem configurável com slider no Inspector/Canvas para ajustar a distância das bordas.
-- **PN-05 · Triagem de `docs/estudos/Inovações e Recursos para MGE.docx`**
-  - Subagente lê o documento completo e classifica as ideias prioritárias em desempenho, melhorias importantes, correções e recursos técnicos *(já em andamento pelo Juiz)*.
-- **PN-06 · Documento de exemplos C++20 atuais + ≥ 30 sugestões de API intuitiva**
-  - Escrever `.md` dedicado com exemplos reais da API atual (colisão, objeto filho, rigidbody, busca na cena, instanciar, trigger, animação, coletar moeda e mandar para o Canvas, etc.) + ≥ 30 sugestões para o João revisar e anotar no próprio arquivo antes do plano de refatoração *(já em andamento pelo Seeker-2)*.
+- **[x] Concluído em 27/12 — PN-05 · Triagem de `docs/estudos/Inovações e Recursos para MGE.docx`**
+  - Concluída pelo Juiz em [`docs/estudos/TRIAGEM_INOVACOES_MGE.md`](../estudos/TRIAGEM_INOVACOES_MGE.md).
+- **[x] Concluído em 27/12 — PN-06 · Documento de exemplos C++20 atuais + ≥ 30 sugestões de API intuitiva**
+  - Entregue pelo Seeker-2 para revisão e anotações do João antes do plano de refatoração.
 
 ---
 
@@ -53,15 +53,15 @@ Antes de puxar itens do Presente de Natal, este é o retrato exato da fila ativa
 - **PN-07 · Splash Screen oficial da MGE (Fade in/out) + Ícone oficial do software**
   - Usar as 2 imagens da pasta `docs/imagens/` para exibir sempre o logotipo da **MALUS GAME ENGINE** com Fade in e Fade out ao abrir a engine ou qualquer jogo exportado; converter o logo para `.ico` oficial do executável/software.
 - **PN-08 · Ordem das cenas na janela `Scenes` com drag-and-drop**
-  - Permitir reordenar cenas por arrastar-e-soltar na janela `Scenes`, definindo a cena inicial e a ordem padrão de carregamento do jogo (respeitando aberturas programadas pelo usuário em C++/Narrative).
+  - Permitir reordenar cenas por arrastar-e-soltar na janela `Scenes` *(reaproveitar padrão aprovado no processo `046` da Hierarchy)*, definindo a cena inicial e a ordem padrão de carregamento do jogo.
 - **PN-09 · Scrollbar em elementos do Canvas (Lista) e no componente Janela (`Window`)**
   - Adicionar barra de rolagem automática quando itens de `List` ou filhos internos de `Window` excederem a área visível do componente.
 - **PN-10 · Pontos de âncora automáticos no Canvas (9 âncoras + debug visual)**
   - Criar automaticamente os 9 pontos de âncora no Canvas (`left/center/right` × `up/mid/down`), invisíveis por padrão e visíveis via toggle de debug de âncoras; elementos escolhem sua âncora e mantêm posição proporcional ao redimensionar a tela sem esticar nem deformar a HUD.
 - **PN-11 · Triggers de ativar/desativar Canvas via C++ e Narrative Code**
   - Expor comando/API direta em C++20 e bloco no Narrative Code para ligar/desligar qualquer Canvas da cena em tempo real.
-- **PN-12 · Partículas com Mesh e Sprite/Imagem (além de primitivos)**
-  - Estender o sistema de partículas para renderizar imagens/sprites e meshes customizadas (já existe plano base no Processo `045` / Plano 24).
+- **PN-12 · Partículas com Mesh e Sprite/Imagem (→ vinculado ao [Plano 24](24_PLANO_PARTICULAS_IMAGEM_SHADER_MESH.md) / Processo `045`)**
+  - **Não duplicar plano:** execução pertence ao Plano 24 (`045`), aguardando decisões do João (inclui consulta `035` sobre os dois sistemas de partículas).
 - **PN-13 · Caixa de Efeitos (Effect Box) e recursos pendentes anteriores**
   - Resgatar e implementar a Caixa de Efeitos (volume espacial de efeitos/pós-processamento/áudio/partículas) e conferir demais itens pedidos anteriormente que ficaram sem entrega.
 
@@ -92,8 +92,8 @@ Antes de puxar itens do Presente de Natal, este é o retrato exato da fila ativa
   - Acesso completo a todos os objetos da cena e suas funções/parâmetros dentro dos nós.
   - Todo Narrative Code nasce automaticamente com 4 blocos: `Create`, `Start`, `Update`, `Save`.
   - Variáveis globais geradas em C++ da engine e persistidas entre todas as cenas.
-- **PN-21 · Exportação Android ponta a ponta (até gerar APK de teste funcional)**
-  - Executar o Plano 30 v2 (`064`) ponta a ponta usando o ambiente já instalado em `C:\ANDROID` (JDK 21, SDK 36, NDK 30, `apksigner`, `zipalign`) até compilar, empacotar, assinar e validar pelo menos 1 **APK de teste** real.
+- **PN-21 · Exportação Android ponta a ponta (→ vinculado ao [Plano 30 v2](30_PLANO_EXPORTACAO_ANDROID.md) / Processo `064`)**
+  - **Não duplicar plano:** execução pertence ao Plano 30 v2 (`064`) usando o ambiente já instalado em `C:\ANDROID` (JDK 21, SDK 36, NDK 30, `apksigner`, `zipalign`). Pontos 1–3 (`067`/`068`) já entregues; falta compilar/empacotar/assinar e validar 1 APK de teste real.
 
 ---
 

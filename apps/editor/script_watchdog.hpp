@@ -3,6 +3,7 @@
 // script (script_interrupt.hpp), esperar ou fechar. A memoria que o script tinha alocado na hora vaza.
 #pragma once
 #include "script_interrupt.hpp"
+#include "tool/core/cpp23_compat.hpp"
 
 #include <chrono>
 #include <condition_variable>
@@ -23,6 +24,7 @@ public:
     std::string script;
     std::filesystem::path saved;   // copia de recuperacao; vazio se nao havia cena ou se a gravacao falhou
     std::function<bool()> stop;    // para o script; false = nao deu (ele nao passou pelo proprio codigo) ou ja tinha voltado
+    std::string trace;             // stacktrace opcional no timeout (vazio fora de C++23 ou no Android)
   };
   using OnHang = std::function<void(const Hang&)>;   // roda na thread do vigia
 
@@ -92,7 +94,7 @@ private:
     while (!cv_.wait_for(lk, limit_ / 4, [this] { return quit_; })) {
       if (!inside_ || Clock::now() - since_ < limit_ || (told == serial_ && Clock::now() < again)) continue;
       told = serial_;
-      Hang h{script_, {}, [this, serial = serial_, fn = fn_] { return interrupt(serial, fn); }};
+      Hang h{script_, {}, [this, serial = serial_, fn = fn_] { return interrupt(serial, fn); }, tool::captureStacktrace()};
       lk.unlock();   // gravar e perguntar demoram; o script pode terminar nesse meio-tempo
       if (!scene_.empty() && !file_.empty()) {
         std::error_code ec;

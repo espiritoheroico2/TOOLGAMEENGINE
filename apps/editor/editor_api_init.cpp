@@ -228,7 +228,7 @@ void Editor::shutdownGpu() {
     gpuPixels[i].clear();
     gpuPixW[i] = gpuPixH[i] = 0;
   }
-  sigGpuValid = false;
+  shadowSigs.invalidateGpu();
   gpuBadFrames = 0;
 }
 

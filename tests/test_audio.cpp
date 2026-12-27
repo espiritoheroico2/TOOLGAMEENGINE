@@ -410,8 +410,15 @@ TEST(audio_hrtf_spatializer_integration) {
   cfg.spatializer = hrtf;
   AudioSystem a(cfg);
   a.setListener({});
-  const VoiceId v = a.play(tone(1000, 0.5f), at(2.f, 1.f, 50.f));
-  const auto rightOut = frames(a, 256);
+  auto sineClip = std::make_shared<AudioClip>();
+  {
+    std::vector<f32> pcm(4800);
+    for (size_t i = 0; i < pcm.size(); ++i)
+      pcm[i] = 0.5f * std::sin(2.0f * 3.14159265f * 4000.0f * static_cast<f32>(i) / 48000.0f);
+    CHECK(pss::Sound::create(48000, 1, std::move(pcm), sineClip->sound) == pss::Status::Ok);
+  }
+  const VoiceId v = a.play(sineClip, at(2.f, 1.f, 50.f));
+  const auto rightOut = settled(a);
   f32 eL = 0, eR = 0;
   for (size_t i = 0; i + 1 < rightOut.size(); i += 2) {
     eL += rightOut[i] * rightOut[i];

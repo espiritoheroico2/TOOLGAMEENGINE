@@ -3,6 +3,7 @@
 #pragma once
 #include <array>
 
+#include "tool/core/cpp23_compat.hpp"
 #include "tool/render/render_graph.hpp"
 #include "tool/render/screen_plan.hpp"
 
@@ -18,9 +19,9 @@ struct FrameInput {
 
 struct FramePlan {
   RenderGraph::Plan plan;
-  std::array<u32, static_cast<size_t>(FramePass::Count)> last{};   // ultimo subpasse do grupo; kNoPass = nao declarado
+  std::array<u32, toUnderlying(FramePass::Count)> last{};   // ultimo subpasse do grupo; kNoPass = nao declarado
   std::array<const char*, RenderGraph::kMaxPasses> names{};        // para dizer qual passe deu erro
-  bool runs(FramePass p) const { return plan.runs(last[static_cast<size_t>(p)]); }
+  bool runs(FramePass p) const { return plan.runs(last[toUnderlying(p)]); }
   const char* errorName() const { return plan.errorPass < names.size() && names[plan.errorPass] ? names[plan.errorPass] : "?"; }
 };
 

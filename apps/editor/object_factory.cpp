@@ -28,16 +28,19 @@ void ObjectFactory::attachScript(tool::Scene& scene, const Project& project, too
   w.add<ScriptComp>(e, sc);
 }
 
-void ObjectFactory::cloneScript(tool::Scene& scene, const Project& project, tool::Entity c) {
+void ObjectFactory::cloneScript(tool::Scene& scene, const Project& project, tool::Entity c, const char* sourceName) {
   tool::World& w = scene.world();
   auto* sc = w.get<ScriptComp>(c);
   if (!sc) return;
   std::string text;
   const bool had = readScript(project, sc->path, text);
-  const std::string rel = createScriptFile(project, w.get<Name>(c)->text);
+  const char* newName = w.get<Name>(c)->text;
+  const std::string rel = createScriptFile(project, newName);
   sc->path[0] = 0;
   if (rel.empty()) return;
-  if (had) writeScript(project, rel, text);
+  // Se o script original era apenas o template padrao intocado, mantem o template gerado para o novo nome (PN-01).
+  const bool isUntouchedTemplate = sourceName && text == scriptTemplate(sourceName);
+  if (had && !isUntouchedTemplate) writeScript(project, rel, text);
   ser::copyStr(sc->path, sizeof sc->path, rel);
 }
 
@@ -153,8 +156,10 @@ tool::Entity ObjectFactory::duplicate(Editor& ed, tool::Entity e, bool shareScri
       std::snprintf(nm->text, sizeof nm->text, "%s", u.c_str());
     }
   }
+  const auto* origNm = w.get<Name>(e);
+  const std::string origName = origNm ? origNm->text : "";
   tool::Entity c = clones[0];
-  if (!shareScript) cloneScript(ed.scene, ed.project, c);
+  if (!shareScript) cloneScript(ed.scene, ed.project, c, origName.c_str());
   if (auto* t = w.get<Transform>(c)) t->pos[0] += 0.5f;
   if (w.alive(par)) ed.setParent(c, par, false);
   for (std::size_t i = 1; i < clones.size(); ++i) {

@@ -7,6 +7,7 @@
 //   Um pixel que andou para a direita na tela (atual.x > anterior.x) tem velocidade x NEGATIVA. Somar a velocidade ao UV atual
 //   da o UV do mesmo ponto no quadro anterior (reprojecao). Zero = sem movimento (ou sem geometria / sem historia).
 #pragma once
+#include "tool/core/cpp23_compat.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -113,7 +114,7 @@ inline MotionUv cameraMotionSky(const Mat4& prevVp, const Mat4& invView, f32 pro
 // Matriz de mundo do quadro anterior dos objetos desenhados pela CPU (fora do Entity Manager), por chave estavel do objeto.
 // So tem conteudo enquanto o chamador usa track(); clear() libera tudo (rastreio desligado, teleporte, troca de cena).
 struct MotionPrevWorlds {
-  std::unordered_map<u64, Mat4> prev, next;
+  FlatMap<u64, Mat4> prev, next;
   static bool same(const Mat4& a, const Mat4& b) { return std::memcmp(&a, &b, sizeof(Mat4)) == 0; }
   // Registra o mundo deste quadro. true (e `prevOut`) so se o objeto ja existia no quadro anterior e a matriz mudou.
   bool track(u64 key, const Mat4& w, Mat4& prevOut) {
@@ -124,7 +125,7 @@ struct MotionPrevWorlds {
     return true;
   }
   void endFrame() { prev.swap(next); next.clear(); }   // quem nao foi desenhado neste quadro e esquecido
-  void clear() { std::unordered_map<u64, Mat4>().swap(prev); std::unordered_map<u64, Mat4>().swap(next); }
+  void clear() { FlatMap<u64, Mat4>().swap(prev); FlatMap<u64, Mat4>().swap(next); }
   bool empty() const { return prev.empty() && next.empty(); }
 };
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tool/core/cpp23_compat.hpp"
+
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -36,10 +38,10 @@ enum class RenderPassId : std::uint8_t {
 enum class RenderViewId : std::uint8_t { Scene, Game, Count };
 
 // Quantidade de passes, para dimensionar arrays.
-inline constexpr std::size_t kRenderPassCount = static_cast<std::size_t>(RenderPassId::Count);
+inline constexpr std::size_t kRenderPassCount = static_cast<std::size_t>(toUnderlying(RenderPassId::Count));
 static_assert(kRenderPassCount <= 32, "o renderer avisa falha de passe com um bit por passe em u32");
 // Quantidade de views, para dimensionar arrays.
-inline constexpr std::size_t kRenderViewCount = static_cast<std::size_t>(RenderViewId::Count);
+inline constexpr std::size_t kRenderViewCount = static_cast<std::size_t>(toUnderlying(RenderViewId::Count));
 
 // Nome do passe para o painel de estatisticas.
 inline const char* renderPassName(RenderPassId pass) {

@@ -153,7 +153,35 @@ std::uint64_t Editor::casterHash(const tool::Camera& cam) {
   return hs;
 }
 
-std::uint64_t Editor::pointShadowSignature(const tool::Camera& cam, const tool::LightFrame& lf) {
+namespace {
+// Hash espacial de uma luz pontual/spot: inclui apenas casters cuja esfera intersecta o volume da luz (BUG-011).
+std::uint64_t mixPointLightCasters(Editor& ed, const tool::ShadowLight& sl, std::uint64_t hs) {
+  auto mixu = [&](std::uint64_t v) { hs ^= v; hs *= 1099511628211ull; };
+  auto mixf = [&](float f) { std::uint32_t b; std::memcpy(&b, &f, 4); mixu(b); };
+  const auto& cw = std::as_const(ed.scene.world());
+  cw.eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
+    if (!mr.castShadow || cw.has<Inactive>(e)) return;
+    const tool::Mesh* m = ed.meshOf(mr);
+    if (!m || m->pos.empty()) return;
+    const Editor::Bounds b = ed.meshBounds(*m);
+    const tool::Mat4 wm = ed.worldMat(e);
+    const float sc = std::max({std::hypot(wm.m[0][0], wm.m[0][1], wm.m[0][2]),
+                               std::hypot(wm.m[1][0], wm.m[1][1], wm.m[1][2]),
+                               std::hypot(wm.m[2][0], wm.m[2][1], wm.m[2][2])});
+    const tool::Vec3 c = wm.transformPoint(b.center);
+    const float r = b.radius * sc;
+    const float dx = c.x - sl.position.x, dy = c.y - sl.position.y, dz = c.z - sl.position.z;
+    const float reach = sl.range + r;
+    if (dx * dx + dy * dy + dz * dz > reach * reach) return;
+    mixu(static_cast<std::uint64_t>(e.index));
+    mixu(static_cast<std::uint64_t>(e.generation));
+    for (int col = 0; col < 4; ++col) for (int row = 0; row < 4; ++row) mixf(wm.m[col][row]);
+  });
+  return hs;
+}
+}  // namespace
+
+std::uint64_t Editor::pointShadowSignature(const tool::Camera&, const tool::LightFrame& lf) {
   std::uint64_t hs = 1469598103934665603ull;
   auto mixu = [&](std::uint64_t v) { hs ^= v; hs *= 1099511628211ull; };
   auto mixf = [&](float f) { std::uint32_t b; std::memcpy(&b, &f, 4); mixu(b); };
@@ -161,8 +189,8 @@ std::uint64_t Editor::pointShadowSignature(const tool::Camera& cam, const tool::
   for (const tool::ShadowLight& sl : lf.shadowLights) {
     mixu(static_cast<std::uint64_t>(sl.type)); mixu(sl.faces); mixf(sl.range); mixf(sl.nearZ);
     for (tool::u32 f = 0; f < sl.faces; ++f) for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) mixf(sl.vp[f].m[c][r]);
+    hs = mixPointLightCasters(*this, sl, hs);
   }
-  mixu(casterHash(cam));
   return hs;
 }
 

@@ -278,4 +278,29 @@ void Editor::focusOn(tool::Entity e) {
   view.focusOn(worldPos(e), radius);
 }
 
+void Editor::setPrincipal(tool::Entity e, bool on) {
+  if (on) { scene.world().addTag(e, scene.tag("Principal")); return; }
+  for (auto id : tagIdsFor("Principal")) scene.world().removeTag(e, id);
+}
+
+void Editor::applyProjectModeDefaults() {
+  if (projSettings.projectMode != ProjectMode::Mode2D && !sceneInfo.twoD) return;
+  applyScene2DProfile();
+}
+
+void Editor::stopRigs() {
+  for (auto& in : rigInsts_) if (scene.world().alive(in->e)) scene.world().get<MeshRenderer>(in->e);
+  rigInsts_.clear();
+}
+
+const tool::Mesh* Editor::skinnedMeshOf(const MeshRenderer& mr) const {
+  for (const auto& in : rigInsts_) if (in->mr == &mr) return &in->out;
+  return nullptr;
+}
+
+bool Editor::isSkinned(tool::Entity e) const {
+  for (const auto& in : rigInsts_) if (in->e == e) return true;
+  return false;
+}
+
 } // namespace editor

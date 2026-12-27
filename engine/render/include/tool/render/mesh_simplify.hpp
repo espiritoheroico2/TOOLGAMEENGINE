@@ -1,4 +1,5 @@
 #pragma once
+#include "tool/core/cpp23_compat.hpp"
 // Simplificacao de malha por colapso de arestas (Garland-Heckbert, quadricas de erro), sem criar buracos.
 //
 // Uso: malhas distantes ou pouco visiveis viram uma versao com menos faces. Nao e um LOD de verdade (nao troca
@@ -106,8 +107,8 @@ inline Mesh SimplifyMesh(const Mesh& in, float keepRatio, float hardAngleDeg = 6
 
     // 3) Arestas: quantas faces em cada uma. Vertices de borda, nao-manifold, quina ou costura ficam travados.
     std::vector<std::vector<std::uint32_t>> vfaces(nv);
-    std::unordered_map<std::uint64_t, std::uint32_t> edgeCount;   // quantas faces usam a aresta
-    std::unordered_map<std::uint64_t, std::uint32_t> edgeFace;    // primeira face da aresta (para o angulo diedro)
+    FlatMap<std::uint64_t, std::uint32_t> edgeCount;   // quantas faces usam a aresta
+    FlatMap<std::uint64_t, std::uint32_t> edgeFace;    // primeira face da aresta (para o angulo diedro)
     auto ek = [](std::uint32_t a, std::uint32_t b) { return a < b ? (std::uint64_t(a) << 32) | b : (std::uint64_t(b) << 32) | a; };
     for (std::uint32_t f = 0; f < tris.size(); ++f) {
         for (int c = 0; c < 3; ++c) {
@@ -139,7 +140,7 @@ inline Mesh SimplifyMesh(const Mesh& in, float keepRatio, float hardAngleDeg = 6
     }
 
     // 5) Vizinhos por vertice (conjunto, sem repeticao).
-    std::vector<std::unordered_set<std::uint32_t>> nb(nv);
+    std::vector<FlatSet<std::uint32_t>> nb(nv);
     for (const Tri& t : tris)
         for (int c = 0; c < 3; ++c) { nb[t.v[c]].insert(t.v[(c + 1) % 3]); nb[t.v[(c + 1) % 3]].insert(t.v[c]); }
 
@@ -254,7 +255,7 @@ inline Mesh SimplifyMesh(const Mesh& in, float keepRatio, float hardAngleDeg = 6
 
 // Contagem de faces de borda (uma so) e de arestas nao-manifold (mais de duas): 0 e 0 para malha fechada e limpa.
 inline void MeshEdgeIssues(const Mesh& m, size_t& boundary, size_t& nonManifold) {
-    std::unordered_map<std::uint64_t, std::uint32_t> cnt;
+    FlatMap<std::uint64_t, std::uint32_t> cnt;
     auto ek = [](std::uint32_t a, std::uint32_t b) { return a < b ? (std::uint64_t(a) << 32) | b : (std::uint64_t(b) << 32) | a; };
     for (size_t t = 0; t + 2 < m.idx.size(); t += 3)
         for (int c = 0; c < 3; ++c) ++cnt[ek(m.idx[t + c], m.idx[t + (c + 1) % 3])];

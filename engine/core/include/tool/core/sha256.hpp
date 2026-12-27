@@ -1,5 +1,6 @@
 // ToolEngine - SHA-256 (FIPS 180-4), usado para integridade de pacotes e builds reproduziveis.
 #pragma once
+#include "tool/core/cpp23_compat.hpp"
 #include "tool/core/types.hpp"
 
 #include <array>
@@ -20,7 +21,7 @@ inline Sha256Digest sha256(const u8* data, size_t len) {
   auto rotr = [](u32 x, int n) { return (x >> n) | (x << (32 - n)); };
   auto block = [&](const u8* p) {
     u32 w[64];
-    for (int i = 0; i < 16; ++i) w[i] = (static_cast<u32>(p[i * 4]) << 24) | (static_cast<u32>(p[i * 4 + 1]) << 16) | (static_cast<u32>(p[i * 4 + 2]) << 8) | p[i * 4 + 3];
+    for (int i = 0; i < 16; ++i) w[i] = loadBE32(p + i * 4);
     for (int i = 16; i < 64; ++i) {
       const u32 s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3), s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
       w[i] = w[i - 16] + s0 + w[i - 7] + s1;
@@ -45,7 +46,7 @@ inline Sha256Digest sha256(const u8* data, size_t len) {
   block(tail);
   if (tl == 128) block(tail + 64);
   Sha256Digest out{};
-  for (int k = 0; k < 8; ++k) for (int j = 0; j < 4; ++j) out[static_cast<size_t>(k * 4 + j)] = static_cast<u8>(h[k] >> (24 - 8 * j));
+  for (int k = 0; k < 8; ++k) storeBE32(out.data() + static_cast<size_t>(k * 4), h[k]);
   return out;
 }
 

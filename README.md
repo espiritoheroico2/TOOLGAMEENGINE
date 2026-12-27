@@ -10,7 +10,7 @@
 
 *[English version](README_EN.md)*
 
-Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado inteiramente com SpriteUI (sem Dear ImGui). A estrutura do repositório foi pensada para o **Visual Studio Code**, e o núcleo e os testes compilam sem dependências externas.
+Engine 3D leve, multi-API, em C++23 (opt-in via `TOOL_CXX23`, com fallback C++20 e `third_party/*` em C++17/20), acompanhada de um editor completo desenhado inteiramente com SpriteUI (sem Dear ImGui). A estrutura do repositório foi pensada para o **Visual Studio Code**, e o núcleo e os testes compilam sem dependências externas.
 
 > **Status:** versão 1.0.0 · Autor: João Vitor Dias da Silva
 
@@ -66,7 +66,7 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 - **Memória no Vulkan:** o editor quase vazio usa 359 MB de RAM, contra 251 MB no Direct3D 12. Antes eram 874 MB: o FSR 4 era preparado na abertura, mesmo desligado.
 - **OpenGL é um modo de compatibilidade:** sem ray tracing, sem Entity Manager na GPU e sem tempo de GPU, e mais lento que Vulkan e D3D12.
 - **Som sem escuta:** a biblioteca nova passa nos testes automáticos, mas ninguém ainda comparou o resultado de ouvido.
-- **Arquivos muito grandes:** restam apenas **2 arquivos de produção** acima de 1.200 linhas (`gpu_renderer.hpp` com 2.001 e `editor_state.hpp` com 1.995; os outros 8 — `main.cpp`, `diligent_device.cpp`, `shader_graph_panel.hpp`, `console_commands.hpp`, `sprite_editor_panel.hpp`, `coding_panel.hpp`, `scenes_spriteui.hpp` e `soft_renderer.hpp` — já saíram da dívida da Lei 13). Um verificador (`tools/leis/check_laws.py`) impede que cresçam.
+- **Arquivos muito grandes:** **0 arquivos de produção** acima de 1.200 linhas (`gpu_renderer.hpp` em **1.133L**, `editor_state.hpp` em **1.193L**; todos os 10 monólitos de produção saíram da dívida da Lei 13). `tools/leis/check_laws.py` = `13: 2, 15: 0, 32: 0, 36: 0, 136: 0 | pioras: 0` (restam apenas 2 arquivos de teste do SpriteUI).
 - **Animação esquelética:** o importador glTF ignora ossos, animações e parte das texturas (embutidas, metálico/rugosidade e oclusão) (`engine/assets/include/tool/assets/gltf.hpp`), o skinning roda só na CPU e não há timeline.
 - **Frame generation** não está integrada; a opção aparece desabilitada.
 - **Espelho planar:** partículas não entram no reflexo.
@@ -94,7 +94,7 @@ O ganho vem do importador de FBX, que agora une vértices iguais: o mesmo modelo
 A ordem de trabalho atual está no [plano 14](docs/planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md); o histórico das 10 etapas de arquitetura foi arquivado em [plano 12](docs/finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md); o índice de todos os planos (incluindo os novos planos [24](docs/planos/24_PLANO_PARTICULAS_IMAGEM_SHADER_MESH.md), [25](docs/planos/25_PLANO_UI_INPUT_BOTAO_E_JOYSTICK.md) e [26](docs/planos/26_PLANO_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md)), no [plano 00](docs/planos/00_MASTER_INDICE_E_ROADMAP.md). O histórico de entregas está no [`CHANGELOG.md`](docs/referencia/CHANGELOG.md).
 
 ## Como abrir
-1. Instale: VS Code, CMake >= 3.25, um compilador C++20 (no Windows, Visual Studio com "Desenvolvimento para desktop com C++").
+1. Instale: VS Code, CMake >= 3.25, um compilador C++20/C++23 (no Windows, Visual Studio com "Desenvolvimento para desktop com C++"; `-DTOOL_CXX23=ON` ativa `/std:c++23preview` nos alvos próprios da engine).
 2. `File > Open Folder` nesta pasta. Aceite instalar as extensões recomendadas
    (CMake Tools, clangd, C/C++, clang-format).
 3. `Ctrl+Shift+B` compila o preset **dev** (configure antes com a tarefa "Configurar (dev)"). O preset `dev` cobre núcleo, testes e *sandbox*, sem o editor.

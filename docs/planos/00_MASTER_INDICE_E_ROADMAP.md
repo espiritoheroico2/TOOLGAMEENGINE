@@ -30,33 +30,45 @@ Render estável em várias APIs, editor utilizável e escala comprovada. O que n
 | [23 — Celular](23_PLANO_MOBILE_E_TOUCH.md) | Toque, controle nos scripts e exportação para Android | Lista de recursos de 25/12. Escritos: formato de tela, toque no jogo e ações nos scripts. Falta o analógico na tela e tudo do Android |
 | [24 — Partículas (Imagem, Shader, Mesh)](24_PLANO_PARTICULAS_IMAGEM_SHADER_MESH.md) | Textura/flipbook, Shader Nodes e malhas customizadas em partículas | Plano **APROVADO** pelo Juiz ([processo 045](../processos/045_FLOW_PARTICULAS_IMAGEM_SHADER_MESH.md)); aguarda decisões do João |
 | [25 — UI de Input (Botão e Joystick)](25_PLANO_UI_INPUT_BOTAO_E_JOYSTICK.md) | `InputButton` (redondo/formatos/animações/hold) e `Joystick` virtual multi-instância ligado ao `InputMap` | Plano **APROVADO** pelo Juiz ([processo 047](../processos/047_FLOW_UI_INPUT_BOTAO_E_JOYSTICK.md)); aguarda decisões D1/D2 do João |
-| [26 — SpriteUI: Promoção de Recursos Nativos](26_PLANO_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md) | Promoção em 7 etapas (2 tempos) de DragDrop, Portal/Popups, PanelInputSession, ThemePalette/WCAG, WindowFrame, ToolLayoutShell e ShapeDrawBuilder para `third_party/SpriteUi` | Plano **APROVADO** pelo Juiz ([processo 048](../processos/048_FLOW_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md)); aguarda liberação pós-testes |
+| [26 — SpriteUI: Promoção de Recursos Nativos](../finalizados/26_PLANO_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md) | Promoção em 7 etapas (2 tempos) para `third_party/SpriteUi` | **CONCLUÍDO E ARQUIVADO em 27/12** ([048](../finalizados/048_FLOW_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md); Tempo A + B 100%, 53/53) |
 | [27 — Teste de Peso de Recursos Gráficos](27_PLANO_TESTE_PESO_RECURSOS_GRAFICOS.md) | `perf.feature_weight`: baseline tudo OFF -> 1 recurso por vez no Mínimo e Máximo, comparando RT vs Light Prism, DDGI vs RT GI, modos de render, SSR, volumétrico, bloom, GTAO/SSAO, FSR | Plano **APROVADO** pelo Juiz ([processo 049](../processos/049_PLANO_TESTE_PESO_RECURSOS.md)) |
 | [28 — Pilares da Lei 4 (Fechamento Estrutural)](28_PLANO_PILARES_LEI4_FECHAMENTO.md) | Consolida os 6 pontos da Lei 4: CI real (CPU-only), Golden Images por backend, OpenGL estável, glTF skinning/animação, animação esquelética e Mobile/toque real | Plano **APROVADO** pelo Juiz ([processo 050](../processos/050_PLANO_PILARES_LEI4.md)) |
 | [29 — Emergencial: Monólitos `gpu_renderer` e `editor_state`](29_PLANO_EMERGENCIAL_MONOLITOS_GPU_E_EDITOR.md) | Redução > 60% (Strangler Fig + Header-to-TU + Subsystems) levando `gpu_renderer.hpp` (4.884L -> < 1.100L) e `editor_state.hpp` (3.450L -> < 1.100L) para fora da Lei 13 | Em execução (`gpu_renderer.hpp` em 2.001L, `editor_state.hpp` em 1.995L — 8 de 10 monólitos já eliminados) |
 | [30 — Exportação Android (v2)](30_PLANO_EXPORTACAO_ANDROID.md) | Exportação multiplataforma / Android com ambiente `C:\ANDROID` (JDK 21, SDK 36, NDK 30), APK/AAB e assinatura | Plano aprovado (`064`); produção pausada até fechar bugs e monólitos |
-| [31 — Testes de Som e Novos Recursos](31_PLANO_TESTES_SOM_E_NOVOS_RECURSOS.md) | Testes automatizados e debug visual de áudio (`PrincipiaSound` + `engine/audio/`) | Entregue no código (`065`/`069`); falta validação auditiva manual |
-| [32 — Migração Segura para C++23](32_PLANO_MIGRACAO_CPP23.md) | Adoção opt-in (`TOOL_CXX23`) isolada de terceiros, alinhamento MSVC `/std:c++23preview`, cache de scripts e NDK 30 | Plano pronto (`070`); auditoria de fronteira STL concluída pelo Juiz |
-| [Presente de Natal](PRESENTE_DE_NATAL.md) | Backlog `PN-01`..`PN-21` ordenado por dificuldade (Fácil → Média → Alta → Épica) | `PN-01`, `PN-02`, `PN-03` e `PN-06` entregues em 27/12; demais aguardam triagem do João |
+| [31 — Testes de Som e Novos Recursos](../finalizados/31_PLANO_TESTES_SOM_E_NOVOS_RECURSOS.md) | Testes automatizados e debug visual de áudio (`PrincipiaSound` + `engine/audio/`) | **CONCLUÍDO E ARQUIVADO em 27/12** ([065](../finalizados/065_FLOW_TESTES_SOM_E_NOVOS_RECURSOS.md) / [069](../finalizados/069_FLOW_SOM_DEBUG_VISUAL_E_CONFIGS.md); falta apenas validação auditiva manual) |
+| [32 — Migração Segura para C++23](32_PLANO_MIGRACAO_CPP23.md) | Adoção opt-in (`TOOL_CXX23`) isolada de terceiros (`third_party/*` em C++17/20), MSVC `/std:c++23preview`, cache de scripts, `cpp23_compat.hpp` (fallback C++20) e NDK 30 | **Etapas 0–3 concluídas em 27/12** (`070`; `-DTOOL_CXX23=ON` compilado `EXIT 0` e `ctest` verde) |
+| [Presente de Natal](PRESENTE_DE_NATAL.md) | Backlog `PN-01`..`PN-21` ordenado por dificuldade (Fácil → Média → Alta → Épica) | `PN-01`, `PN-02`, `PN-03` (parcial: pasta), `PN-05` e `PN-06` concluídos em 27/12; `PN-12`→24 e `PN-21`→30 |
 | [Triagem de Inovações MGE](../estudos/TRIAGEM_INOVACOES_MGE.md) | Triagem técnica (P0 / P1 / P2 / Adiar) de `Inovações e Recursos para MGE.docx` | Concluída pelo Juiz em 27/12 |
 
 ### 2.1 Ordem de prioridades revisada (27/12/2026)
 
+> **Estado consolidado em 27/12:** Build Release verde, **199/199 `ctest`**, **35 processos arquivados** em `docs/finalizados/`, `check_laws.py` = `13: 5, 15: 0, 32: 0, 36: 0, 136: 0 | pioras: 0`, **2 bugs P0** em `BUGCOUT.md`. Planos `26` e `31` arquivados em `docs/finalizados/`.
+
 1. **Fechar base e estabilidade (P0 imediato):**
-   - Fechar os **2 últimos monólitos** (`017` `editor_state.hpp` 1.995L e `018` `gpu_renderer.hpp` 2.001L ≤ 1.200L) com imagens de referência (`NVIDIA FLIP`).
+   - Fechar os **2 últimos monólitos de produção** (`017` `editor_state.hpp` 1.995L e `018` `gpu_renderer.hpp` 2.001L ≤ 1.200L) com imagens de referência (`NVIDIA FLIP`).
    - Resolver bugs **P0/P1 abertos** em `BUGCOUT.md` (Render/RT `BUG-011`..`015`, `BUG-035`, `BUG-040`, `BUG-288`, `BUG-049`/`054`, `BUG-051`/`057`).
-   - Fechar achados críticos da varredura `SK-01`..`SK-25`: escrita atômica do `.recovery` (`SK-23`), alocação `localPts` na Newtoon (`SK-17`), typo `Heroi.tool.cpp:78` (`SK-20`) e 1º workflow de CI automático (`SK-25`).
+   - Acompanhar achados da varredura `SK-01`..`SK-25` (`SK-13`, `SK-16`, `SK-17`, `SK-20`, `SK-23` revisados; 1º workflow de CI automático em `SK-25`).
 2. **Alavancas P0 da Triagem de Inovações + C++23 Etapa 1:**
    - Ativar **`RenderGraph`** completo, pacing D3D12 (`WaitableObject`/tearing), migrar `PlanarMirrorComp` para o Mega-Buffer, deduplicar `SssProfileGPU[64]` e fechar paridade OpenGL.
    - Executar **Plano 32 — C++23 Etapa 1** (`TOOL_CXX23=ON`, validar `/std:c++23preview`, incluir padrão no `keyText` de `script_compiler.hpp` e rodar `ctest`).
 3. **Itens Nível 1 e Nível 2 do Presente de Natal (+ P1 rápidos da Triagem):**
-   - Concluir `PN-04` (margem do Canvas), `PN-07` (Splash Screen + `.ico` oficial), `PN-08` (ordem na janela `Scenes`), `PN-09` (scrollbar Canvas/`Window`), `PN-10` (9 âncoras), `PN-11` (triggers Canvas), `PN-12` (partículas Mesh/Imagem — Plano 24), `PN-13` (Effect Box).
+   - Concluir `PN-03` (nome/ícone do exe), `PN-04` (margem do Canvas), `PN-07` (Splash Screen + `.ico` oficial), `PN-08` (ordem na janela `Scenes`), `PN-09` (scrollbar Canvas/`Window`), `PN-10` (9 âncoras), `PN-11` (triggers Canvas), `PN-12` (→ Plano 24/`045`), `PN-13` (Effect Box).
    - P1 de alto retorno da Triagem: `ZDICT` no `.tpak`, `QOI`, `CommandPalette` (`Ctrl+K`), `Hypothesis` via `--console-server`, `WBOIT`, `SSILVB`+`STBN`, `Active Edges`+`HeightFieldShape` na Newtoon.
 4. **Itens Nível 3 e Nível 4 + Android APK ponta a ponta:**
    - `PN-14` (exportação limpa standalone), `PN-15` (`Entity Manager` + Settings em 2 arquivos), `PN-16` (Configuration Canvas), `PN-17` (animações nativas SpriteUI), `PN-18` (`Projectile` pool/GPU-driven).
-   - `PN-19` (Shader Nodes reais na GPU), `PN-20` (grande refatoração `Narrative Manager`), **`PN-21` / Plano 30 v2** (Android APK de teste compilado, assinado e validado em aparelho real) e `SK-22` (glTF skins/animations + skinning GPU).
+   - `PN-19` (Shader Nodes reais na GPU), `PN-20` (grande refatoração `Narrative Manager`), **`PN-21` → Plano 30 v2 (`064`)** (Android APK de teste compilado, assinado e validado em aparelho real) e `SK-22` (glTF skins/animations + skinning GPU).
 
-Arquivados em 23/12, com aceite do usuário: [02](../finalizados/02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md), [07](../finalizados/07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md) e [15](../finalizados/15_PLANO_PASSES_DO_RENDERIZADOR.md). Arquivados em 26/12 (concluídos/substituídos): [12](../finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md), [REVISAO_PLANOS_2026-12-23](../finalizados/REVISAO_PLANOS_2026-12-23.md) e [001_MESH_EDITOR](../finalizados/001_MESH_EDITOR.md).
+### 2.2 Redundâncias mapeadas entre planos (27/12/2026)
+
+| Par sobreposto | Decisão (plano dono) |
+|---|---|
+| `PN-12` ↔ Plano `24` (`045`) ↔ Consulta `035` | **Plano `24` (`045`)** é o dono; `PN-12` virou ponteiro |
+| `PN-21` ↔ Plano `30 v2` (`064`) ↔ `23` (etapas 8–11) | **Plano `30 v2` (`064`)** é o dono de Android/export; `23` fica como referência histórica de toque/mobile |
+| `23` (etapa 3: botões/analógico) ↔ Plano `25` (`047`/`063`) | **Plano `25` (`047`/`063`)** é o dono de `InputButton` e `Joystick` |
+| `14` (ordens H, 5–7, 13) ↔ `01`/`03`/`19`/`29` (`017`/`018`) | **Plano `29` + `017`/`018`** concentram os 2 últimos monólitos (`gpu_renderer.hpp` e `editor_state.hpp`); os outros 8 já foram eliminados |
+| `14` (H1, H6, OpenGL, CI) ↔ Plano `28` (`050`) | **Plano `28` (`050`)** consolida os 6 pilares da Lei 4 sem duplicar fichas |
+
+Arquivados em 23/12, com aceite do usuário: [02](../finalizados/02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md), [07](../finalizados/07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md) e [15](../finalizados/15_PLANO_PASSES_DO_RENDERIZADOR.md). Arquivados em 26/12 (concluídos/substituídos): [12](../finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md), [REVISAO_PLANOS_2026-12-23](../finalizados/REVISAO_PLANOS_2026-12-23.md) e [001_MESH_EDITOR](../finalizados/001_MESH_EDITOR.md). **Arquivados em 27/12 (100% entregues):** [26](../finalizados/26_PLANO_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md) e [31](../finalizados/31_PLANO_TESTES_SOM_E_NOVOS_RECURSOS.md).
 
 ## 3. Quem depende de quem
 

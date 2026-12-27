@@ -59,7 +59,7 @@ struct ObjectFactory {
   static tool::Entity makeAudio(tool::Scene& scene, const std::string& clipRel);
 
   static void attachScript(tool::Scene& scene, const Project& project, tool::Entity e);
-  static void cloneScript(tool::Scene& scene, const Project& project, tool::Entity c);
+  static void cloneScript(tool::Scene& scene, const Project& project, tool::Entity c, const char* sourceName = nullptr);
   static void releaseScript(tool::Scene& scene, const Project& project, tool::Entity e);
   static tool::Entity duplicate(Editor& ed, tool::Entity e, bool shareScript = false);
 };

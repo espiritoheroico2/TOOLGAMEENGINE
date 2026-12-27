@@ -221,13 +221,14 @@ void selfTestProject(SelfTestContext& t) {
     ed.casterHash(camB);   // camera diferente dentro da mesma vista: nao pode reaproveitar o valor de camA
     check(h1cached == h1 && ed.casterHashCamEye_.x == 1.f, "casterHash: a different camera in the same frame recomputes instead of reusing the cache");
     // Assinaturas por valor (sem API de escrita): parado = estavel e SEM recalcular as matrizes; escrita direta por ponteiro bruto e pega.
-    std::vector<tool::Light> noLights; tool::LightFrame lfEmpty;
-    cacheOn(); const std::uint64_t sunA = ed.shadowSignature(camA, 100, 100, noLights), ptA = ed.pointShadowSignature(camA, lfEmpty);
+    std::vector<tool::Light> noLights; tool::LightFrame lfPt;
+    { tool::ShadowLight sl; sl.type = tool::LightType::Point; sl.position = {2.f, 1.f, 0.f}; sl.range = 10.f; sl.nearZ = 0.1f; sl.faces = 1; lfPt.shadowLights.push_back(sl); }
+    cacheOn(); const std::uint64_t sunA = ed.shadowSignature(camA, 100, 100, noLights), ptA = ed.pointShadowSignature(camA, lfPt);
     const unsigned long long stampA = ed.worldMatRebuilds_;   // contador de atualizacoes do cache (completas ou incrementais)
-    cacheOn(); const std::uint64_t sunB = ed.shadowSignature(camA, 100, 100, noLights), ptB = ed.pointShadowSignature(camA, lfEmpty);
+    cacheOn(); const std::uint64_t sunB = ed.shadowSignature(camA, 100, 100, noLights), ptB = ed.pointShadowSignature(camA, lfPt);
     check(sunA == sunB && ptA == ptB && stampA == ed.worldMatRebuilds_, "signatures: nothing moved -> both signatures stable and world matrices reused across views/frames");
     Transform* rawT = w.get<Transform>(cst); rawT->pos[1] += 0.25f;   // escrita direta, sem nenhuma API
-    cacheOn(); const std::uint64_t sunC = ed.shadowSignature(camA, 100, 100, noLights), ptC = ed.pointShadowSignature(camA, lfEmpty);
+    cacheOn(); const std::uint64_t sunC = ed.shadowSignature(camA, 100, 100, noLights), ptC = ed.pointShadowSignature(camA, lfPt);
     check(sunC != sunB && ptC != ptB && ed.worldMatRebuilds_ != stampA, "signatures: moving ONE caster by a raw pointer changes sun and point signatures and rebuilds matrices");
     { // versao por API: leitura (const/eachRead) nao sobe; acesso mutavel sobe; e escrita FORA da versao e pega pelo verificador por valor
       const std::uint64_t e0 = w.epochOf<Transform>();
@@ -243,6 +244,7 @@ void selfTestProject(SelfTestContext& t) {
       check(readsKeepVersion && writeAccessBumps, "versions: reads (const get, eachRead) keep the component version; mutable access bumps it");
       check(consistent && caught, "versions: a write through a kept pointer (outside the version API) is caught by the by-value verifier; untouched state stays consistent");
       std::vector<tool::Light> nl; tool::LightFrame lfe;
+      { tool::ShadowLight sl; sl.type = tool::LightType::Point; sl.position = {2.f, 1.f, 0.f}; sl.range = 10.f; sl.nearZ = 0.1f; sl.faces = 1; lfe.shadowLights.push_back(sl); }
       cacheOn(); const std::uint64_t s1 = ed.shadowSignature(camA, 100, 100, nl), p1 = ed.pointShadowSignature(camA, lfe);
       cacheOn(); const std::uint64_t s2 = ed.shadowSignature(camA, 100, 100, nl), p2 = ed.pointShadowSignature(camA, lfe);
       check(s1 == s2 && p1 == p2, "versions: with no mutable access both signatures are O(1)-stable (no change -> same value)");

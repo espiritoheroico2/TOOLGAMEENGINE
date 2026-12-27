@@ -226,6 +226,9 @@ inline void PhysicsWorld::NarrowPhase(const StepIO& io) {
       // Sem lado dinamico nao ha o que resolver (nem ilha para o contato); o par ainda gera evento.
       res.solve = !res.trig && (io.rb[a].IsDynamic() || io.rb[bEnt].IsDynamic()) ? 1 : 0;
       const uint8_t cnt = static_cast<uint8_t>(std::min<size_t>(localPts.size(), 8));
+#if defined(__has_cpp_attribute) && __has_cpp_attribute(assume) >= 202207L
+      [[assume(cnt <= 8)]];
+#endif
       res.count = cnt;
       for (uint8_t k = 0; k < cnt; ++k) res.pts[k] = localPts[k];
       localPts.clear();

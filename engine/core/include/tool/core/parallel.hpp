@@ -8,6 +8,7 @@
 // para pegar o job e cada bloco travava para contar: com 20 threads, uma chamada VAZIA custava 100-400 us, e o
 // solver da fisica faz ~140 chamadas por passo (medido em 2026-11-26).
 #pragma once
+#include "tool/core/cpp23_compat.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -103,7 +104,7 @@ public:
     std::lock_guard<std::mutex> serial(callM_); // uma chamada por vez (o editor chama so da thread principal)
     struct WorkGuard { bool prev; WorkGuard() : prev(inParallelWork()) { inParallelWork() = true; } ~WorkGuard() { inParallelWork() = prev; } };
     const size_t per = (n + chunks - 1) / chunks;
-    std::function<void(size_t)> body = [&](size_t c) {
+    MoveOnlyFn<void(size_t)> body = [&](size_t c) {
       WorkGuard wg;
       const size_t b = c * per, e = std::min(n, b + per);
       if (b < e) fn(b, e);
@@ -202,7 +203,7 @@ private:
   std::mutex m_, callM_, errM_;
   std::condition_variable cv_, doneCv_;
   // Slot do job atual: escrito pelo chamador com a epoca fechada (nenhum worker dentro), lido pelos workers com ela aberta.
-  std::function<void(size_t)>* fn_ = nullptr;
+  MoveOnlyFn<void(size_t)>* fn_ = nullptr;
   size_t total_ = 0;
   std::exception_ptr err_;                       // (errM_) primeira excecao lancada por um bloco
   std::atomic<size_t> next_{0};                  // proximo bloco a reivindicar
