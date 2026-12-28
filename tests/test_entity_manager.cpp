@@ -395,7 +395,7 @@ TEST(em_rejects_singular_matrix_and_cleans_moved_list) {
 
   EntityManager em;
   em.setMotionTracking(true);
-  Mesh cube = makeCube();
+  const Mesh cube = Mesh::cube();
   const EmMeshId mesh = em.registerMesh(cube, false);
   int tex = 1;
   EmMaterialKey mk; mk.albedo = &tex;

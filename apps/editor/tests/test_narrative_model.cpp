@@ -39,11 +39,24 @@ void testCodegenArity(int& run, int& failed) {
   if (badJson) {
     const auto r = editor::narrative_code::transpile(*badJson, "Grafo\nQuebra");
     chk(r.ok);
-    chk(r.cppSource.find("v_hp =") != std::string::npos);
-    chk(r.cppSource.find("v_hp_2 =") != std::string::npos);
+    chk(r.cppSource.find("v_hp_ =") != std::string::npos);
+    chk(r.cppSource.find("v_hp__2 =") != std::string::npos);
     chk(r.cppSource.find("bad\\\"type\\n") != std::string::npos);
     chk(r.cppSource.find("Grafo Quebra") != std::string::npos);
     chk(r.cppSource.find("// [node: st //x") != std::string::npos);
+  }
+
+  // PN-11: triggers canvasShow / canvasHide geram setActive em tempo real.
+  const std::string cvGraph = R"({"variables":{},"nodes":[
+    {"id":"st","type":"start"},
+    {"id":"h","type":"action","name":"canvasHide","arg":"HudCanvas"},
+    {"id":"s","type":"action","name":"canvasShow","arg":"HudCanvas"}
+  ],"links":[{"from":"st","to":"h"},{"from":"h","to":"s"}]})";
+  if (const auto cvJson = tool::Json::parse(cvGraph)) {
+    const auto r = editor::narrative_code::transpile(*cvJson, "CanvasTrig");
+    chk(r.ok);
+    chk(r.cppSource.find("ctx->setActive(ctx->host, \"HudCanvas\", false);") != std::string::npos);
+    chk(r.cppSource.find("ctx->setActive(ctx->host, \"HudCanvas\", true);") != std::string::npos);
   }
 }
 
@@ -138,6 +151,18 @@ int main() {
   CHECK(NarrativeModel::filterNodeTypes("zzz").empty());
 
   testCodegenArity(run, failed);
+
+  // PN-20: novo grafo gerenciado nasce com os 4 blocos base Create, Start, Update, Save e compila limpo.
+  {
+    NarrativeModel mg;
+    mg.newManagedGraph();
+    CHECK(mg.nodeList()->items().size() == 4);
+    CHECK(mg.nodeList()->items()[0]["label"].asString() == "Create");
+    CHECK(mg.nodeList()->items()[1]["label"].asString() == "Start");
+    CHECK(mg.nodeList()->items()[2]["label"].asString() == "Update");
+    CHECK(mg.nodeList()->items()[3]["label"].asString() == "Save");
+    CHECK(mg.compile());
+  }
 
   std::printf("%d/%d checks passed\n", run - failed, run);
   return failed == 0 ? 0 : 1;

@@ -40,6 +40,7 @@ inline constexpr std::uint32_t kIconSlice = 2u;
 // Atlas das miniaturas de material da janela Assets (material_preview.hpp): grade de kMaterialCols x kMaterialCols
 // miniaturas de kMaterialCell pixels; textura criada na primeira miniatura enviada.
 inline constexpr std::uint32_t kMaterialSlice = 3u;
+inline constexpr std::uint32_t kSplashSlice = 4u;
 inline constexpr int kMaterialCols = 8;
 inline constexpr int kMaterialCell = 128;
 // Texturas de vista (imagem da Scene e do Jogo): slices a partir de kViewSliceBase, uma por slot. O painel liga o
@@ -68,6 +69,7 @@ class SpriteUiSdlRenderer {
     if (!gpu_) return;
     if (glyphW_ > 0) gpu_->setSlice(1u, glyphW_, glyphH_, glyphRgba_.data(), true);
     if (iconsW_ > 0) gpu_->setSlice(kIconSlice, iconsW_, iconsH_, iconsRgba_.data(), true);
+    if (splashW_ > 0) gpu_->setSlice(kSplashSlice, splashW_, splashH_, splashRgba_.data(), true);
     if (!materialsRgba_.empty()) gpu_->setSlice(kMaterialSlice, kMaterialCols * kMaterialCell, kMaterialCols * kMaterialCell, materialsRgba_.data(), true);
     // texto por tamanho e vistas: recriados sob demanda / religados pelos paineis a cada quadro
     prewarmText();
@@ -130,6 +132,22 @@ class SpriteUiSdlRenderer {
     if (gpu_) return gpu_->setSlice(kIconSlice, width, height, iconsRgba_.data(), true);
     if (!renderer) return false;
     return createIconsTexture(renderer);
+  }
+
+  // Sobe a imagem do splash screen (RGBA) para o slice kSplashSlice.
+  bool uploadSplash(SDL_Renderer* renderer, int width, int height, const std::uint8_t* rgba) {
+    if (splash_) SDL_DestroyTexture(splash_);
+    splash_ = nullptr;
+    invalidateCache();
+    splashW_ = splashH_ = 0;
+    splashRgba_.clear();
+    if (width <= 0 || height <= 0 || !rgba) return false;
+    splashRgba_.assign(rgba, rgba + static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u);
+    splashW_ = width;
+    splashH_ = height;
+    if (gpu_) return gpu_->setSlice(kSplashSlice, width, height, splashRgba_.data(), true);
+    if (!renderer) return false;
+    return createSplashTexture(renderer);
   }
 
   // Envia uma miniatura de material (kMaterialCell x kMaterialCell RGBA) para o slot `slot` do atlas de materiais.
@@ -308,8 +326,10 @@ class SpriteUiSdlRenderer {
     }
     if (atlas_) SDL_DestroyTexture(atlas_);
     if (icons_) SDL_DestroyTexture(icons_);
+    if (splash_) SDL_DestroyTexture(splash_);
     if (materials_) SDL_DestroyTexture(materials_);
     materials_ = nullptr;
+    splash_ = nullptr;
     for (SDL_Texture*& t : sizeTex_) {
       if (t) SDL_DestroyTexture(t);
       t = nullptr;
@@ -440,6 +460,15 @@ class SpriteUiSdlRenderer {
     return SDL_UpdateTexture(icons_, nullptr, iconsRgba_.data(), iconsW_ * 4);
   }
 
+  bool createSplashTexture(SDL_Renderer* renderer) {
+    if (splashW_ <= 0 || splashH_ <= 0 || splashRgba_.empty()) return false;
+    splash_ = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, splashW_, splashH_);
+    if (!splash_) return false;
+    SDL_SetTextureBlendMode(splash_, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(splash_, SDL_SCALEMODE_LINEAR);
+    return SDL_UpdateTexture(splash_, nullptr, splashRgba_.data(), splashW_ * 4);
+  }
+
   // Cria a textura SDL do atlas de materiais com o conteudo da copia em CPU.
   bool createMaterialsTexture(SDL_Renderer* renderer) {
     constexpr int kSide = kMaterialCols * kMaterialCell;
@@ -473,6 +502,10 @@ class SpriteUiSdlRenderer {
     if (slice == kIconSlice) {
       if (!icons_ && iconsW_ > 0) createIconsTexture(renderer);   // renderer novo: recria da copia em CPU
       return icons_;
+    }
+    if (slice == kSplashSlice) {
+      if (!splash_ && splashW_ > 0) createSplashTexture(renderer);
+      return splash_;
     }
     if (slice == kMaterialSlice) {
       if (!materials_ && !materialsRgba_.empty()) createMaterialsTexture(renderer);
@@ -587,14 +620,15 @@ class SpriteUiSdlRenderer {
 
   SDL_Texture* atlas_ = nullptr;
   SDL_Texture* icons_ = nullptr;
+  SDL_Texture* splash_ = nullptr;
   SDL_Texture* materials_ = nullptr;   // atlas das miniaturas de material (uploadMaterialThumb)
   SDL_Texture* views_[kViewSlots] = {};
   const TextAtlasSet* textSet_ = nullptr;          // conjunto de atlas por tamanho (opcional)
   SDL_Texture* sizeTex_[TextAtlasSet::kSlots] = {};   // uma textura por tamanho, criada sob demanda
   // Backend GPU (nao dono) e copias em CPU dos conteudos de textura que sobrevivem a troca de backend/renderer.
   UiGpuSink* gpu_ = nullptr;
-  std::vector<std::uint8_t> glyphRgba_, iconsRgba_, materialsRgba_;
-  int glyphW_ = 0, glyphH_ = 0, iconsW_ = 0, iconsH_ = 0;
+  std::vector<std::uint8_t> glyphRgba_, iconsRgba_, splashRgba_, materialsRgba_;
+  int glyphW_ = 0, glyphH_ = 0, iconsW_ = 0, iconsH_ = 0, splashW_ = 0, splashH_ = 0;
   std::uint32_t activeClipIndex_ = SR::NoClipIndex;
   std::vector<SDL_Vertex> vertices_;
   std::vector<int> indices_;

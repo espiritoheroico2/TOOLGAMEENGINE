@@ -116,6 +116,7 @@ struct PlayRuntime {
   std::vector<Newtoon::Vec3> com;                  // centro de massa visto da origem do objeto; vazio = todos no centro
   size_t culledCount = 0;
   PhysicsLinks links;                              // juntas, veiculos e ragdolls
+  tool::scene::ProjectilePool projectilePool;      // pool O(1) de projeteis em Play
   std::vector<tool::Entity> destroyQueue;
   std::string snapshot;
   int snapshotSel = -1;

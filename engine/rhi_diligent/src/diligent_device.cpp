@@ -87,11 +87,17 @@ void DiligentDevice::present() {
   if (frameFence_) ctx->EnqueueSignal(frameFence_, ++frameFenceValue_);
   if (!(swapchain && kind == Backend::D3D12)) { ctx->Flush(); ++stats_.flushCount; }
   presentTimes_.flush = msSince(t); t = Clock::now();
+  presentTimes_.postFlush = 0.0;
   if (swapchain && (kind != Backend::GLES || presentToWindow_)) {
     swapchain->Present(vsync_ ? 1u : 0u);
-    if (kind == Backend::Vulkan) ctx->Flush(); // Present() no Diligent Vulkan enfileira comandos; sem Flush(), FinishFrame() acusa TOOL-E150.
+    presentTimes_.swap = msSince(t); t = Clock::now();
+    if (kind == Backend::Vulkan) {
+      ctx->Flush(); // Present() no Diligent Vulkan enfileira comandos; sem Flush(), FinishFrame() acusa TOOL-E150.
+      presentTimes_.postFlush = msSince(t); t = Clock::now();
+    }
+  } else {
+    presentTimes_.swap = 0.0;
   }
-  presentTimes_.swap = msSince(t); t = Clock::now();
   ctx->FinishFrame();
   if (!swapchain) device->ReleaseStaleResources();
   last_ = stats_; stats_ = {};

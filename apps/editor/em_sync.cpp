@@ -122,6 +122,19 @@ bool Editor::emWantedByUser() {
 }
 
 // Descarta o Entity Manager e todo o estado de sincronizacao (nova cena, nova GPU): a proxima sincronizacao recria tudo.
+namespace {
+// A7: centraliza criterio de entrada no batch Deferred do EM; SSP atras de flag (default 0).
+inline bool emCanBatchDeferred(const tool::Material& mat) {
+  const bool emissive = mat.emissive.x > 0.f || mat.emissive.y > 0.f || mat.emissive.z > 0.f;
+#if defined(TOOL_EM_DEFERRED_SSP) && TOOL_EM_DEFERRED_SSP
+  const bool sspOk = true;
+#else
+  const bool sspOk = !mat.sspEnabled;
+#endif
+  return mat.opacity >= 1.f && !emissive && mat.shaderMode == 0 && mat.transmission <= 0.004f && mat.fogAmount <= 0.f && sspOk;
+}
+}  // namespace
+
 void Editor::emReset() {
   gpu.setEntityManager(nullptr);
   if (emStore_) {
@@ -413,11 +426,11 @@ void Editor::emSyncScene() {
               if (mr.textureId != 0) pm.albedoMap = lib.texture(mr.texturePath());
               if (mr.normalMapId != 0) { pm.normalMap = lib.texture(mr.normalMapPath()); pm.normalStrength = mr.normalStrength; }
             }
-            const bool emissive = pm.emissive.x > 0.f || pm.emissive.y > 0.f || pm.emissive.z > 0.f;
             acc(msTex, tm); tm = Clock::now();
             const tool::render::EmMeshId pmid = emr.registerMesh(part.meshRef(), /*generateLods=*/mv.n < 16);
             acc(msReg, tm);
-            if (pmid == tool::render::kEmNone || pm.opacity < 1.f || emissive || pm.shaderMode != 0 || pm.transmission > 0.004f || pm.fogAmount > 0.f || pm.sspEnabled) { allOk = false; break; }
+            const bool okBatch = pmid != tool::render::kEmNone && emCanBatchDeferred(pm);
+            if (!okBatch) { allOk = false; break; }
             if (pi == 0) { meshId = pmid; mat = pm; }
             else extraSpecs.push_back({pmid, pm});
           }
@@ -429,12 +442,10 @@ void Editor::emSyncScene() {
       mat = materialFor(e, mr, memo);
       applyLocalSssToMaterial(e, mr, mat);
       if (oddFlip) mat.doubleSided = true;
-      const tool::Vec3 em3 = mat.emissive;
-      const bool emissive = em3.x > 0.f || em3.y > 0.f || em3.z > 0.f;
       acc(msMat, tm); tm = Clock::now();
       meshId = emr.registerMesh(*mesh);
       acc(msReg, tm);
-      if (meshId != tool::render::kEmNone && mat.opacity >= 1.f && !mat.alphaBlend && !emissive && mat.shaderMode == 0 && mat.transmission <= 0.004f && mat.fogAmount <= 0.f && !mat.sspEnabled && tool::render::isAffineFinite(emW)) state = 1;
+      if (meshId != tool::render::kEmNone && emCanBatchDeferred(mat) && !mat.alphaBlend && tool::render::isAffineFinite(emW)) state = 1;
     }
     en.casts = 0;
     if (state == 1) {

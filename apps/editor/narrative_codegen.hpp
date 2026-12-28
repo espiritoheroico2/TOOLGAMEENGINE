@@ -210,6 +210,10 @@ inline void emitCustomActionNode(const tool::Json& n, const std::string& indent,
   } else if (name == "setActive") {
     const std::string on = (rhs == "1" || rhs == "true") ? "true" : "false";
     lines.push_back(indent + "if (ctx && ctx->setActive) ctx->setActive(ctx->host, \"" + lhs + "\", " + on + ");");
+  } else if (name == "canvasShow" || name == "canvasHide") {   // PN-11: ativa/desativa Canvas em tempo real
+    const std::string target = lhs.empty() ? escapeCppString(arg) : lhs;
+    const std::string on = (name == "canvasShow") ? "true" : "false";
+    lines.push_back(indent + "if (ctx && ctx->setActive) ctx->setActive(ctx->host, \"" + target + "\", " + on + ");");
   } else if (name == "playSprite") {
     lines.push_back(indent + "if (ctx && ctx->spritePlay) ctx->spritePlay(ctx->host, \"" + lhs + "\", \"" + rhs + "\", false);");
   } else {

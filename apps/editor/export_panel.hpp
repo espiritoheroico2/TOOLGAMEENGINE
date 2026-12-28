@@ -91,7 +91,7 @@ inline bool isBlankPath(const std::string& p) {
 }
 
 // Para o Play e grava a cena; a copia dos arquivos e a compilacao ficam em outra thread, com copias do que precisam.
-inline std::future<xp::Result> startExport(Editor& ed) {
+inline std::future<xp::Result> startExport(Editor& ed, const std::shared_ptr<xp::ExportProgress>& prog = {}) {
   auto& ex = ed.projSettings.exportPreset;
   const fs::path outRoot = editorFolder() / "Export";
   if (isBlankPath(outRoot.string())) return {};
@@ -99,8 +99,8 @@ inline std::future<xp::Result> startExport(Editor& ed) {
   ed.saveScene();
   ed.projSettings.save(ed.project);
   return std::async(std::launch::async, [proj = ed.project, s = ed.projSettings, platform = ex.platform, dir = editorFolder(), outRoot,
-                                         scripts = sceneScriptSources(ed.project)] {
-    return xp::exportGame(proj, s, platform, dir, editorExeName(), outRoot, scripts);
+                                         scripts = sceneScriptSources(ed.project), prog] {
+    return xp::exportGame(proj, s, platform, dir, editorExeName(), outRoot, scripts, prog.get());
   });
 }
 
@@ -135,7 +135,8 @@ class Panel {
         resultOk_ = false;
         return;
       }
-      job_ = startExport(ed);
+      progress_ = std::make_shared<xp::ExportProgress>();
+      job_ = startExport(ed, progress_);
       result_ = job_.valid() ? T("Exporting... You can keep using the editor.") : T("Choose a destination folder before exporting.");
       resultOk_ = job_.valid();
     }
@@ -196,7 +197,7 @@ class Panel {
     theme_ = sui::Theme{};   // paleta em uso (Configuracoes > Appearance)
     colors_ = Colors{};
     const float w = body.w;
-    std::string key = std::to_string(editor::theme_colors::Signature()) + "#" + std::to_string(platform) + "|" + language + "|" + std::to_string(w) + "|" + result_ + (resultOk_ ? "1" : "0") + (job_.valid() ? "e" : "") + androidCacheKey(platform);
+    std::string key = std::to_string(editor::theme_colors::Signature()) + "#" + std::to_string(platform) + "|" + language + "|" + std::to_string(w) + "|" + result_ + (resultOk_ ? "1" : "0") + (job_.valid() ? "e" : "") + (progress_ ? std::to_string(progress_->done.load()) + "/" + std::to_string(progress_->total.load()) : "") + generalCacheKey() + androidCacheKey(platform);
     for (const std::string& m : missing) key += "|" + m;
     if (!built_ || key != builtKey_) rebuild(platform, missing, language, w, key);
     scroll_ = ui_scrollbar::clampScroll(scroll_, contentH_, body_.h);
@@ -217,6 +218,11 @@ class Panel {
 
   [[nodiscard]] static bool inside(float x, float y, float left, float top, float w, float h) {
     return x >= left && y >= top && x < left + w && y < top + h;
+  }
+
+  [[nodiscard]] std::string generalCacheKey() const {
+    if (!preset_) return {};
+    return "|" + std::string(preset_->exeName) + "|" + std::string(preset_->iconPath) + "|" + std::to_string(editingField_);
   }
 
   [[nodiscard]] std::string androidCacheKey(int platform) const {
@@ -271,6 +277,8 @@ class Panel {
     else if (editingField_ == 1) { dst = preset_->androidVersionName; cap = sizeof preset_->androidVersionName; }
     else if (editingField_ == 10) { dst = preset_->androidKeystorePath; cap = sizeof preset_->androidKeystorePath; }
     else if (editingField_ == 11) { dst = preset_->androidKeyAlias; cap = sizeof preset_->androidKeyAlias; }
+    else if (editingField_ == 100) { dst = preset_->exeName; cap = sizeof preset_->exeName; }
+    else if (editingField_ == 101) { dst = preset_->iconPath; cap = sizeof preset_->iconPath; }
     if (!dst) return Action::None;
     const std::size_t cur = std::strlen(dst);
     const std::size_t add = std::strlen(txt);
@@ -285,7 +293,12 @@ class Panel {
       return Action::Consumed;
     }
     if (key == SDLK_BACKSPACE) {
-      char* dst = editingField_ == 0 ? preset_->androidApplicationId : editingField_ == 1 ? preset_->androidVersionName : editingField_ == 10 ? preset_->androidKeystorePath : preset_->androidKeyAlias;
+      char* dst = editingField_ == 0 ? preset_->androidApplicationId
+                : editingField_ == 1 ? preset_->androidVersionName
+                : editingField_ == 10 ? preset_->androidKeystorePath
+                : editingField_ == 11 ? preset_->androidKeyAlias
+                : editingField_ == 100 ? preset_->exeName
+                : preset_->iconPath;
       const std::size_t len = std::strlen(dst);
       if (len > 0) dst[len - 1] = '\0';
       return Action::Platform;
@@ -305,12 +318,41 @@ class Panel {
       platform = chosen;
       return Action::Platform;
     }
+    if (preset_) {
+      for (const AndroidFieldBox& b : generalBoxes_) {
+        if (inside(lx, ly, b.x, b.y, b.w, b.h)) { editingField_ = b.id; return Action::Consumed; }
+      }
+    }
     if (platform == settings_model::kAndroidPlatformIndex) {
       const Action a = pressAndroid(lx, ly);
       if (a != Action::None) return a;
     }
+    editingField_ = -1;
+    if (job_.valid() && progress_ && inside(lx, ly, kPad, cancelBtn_.y, width_, kButtonH)) {
+      progress_->cancel.store(true, std::memory_order_relaxed);
+      return Action::Consumed;
+    }
     if (buttonEnabled_ && inside(lx, ly, kPad, button_.y, width_, kButtonH)) return Action::Export;
     return Action::Consumed;
+  }
+
+  void drawGeneralIdentitySection(float& y, float width) {
+    if (!preset_) return;
+    const float lh = canvas_.lineHeight(kFont);
+    const auto drawBox = [&](const char* label, const char* val, const char* fallback, int fieldId) {
+      const float labelW = std::min(160.f, width * 0.42f);
+      const float boxX = kPad + labelW + 8.f;
+      const float boxW = std::max(80.f, width - labelW - 8.f);
+      canvas_.addText(kPad, y + (kRowH - lh) * 0.5f, label, kFont, theme_.textDim, labelW);
+      canvas_.addSolid(boxX, y, boxW, kRowH, editingField_ == fieldId ? colors_.rowSelected : colors_.row, 0.25f);
+      const bool hasVal = val && val[0] != '\0';
+      canvas_.addText(boxX + 6.f, y + (kRowH - lh) * 0.5f, hasVal ? val : fallback, kFont, hasVal ? theme_.text : theme_.textDim, boxW - 12.f);
+      generalBoxes_.push_back({fieldId, boxX, y, boxW, kRowH});
+      y += kRowH + 4.f;
+    };
+    y += kGap;
+    drawBox(T("Executable name"), preset_->exeName, T("(project name)"), 100);
+    drawBox(T("Application icon"), preset_->iconPath, T("(.ico / .png in project)"), 101);
   }
 
   void drawAndroidTextField(float& y, float width, const char* label, const char* val, int fieldId) {
@@ -371,9 +413,42 @@ class Panel {
     y += canvas_.addParagraph(kPad, y, T("Security: keystore passwords are never saved in project.json."), kFont - 1.f, colors_.warning, width) + kGap;
   }
 
+  void drawExportFooter(float& y, float width, int platform, const std::vector<std::string>& missing) {
+    if (missing.empty()) {
+      if (const char* why = editor::usability::ExportBlockedReason(false, platformAvailable(platform))) {
+        y += canvas_.addParagraph(kPad, y, T(why), kFont - 1.f, colors_.warning, width) + kGap;
+      }
+    }
+    if (job_.valid() && progress_) {
+      const std::size_t done = progress_->done.load(std::memory_order_relaxed);
+      const std::size_t tot = std::max<std::size_t>(1, progress_->total.load(std::memory_order_relaxed));
+      const float frac = std::clamp(static_cast<float>(done) / static_cast<float>(tot), 0.f, 1.f);
+      canvas_.addSolid(kPad, y, width, 8.f, colors_.row, 0.25f);
+      canvas_.addSolid(kPad, y, width * frac, 8.f, colors_.button, 0.25f);
+      y += 12.f;
+      canvas_.addText(kPad, y, F("%s %zu / %zu", T("Exporting"), done, tot), kFont - 1.f, theme_.textDim, width);
+      y += canvas_.lineHeight(kFont - 1.f) + kGap;
+      cancelBtn_ = {kPad, y};
+      canvas_.addSolid(kPad, y, width, kButtonH, colors_.buttonOff, 0.3f);
+      const std::string cl = T("Cancel");
+      const ST::TextLayoutResult clLay = canvas_.layout(cl, kFont);
+      canvas_.addText(kPad + (width - clLay.size.x) * 0.5f, y + (kButtonH - clLay.lineHeight) * 0.5f, cl, kFont, theme_.text, width);
+      y += kButtonH + kGap;
+    }
+    if (!result_.empty()) {
+      y += kGap;
+      y += canvas_.addParagraph(kPad, y, result_, kFont, resultOk_ ? colors_.ok : theme_.error, width) + kGap;
+    }
+    y += kPad;
+    canvas_.addSolid(kPad, y, width, 1.f, theme_.divider, 0.2f);
+    y += kPad;
+    y += canvas_.addParagraph(kPad, y, T("Open the output folder and double-click Play.bat (Windows) or run play.sh (Linux). The Data/Project folder holds the game files in plain text, so you can open them in other tools."), kFont - 1.f, theme_.textDim, width);
+  }
+
   // Monta o texto e a posicao dos controles (coordenadas do corpo, sem rolagem). Roda so quando algo que aparece muda (plataforma, idioma, faltantes, resultado).
   void rebuild(int platform, const std::vector<std::string>& missing, const std::string& language, float panelW, const std::string& key) {
     canvas_.clear();
+    generalBoxes_.clear();
     androidBoxes_.clear();
     built_ = true;
     builtKey_ = key;
@@ -400,6 +475,7 @@ class Panel {
       y += kGap;
       y += canvas_.addParagraph(kPad, y, T("Not available in this build yet. Android, Web and UWP need their own toolchains."), kFont - 1.f, theme_.textDim, width);
     }
+    drawGeneralIdentitySection(y, width);
     if (platform == settings_model::kAndroidPlatformIndex) drawAndroidSection(y, width);
 
     y += kPad;
@@ -431,23 +507,7 @@ class Panel {
     canvas_.addText(kPad + (width - labelLayout.size.x) * 0.5f, y + (kButtonH - labelLayout.lineHeight) * 0.5f, label, kFont,
                     buttonEnabled_ ? theme_.text : theme_.textDim, width);
     y += kButtonH + kGap;
-
-    // Botao apagado sem aviso de campos faltando = a plataforma escolhida nao e suportada: diz isso junto ao botao.
-    if (missing.empty()) {
-      if (const char* why = editor::usability::ExportBlockedReason(false, platformAvailable(platform))) {
-        y += canvas_.addParagraph(kPad, y, T(why), kFont - 1.f, colors_.warning, width) + kGap;
-      }
-    }
-
-    if (!result_.empty()) {
-      y += kGap;
-      y += canvas_.addParagraph(kPad, y, result_, kFont, resultOk_ ? colors_.ok : theme_.error, width) + kGap;
-    }
-
-    y += kPad;
-    canvas_.addSolid(kPad, y, width, 1.f, theme_.divider, 0.2f);
-    y += kPad;
-    y += canvas_.addParagraph(kPad, y, T("Open the output folder and double-click Play.bat (Windows) or run play.sh (Linux). The Data/Project folder holds the game files in plain text, so you can open them in other tools."), kFont - 1.f, theme_.textDim, width);
+    drawExportFooter(y, width, platform, missing);
     contentH_ = y + kPad;
     (void)language;   // o texto muda com o idioma: a chave do cache ja inclui o idioma
   }
@@ -478,10 +538,12 @@ class Panel {
   std::uint64_t frameId_ = 0;
 
   std::array<Row, kExportPlatforms.size()> rows_{};
+  std::vector<AndroidFieldBox> generalBoxes_;
   std::vector<AndroidFieldBox> androidBoxes_;
   ExportPreset* preset_ = nullptr;
   int editingField_ = -1;
   SU::Vec2 button_{};
+  SU::Vec2 cancelBtn_{};
   bool buttonEnabled_ = false;
   float width_ = 0.f;
   framed::Chrome chrome_;
@@ -494,6 +556,7 @@ class Panel {
   std::string result_;
   bool resultOk_ = false;
   std::future<xp::Result> job_;   // fechar o editor espera ela acabar: a pasta nao fica pela metade
+  std::shared_ptr<xp::ExportProgress> progress_;
 };
 
 }  // namespace exportui

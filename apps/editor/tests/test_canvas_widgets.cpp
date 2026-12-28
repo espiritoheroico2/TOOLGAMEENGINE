@@ -185,6 +185,38 @@ int main() {
   check(shown > 0 && shown < 12 && countKind(lc, view::ShapeKind::Text) == shown, "ListContainer: so as linhas que cabem");
   testWindowChildZOrder();
 
+  // --- PN-10: 9 ancoras + safeMargin (1280x720 e 1920x1080, sem deformar elemW/elemH)
+  for (const float margin : {0.f, 24.f}) {
+    for (const auto& vp : std::array<std::pair<float, float>, 2>{{{1280.f, 720.f}, {1920.f, 1080.f}}}) {
+      for (int aIdx = 0; aIdx < 9; ++aIdx) {
+        const auto anc = static_cast<tool::canvas::Anchor9>(aIdx);
+        const auto rc = tool::canvas::resolveAnchoredRect(vp.first, vp.second, margin, anc, 0.f, 0.f, 100.f, 40.f);
+        check(std::abs(rc.w - 100.f) < 1e-4f && std::abs(rc.h - 40.f) < 1e-4f, "PN-10: tamanho preservado");
+        const int colIdx = aIdx % 3, rowIdx = aIdx / 3;
+        const float expX = margin + (colIdx == 0 ? 0.f : (colIdx == 1 ? 0.5f : 1.f)) * (vp.first - 2.f * margin - 100.f);
+        const float expY = margin + (rowIdx == 0 ? 0.f : (rowIdx == 1 ? 0.5f : 1.f)) * (vp.second - 2.f * margin - 40.f);
+        check(std::abs(rc.x - expX) < 1e-3f && std::abs(rc.y - expY) < 1e-3f, "PN-10: ancora exata com safeMargin");
+      }
+    }
+  }
+  const auto deg = tool::canvas::resolveAnchoredRect(20.f, 20.f, 50.f, tool::canvas::Anchor9::MiddleCenter, 0.f, 0.f, 10.f, 10.f);
+  check(std::isfinite(deg.x) && std::isfinite(deg.y) && deg.w >= 0.f && deg.h >= 0.f, "PN-10: viewport menor que 2*safeMargin seguro");
+
+  // --- PN-16: Configuration Canvas round-trip JSON
+  tool::World cw;
+  const tool::Entity ce = cw.create();
+  CanvasComp cfg = FullCanvas();
+  cfg.isConfigCanvas = true;
+  cw.add<CanvasComp>(ce, cfg);
+  cw.add<Inactive>(ce, Inactive{});
+  tool::Json cj = tool::Json::object();
+  saveCanvasJson(cw, ce, cj);
+  tool::World cw2;
+  const tool::Entity ce2 = cw2.create();
+  loadCanvasJson(cw2, ce2, cj);
+  const CanvasComp* cfgLoaded = cw2.get<CanvasComp>(ce2);
+  check(cfgLoaded && cfgLoaded->isConfigCanvas, "PN-16: isConfigCanvas sobrevive JSON");
+
   std::printf(g_fail ? "%d falha(s)\n" : "ok\n", g_fail);
   return g_fail ? 1 : 0;
 }

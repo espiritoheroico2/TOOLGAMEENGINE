@@ -22,6 +22,7 @@ struct GpuMesh {
   const void* posKey = nullptr;
   size_t nVert = 0, nIdx = 0, vCap = 0, iCap = 0;
   u64 lastUse = 0;
+  u64 meshUid = 0;
   u32 rev = 0;
   bool dynamic = false;
   bool rewritable = false;
@@ -47,8 +48,8 @@ public:
   GpuMesh& upload(rhi::IDevice& dev, const Mesh& m, u64 frame) {
     GpuMesh& g = meshes_[&m];
     g.lastUse = frame;
-    if (!g.vertex.isNull() && g.posKey == m.pos.data() && g.nVert == m.pos.size() && g.nIdx == m.idx.size() &&
-        g.rev == m.revision) {
+    if (!g.vertex.isNull() && g.meshUid == m.uniqueId && g.posKey == m.pos.data() && g.nVert == m.pos.size() &&
+        g.nIdx == m.idx.size() && g.rev == m.revision) {
       return g;
     }
     if (!m.pos.empty() && !m.idx.empty() &&
@@ -65,6 +66,7 @@ public:
                                m.idx.data());
     g.count = static_cast<u32>(m.idx.size());
     g.posKey = m.pos.data();
+    g.meshUid = m.uniqueId;
     g.nVert = m.pos.size();
     g.nIdx = m.idx.size();
     g.rev = m.revision;
@@ -94,6 +96,7 @@ public:
     if (ib) dev.updateBuffer(g.index, m.idx.data(), ib);
     g.count = static_cast<u32>(m.idx.size());
     g.posKey = m.pos.data();
+    g.meshUid = m.uniqueId;
     g.nVert = m.pos.size();
     g.nIdx = m.idx.size();
     g.rev = m.revision;
@@ -216,6 +219,7 @@ private:
     if (!g.index.isNull()) dev.updateBuffer(g.index, m.idx.data(), ib);
     g.count = g.vertex.isNull() || g.index.isNull() ? 0u : static_cast<u32>(m.idx.size());
     g.posKey = m.pos.data();
+    g.meshUid = m.uniqueId;
     g.nVert = m.pos.size();
     g.nIdx = m.idx.size();
     g.rev = m.revision;

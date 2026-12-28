@@ -1,0 +1,40 @@
+name: CI (CPU & Static Checks)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+
+jobs:
+  checks:
+    name: Static & Shader Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run law, invariant, binding, GLSL, include-cycle and i18n checks
+        run: |
+          python3 tools/leis/check_laws.py
+          python3 tools/leis/check_laws.py --self-test
+          python3 tools/tests/check_engine_invariants.py
+          python3 tools/tests/check_engine_invariants.py --self-test
+          python3 tools/shaders/check_bindings.py
+          python3 tools/shaders/check_mirror.py
+          python3 tools/shaders/build_glsl.py --check
+          python3 tools/editor/check_include_cycles.py
+          python3 tools/editor/check_translations.py
+
+  build-ctest-cpu:
+    name: Build & CTest (CPU-only)
+    runs-on: windows-latest
+    needs: checks
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure CPU-only test preset
+        run: cmake --preset dev -DTOOL_BUILD_TESTS=ON -DTOOL_CXX23=ON
+      - name: Build
+        run: cmake --build --preset dev --config Release --parallel 4
+      - name: Run CTest
+        run: ctest --test-dir build/dev -C Release --output-on-failure --parallel 4

@@ -10,6 +10,7 @@
 #include "window_palette.hpp"
 #include "i18n.hpp"
 #include "scenes_model.hpp"
+#include "scenes_drag_helper.hpp"
 #include "ui_scrollbar.hpp"
 #include "usability_hints.hpp"   // motivo de botao bloqueado e dica da lista vazia
 #include "config_preset.hpp"     // lista de configs (render + fisica) da pasta do projeto
@@ -80,7 +81,7 @@ class View {
   // O que o host deve fazer depois do quadro (salvar, abrir, apagar, ajuda, fechar...).
   // ScenePreset: o usuario escolheu a config de uma cena (engrenagem); o host le presetScene()/presetChoice() e chama
   // Editor::setScenePreset.
-  enum class Action { None, Save, Reload, Open, Delete, Confirm, Assign, RemoveAsset, Help, Close, ScenePreset };
+  enum class Action { None, Save, Reload, Open, Delete, Confirm, Assign, RemoveAsset, Help, Close, ScenePreset, Reorder };
 
   View(Model& model, const sui::TextAtlasSet& text) : model_{model}, text_{text} { buildTree(); }
 
@@ -108,7 +109,7 @@ class View {
 
     const SU::Rect content = frame_.content();
     content_ = content;
-    rows_ = SM::Rows(model_.scenes, model_.current);
+    rows_ = SM::Rows(model_.scenes, model_.sceneOrder, model_.current);
     scroll_ = std::clamp(scroll_, 0.f, std::max(0.f, naturalH_ - content.size.y));
     listScroll_ = ui_scrollbar::clampScroll(listScroll_, listContentH(), listViewH());
     if (enterPending_) {   // Enter no campo de nome: mesmas regras do botao Confirmar
@@ -118,6 +119,11 @@ class View {
     // Barras de rolagem (ui_scrollbar.hpp): a do painel e a da lista de cenas. Usam o trilho do quadro anterior; o clique
     // no polegar ou no trilho nao chega aos botoes de baixo, e o arraste segue com o mouse fora da janela.
     bool barUse = bar_.dragging() || listBar_.dragging();
+    if (!barUse && !popup_ && model_.mode == NameMode::None &&
+        drag_.update(in.pointerPressed, in.pointerDown, in.pointerReleased, in.pointerX, in.pointerY,
+                     nodeRect(listBox_), Theme::kRowHeight, listFirst_, rows_.size())) {
+      actions.push_back(Action::Reorder);
+    }
     if (in.pointerPressed && listBar_.pointerDown(in.pointerX, in.pointerY, listScroll_)) barUse = true;
     else if (in.pointerPressed && bar_.pointerDown(in.pointerX, in.pointerY, scroll_)) barUse = true;
     if (bar_.dragging() && !in.pointerDown && !in.pointerPressed) bar_.pointerUp();
@@ -263,6 +269,8 @@ class View {
   [[nodiscard]] SU::UIHandle nameHandle() const { return nameField_; }
   [[nodiscard]] SU::UIHandle confirmHandle() const { return confirm_; }
   [[nodiscard]] SU::UIHandle cancelHandle() const { return cancel_; }
+  [[nodiscard]] std::size_t reorderFrom() const { return drag_.lastFrom; }
+  [[nodiscard]] std::size_t reorderTo() const { return drag_.lastTo; }
   [[nodiscard]] SU::Rect helpRect() const { return helpRectNow(); }
   [[nodiscard]] SU::Rect rectOf(SU::UIHandle handle) const { return nodeRect(handle); }
 
@@ -1026,6 +1034,8 @@ class View {
     if (rows_.empty()) {
       if (const char* hint = editor::usability::ScenesEmptyHint(0)) line(rows_h_[0], T(hint), colors_.textDim, Theme::kLabelSize);
     }
+    drag_.appendLine(out, listBox_, nodeRect(listBox_), Theme::kRowHeight, listFirst_, viewRows_,
+                     sui::PaletteColor(palette::active().accent), paint);
 
     // Campo de nome: placeholder quando vazio, caret quando focado. Em apagar, mostra a pergunta (sem edicao).
     const SU::Rect fr = nodeRect(nameField_);
@@ -1128,6 +1138,7 @@ class View {
   SU::UIHandle assetRow_[Theme::kMaxAssets]{}, assetName_[Theme::kMaxAssets]{}, assetRemove_[Theme::kMaxAssets]{};
   SU::UIHandle hovered_{};
   std::vector<SM::Row> rows_;
+  SceneDragState drag_;
   std::vector<std::pair<SU::UIHandle, bool>> enabled_;
   std::size_t removed_ = kNone;
   float lastX_ = 0.f, lastY_ = 0.f;

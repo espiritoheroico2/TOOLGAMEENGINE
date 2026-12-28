@@ -12,6 +12,7 @@
 // SEGURANCA: URIs externas so podem apontar para DENTRO da pasta do modelo (sem "..", sem caminho absoluto);
 // todo acessor e conferido contra o tamanho real do buffer; limites de vertices/nos/profundidade.
 #pragma once
+#include "tool/assets/gltf_anim_adapter.hpp"
 #include "tool/assets/model.hpp"
 #include "tool/core/json.hpp"
 
@@ -265,7 +266,74 @@ inline void texturesOf(Doc& d, const tool::Json& prim, ModelPart& part) {
   part.albedoTex = texturePath(d, mat["pbrMetallicRoughness"]["baseColorTexture"]);
   part.normalTex = texturePath(d, mat["normalTexture"]);
   part.emissiveTex = texturePath(d, mat["emissiveTexture"]);
-  if (mat["pbrMetallicRoughness"]["metallicRoughnessTexture"].isObject() || mat["occlusionTexture"].isObject()) d.skippedTexture = true;
+  part.metallicRoughnessTex = texturePath(d, mat["pbrMetallicRoughness"]["metallicRoughnessTexture"]);
+  part.occlusionTex = texturePath(d, mat["occlusionTexture"]);
+}
+
+// C1 Etapa 1: parse de skins (indices de no e inverseBindMatrices column-major -> Mat4).
+inline void parseSkins(Doc& d) {
+  const auto& skins = d.json["skins"].items();
+  const size_t nodeCount = d.model->nodes.size();
+  const size_t accCount = d.json["accessors"].items().size();
+  for (const auto& s : skins) {
+    ImportedSkin sk;
+    sk.name = s["name"].asString();
+    size_t root = 0;
+    if (indexOk(s["skeleton"], nodeCount, root)) sk.skeletonRoot = static_cast<int>(root);
+    for (const auto& jn : s["joints"].items()) {
+      size_t ji = 0;
+      if (indexOk(jn, nodeCount, ji)) sk.joints.push_back(static_cast<int>(ji));
+    }
+    if (sk.joints.empty()) continue;
+    sk.inverseBindMatrices.assign(sk.joints.size(), Mat4::identity());
+    size_t ibmAcc = 0;
+    if (indexOk(s["inverseBindMatrices"], accCount, ibmAcc)) {
+      std::vector<f32> vals; size_t cnt = 0;
+      if (readAccessor<f32>(d, ibmAcc, 16, vals, cnt) && cnt == sk.joints.size()) {
+        for (size_t i = 0; i < cnt; ++i) sk.inverseBindMatrices[i] = gltfMat4ToTool(&vals[i * 16]);
+      } else {
+        d.model->warnings.push_back("skin '" + sk.name + "': inverseBindMatrices invalida, usando identidade");
+      }
+    }
+    d.model->skins.push_back(std::move(sk));
+  }
+}
+
+// C1 Etapa 1: parse de animacoes TRS (translation, rotation, scale) com validacao de monotonicidade.
+inline void parseAnimations(Doc& d) {
+  const auto& anims = d.json["animations"].items();
+  const size_t nodeCount = d.model->nodes.size();
+  const size_t accCount = d.json["accessors"].items().size();
+  for (const auto& a : anims) {
+    ImportedAnimClip clip;
+    clip.name = a["name"].asString();
+    const auto& samplers = a["samplers"].items();
+    for (const auto& chJ : a["channels"].items()) {
+      size_t si = 0, ni = 0;
+      if (!indexOk(chJ["sampler"], samplers.size(), si) || !indexOk(chJ["target"]["node"], nodeCount, ni)) continue;
+      const std::string pStr = chJ["target"]["path"].asString();
+      ImportedAnimChannel ch;
+      if (pStr == "translation") ch.path = ImportedAnimChannel::Path::Translation;
+      else if (pStr == "rotation") ch.path = ImportedAnimChannel::Path::Rotation;
+      else if (pStr == "scale") ch.path = ImportedAnimChannel::Path::Scale;
+      else continue;
+      const tool::Json& samp = samplers[si];
+      const std::string itStr = samp["interpolation"].asString();
+      ch.interpolation = (itStr == "STEP") ? ImportedAnimChannel::Interp::Step
+                       : (itStr == "CUBICSPLINE") ? ImportedAnimChannel::Interp::CubicSpline
+                       : ImportedAnimChannel::Interp::Linear;
+      size_t inAcc = 0, outAcc = 0, nt = 0, nv = 0;
+      const int nc = ch.path == ImportedAnimChannel::Path::Rotation ? 4 : 3;
+      if (!indexOk(samp["input"], accCount, inAcc) || !indexOk(samp["output"], accCount, outAcc)) continue;
+      if (!readAccessor<f32>(d, inAcc, 1, ch.times, nt) || !readAccessor<f32>(d, outAcc, nc, ch.values, nv)) continue;
+      ch.targetNode = static_cast<int>(ni);
+      if (validateAnimChannel(ch)) clip.channels.push_back(std::move(ch));
+    }
+    if (!clip.channels.empty()) {
+      clip.duration = computeClipDuration(clip);
+      d.model->animations.push_back(std::move(clip));
+    }
+  }
 }
 
 // Converte uma primitive em malha. Modos: 4 triangulos, 5 tira, 6 leque (0..3 pontos/linhas sao ignorados).
@@ -455,9 +523,11 @@ inline ImportResult importGltf(const std::vector<u8>& bytes, const std::string& 
   if (res.model.parts.empty()) return failure("o arquivo nao tem malhas de triangulos");
   normalizeNodes(res.model);
 
-  if (!d.json["animations"].items().empty()) res.model.warnings.push_back("animacoes ignoradas (ainda nao suportadas)");
-  if (!d.json["skins"].items().empty()) res.model.warnings.push_back("skins/ossos ignorados");
-  if (d.skippedTexture) res.model.warnings.push_back("texturas embutidas, metalico/rugosidade e oclusao ignoradas (so cor, normal e emissiva em arquivo externo)");
+  parseSkins(d);
+  parseAnimations(d);
+  if (!d.json["animations"].items().empty() && res.model.animations.empty()) res.model.warnings.push_back("animacoes ignoradas (nenhum canal TRS valido)");
+  if (!d.json["skins"].items().empty() && res.model.skins.empty()) res.model.warnings.push_back("skins/ossos ignorados (nenhum skin valido)");
+  if (d.skippedTexture) res.model.warnings.push_back("algumas texturas embutidas ainda sao ignoradas");
   for (auto& w : res.model.warnings) debug().report(code::kImportWarn, Severity::Warning, "glTF: " + w);
   res.ok = true;
   return res;

@@ -60,6 +60,22 @@ Linhas contadas em 24/12, só de C++ e shaders, sem testes nem autoteste no caso
 | Flow: Ponto 1 (`SpriteUI`/Touch Android) + Auditoria `PrincipiaSound`/`LightPrism` | [067](../finalizados/067_FLOW_SPRITEUI_ANDROID_E_AUDITORIA_AUDIO_LP.md) | **APROVADO** pré e pós-entrega (27/12, Juiz-1): `FINGER_*` + `SafeArea` (guard Android) + testes + auditoria áudio/LP; aguarda build |
 | Painter: Pontos 2 e 3 — Export Android + Settings `Android` / `Graphics Android` | [068](../finalizados/068_PAINTER_EXPORT_E_SETTINGS_ANDROID.md) | **APROVADO** pré e pós-entrega (27/12, Juiz-1): sessão Android no Export + sessões condicionais `platform == 3` + guards + i18n `0 sem traducao`; aguarda build |
 | Flow: Ponto 4 — Debug Visual de Som + Configurações `PrincipiaSound` | [069](../finalizados/069_FLOW_SOM_DEBUG_VISUAL_E_CONFIGS.md) | **APROVADO** pré e pós-entrega (27/12, Juiz-1): `audio_debug_overlay.hpp` + buses/HRTF/Doppler/Reverb/Limiter + i18n `0 sem traducao`; aguarda build |
+| C++23 escopado (`TOOL_CXX23`, Etapas 0–3 + `cpp23_compat.hpp`) | [32](../planos/32_PLANO_MIGRACAO_CPP23.md) | **APROVADO e VALIDADO** (27–28/12): **202/202 `ctest` em Release C++23** (`third_party/*` em C++17/20, fallback C++20) |
+| P0 Bugs `011`/`040` + `DdgiPass` lazy + `BvhVerts` `t6` | [071](../finalizados/071_P0_BUGS_011_040.md) | **APROVADO e VALIDADO** (28/12; arquivado em `docs/finalizados/`): 202/202 `ctest` verdes |
+| Triagem zerar `BUGCOUT` (Lotes 1–5) | [072](072_TRIAGEM_ZERAR_BUGCOUT.md) | Lote 2 (`BUG-056`, `060`, `067`) **validado e baixado**; Lotes 1/3/4/5 em execução |
+| Blocos A–D (Vulkan, RAM, Samplers) | [073](../finalizados/073_BLOCOS_AD_VULKAN_RAM_SAMPLERS.md) | **VALIDADO** (28/12; arquivado em `docs/finalizados/`) |
+| Onda 3 (`BUGCOUT` Lotes 3/4 + Quick Wins `A13`/`C3`/`E1`) | [074](074_ONDA3_BUGCOUT_E_AUDITORIA.md) | **Executado (28/12)** — em validação final de build/ctest |
+| Quick Wins Vulkan (`fxaa`, `sunvis_copy`, `PresentTimes::postFlush`) | [075](075_QUICK_WINS_VULKAN_E_SAMPLERS.md) | **Executado (28/12)** — em validação final de build/ctest |
+| Lotes 1 (RT pontual) e 5 (higiene/reconferência) | [076](076_LOTES_1_E_5_BUGCOUT.md) | **Executado (28/12)** — em validação final de build/ctest |
+| `PN-04`, `PN-09`, `PN-11` (Canvas / UI pequenos) | [077](077_PN_UI_CANVAS_PEQUENOS.md) | **Executado (28/12)** — `BUG-388`/`390` corrigidos; em validação final de build/ctest |
+| `ShadowAtlasAdapter`, `emCanBatchDeferred`, `World::saturationCount` | [078](078_SHADOW_ATLAS_EM_BATCH_E_WORLD_TELEMETRIA.md) | **Executado (28/12)** — em validação final de build/ctest |
+| `glTF` Skins, Animações e `metallicRoughnessTex`/`occlusionTex` | [079](079_GLTF_SKINS_ANIM_E_TEXTURAS_ORM.md) | **Executado (28/12)** — em validação final de build/ctest |
+| `PN-03` (nome/ícone `.exe`) + `PN-07` (Splash MALUS) | [080](080_PN_SPLASH_ICONE_E_EXPORT_NOME.md) | **Executado (28/12)** — auditado APTO; em validação final de build/ctest |
+| `PN-08` (ordem Scenes DnD) + `PN-10` (9 âncoras Canvas) | [081](081_PN_SCENES_ORDEM_E_ANCORAS_CANVAS.md) | **Executado (28/12)** — guarda `sceneOrder.front()` aplicada; em validação final de build/ctest |
+| `fluid_mechanics`, `input_map` e proteção inicial `Entity Manager` | [082](082_EXTRACOES_CORE_E_ENTITY_MANAGER.md) | **Executado (28/12)** — em validação final de build/ctest |
+| `ConfigSplit`, `Entity Manager` completo e `ProjectilePool` (`PN-15`, `PN-18`) | [083](083_PN_CONFIG_SPLIT_EM_E_PROJECTILE_POOL.md) | **Executado (28/12)** — em validação final de build/ctest |
+| `PN-13` (Effect Box) + `PN-17` (animações SpriteUI) | [084](084_PN_EFFECT_BOX_E_SPRITEUI_ANIM.md) | **Executado (28/12)** — auditado APTO; em validação final de build/ctest |
+| Etapa 1: `PN-16`, `PN-19`, `PN-20` (Config Canvas / Shader GPU / Narrative Mgr) | [085](085_PN_CONFIG_CANVAS_SHADER_GPU_NARRATIVE_MGR.md) | **Executado (28/12)** — auditado APTO; em validação final de build/ctest |
 
 ## Editor (97.796 linhas): o que falta julgar
 

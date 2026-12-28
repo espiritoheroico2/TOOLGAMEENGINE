@@ -32,8 +32,30 @@ void set4(f32 (&d)[4], const Vec3& v, f32 w) { set3(d, v); d[3] = w; }
 
 }  // namespace
 
-void DdgiPass::init(rhi::IDevice& dev, const Sources& src, rhi::ShaderId fullscreenVs, const MakeShader& makeShader) {
+void DdgiPass::init(rhi::IDevice& dev, const Sources& src, rhi::ShaderId fullscreenVs, const MakeShader& /*makeShader*/) {
   release(dev);
+  // Alocacao lazy (A3/SK-06): guarda apenas as fontes no boot; shaders, pipelines e buffers
+  // so sao criados em ensureInitialized() no primeiro run() real com DDGI ligado.
+  // Nao guarda makeShader porque em GpuRenderer::init ele captura variaveis locais por referencia.
+  if (src.clear.empty() || src.trace.empty() || src.relocate.empty() ||
+      src.blendIrradiance.empty() || src.blendDistance.empty() || src.sample.empty() || fullscreenVs.isNull()) {
+    ready_ = false;
+    return;
+  }
+  pendingSrc_ = src;
+  fullscreenVs_ = fullscreenVs;
+  hasHardwareSrc_ = !src.traceRays.empty();
+  initialized_ = false;
+  ready_ = true;
+}
+
+bool DdgiPass::ensureInitialized(rhi::IDevice& dev) {
+  if (initialized_) return ready_;
+  if (!ready_) return false;
+  const Sources src = std::move(pendingSrc_);
+  pendingSrc_ = {};
+  const rhi::ShaderId fullscreenVs = fullscreenVs_;
+
   clearCs_ = computeShader(dev, "ddgi_clear.cs", src.clear);
   traceCs_ = computeShader(dev, "ddgi_trace.cs", src.trace, true);
   if (!src.traceRays.empty()) traceRaysCs_ = computeShader(dev, "ddgi_trace_dxr.cs", src.traceRays, true, true);
@@ -67,10 +89,11 @@ void DdgiPass::init(rhi::IDevice& dev, const Sources& src, rhi::ShaderId fullscr
   blendDistPipe_ = computePipeline(dev, list);
 
   rhi::ShaderDesc ps; ps.stage = rhi::ShaderStage::Pixel; ps.source = src.sample; ps.separateSamplers = true;
-  ps.entry = "DdgiSamplePS"; ps.name = "ddgi_sample.ps"; samplePs_ = makeShader(ps);
-  ps.entry = "DdgiBlurHPS"; ps.name = "ddgi_blur_h.ps"; blurHPs_ = makeShader(ps);
-  ps.entry = "DdgiBlurVPS"; ps.name = "ddgi_blur_v.ps"; blurVPs_ = makeShader(ps);
-  ps.entry = "DdgiUpsamplePS"; ps.name = "ddgi_upsample.ps"; upPs_ = makeShader(ps);
+  auto createPs = [&](const rhi::ShaderDesc& d) { return dev.createShader(d); };
+  ps.entry = "DdgiSamplePS"; ps.name = "ddgi_sample.ps"; samplePs_ = createPs(ps);
+  ps.entry = "DdgiBlurHPS"; ps.name = "ddgi_blur_h.ps"; blurHPs_ = createPs(ps);
+  ps.entry = "DdgiBlurVPS"; ps.name = "ddgi_blur_v.ps"; blurVPs_ = createPs(ps);
+  ps.entry = "DdgiUpsamplePS"; ps.name = "ddgi_upsample.ps"; upPs_ = createPs(ps);
   rhi::PipelineDesc sample = fullscreenPipeline("ddgi_sample", fullscreenVs, samplePs_, "DdgiSampleCB",
                                                 {"GBuf", "NearIrrAtlas", "NearDistAtlas", "FarIrrAtlas", "FarDistAtlas"}, kHalfFormat);
   sample.storageNames = {"NearProbeState", "FarProbeState"};
@@ -90,8 +113,10 @@ void DdgiPass::init(rhi::IDevice& dev, const Sources& src, rhi::ShaderId fullscr
     buffers = buffers && !c.cb.isNull() && !c.probeListCb.isNull() && !c.clearCb.isNull();
   }
   // O caminho por hardware e opcional: sem ele as sondas tracam na BVH da Light Prism.
+  initialized_ = true;
   ready_ = buffers && !samplePs_.isNull() && !blurHPs_.isNull() && !blurVPs_.isNull() && !upPs_.isNull();
   for (rhi::PipelineId p : {clearPipe_, tracePipe_, relocPipe_, blendIrrPipe_, blendDistPipe_, samplePipe_, blurHPipe_, blurVPipe_, upPipe_}) ready_ = ready_ && !p.isNull();
+  return ready_;
 }
 
 void DdgiPass::release(rhi::IDevice& dev) {
@@ -105,6 +130,10 @@ void DdgiPass::release(rhi::IDevice& dev) {
     c = Cascade{};
   }
   settings_ = {};
+  pendingSrc_ = {};
+  fullscreenVs_ = kNullHandle;
+  hasHardwareSrc_ = false;
+  initialized_ = false;
   packed_.clear(); toroidal_.clear();
   ready_ = false;
 }
@@ -344,7 +373,7 @@ void DdgiPass::uploadSample(rhi::IDevice& dev, const View& v, const Desc& nearDe
 }
 
 bool DdgiPass::run(rhi::IDevice& dev, const Scene& scene, const View& v, rhi::TextureId half, const FullscreenTriangle& tri, PassStats* stat) {
-  if (!ready_ || !scene.valid() || half.isNull() || (!hardwareReady() && !scene.software())) return false;
+  if (!ready_ || !ensureInitialized(dev) || !scene.valid() || half.isNull() || (!hardwareReady() && !scene.software())) return false;
   const Vec3 at = settings_.hasFocusPos ? settings_.focusPos : v.eye;
   const LightPrism::Vec3 focus{at.x, at.y, at.z};
   const Desc nearDesc = makeDesc(settings_.spacingNear);

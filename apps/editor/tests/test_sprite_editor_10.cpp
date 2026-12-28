@@ -223,6 +223,30 @@ int main() {
     Check(sp::unsavedNames(cur, shelf) == "4.png, 1.png e mais 2", "aviso com muitas imagens cabe na janela");
   }
 
+  // BUG-391: teto de 128 MB no UndoStack preservando ao menos 1 snapshot.
+  {
+    editor::tool_shell::UndoStack<sp::Snapshot> stk{64};
+    sp::Snapshot big;
+    big.w = 2048; big.h = 2048;
+    sp::Layer lay;
+    lay.rgba.resize(16ull * 1024ull * 1024ull, 1u); // 16 MB cada -> 10 passos = 160 MB > 128 MB
+    big.layers.push_back(lay);
+    for (int i = 0; i < 10; ++i) {
+      stk.push(big);
+      stk.pruneBytes(sp::kMaxUndoBytes, sp::snapshotBytes);
+    }
+    Check(stk.undoCount() == 8, "BUG-391: undo podado para caber em 128 MB");
+
+    sp::Snapshot giant;
+    sp::Layer gl;
+    gl.rgba.resize(140ull * 1024ull * 1024ull, 1u);
+    giant.layers.push_back(std::move(gl));
+    stk.clear();
+    stk.push(std::move(giant));
+    stk.pruneBytes(sp::kMaxUndoBytes, sp::snapshotBytes);
+    Check(stk.undoCount() == 1, "BUG-391: preserva ao menos 1 snapshot mesmo acima de 128 MB");
+  }
+
   std::printf("[sprite-editor-10] resultados\n");
   return editor::tests::finish(gFailures);
 }

@@ -100,8 +100,9 @@ void addFsrRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   } else {
     rows.push_back(Dim(T("FSR 4 uses GPU EASU + RCAS sharpening now (temporal motion vectors arrive in a future update).")));
   }
-  rows.push_back(Toggle(kOptFrameGen, T("Frame generation (FSR 3.1)"), r.frameGen, fgOk));
-  if (!fgOk) rows.push_back(Dim(T("Frame generation is not integrated yet.")));
+  if (fgOk) {   // A13 / Lei 5: oculta controle de Frame Generation quando nao suportado
+    rows.push_back(Toggle(kOptFrameGen, T("Frame generation (FSR 3.1)"), r.frameGen, fgOk));
+  }
   const bool anyFsr = r.fsr1 || r.fsr4;
   rows.push_back(Drop(kOptFsrQuality, T("FSR quality mode"),
                       {std::string(T("Ultra Quality (1.3x)")), std::string(T("Quality (1.5x)")), std::string(T("Balanced (1.7x)")),

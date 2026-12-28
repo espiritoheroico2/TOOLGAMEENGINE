@@ -13,6 +13,13 @@ cbuffer BloomCB : register(b4) {
 };
 Texture2D<float4> Src  : register(t0);   // BloomThreshold e BloomComposite (cor)
 Texture2D<float4> Halo : register(t1);   // BloomBlur e BloomComposite (halo)
+#ifdef TOOL_COMBINED_SAMPLERS
+SamplerState Halo_sampler : register(s1);
+#define SampleHalo(uv) Halo.SampleLevel(Halo_sampler, (uv), 0.0)
+#else
+SamplerState LinearClamp : register(s0);
+#define SampleHalo(uv) Halo.SampleLevel(LinearClamp, (uv), 0.0)
+#endif
 
 struct VSOut { float4 clip : SV_Position; };
 VSOut VSMain(float3 pos : ATTRIB0) { VSOut o; o.clip = float4(pos, 1.0); return o; }
@@ -74,8 +81,9 @@ float3 SampleHaloBilinear(float2 uvPx, int2 maxH) {
 float4 BloomComposite(VSOut i) : SV_Target {
   int2 p = int2(i.clip.xy);
   float3 c = Src.Load(int3(p, 0)).rgb;
-  float2 hUv = (float2(p) + 0.5) * (HaloSize / max(SrcSize, float2(1.0, 1.0)));
-  float3 h = SampleHaloBilinear(hUv, int2(HaloSize) - 1) * Strength;
+  // Upsample bilinear via hardware TMU (1 SampleLevel em vez de 4 Loads manuais).
+  float2 hUv = (float2(p) + 0.5) / max(SrcSize, float2(1.0, 1.0));
+  float3 h = SampleHalo(hUv).rgb * Strength;
   // Rolagem suave de energia (filmic rolloff): evita estouro artificial e preserva a matiz do brilho.
   h = h / (1.0 + h * 0.25);
   float dither = (IgnNoise(i.clip.xy) + IgnNoise(i.clip.xy + float2(37.0, 17.0)) - 1.0) / 255.0;

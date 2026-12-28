@@ -1,10 +1,16 @@
 // Salvar, abrir e criar cenas (metodos de Editor). Regra unica: nenhum caminho troca a cena aberta, nem grava por cima de
 // outra, sem ter salvo o trabalho atual.
 #include "editor_state.hpp"
+#include "scenes_model.hpp"
 
 #include <chrono>
 
 namespace editor {
+
+void Editor::refreshScenes() {
+  sceneList = project.listScenes();
+  scenes_model::applySceneOrder(sceneList, projSettings.sceneOrder);
+}
 
 bool Editor::saveScene() {
   const bool meshOk = meshPolyFlush(*this);   // edicao de malha so em memoria vai para o arquivo antes de salvar a cena
@@ -100,11 +106,25 @@ bool Editor::restoreState(const UndoState& st) {
   return true;
 }
 
+inline void createDefaultConfigCanvas(tool::Scene& sc) {
+  auto& w = sc.world();
+  const tool::Entity e = w.create();
+  Name n;
+  std::snprintf(n.text, sizeof n.text, "%s", "Configuration Canvas");
+  w.add<Name>(e, n);
+  CanvasComp cv = FullCanvas();
+  cv.isConfigCanvas = true;
+  cv.bg[0] = 0.08f; cv.bg[1] = 0.09f; cv.bg[2] = 0.12f; cv.bg[3] = 0.92f;
+  w.add<CanvasComp>(e, std::move(cv));
+  w.add<Inactive>(e, Inactive{});
+}
+
 void Editor::startNewScene(const std::string& name, bool twoD) {
   motionTeleport(); clearScene(scene); scriptVarsStamp_.clear(); sssOverflowWarned_ = false;
   sceneInfo = SceneFile{}; sceneInfo.name = name; sceneInfo.twoD = twoD; clearProbeBakes();
   if (twoD) sceneInfo.background[0] = sceneInfo.background[1] = sceneInfo.background[2] = 1.f;   // cena 2D nova: fundo branco
   createDefaultContent();
+  createDefaultConfigCanvas(scene);
   ensureSceneCode(); openSceneNarrative();
   undoReset();
 }

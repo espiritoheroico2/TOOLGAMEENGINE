@@ -312,3 +312,31 @@ TEST(narr_057_entries_and_all_actions) {
     CHECK(std::find(seen.begin(), seen.end(), want) != seen.end());
   }
 }
+
+TEST(narr_canvas_show_hide_no_double_escape) {
+  const char* graph = R"({"variables":{},"nodes":[
+    {"id":"st","type":"start"},
+    {"id":"cs","type":"action","name":"canvasShow","arg":"HUD\\Main"},
+    {"id":"ch","type":"action","name":"canvasHide","arg":"Menu\"1"}
+  ],"links":[{"from":"st","to":"cs"},{"from":"cs","to":"ch"}]})";
+  const auto g = tool::Json::parse(graph);
+  CHECK(g.has_value());
+  const auto tr = editor::narrative_code::transpile(*g, "canvas_escape");
+  CHECK(tr.ok);
+  CHECK(tr.cppSource.find("ctx->setActive(ctx->host, \"HUD\\\\Main\", true)") != std::string::npos);
+  CHECK(tr.cppSource.find("ctx->setActive(ctx->host, \"Menu\\\"1\", false)") != std::string::npos);
+  CHECK(tr.cppSource.find("HUD\\\\\\\\Main") == std::string::npos);
+}
+
+TEST(narr_globals_persist_and_clear) {
+  using namespace tool::narr;
+  NarrativeGlobals::clearGlobals();
+  Program p1 = build(R"({"variables":{},"nodes":[{"id":"s","type":"start"}],"links":[]})");
+  Program p2 = build(R"({"variables":{},"nodes":[{"id":"s","type":"start"}],"links":[]})");
+  Runtime r1(p1);
+  r1.setGlobal("quest_stage", 3.0);
+  Runtime r2(p2);
+  CHECK(r2.getGlobal("quest_stage", 0.0) == 3.0);
+  NarrativeGlobals::clearGlobals();
+  CHECK(r2.getGlobal("quest_stage", -1.0) == -1.0);
+}

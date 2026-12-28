@@ -935,7 +935,7 @@ struct Editor {
   void createDefaultContent();
 
   // ---------------------------------------------------------------- cenas
-  void refreshScenes() { sceneList = project.listScenes(); }
+  void refreshScenes();
   // Salvar, abrir e criar cenas: editor_scene_file.cpp. false = nao gravou/abriu; o motivo fica em statusLine.
   bool saveScene();
   bool openScene(const std::string& name, bool saveCurrent = true);

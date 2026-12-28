@@ -6,6 +6,7 @@
 #include "tool/narrative/narrative.hpp"
 #include "narrative_codegen.hpp"
 
+#include <array>
 #include <cctype>
 #include <cstdio>
 #include <filesystem>
@@ -14,6 +15,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace editor {
@@ -49,6 +51,22 @@ public:
     status_.clear();
     ++loadEpoch_;
     ensureSceneBlock();
+  }
+
+  // Novo grafo completo do Narrative Manager: nasce com os 4 blocos base (Create, Start, Update, Save).
+  void newManagedGraph() {
+    newGraph();
+    const int c = addNode("create", 80.0, 80.0);
+    const int s = addNode("start", 80.0, 180.0);
+    const int u = addNode("update", 80.0, 280.0);
+    const int sv = addNode("savepoint", 80.0, 380.0);
+    for (const auto& pair : std::array<std::pair<int, const char*>, 4>{{{c, "Create"}, {s, "Start"}, {u, "Update"}, {sv, "Save"}}}) {
+      if (pair.first >= 0) {
+        auto arr = nodeList()->items();
+        arr[static_cast<std::size_t>(pair.first)].set("label", std::string(pair.second));
+        graph_.set("nodes", [&] { tool::Json a = tool::Json::array(); for (auto& x : arr) a.push(x); return a; }());
+      }
+    }
   }
 
   // Cena ativa: o grafo ganha o bloco padrao da cena (indestrutivel, com o nome da cena). Bloco novo: grava no arquivo.

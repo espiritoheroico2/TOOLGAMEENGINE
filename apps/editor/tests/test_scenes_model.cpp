@@ -3,7 +3,7 @@
 // Sem janela. Roda como Editor.ScenesModel.
 #include "test_summary.hpp"
 #include "scenes_model.hpp"
-#include "test_summary.hpp"
+#include "project_settings.hpp"
 
 #include <cstdio>
 #include <vector>
@@ -71,6 +71,26 @@ int main() {
   Check(d.mode == SM::NameMode::Delete && !d.nameFocus, "apagar pede confirmacao sem campo editavel");
   SM::FinishName(d);
   Check(d.mode == SM::NameMode::None, "cancelar a confirmacao volta ao normal");
+
+  // 7. PN-08: reordenacao por drag-and-drop, migracao e round-trip JSON de sceneOrder.
+  std::vector<std::string> order = {"Intro", "Level1", "Boss"};
+  Check(SM::reorderSceneList(order, 0, 2) && order[0] == "Level1" && order[1] == "Boss" && order[2] == "Intro", "reorderSceneList 0->2");
+  Check(SM::reorderSceneList(order, 2, 0) && order[0] == "Intro" && order[1] == "Level1" && order[2] == "Boss", "reorderSceneList 2->0");
+  Check(!SM::reorderSceneList(order, 0, 99) && order.size() == 3, "reorderSceneList fora da faixa e no-op");
+  Check(SM::computeSceneDropIndex(45.f, 20.f, 0, 3) == 2, "computeSceneDropIndex");
+
+  std::vector<std::string> legacy = {"Zeta", "Main", "Alpha"};
+  SM::applySceneOrder(legacy, {});
+  Check(legacy[0] == "Main" && legacy[1] == "Alpha" && legacy[2] == "Zeta", "migracao sem sceneOrder coloca Main primeiro");
+
+  const auto orderedRows = SM::Rows({"Zeta", "Main", "Alpha"}, {"Zeta", "Alpha"}, "Main");
+  Check(orderedRows.size() == 3 && orderedRows[0].name == "Zeta" && orderedRows[1].name == "Alpha" && orderedRows[2].name == "Main", "Rows respeita sceneOrder");
+
+  editor::ProjectSettings ps;
+  ps.sceneOrder = {"Cutscene", "Main", "Credits"};
+  editor::ProjectSettings psLoaded;
+  psLoaded.fromJson(ps.toJson());
+  Check(psLoaded.sceneOrder.size() == 3 && psLoaded.sceneOrder[0] == "Cutscene" && psLoaded.sceneOrder[2] == "Credits", "round-trip JSON sceneOrder");
 
   return editor::tests::finish(gFailures);
 }

@@ -100,30 +100,33 @@ void buildMeshOverlay(Editor& ed, tool::Entity sel, const tool::Camera& cam, int
       const tool::Vec4 c = m.mul({p.x, p.y, p.z, 1.f});
       v.faces.verts.push_back({c.x, c.y, c.w});
     }
-    std::vector<std::uint8_t> shownFace(topo.poly.f.size(), 0);   // um marcador por face, no meio dela (e nao um por triangulo)
-    for (std::size_t t = 0; t < tris && t < topo.triFace.size(); ++t) {
-      if (topo.triFace[t] < 0) continue;
-      const auto fi = static_cast<std::size_t>(topo.triFace[t]);
-      if (shownFace[fi]) continue;
-      shownFace[fi] = 1;
-      tool::Vec3 c{0.f, 0.f, 0.f};
-      const auto& loops = topo.poly.f[fi].loops;
-      if (mesh == &ed.meshDrag.preview) c = (mesh->pos[mesh->idx[t * 3]] + mesh->pos[mesh->idx[t * 3 + 1]] + mesh->pos[mesh->idx[t * 3 + 2]]) * (1.f / 3.f);   // no arrasto so a previa tem a posicao nova
-      else { for (const auto& l : loops) c = c + topo.poly.v[l.v]; c = c * (1.f / static_cast<float>(loops.size())); }
-      if (toWin(c, a)) { v.px.push_back(a); v.ids.push_back(static_cast<std::uint32_t>(t)); }
-    }
-    // Contorno da area selecionada: projeta as arestas de borda dos triangulos selecionados.
-    auto toWinNoOcc = [&](tool::Vec3 p, Pixel& out) {
-      const tool::Vec4 c = m.mul({p.x, p.y, p.z, 1.f});
-      if (c.w <= 0.f) return false;
-      out = {ox + (c.x / c.w * 0.5f + 0.5f) * v.texW * s, oy + (1.f - (c.y / c.w * 0.5f + 0.5f)) * v.texH * s};
-      return out.x >= body.x && out.x <= body.x + body.w && out.y >= body.y && out.y <= body.y + body.h;
-    };
-    const auto boundary = editor::mesh_edit::selectionBoundaryEdges(*mesh, flags);
-    for (const auto& [ia, ib] : boundary) {
-      if (toWinNoOcc(mesh->pos[ia], a) && toWinNoOcc(mesh->pos[ib], b)) {
-        v.contourA.push_back(a);
-        v.contourB.push_back(b);
+    const bool fastDrag = (mesh == &ed.meshDrag.preview && tris > 40000);
+    if (!fastDrag) {
+      std::vector<std::uint8_t> shownFace(topo.poly.f.size(), 0);   // um marcador por face, no meio dela (e nao um por triangulo)
+      for (std::size_t t = 0; t < tris && t < topo.triFace.size(); ++t) {
+        if (topo.triFace[t] < 0) continue;
+        const auto fi = static_cast<std::size_t>(topo.triFace[t]);
+        if (shownFace[fi]) continue;
+        shownFace[fi] = 1;
+        tool::Vec3 c{0.f, 0.f, 0.f};
+        const auto& loops = topo.poly.f[fi].loops;
+        if (mesh == &ed.meshDrag.preview) c = (mesh->pos[mesh->idx[t * 3]] + mesh->pos[mesh->idx[t * 3 + 1]] + mesh->pos[mesh->idx[t * 3 + 2]]) * (1.f / 3.f);   // no arrasto so a previa tem a posicao nova
+        else { for (const auto& l : loops) c = c + topo.poly.v[l.v]; c = c * (1.f / static_cast<float>(loops.size())); }
+        if (toWin(c, a)) { v.px.push_back(a); v.ids.push_back(static_cast<std::uint32_t>(t)); }
+      }
+      // Contorno da area selecionada: projeta as arestas de borda dos triangulos selecionados.
+      auto toWinNoOcc = [&](tool::Vec3 p, Pixel& out) {
+        const tool::Vec4 c = m.mul({p.x, p.y, p.z, 1.f});
+        if (c.w <= 0.f) return false;
+        out = {ox + (c.x / c.w * 0.5f + 0.5f) * v.texW * s, oy + (1.f - (c.y / c.w * 0.5f + 0.5f)) * v.texH * s};
+        return out.x >= body.x && out.x <= body.x + body.w && out.y >= body.y && out.y <= body.y + body.h;
+      };
+      const auto boundary = editor::mesh_edit::selectionBoundaryEdges(*mesh, flags);
+      for (const auto& [ia, ib] : boundary) {
+        if (toWinNoOcc(mesh->pos[ia], a) && toWinNoOcc(mesh->pos[ib], b)) {
+          v.contourA.push_back(a);
+          v.contourB.push_back(b);
+        }
       }
     }
   }

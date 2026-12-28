@@ -45,7 +45,7 @@ public:
   void init(rhi::IDevice& dev, const Sources& src, rhi::ShaderId fullscreenVs, const MakeShader& makeShader);
   void release(rhi::IDevice& dev);
   bool ready() const { return ready_; }
-  bool hardwareReady() const { return !traceRaysPipe_.isNull(); }
+  bool hardwareReady() const { return initialized_ ? !traceRaysPipe_.isNull() : hasHardwareSrc_; }
 
   void configure(const Settings& s) { settings_ = s; }
   void suspend() { settings_.enabled = false; }   // so neste quadro: o proximo configure religa
@@ -75,6 +75,7 @@ private:
   };
 
   Desc makeDesc(f32 spacing) const;
+  bool ensureInitialized(rhi::IDevice& dev);
   bool prepare(rhi::IDevice& dev, Cascade& c, const Desc& desc, const LightPrism::Vec3& focus);
   bool createAtlases(rhi::IDevice& dev, Cascade& c);
   bool uploadClearList(rhi::IDevice& dev, Cascade& c, const Desc& desc, const std::vector<u32>& slots);
@@ -87,6 +88,10 @@ private:
   void uploadSample(rhi::IDevice& dev, const View& v, const Desc& nearDesc, const Desc& farDesc);
 
   bool ready_ = false;
+  bool initialized_ = false;
+  bool hasHardwareSrc_ = false;
+  Sources pendingSrc_;
+  rhi::ShaderId fullscreenVs_;
   Settings settings_;
   std::array<Cascade, 2> cascades_;
   rhi::ShaderId clearCs_, traceCs_, traceRaysCs_, relocCs_, blendIrrCs_, blendDistCs_, samplePs_, blurHPs_, blurVPs_, upPs_;

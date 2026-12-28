@@ -28,6 +28,8 @@
 #include "shader_graph.hpp"   // grafo de nos: shader por particula e material
 #include "sss_prismatic.hpp"
 #include "tool/core/parallel.hpp"
+#include "tool/scene/effect_box.hpp"
+#include "tool/scene/projectile_pool.hpp"
 #include "tool/math/math.hpp"
 #include "tool/render/planar_mirror.hpp"
 #include "tool/particles/effect.hpp"
@@ -617,6 +619,11 @@ inline tool::Light sunLight(const GlobalLight& g, float clockHours) {
   return l;
 }
 
+struct NarrativeManagerComp {
+  char graphPath[160] = "";
+  bool persistGlobals = true;
+};
+
 }  // namespace editor
 // Salvar/abrir por grupo: usam os tipos acima.
 #include "scene_io_render.hpp"
@@ -662,6 +669,9 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
   scene_io::saveEntityManager(w, e, j);
   scene_io::saveScriptVars(w, e, j);
   scene_io::saveVoxels(w, e, j);
+  scene_io::saveProjectile(w, e, j);
+  scene_io::saveEffectBox(w, e, j);
+  scene_io::saveNarrativeManager(w, e, j);
   saveCanvasJson(w, e, j);
   scene_io::saveParticles(w, e, j);
   if (const auto* ho = w.get<HierOrder>(e)) j.set("hierOrder", static_cast<double>(ho->order));
@@ -701,6 +711,9 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
   scene_io::loadEntityManager(w, e, j);
   scene_io::loadScriptVars(w, e, j);
   scene_io::loadVoxels(w, e, j);
+  scene_io::loadProjectile(w, e, j);
+  scene_io::loadEffectBox(w, e, j);
+  scene_io::loadNarrativeManager(w, e, j);
   loadCanvasJson(w, e, j);
   scene_layers::load(w, e, j);
   scene_io::loadLegacyParticles(w, e, j);

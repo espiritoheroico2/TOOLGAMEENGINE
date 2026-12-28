@@ -71,8 +71,62 @@ void Editor::giSync(const tool::Camera& cam, int vi, const tool::Light* sun, con
   if (gpu.ddgi2WarmingUp()) requestViews();
 }
 
+namespace {
+
+struct ProbeBox { tool::Vec3 lo, hi; };
+
+inline std::vector<ProbeBox> collectProbeSceneBoxes(Editor& ed) {
+  std::vector<ProbeBox> boxes;
+  ed.scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
+    if (ed.scene.world().has<Inactive>(e)) return;
+    const tool::Mesh* m = ed.meshOf(mr);
+    if (!m) return;
+    const Editor::Bounds b = ed.meshBounds(*m);
+    const tool::Mat4 wm = ed.worldMat(e);
+    const tool::Vec3 lc = (b.lo + b.hi) * 0.5f, le = (b.hi - b.lo) * 0.5f;
+    const tool::Vec3 wc = wm.transformPoint(lc);
+    const tool::Vec3 we{
+      std::fabs(wm.m[0][0]) * le.x + std::fabs(wm.m[1][0]) * le.y + std::fabs(wm.m[2][0]) * le.z,
+      std::fabs(wm.m[0][1]) * le.x + std::fabs(wm.m[1][1]) * le.y + std::fabs(wm.m[2][1]) * le.z,
+      std::fabs(wm.m[0][2]) * le.x + std::fabs(wm.m[1][2]) * le.y + std::fabs(wm.m[2][2]) * le.z
+    };
+    boxes.push_back({wc - we, wc + we});
+  });
+  return boxes;
+}
+
+inline tool::Vec3 evalProbeDebugColor(Editor& ed, int mode, const tool::Vec3& pos, float spacing,
+                                      const std::vector<ProbeBox>& boxes) {
+  if (mode == 2) {
+    bool nearSurf = false;
+    const float pad = 1.5f * spacing;
+    for (const ProbeBox& bx : boxes) {
+      if (pos.x >= bx.lo.x && pos.x <= bx.hi.x && pos.y >= bx.lo.y && pos.y <= bx.hi.y && pos.z >= bx.lo.z && pos.z <= bx.hi.z)
+        return {0.95f, 0.25f, 0.12f};   // enterrada dentro de geometria
+      if (pos.x >= bx.lo.x - pad && pos.x <= bx.hi.x + pad && pos.y >= bx.lo.y - pad && pos.y <= bx.hi.y + pad &&
+          pos.z >= bx.lo.z - pad && pos.z <= bx.hi.z + pad) nearSurf = true;
+    }
+    return nearSurf ? tool::Vec3{0.12f, 0.88f, 0.30f} : tool::Vec3{0.15f, 0.65f, 0.95f};
+  }
+  tool::Vec3 rad{0.12f, 0.16f, 0.22f};
+  ed.scene.world().eachRead<GlobalLight>([&](tool::Entity e, const GlobalLight& g) {
+    if (!ed.scene.world().has<Inactive>(e) && g.intensity > 0.f)
+      rad = rad + tool::Vec3{g.color[0], g.color[1], g.color[2]} * (g.intensity * 0.25f);
+  });
+  ed.scene.world().eachRead<LightComp>([&](tool::Entity e, const LightComp& l) {
+    if (ed.scene.world().has<Inactive>(e) || l.light.intensity <= 0.f) return;
+    const tool::Vec3 d = pos - ed.worldPos(e);
+    const float att = 1.f / (1.f + tool::dot(d, d));
+    rad = rad + l.light.color * (l.light.intensity * att);
+  });
+  auto tm = [](float v) { return std::clamp(v / (1.f + std::max(0.f, v)), 0.08f, 1.f); };
+  return {tm(rad.x), tm(rad.y), tm(rad.z)};
+}
+
+}  // namespace
+
 // Desenha esferas coloridas nas sondas de GI visiveis para debug (sem sombra, sem bloom e sem entrar na BVH).
-// Modos: 0=Off, 1=Irradiance, 2=Probe State. Os dois mostram so a posicao da grade proxima, com cor fixa: o dado de cada sonda vive na GPU.
+// Modos: 0=Off, 1=Irradiance, 2=Probe State.
 void Editor::drawGiDebugProbes(const tool::Camera& cam, const tool::Frustum& frustum) {
   const tool::LightingSettings& L = sceneInfo.render.lighting;
   const int mode = L.probeGiDebugMode != 0 ? std::clamp(L.probeGiDebugMode, 0, 2) : (L.probeGiDebug ? 1 : 0);
@@ -83,10 +137,8 @@ void Editor::drawGiDebugProbes(const tool::Camera& cam, const tool::Frustum& fru
   if (nx == 0u || ny == 0u || nz == 0u || !(spacing > 0.f) || !std::isfinite(spacing)) return;
   const tool::Vec3 origin = gpu.ddgi().nearOrigin();
   const float r = 0.09f * spacing;
-  const tool::Vec3 col = (mode == 2) ? tool::Vec3{0.10f, 0.85f, 0.25f}
-                       : tool::Vec3{0.35f, 0.75f, 0.95f};
+  const std::vector<ProbeBox> boxes = (mode == 2) ? collectProbeSceneBoxes(*this) : std::vector<ProbeBox>{};
   tool::Material mat{};
-  mat.albedo = col;
   mat.shaderMode = 1;
   mat.emissive = {0.f, 0.f, 0.f};
   mat.castShadow = false;
@@ -100,6 +152,7 @@ void Editor::drawGiDebugProbes(const tool::Camera& cam, const tool::Frustum& fru
           origin.z + static_cast<float>(z) * spacing,
         };
         if (!frustum.intersectsSphere(pos, std::max(r, 0.5f * spacing))) continue;
+        mat.albedo = evalProbeDebugColor(*this, mode, pos, spacing, boxes);
         const tool::Mat4 world = tool::Mat4::translation(pos) * tool::Mat4::scale({2.f * r, 2.f * r, 2.f * r});
         gpu.draw(sphereFar, world, mat);
       }

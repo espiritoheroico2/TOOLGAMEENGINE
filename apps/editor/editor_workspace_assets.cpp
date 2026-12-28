@@ -15,6 +15,7 @@ void syncScenesPanel(Editor& ed, editor::scenesui::Panel& panel) {
   panel.view().setProjectDir(ed.project.root.string());
   panel.view().setScenePreset(ed.sceneInfo.name, ed.sceneInfo.presetPath);
   m.scenes = ed.sceneList;
+  m.sceneOrder = ed.projSettings.sceneOrder;
   m.current = ed.sceneInfo.name;
   const bool assetsChanged = m.assets != ed.sceneInfo.assets || m.assetMissing.size() != ed.sceneInfo.assets.size();
   m.assets = ed.sceneInfo.assets;
@@ -112,6 +113,13 @@ void applyScenesActions(Editor& ed, editor::scenesui::Panel& panel, const std::v
       case A::ScenePreset:   // engrenagem: grava a config escolhida na cena (relativa ao projeto se estiver em Configs)
         ed.setScenePreset(panel.view().presetScene(), panel.view().presetChoice());
         ed.refreshScenes();
+        break;
+      case A::Reorder:
+        ed.projSettings.sceneOrder = ed.sceneList;
+        if (SM::reorderSceneList(ed.projSettings.sceneOrder, panel.view().reorderFrom(), panel.view().reorderTo())) {
+          ed.projSettings.save(ed.project);
+          ed.refreshScenes();
+        }
         break;
       case A::Help: editor::openHelp("scenes"); break;
       case A::Close:

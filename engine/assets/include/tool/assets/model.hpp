@@ -75,6 +75,7 @@ struct ModelPart {
   Material material;
   int node = 0;                           // indice em ModelData::nodes
   std::string albedoTex, normalTex, specularTex, emissiveTex; // caminhos de textura do arquivo (quando houver)
+  std::string metallicRoughnessTex, occlusionTex;             // glTF ORM / metallic-roughness e AO (C1)
 
   const Mesh& meshRef() const { return sharedMesh ? *sharedMesh : mesh; }
   // Copy-on-write: destaca copia editavel antes de assar transformacao propria do no.
@@ -92,11 +93,44 @@ struct ModelNode {
   std::vector<int> parts; // indices em ModelData::parts desenhados por este no
 };
 
+// Skin importada (glTF skins[]): indices de no e matrizes inverse-bind alinhadas a tool::Mat4.
+struct ImportedSkin {
+  std::string name;
+  int skeletonRoot = -1;
+  std::vector<int> joints;
+  std::vector<Mat4> inverseBindMatrices;
+};
+
+// Canal de animacao TRS importado (glTF animations[]).
+struct ImportedAnimChannel {
+  enum class Path : u8 { Translation, Rotation, Scale };
+  enum class Interp : u8 { Step, Linear, CubicSpline };
+  int targetNode = -1;
+  Path path = Path::Translation;
+  Interp interpolation = Interp::Linear;
+  std::vector<f32> times;
+  std::vector<f32> values;
+};
+
+struct ImportedAnimClip {
+  std::string name;
+  f32 duration = 0.f;
+  std::vector<ImportedAnimChannel> channels;
+};
+
+struct EmbeddedImage {
+  std::string mime;
+  std::vector<u8> bytes;
+};
+
 // Resultado de um import: partes, hierarquia de nos, formato de origem e avisos de recursos ignorados.
 struct ModelData {
   std::string format;                 // "glTF", "GLB", "FBX"
   std::vector<ModelPart> parts;
   std::vector<ModelNode> nodes;       // hierarquia; vazia = modelo sem nos (so partes, no espaco do mundo)
+  std::vector<ImportedSkin> skins;
+  std::vector<ImportedAnimClip> animations;
+  std::vector<EmbeddedImage> embeddedImages;
   std::vector<std::string> warnings;  // recursos ignorados (texturas, animacao...)
 
   // Matriz de mundo de cada no (pai * local, na ordem da lista).

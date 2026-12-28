@@ -19,6 +19,8 @@
 // x=1010, y=800, 400x200; em modo Follow, continua 200x100 em x=1010, y=800. Com scale = 2 na tela de referencia,
 // o retangulo vira 400x200 e cresce a partir do centro: x=410, y=350.
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace tool::canvas {
@@ -58,6 +60,45 @@ struct Style {
   Color background = kTransparent;
   Color border = Rgba(255, 255, 255);
 };
+
+enum class Anchor9 : std::uint8_t {
+  TopLeft = 0,
+  TopCenter = 1,
+  TopRight = 2,
+  MiddleLeft = 3,
+  MiddleCenter = 4,
+  MiddleRight = 5,
+  BottomLeft = 6,
+  BottomCenter = 7,
+  BottomRight = 8
+};
+
+inline void anchorFactors(Anchor9 anchor, float& ax, float& ay) noexcept {
+  const int idx = std::clamp(static_cast<int>(anchor), 0, 8);
+  const int col = idx % 3;
+  const int row = idx / 3;
+  ax = col == 0 ? 0.f : (col == 1 ? 0.5f : 1.f);
+  ay = row == 0 ? 0.f : (row == 1 ? 0.5f : 1.f);
+}
+
+// Resolve retangulo ancorado dentro da area util (viewport descontado safeMargin em cada borda) sem deformar elemW/elemH.
+[[nodiscard]] inline Rect resolveAnchoredRect(float viewportW, float viewportH, float safeMargin, Anchor9 anchor,
+                                              float offsetX, float offsetY, float elemW, float elemH) noexcept {
+  const float vw = std::isfinite(viewportW) ? std::max(0.f, viewportW) : 0.f;
+  const float vh = std::isfinite(viewportH) ? std::max(0.f, viewportH) : 0.f;
+  const float sm = std::isfinite(safeMargin) ? std::max(0.f, safeMargin) : 0.f;
+  const float mx = std::min(sm, vw * 0.5f);
+  const float my = std::min(sm, vh * 0.5f);
+  const float innerW = std::max(0.f, vw - 2.f * mx);
+  const float innerH = std::max(0.f, vh - 2.f * my);
+  const float ew = std::isfinite(elemW) ? std::max(0.f, elemW) : 0.f;
+  const float eh = std::isfinite(elemH) ? std::max(0.f, elemH) : 0.f;
+  float ax = 0.f, ay = 0.f;
+  anchorFactors(anchor, ax, ay);
+  const float ox = std::isfinite(offsetX) ? offsetX : 0.f;
+  const float oy = std::isfinite(offsetY) ? offsetY : 0.f;
+  return {mx + ax * (innerW - ew) + ox, my + ay * (innerH - eh) + oy, ew, eh};
+}
 
 // Fator de escala de um eixo: 1 fora do modo Scale ou com referencia invalida (evita divisao por zero).
 [[nodiscard]] inline float ScaleFactor(float screenSize, float refSize, Resize mode) noexcept {

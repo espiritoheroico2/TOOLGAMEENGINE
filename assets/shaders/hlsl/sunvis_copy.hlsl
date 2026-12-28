@@ -17,6 +17,7 @@ cbuffer SunCB : register(b0) {
 
 StructuredBuffer<float> SunVisSrc : register(t0);
 Texture2D<float4>       GBuf      : register(t1);
+SamplerState            PointClamp : register(s0);
 
 float SunVisCopyPS(float4 pos : SV_Position) : SV_Target {
   const uint svW = max(1u, (uint)size.x);
@@ -39,7 +40,7 @@ float SunVisCopyPS(float4 pos : SV_Position) : SV_Target {
   const int2 nearSc = clamp(int2((float2(px) + 0.5) / full * svSize), int2(0, 0), int2((int)svW - 1, (int)svH - 1));
   const float centerVis = SunVisSrc[(uint)nearSc.y * svW + (uint)nearSc.x];
 
-  const float centerD = GBuf.Load(int3(clamp(px, int2(0, 0), gMax), 0)).w;
+  const float centerD = GBuf.SampleLevel(PointClamp, (float2(clamp(px, int2(0, 0), gMax)) + 0.5) / gSize, 0.0).w;
   if (centerD <= 0.0 || !(centerD < 1e6)) {
     return centerVis;
   }
@@ -55,7 +56,7 @@ float SunVisCopyPS(float4 pos : SV_Position) : SV_Target {
       const int2 sc = clamp(base + int2(ox, oy), int2(0, 0), int2((int)svW - 1, (int)svH - 1));
       const float2 tapUv = (float2(sc) + 0.5) / svSize;
       const int2 tapFullP = min(int2(tapUv * gSize), gMax);
-      const float tapD = GBuf.Load(int3(tapFullP, 0)).w;
+      const float tapD = GBuf.SampleLevel(PointClamp, (float2(tapFullP) + 0.5) / gSize, 0.0).w;
       if (tapD > 0.0 && tapD < 1e6) {
         const float relDiff = abs(tapD - centerD) / max(centerD, 0.1);
         const float wDepth = exp(-relDiff * relDiff * 200.0);

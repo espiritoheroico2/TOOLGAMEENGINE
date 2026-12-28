@@ -54,6 +54,9 @@ struct UiElem {
   bool preserveAspect = false;   // Image e Inventory: imagem encaixada mantendo a proporcao (sem esticar); padrao: estica
   char slotBackImage[96] = "";   // Inventory: imagem de fundo de cada slot (caminho do projeto); vazio = quadrado de sempre
   char slotFrontImage[96] = "";  // Inventory: imagem da frente de cada slot, sobre o fundo e abaixo do rotulo
+  int anchor9 = 0;               // PN-10: indice 0..8 (TopLeft..BottomRight)
+  bool useAnchor9 = false;       // PN-10: false = comportamento legado; true = resolveAnchoredRect
+  char animName[32] = "";        // PN-17: animacao SpriteUI opcional (Fade, ScalePulse, Shake, Rotate, Slide)
 };
 // Maximo de elementos de UI por canvas.
 constexpr int kMaxUi = 16;
@@ -92,6 +95,9 @@ struct CanvasComp {
   char camera[40] = "";
   bool visible = true;        // "Visível no jogo": desenha na Game, para a camera escolhida
   bool showInScene = true;    // "Mostrar na Scene": previa (caixa e elementos) sobre a cena do editor
+  float safeMargin = 0.f;     // PN-04: margem das bordas da viewport em pixels logicos (0..128)
+  bool showAnchors = false;   // PN-10: toggle de debug visual das 9 ancoras (invisivel por padrao)
+  bool isConfigCanvas = false; // PN-16: Configuration Canvas automatico de opcoes do jogo
   float bg[4] = {0.f, 0.f, 0.f, 0.f};       // fundo RGBA 0..1 (alfa 0 = transparente)
   float edge[4] = {1.f, 1.f, 1.f, 1.f};    // cor da borda RGBA 0..1
   std::vector<canvas_division::Point> divisions;   // pontos de divisao (cruzes), em fracao do canvas
@@ -135,6 +141,8 @@ inline tool::Json itemsJson(const CanvasComp& c) {
     q.set("alignX", std::string(canvas_text_place::kNamesX[std::clamp(it.alignX, 0, 2)]));
     q.set("alignY", std::string(canvas_text_place::kNamesY[std::clamp(it.alignY, 0, 2)]));
     q.set("padding", static_cast<double>(it.padding));
+    if (it.useAnchor9) { q.set("useAnchor9", true); q.set("anchor9", static_cast<double>(std::clamp(it.anchor9, 0, 8))); }
+    if (it.animName[0] != 0) q.set("animName", std::string(it.animName));
     q.set("rows", static_cast<double>(it.rows)); q.set("cols", static_cast<double>(it.cols));
     tool::Json ents = tool::Json::array();
     for (int e = 0; e < it.entryCount && e < kMaxUiEntries; ++e) ents.push(std::string(it.entries[e]));
@@ -220,6 +228,9 @@ inline void readItems(const tool::Json& arr, CanvasComp& c) {
     it.alignX = canvas_text_place::indexOf(canvas_text_place::kNamesX, q["alignX"].asString().c_str(), was);
     it.alignY = canvas_text_place::indexOf(canvas_text_place::kNamesY, q["alignY"].asString().c_str(), was);
     it.padding = ser::clampNum(q, "padding", 0.f, 0.f, canvas_text_place::kMaxPadding);
+    it.useAnchor9 = ser::flag(q, "useAnchor9", false);
+    it.anchor9 = std::clamp(static_cast<int>(ser::num(q, "anchor9", 0.f)), 0, 8);
+    ser::copyStr(it.animName, sizeof it.animName, q["animName"].asString());
     it.rows = std::clamp(static_cast<int>(ser::num(q, "rows", 3.f)), 1, 16); it.cols = std::clamp(static_cast<int>(ser::num(q, "cols", 4.f)), 1, 16);
     it.entryCount = 0;
     for (const auto& en : q["entries"].items()) {
@@ -252,6 +263,8 @@ inline void saveCanvasJson(tool::World& w, tool::Entity e, tool::Json& j) {
     o.set("radius", static_cast<double>(S.radius)); o.set("border_width", static_cast<double>(S.borderWidth));
     o.set("bg", ser::vec(c->bg, 4)); o.set("bc", ser::vec(c->edge, 4));
     o.set("camera", std::string(c->camera)); o.set("visible", c->visible); o.set("scene", c->showInScene);
+    if (c->safeMargin > 0.f) o.set("safe_margin", static_cast<double>(c->safeMargin));
+    if (c->isConfigCanvas) o.set("is_config_canvas", true);
     o.set("items", itemsJson(*c));
     o.set("divisions", divisionsJson(*c));
     o.set("lines", divisionLinesJson(*c));
@@ -286,6 +299,8 @@ inline void loadCanvasJson(tool::World& w, tool::Entity e, const tool::Json& j) 
     ser::readVec(o["bg"], c.bg, 4); ser::readVec(o["bc"], c.edge, 4);
     ser::copyStr(c.camera, sizeof c.camera, o["camera"].asString()); c.visible = ser::flag(o, "visible", true);
     c.showInScene = ser::flag(o, "scene", true);
+    c.safeMargin = ser::clampNum(o, "safe_margin", 0.f, 0.f, 128.f);
+    c.isConfigCanvas = ser::flag(o, "is_config_canvas", false);
     readItems(o["items"], c);
     readDivisions(o["divisions"], c);
     readDivisionLines(o["lines"], c);

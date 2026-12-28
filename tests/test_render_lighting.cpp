@@ -1,3 +1,4 @@
+#include "tool/render/shadow_atlas_adapter.hpp"
 #include "test.hpp"
 #include "tool/render/lighting.hpp"
 #include "tool/render/occlusion.hpp"
@@ -691,4 +692,24 @@ TEST(lighting_volumetric_motes_defaults_and_clamping) {
   CHECK(std::fabs(rig.frame().volMotesSize - 0.15f) < 1e-5f);
   CHECK(std::fabs(rig.frame().volMotesSpeed - 3.f) < 1e-5f);
   CHECK(std::fabs(rig.frame().volMotesBrightness - 5.f) < 1e-5f);
+}
+
+TEST(shadow_atlas_adapter_allocates_6_lights_without_overlap) {
+  tool::render::ShadowAtlasAdapter adapter(1024u, 128u);
+  std::vector<tool::render::ShadowAtlasInput> lights;
+  for (u32 i = 0; i < 6; ++i)
+    lights.push_back({i + 1u, {static_cast<f32>(i * 3u), 2.f, 0.f}, 1.f, 256u});
+  std::vector<tool::render::ShadowAtlasRect> rects;
+  CHECK(!adapter.allocate(false, {0.f, 0.f, 0.f}, lights, rects) && rects.empty());
+  CHECK(adapter.allocate(true, {0.f, 0.f, 0.f}, lights, rects) && rects.size() == 6u);
+  for (size_t i = 0; i < rects.size(); ++i) {
+    CHECK(rects[i].valid && rects[i].uScale > 0.f && rects[i].vScale > 0.f);
+    for (size_t j = i + 1; j < rects.size(); ++j) {
+      const bool sep = (rects[i].u0 + rects[i].uScale <= rects[j].u0 + 1e-5f) ||
+                       (rects[j].u0 + rects[j].uScale <= rects[i].u0 + 1e-5f) ||
+                       (rects[i].v0 + rects[i].vScale <= rects[j].v0 + 1e-5f) ||
+                       (rects[j].v0 + rects[j].vScale <= rects[i].v0 + 1e-5f);
+      CHECK(sep);
+    }
+  }
 }

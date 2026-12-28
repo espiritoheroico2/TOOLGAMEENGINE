@@ -592,12 +592,12 @@ TEST(particles_ecs_json_clamps_and_nonfinite_color) {
   const auto huge = json_io::emitterFromText(R"({"spawn":{"max_particles":999999999}})");
   CHECK(neg.has_value() && neg->spawn.maxParticles == 0u);
   CHECK(huge.has_value() && huge->spawn.maxParticles == 10000000u);
-  Json matJ = Json::object();
-  Json col = Json::array();
-  col.push(Json(0.5));
-  col.push(Json(std::numeric_limits<double>::quiet_NaN()));
-  col.push(Json(std::numeric_limits<double>::infinity()));
-  col.push(Json(1.0));
+  tool::Json matJ = tool::Json::object();
+  tool::Json col = tool::Json::array();
+  col.push(tool::Json(0.5));
+  col.push(tool::Json(std::numeric_limits<double>::quiet_NaN()));
+  col.push(tool::Json(std::numeric_limits<double>::infinity()));
+  col.push(tool::Json(1.0));
   matJ.set("color", col);
   const Material m = json_io::materialFromJson(matJ);
   CHECK(m.color[0] == 0.5f && std::isfinite(m.color[1]) && std::isfinite(m.color[2]) && m.color[3] == 1.0f);

@@ -333,7 +333,7 @@ public:
   // Sem isso, o Present do Diligent espera o vsync sempre: em 60 Hz, qualquer quadro acima de 16,7 ms cai para 30 FPS.
   virtual void setPresentVsync(bool) {}
   // Partes do ultimo present(), em ms: enviar os comandos, trocar a imagem da janela e esperar a GPU terminar o quadro N-2.
-  struct PresentTimes { double flush = 0, swap = 0, gpuWait = 0, finish = 0; };   // finish = FinishFrame + liberar recursos + ler consultas de GPU
+  struct PresentTimes { double flush = 0, swap = 0, gpuWait = 0, finish = 0, postFlush = 0; };   // finish = FinishFrame + liberar recursos + ler consultas de GPU; postFlush = Flush() Vulkan pos-Present
   virtual PresentTimes presentTimes() const { return {}; }
   // Backbuffer da janela (nulo se o dispositivo for offscreen) e leitura de textura para a CPU (RGBA8, origem no topo-esquerdo).
   virtual TextureId backbuffer() { return kNullHandle; }

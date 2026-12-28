@@ -49,6 +49,8 @@ inline bool platformAvailable(int i) {
 struct ExportPreset {
   int platform = 0;                // indice em kExportPlatforms
   char appName[48] = "MyGame";
+  char exeName[64] = "";           // vazio = usa projectName sanitizado
+  char iconPath[160] = "";         // caminho relativo dentro do projeto (.ico/.png)
   bool compressAssets = true, stripEditorData = true;
   // Configuracoes de exportacao Android (nunca armazena senhas de keystore em texto puro).
   char androidApplicationId[96] = "com.example.mygame";
@@ -227,6 +229,8 @@ struct ProjectSettings {
   settings_model::GameScreen screen;   // formato e resolucao do jogo
   // Camadas de renderizacao e LOD Dissolve por camada (salvos em project.json).
   RenderLayerRegistry renderLayers;
+  // Ordem personalizada das cenas na janela Scenes (sceneOrder[0] = cena inicial de boot).
+  std::vector<std::string> sceneOrder;
 
   // Uma string por campo obrigatorio que ainda falta (ou tem valor invalido). Vazio = pronto para exportar.
   std::vector<std::string> missingInfo() const {
@@ -276,26 +280,9 @@ struct ProjectSettings {
   void unlink(const std::string& alias) { for (size_t i = 0; i < links.size(); ++i) if (links[i].alias == alias) { links.erase(links.begin() + static_cast<long>(i)); return; } }
   void renameAlias(const std::string& from, const std::string& to) { for (auto& l : links) if (l.alias == from) l.alias = to; }
 
-  tool::Json toJson() const {
+  void toProfileJson(tool::Json& j) const {
     using tool::Json;
-    Json j = Json::object(), ls = Json::array(), ex = Json::object();
-    j.set("version", 1);
-    for (auto& l : links) { Json o = Json::object(); o.set("alias", l.alias); o.set("target", l.target); ls.push(o); }
-    j.set("tagLinks", ls);
-    ex.set("platform", exportPreset.platform); ex.set("appName", std::string(exportPreset.appName));
-    ex.set("compressAssets", exportPreset.compressAssets); ex.set("stripEditorData", exportPreset.stripEditorData);
-    androidPresetToJson(ex, exportPreset);
-    j.set("exportPreset", ex); j.set("externalEditor", std::string(externalEditor));
-    j.set("name", projectName); j.set("author", author);
-    j.set("projectMode", projectMode == ProjectMode::Mode2D ? "2d" : (projectMode == ProjectMode::Hybrid ? "hybrid" : "3d"));
-    j.set("enableNarrative", enableNarrative);
-    j.set("spriteNewW", spriteNewW); j.set("spriteNewH", spriteNewH);
-    Json in = Json::object();
-    in.set("studio", info.studio); in.set("country", info.country); in.set("city", info.city); in.set("version", info.version);
-    in.set("description", info.description); in.set("copyright", info.copyright); in.set("website", info.website);
-    j.set("editorInfo", in);
     j.set("engine", engine.toJson());
-    j.set("screen", screenJson(screen));
     j.set("renderLayers", renderLayers.toJson());
     {
       Json au = Json::object();
@@ -329,36 +316,44 @@ struct ProjectSettings {
     }
     { Json tx = Json::object(); tx.set("compression", static_cast<double>(textureMode)); j.set("textures", tx); }
     androidSettingsToJson(j, android, androidGraphics);
+  }
+
+  tool::Json toProjectJson() const {
+    using tool::Json;
+    Json j = Json::object(), ls = Json::array(), ex = Json::object();
+    j.set("version", 1);
+    for (auto& l : links) { Json o = Json::object(); o.set("alias", l.alias); o.set("target", l.target); ls.push(o); }
+    j.set("tagLinks", ls);
+    ex.set("platform", exportPreset.platform); ex.set("appName", std::string(exportPreset.appName));
+    ex.set("exeName", std::string(exportPreset.exeName)); ex.set("iconPath", std::string(exportPreset.iconPath));
+    ex.set("compressAssets", exportPreset.compressAssets); ex.set("stripEditorData", exportPreset.stripEditorData);
+    androidPresetToJson(ex, exportPreset);
+    j.set("exportPreset", ex); j.set("externalEditor", std::string(externalEditor));
+    j.set("name", projectName); j.set("author", author);
+    j.set("projectMode", projectMode == ProjectMode::Mode2D ? "2d" : (projectMode == ProjectMode::Hybrid ? "hybrid" : "3d"));
+    j.set("enableNarrative", enableNarrative);
+    j.set("spriteNewW", spriteNewW); j.set("spriteNewH", spriteNewH);
+    Json in = Json::object();
+    in.set("studio", info.studio); in.set("country", info.country); in.set("city", info.city); in.set("version", info.version);
+    in.set("description", info.description); in.set("copyright", info.copyright); in.set("website", info.website);
+    j.set("editorInfo", in);
+    j.set("screen", screenJson(screen));
+    {
+      Json so = Json::array();
+      for (const auto& sn : sceneOrder) if (!sn.empty() && so.items().size() < 256) so.push(sn);
+      j.set("sceneOrder", so);
+    }
     return j;
   }
-  void fromJson(const tool::Json& j) {
-    const settings_model::GameScreen lastUsed = screen;   // projeto antigo, sem o bloco: vale o ultimo escolhido no editor
-    *this = ProjectSettings{};
-    screen = j["screen"].isObject() ? screenFromJson(j["screen"]) : lastUsed;
-    size_t n = 0;
-    for (auto& o : j["tagLinks"].items()) if (++n <= 64 && o.isObject()) link(o["alias"].asString(), o["target"].asString());
-    ser::copyStr(externalEditor, sizeof externalEditor, j["externalEditor"].asString());
-    projectName = j["name"].asString().substr(0, 100);
-    author = j["author"].asString().substr(0, 100);
-    const std::string pm = j["projectMode"].asString();
-    projectMode = (pm == "2d") ? ProjectMode::Mode2D : ((pm == "hybrid") ? ProjectMode::Hybrid : ProjectMode::Mode3D);
-    enableNarrative = j["enableNarrative"].asBool(true);
-    spriteNewW = std::clamp(static_cast<int>(j["spriteNewW"].asNumber(64.0)), 1, 8192);
-    spriteNewH = std::clamp(static_cast<int>(j["spriteNewH"].asNumber(64.0)), 1, 8192);
-    const auto& in = j["editorInfo"];
-    info.studio = in["studio"].asString().substr(0, 100); info.country = in["country"].asString().substr(0, 100);
-    info.city = in["city"].asString().substr(0, 100);
-    if (!in["version"].asString().empty()) info.version = in["version"].asString().substr(0, 32);
-    info.description = in["description"].asString().substr(0, 400); info.copyright = in["copyright"].asString().substr(0, 200);
-    info.website = in["website"].asString().substr(0, 200);
-    const auto& ex = j["exportPreset"];
-    exportPreset.platform = std::clamp(static_cast<int>(ser::num(ex, "platform", 0.f)), 0, static_cast<int>(kExportPlatforms.size()) - 1);
-    ser::copyStr(exportPreset.appName, sizeof exportPreset.appName, ex["appName"].asString().empty() ? "MyGame" : ex["appName"].asString());
-    exportPreset.compressAssets = ser::flag(ex, "compressAssets", true); exportPreset.stripEditorData = ser::flag(ex, "stripEditorData", true);
-    androidPresetFromJson(ex, exportPreset);
-    engine = EngineSettings::fromJson(j["engine"]);
+
+  tool::Json toJson() const {
+    tool::Json j = toProjectJson();
+    toProfileJson(j);
+    return j;
+  }
+  void fromProfileJson(const tool::Json& j) {
+    if (j.has("engine")) engine = EngineSettings::fromJson(j["engine"]);
     if (j.has("renderLayers")) renderLayers.fromJson(j["renderLayers"]);
-    else renderLayers.ensureDefault();
     if (j.has("audioSettings") && j["audioSettings"].isObject()) {
       const auto& au = j["audioSettings"];
       audio.format = std::clamp(static_cast<int>(ser::num(au, "format", 0.f)), 0, 2);
@@ -389,17 +384,77 @@ struct ProjectSettings {
       platform.directStorage = ser::flag(pl, "directStorage", true);
       platform.shaderCache = ser::flag(pl, "shaderCache", true);
     }
-    if (j.has("textures") && j["textures"].isObject())   // projeto antigo (sem o bloco, ou com o do NTBC): padrao
+    if (j.has("textures") && j["textures"].isObject())
       textureMode = static_cast<texture_cache::Mode>(std::clamp(static_cast<int>(ser::num(j["textures"], "compression", 1)), 0, 2));
     androidSettingsFromJson(j, android, androidGraphics);
   }
-  bool save(const Project& p) const { return writeTextFile(p.root / "project.json", toJson().dump()); }
+
+  void fromJson(const tool::Json& j) {
+    const settings_model::GameScreen lastUsed = screen;   // projeto antigo, sem o bloco: vale o ultimo escolhido no editor
+    *this = ProjectSettings{};
+    screen = j["screen"].isObject() ? screenFromJson(j["screen"]) : lastUsed;
+    size_t n = 0;
+    for (auto& o : j["tagLinks"].items()) if (++n <= 64 && o.isObject()) link(o["alias"].asString(), o["target"].asString());
+    ser::copyStr(externalEditor, sizeof externalEditor, j["externalEditor"].asString());
+    projectName = j["name"].asString().substr(0, 100);
+    author = j["author"].asString().substr(0, 100);
+    const std::string pm = j["projectMode"].asString();
+    projectMode = (pm == "2d") ? ProjectMode::Mode2D : ((pm == "hybrid") ? ProjectMode::Hybrid : ProjectMode::Mode3D);
+    enableNarrative = j["enableNarrative"].asBool(true);
+    spriteNewW = std::clamp(static_cast<int>(j["spriteNewW"].asNumber(64.0)), 1, 8192);
+    spriteNewH = std::clamp(static_cast<int>(j["spriteNewH"].asNumber(64.0)), 1, 8192);
+    const auto& in = j["editorInfo"];
+    info.studio = in["studio"].asString().substr(0, 100); info.country = in["country"].asString().substr(0, 100);
+    info.city = in["city"].asString().substr(0, 100);
+    if (!in["version"].asString().empty()) info.version = in["version"].asString().substr(0, 32);
+    info.description = in["description"].asString().substr(0, 400); info.copyright = in["copyright"].asString().substr(0, 200);
+    info.website = in["website"].asString().substr(0, 200);
+    const auto& ex = j["exportPreset"];
+    exportPreset.platform = std::clamp(static_cast<int>(ser::num(ex, "platform", 0.f)), 0, static_cast<int>(kExportPlatforms.size()) - 1);
+    ser::copyStr(exportPreset.appName, sizeof exportPreset.appName, ex["appName"].asString().empty() ? "MyGame" : ex["appName"].asString());
+    ser::copyStr(exportPreset.exeName, sizeof exportPreset.exeName, ex["exeName"].asString());
+    ser::copyStr(exportPreset.iconPath, sizeof exportPreset.iconPath, ex["iconPath"].asString());
+    exportPreset.compressAssets = ser::flag(ex, "compressAssets", true); exportPreset.stripEditorData = ser::flag(ex, "stripEditorData", true);
+    androidPresetFromJson(ex, exportPreset);
+    if (j["sceneOrder"].isArray()) {
+      for (const auto& sn : j["sceneOrder"].items()) {
+        if (sn.isString() && !sn.asString().empty() && sceneOrder.size() < 256) sceneOrder.push_back(sn.asString().substr(0, 128));
+      }
+    }
+    renderLayers.ensureDefault();
+    fromProfileJson(j);
+  }
+
+  bool saveProfile(const Project& p) const {
+    const fs::path defPath = p.root / "Configs" / "default.json";
+    tool::Json def = tool::Json::object();
+    std::string cur;
+    if (readTextFile(defPath, cur, 1u << 20)) {
+      if (auto parsed = tool::Json::parse(cur); parsed && parsed->isObject()) def = *parsed;
+    }
+    if (!def.has("version")) def.set("version", 1);
+    toProfileJson(def);
+    return writeTextFile(defPath, def.dump());
+  }
+
+  bool save(const Project& p) const {
+    return writeTextFile(p.root / "project.json", toProjectJson().dump()) && saveProfile(p);
+  }
+
   bool load(const Project& p) {
     std::string text;
     if (!readTextFile(p.root / "project.json", text, 1u << 20)) return false;
     auto j = tool::Json::parse(text);
     if (!j || !j->isObject()) return false;
     fromJson(*j);
+    const fs::path defPath = p.root / "Configs" / "default.json";
+    std::string defText;
+    if (readTextFile(defPath, defText, 1u << 20)) {
+      if (auto dj = tool::Json::parse(defText); dj && dj->isObject()) fromProfileJson(*dj);
+    } else if (j->has("engine") || j->has("audioSettings") || j->has("textures")) {
+      // Migracao automatica Lei 17: projeto legado sem Configs/default.json ganha o arquivo separado sem perder dados.
+      (void)saveProfile(p);
+    }
     return true;
   }
 };

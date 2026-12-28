@@ -359,3 +359,28 @@ TEST(ecs_for_each_dense_bounds_safe_on_destroy) {
   w.forEachDense<Pos>([&](Entity e, Pos&) { w.destroy(e); });
   CHECK(w.storageCount<Pos>() < 8);
 }
+
+TEST(change_tracker_configurable_limit_and_telemetry) {
+  World w;
+  std::vector<Entity> ents;
+  ents.reserve(5000);
+  for (int i = 0; i < 5000; ++i) {
+    const Entity e = w.create();
+    w.add<Pos>(e, 0.f, 0.f);
+    ents.push_back(e);
+  }
+  const u64 m0 = w.changeMark();
+  for (Entity e : ents) w.get<Pos>(e)->x = 1.f;
+  size_t visited = 0;
+  CHECK(!w.changedSince<Pos>(m0, [&](u32) { ++visited; }));
+  CHECK(w.saturationCount<Pos>() >= 1u);
+
+  const u64 satBefore = w.saturationCount<Pos>();
+  w.setChangeLimit<Pos>(16384u);
+  const u64 m1 = w.changeMark();
+  for (Entity e : ents) w.get<Pos>(e)->x = 2.f;
+  visited = 0;
+  CHECK(w.changedSince<Pos>(m1, [&](u32) { ++visited; }));
+  CHECK(visited == ents.size());
+  CHECK(w.saturationCount<Pos>() == satBefore);
+}

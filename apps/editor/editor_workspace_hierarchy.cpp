@@ -147,6 +147,7 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
     item.hasMesh = w.has<ed_::MeshRenderer>(e);
     item.hasScript = w.has<ed_::ScriptComp>(e);
     item.startCollapsed = w.has<ed_::WbTransient>(e) && !w.has<ed_::MeshRenderer>(e) && w.alive(par);   // grupos da cidade nascem recolhidos, raiz aberta (R72)
+    item.protectedItem = ed.isEntityManager(e);
     const auto* layer = std::as_const(w).get<ed_::SceneLayerComp>(e);
     item.layer = layer ? layer->id : 0u;
     const std::uint32_t own = item.layer;
@@ -376,10 +377,15 @@ void applyHierarchyRequests(Editor& ed, const editor::hierarchy_panel::Requests&
       case A::Rename:
         if (alive && !a.text.empty()) if (auto* nm = w.get<ed_::Name>(e)) ed_::ser::copyStr(nm->text, sizeof nm->text, a.text.c_str());
         break;
-      case A::Duplicate: if (alive) ed.selected = ed.duplicate(e); break;
+      case A::Duplicate:
+        if (!alive) break;
+        if (ed.isEntityManager(e)) ed.statusLine = T("The Entity Manager is required in every scene and cannot be deleted.");
+        else ed.selected = ed.duplicate(e);
+        break;
       case A::Delete:
         if (!alive) break;
-        if (locked) ed.statusLine = T("Object is locked: unlock it (padlock) before deleting.");
+        if (ed.isEntityManager(e)) ed.statusLine = T("The Entity Manager is required in every scene and cannot be deleted.");
+        else if (locked) ed.statusLine = T("Object is locked: unlock it (padlock) before deleting.");
         else ed.destroy(e);
         break;
       case A::SavePins:

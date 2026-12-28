@@ -495,8 +495,13 @@ void HierarchyPanel::buildContextItems() {
         if (item && item->isWindow) contextItems_.push_back({"Add element", kCtxAddElem});
         return;
     }
-    contextItems_ = {{"Focus", kCtxFocus}, {"Edit individual", kCtxEditIndividual}, {"Rename", kCtxRename}, {"Duplicate", kCtxDuplicate},
-                     {"Delete", kCtxDelete}, {"Hide / Show", kCtxHide}, {"Lock / Unlock", kCtxLock}};
+    if (item && item->protectedItem) {
+        contextItems_ = {{"Focus", kCtxFocus}, {"Edit individual", kCtxEditIndividual}, {"Rename", kCtxRename},
+                         {"Hide / Show", kCtxHide}, {"Lock / Unlock", kCtxLock}};
+    } else {
+        contextItems_ = {{"Focus", kCtxFocus}, {"Edit individual", kCtxEditIndividual}, {"Rename", kCtxRename}, {"Duplicate", kCtxDuplicate},
+                         {"Delete", kCtxDelete}, {"Hide / Show", kCtxHide}, {"Lock / Unlock", kCtxLock}};
+    }
     if (item && item->kind == hm::Kind::Canvas) contextItems_.push_back({"Add element", kCtxAddElem});
     addBarMenuItem();
 }
@@ -835,10 +840,12 @@ void HierarchyPanel::buildToolbar() {
     buttons_.clear();
     createX_ = Metrics::kPad;
     // Duplicate e Delete so agem com um objeto selecionado: sem ele ficam apagados (antes o clique nao fazia nada, sem aviso).
+    const hm::Item* selItem = model_.Find(model_.Selected());
+    const bool allowDupDel = selItem != nullptr && !selItem->protectedItem;
     const editor::usability::HierarchyToolbar state = editor::usability::HierarchyToolbarState(model_.Selected() != hm::NoId);
     float x = addButton(Button::Create, T("+ Create"), createX_, state.create);
-    x = addButton(Button::Duplicate, T("Duplicate"), x, state.duplicate);
-    (void)addButton(Button::Delete, T("Delete"), x, state.remove);
+    x = addButton(Button::Duplicate, T("Duplicate"), x, state.duplicate && allowDupDel);
+    (void)addButton(Button::Delete, T("Delete"), x, state.remove && allowDupDel);
     // Slider de texto (a direita da barra): rotulo "Text", trilho e polegar na posicao da escala atual.
     const sui::Box sb = scaleBox();
     if (sb.w <= 0.f) return;

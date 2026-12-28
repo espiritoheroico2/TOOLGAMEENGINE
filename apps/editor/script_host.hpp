@@ -188,6 +188,17 @@ public:
       return false;
     }
     mod->loadedDllPath = loadPath;
+    if (auto fnVer = reinterpret_cast<ToolScriptApiVersionFn>(GetProcAddress(mod->dll, "ToolScript_ApiVersion"))) {
+      if (fnVer() != TOOL_SCRIPT_API_VERSION) {
+        FreeLibrary(mod->dll);
+        mod->dll = nullptr;
+        in->failed = true;
+        in->error = "Incompatible script ABI version";
+        error(in.get(), "TOOL-C003", in->error);
+        insts_.push_back(std::move(in));
+        return false;
+      }
+    }
     mod->fnStart = reinterpret_cast<ToolScriptStartFn>(GetProcAddress(mod->dll, "ToolScript_Start"));
     mod->fnUpdate = reinterpret_cast<ToolScriptUpdateFn>(GetProcAddress(mod->dll, "ToolScript_Update"));
     mod->fnEvent = reinterpret_cast<ToolScriptEventFn>(GetProcAddress(mod->dll, "ToolScript_OnEvent"));
@@ -634,6 +645,7 @@ private:
   void initCtx(Inst& in) {
     in.ctx = ToolScriptCtx{};
     in.ctx.apiVersion = TOOL_SCRIPT_API_VERSION;
+    in.ctx.structSize = static_cast<uint32_t>(sizeof(ToolScriptCtx));
     in.ctx.entityIndex = in.entity;
     in.ctx.entityGen = in.gen;
     in.ctx.name = in.name.c_str();

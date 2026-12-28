@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "test.hpp"
+#include "tool/particles/fluid_mechanics.hpp"
 #include "tool/particles/legacy.hpp"
 #include "tool/particles/presets.hpp"
 #include "tool/particles/quads.hpp"
@@ -946,4 +947,13 @@ TEST(particles_quad_32_bytes_and_packing) {
   CHECK(((q.material >> 27) & 1u) == 1u);           // flag isLiquid ligada (shaderMode=2 + Alpha)
   // Velocidade puramente em +Y (eixo U da camera): rotacao deve alinhar em +pi/2 radianos.
   CHECK(std::fabs(q.rot - 1.5707963f) < 1e-3f);
+}
+
+TEST(particles_fluid_mechanics_engine_boundary) {
+  tool::fluid::Sim sim;
+  sim.emitters.push_back({{0.f, 1.f, 0.f}, 20.f, 1.f, 1.f, 10.f, true, 0.f});
+  sim.step(0.1f);
+  CHECK(sim.alive() > 0);
+  sim.step(0.05f);
+  CHECK(sim.alive() > 0);
 }

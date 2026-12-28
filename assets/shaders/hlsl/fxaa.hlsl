@@ -5,6 +5,13 @@ cbuffer FxaaCB : register(b4) {
 };
 
 Texture2D<float4> Src : register(t0);
+#ifdef TOOL_COMBINED_SAMPLERS
+SamplerState Src_sampler : register(s0);
+#define SampleSrc(uv) Src.SampleLevel(Src_sampler, (uv), 0.0)
+#else
+SamplerState LinearClamp : register(s0);
+#define SampleSrc(uv) Src.SampleLevel(LinearClamp, (uv), 0.0)
+#endif
 
 struct VSOut {
   float4 clip : SV_Position;
@@ -22,16 +29,9 @@ float3 LoadPx(int2 p, int2 maxP) {
   return Src.Load(int3(ClampPx(p, maxP), 0)).rgb;
 }
 
-// Amostra bilinear em coordenadas continuas de centro de texel (onde o centro do pixel (x,y) fica em (x, y)).
+// Amostra bilinear em hardware TMU (1 SampleLevel em vez de 4 Loads manuais).
 float3 SampleBilinear(float2 px, int2 maxP) {
-  float2 f = floor(px);
-  int2 p0 = int2(f);
-  float2 t = px - f;
-  float3 c00 = LoadPx(p0, maxP);
-  float3 c10 = LoadPx(p0 + int2(1, 0), maxP);
-  float3 c01 = LoadPx(p0 + int2(0, 1), maxP);
-  float3 c11 = LoadPx(p0 + int2(1, 1), maxP);
-  return lerp(lerp(c00, c10, t.x), lerp(c01, c11, t.x), t.y);
+  return SampleSrc((px + 0.5) * SizeInfo.zw).rgb;
 }
 
 float4 FxaaMain(VSOut i) : SV_Target {

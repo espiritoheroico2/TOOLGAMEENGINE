@@ -379,6 +379,10 @@ public:
   std::size_t pendingTextures() const { return texJobs_.size(); }
   // Tenta de novo um arquivo que falhou: o serial sobe porque o Entity Manager guardou o material sem a textura.
   void clearFailedTexture(const std::string& rel) { if (failedTex_.count(rel)) reloadTexture(rel); }
+  void clearFailedTextures() {
+    const auto copy = failedTex_;
+    for (const std::string& rel : copy) reloadTexture(rel);
+  }
   // Espera todas as pendentes (testes).
   void finishTextures() { while (!texJobs_.empty()) { for (auto& [k, j] : texJobs_) if (j.fut.valid()) j.fut.wait(); pollTextures(); } }
   // Esquece a textura de um caminho (depois de gravar a imagem): a proxima consulta recarrega do disco. O serial sobe

@@ -112,7 +112,7 @@ int main() {
     // Entradas de UV soltas usam a UV da malha; a normal solta usa N da TBN
     sg::Graph uvg = oneNode(Op::Noise);
     CHECK(has(sg::generate(uvg, true), "(uv) * (5.000000) + (float2(0.000000, 0.000000))"));
-    CHECK(has(sg::generate(uvg, true), "normal = normalize(tbn[2]);") && has(sg::generate(uvg, false), "normal = normalize(tbn[2]);"));
+    CHECK(has(sg::generate(uvg, true), "normal = sgSafeNormalize(tbn[2]);") && has(sg::generate(uvg, false), "normal = sgSafeNormalize(tbn[2]);"));
   }
 
   // ---- Cada no novo gera codigo valido nas duas linguagens ----
@@ -128,7 +128,7 @@ int main() {
         {Op::Flow, "* time)", "* time)"},
         {Op::Value, "float n0 = ", "float n0 = "},
         {Op::TextureSample, "gTex0.Sample(gSmp0, ", "texture(gTex0, "},
-        {Op::NormalMap, "normalize(mul(", "normalize(tbn * "},
+        {Op::NormalMap, "sgSafeNormalize(mul(", "sgSafeNormalize(tbn * "},
     };
     for (const Case& cs : cases) {
       sg::Graph g = oneNode(cs.op);
@@ -185,7 +185,7 @@ int main() {
     node(ng, nm).tex = "Textures/n.png";
     const int no = ng.add(Op::Output, "out");
     node(ng, no).in[sg::kOutNormal] = nm;
-    CHECK(has(sg::generate(ng, true), "normal = normalize(n0);") && has(sg::generate(ng, false), "normal = normalize(n0);"));
+    CHECK(has(sg::generate(ng, true), "normal = sgSafeNormalize(n0);") && has(sg::generate(ng, false), "normal = sgSafeNormalize(n0);"));
     // Flow com mapa de fluxo usa um slot de textura
     sg::Graph fg = oneNode(Op::Flow);
     node(fg, 0).tex = "Textures/flow.png";
@@ -407,18 +407,34 @@ int main() {
 
   // CB-B01 (Clamp com min > max nao gera UB) e CB-B02 (codegen usa sgSafeNormalize).
   {
-    sg::Graph g = sg::defaultGraph();
-    const int c = g.add(Op::Clamp);
-    g.nodes[static_cast<std::size_t>(c)].inl[0] = {0.5f, 0.5f, 0.5f, 0.5f};
-    g.nodes[static_cast<std::size_t>(c)].param[0] = 0.8f;   // min > max invertido
-    g.nodes[static_cast<std::size_t>(c)].param[1] = 0.2f;
-    CHECK(g.connect(c, g.outputId(), sg::kOutRoughness));
+    sg::Graph g;
+    const int c = g.add(Op::Clamp, "clamp");
+    node(g, c).inl[0] = sg::F4(0.5f);
+    node(g, c).param[0] = 0.8f;   // min > max invertido
+    node(g, c).param[1] = 0.2f;
+    const int o = g.add(Op::Output, "Material Output");
+    node(g, o).in[sg::kOutRoughness] = c;
     const sg::Plan pl = sg::makePlan(g);
     CHECK(pl.ok);
     const sg::Result r = sg::evaluate(g, pl, sg::Context{});
     CHECK(r.roughness >= 0.2f && r.roughness <= 0.8f);
-    const std::string hlsl = sg::generateHlsl(g);
-    CHECK(hlsl.find("sgSafeNormalize") != std::string::npos);
+    const std::string hlsl = sg::generate(g, true);
+    CHECK(has(hlsl, "sgSafeNormalize"));
+  }
+
+  // PN-19: no Time gera gTime em HLSL/GLSL e evaluate(ctx.time = 1.5f) altera a saida.
+  {
+    const sg::Graph tg = oneNode(Op::Time);
+    const std::string th = sg::generate(tg, true), tgl = sg::generate(tg, false);
+    CHECK(has(th, "gTime") && has(tgl, "gTime"));
+    const sg::Plan tpl = sg::makePlan(tg);
+    CHECK(tpl.ok);
+    sg::Context c0{}, c1{};
+    c0.time = 0.0f;
+    c1.time = 1.5f;
+    const sg::Result r0 = sg::evaluate(tg, tpl, c0);
+    const sg::Result r1 = sg::evaluate(tg, tpl, c1);
+    CHECK(approx(r0.albedo[0], 0.0f) && approx(r1.albedo[0], 1.5f));
   }
 
   std::printf("%d checks, %d failed\n", run, failed);

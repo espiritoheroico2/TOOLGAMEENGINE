@@ -282,6 +282,27 @@ private:
   std::vector<std::string> stack_;
 };
 
+// Tabela global persistente entre trocas de cena (limpa apenas em Stop / New Game).
+class NarrativeGlobals {
+public:
+  static double getGlobal(const std::string& name, double fallback = 0.0) {
+    const auto& m = store();
+    const auto it = m.find(name);
+    return it != m.end() ? it->second : fallback;
+  }
+  static void setGlobal(const std::string& name, double val) {
+    if (!name.empty() && std::isfinite(val)) store()[name] = val;
+  }
+  static bool hasGlobal(const std::string& name) { return store().find(name) != store().end(); }
+  static void clearGlobals() { store().clear(); }
+
+private:
+  static std::map<std::string, double>& store() {
+    static std::map<std::string, double> s;
+    return s;
+  }
+};
+
 // ---- Runtime ----------------------------------------------------------------------------------
 // Executor do programa: guarda variaveis, fluxos em andamento e gatilhos ja disparados.
 class Runtime {
@@ -313,6 +334,9 @@ public:
 
   // Valor da variavel pelo nome (0 se nao existir).
   double var(const std::string& n) const { for (size_t i = 0; i < p_.varNames.size(); ++i) if (p_.varNames[i] == n) return vars_[i]; return 0; }
+  double getGlobal(const std::string& n, double fallback = 0.0) const { return NarrativeGlobals::getGlobal(n, fallback); }
+  void setGlobal(const std::string& n, double v) { NarrativeGlobals::setGlobal(n, v); }
+  static void clearGlobals() { NarrativeGlobals::clearGlobals(); }
 
   // Variavel observavel: re-avalia gatilhos por variavel (com histerese).
   void setVar(const std::string& n, double v) {

@@ -51,6 +51,7 @@ struct Item {
     std::string editText;   // texto inicial do campo de renomear (vazio = usa label)
     bool startCollapsed = false;   // nasce recolhido ate o usuario abrir (grupos do World Builder, R72)
     bool isWindow = false;         // elemento de UI do tipo Window (pode conter elementos filhos)
+    bool protectedItem = false;    // Entity Manager obrigatorio: sem Delete/Duplicate
 };
 
 // id -> posicao na lista de itens.

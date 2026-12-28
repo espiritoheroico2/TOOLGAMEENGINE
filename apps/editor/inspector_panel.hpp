@@ -128,12 +128,17 @@ struct Context {
     std::size_t principalCount = 0;
     bool splitVertical = true;
     AudioSource* audio = nullptr;
+    tool::scene::ProjectileComp* projectile = nullptr;
+    tool::scene::EffectBoxComp* effectBox = nullptr;
+    NarrativeManagerComp* narrativeMgr = nullptr;
     AnimatorComp* animator = nullptr;   // Animator Graph do objeto (nullptr: nao tem)
     bool animGraphBad = false;          // o .toolanim apontado nao existe ou nao e valido
     RigComp* rig = nullptr;             // Rig do objeto (nullptr: nao tem)
     bool rigBad = false;                // o .toolrig apontado nao existe ou nao e valido
     EntityManagerTag* emTag = nullptr;   // ajustes do Entity Manager (nullptr: o objeto nao e o Entity Manager)
     std::string emStatus;                // resumo do estado do Entity Manager (proxies, grupos, caminho em uso)
+    std::string emPresetPath;            // perfil grafico/sonoro da cena ("" = padrao de Settings)
+    std::vector<std::pair<std::string, std::string>> configPresets;   // (nome, storedPath) disponiveis em Configs/
     RenderLayerRegistry* renderLayers = nullptr;   // camadas do projeto (project.json)
     std::uint32_t entityLayerId = 0;               // RenderLayer atual do objeto selecionado
     std::vector<std::string> tagNames;   // todas as tags da cena (indice = id da tag)
@@ -239,6 +244,7 @@ struct Hooks {
     std::function<void()> deleteNormalMap;                      // "Create from object": salva os campos do MeshRenderer como material e o atribui
     std::function<void(std::uint32_t)> setRenderLayer;             // define a RenderLayer do objeto e propaga para filhos
     std::function<void()> saveRenderLayers;                        // grava project.json e limpa camadas removidas nos objetos
+    std::function<void(const std::string&)> setScenePreset;        // define o perfil grafico/sonoro da cena (sceneInfo.presetPath)
     std::function<void()> saveMaterialAsset;                       // grava o material editado no Inspector
     std::function<void(const std::string&)> openShaderGraph;       // abre o grafo de Shader Nodes no editor de nos
     std::function<std::vector<std::string>()> shaderGraphAssets;   // grafos .shadernodes.json / .shadergraph.json de Assets/ e Materials/
@@ -634,6 +640,8 @@ class InspectorPanel {
 
     // Linha de botoes pequenos (cada um com seu texto), a partir da coluna dos controles.
     void smallButtons(std::initializer_list<std::pair<const char*, std::function<void()>>> items);
+    void uiElemAnchorSection(UiElem& it);
+    void uiElemShadowAndEntriesSection(UiElem& it, bool isInventory, bool hasEntries);
 
     // Elemento de UI selecionado na Hierarchy: todas as propriedades dele (nome, tipo, posicao, tamanho, cor, texto,
     // imagem, sombra, lista de entradas e linhas/colunas). O que nao vale para o tipo nao aparece.
@@ -674,6 +682,7 @@ class InspectorPanel {
     void tagRenameRow(std::size_t i);
 
     // Secao Entity Manager: GPU-driven rendering, gerenciamento de RenderLayers e LOD Dissolve por camada/distancia.
+    void entityManagerPresetRow();
     void entityManagerSection();
 
     // Secao Indirect Light Probe: captura a cena ao redor e aplica a luz indireta difusa (SH9) dentro do raio. Sem reflexos.
@@ -692,6 +701,9 @@ class InspectorPanel {
 
     // Secao Audio Source: arquivo, volume, loop, 3D, distancias e botoes de ouvir/parar.
     void audio();
+    void projectileSection();
+    void effectBoxSection();
+    void narrativeManagerSection();
 
     // ------------------------------------------------------------------ controles: desenho
     void appendControl(std::vector<SR::UIRenderItem>& items, std::uint64_t& paint, const Control& c, std::vector<SR::ClipRectGPU>& clips);

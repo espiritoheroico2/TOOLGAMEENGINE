@@ -382,24 +382,37 @@ void GpuRenderer::updateRtAndFxState(const LightFrame& fr, const LightPrism::Ibl
 
   rtLightsCpu_.clear();
   if (rtLocalShadows_) {
+    // BUG-013/014/015: filtra castShadow, evita dupla oclusao (HasShadowMap) e escolhe as 32 mais importantes.
+    struct Cand { f32 score; RtLocalLight light; };
+    std::vector<Cand> cands;
+    cands.reserve(fr.points.size() + fr.spots.size());
+    auto scoreOf = [&](const auto& lg) {
+      const f32 dx = lg.position.x - cam_.eye.x, dy = lg.position.y - cam_.eye.y, dz = lg.position.z - cam_.eye.z;
+      return lg.intensity / std::max(dx * dx + dy * dy + dz * dz, 1.0f);
+    };
     for (const auto& pl : fr.points) {
-      if (rtLightsCpu_.size() >= 32) break;
       if (pl.intensity <= 0.f || pl.radius <= 0.f) continue;
+      if (!(pl.flags & LightPrism::LightFlag_CastShadows) || (pl.flags & LightPrism::LightFlag_HasShadowMap)) continue;
       RtLocalLight l{};
       l.posRadius[0] = pl.position.x; l.posRadius[1] = pl.position.y; l.posRadius[2] = pl.position.z; l.posRadius[3] = pl.radius;
       l.colorIntensity[0] = pl.color.x; l.colorIntensity[1] = pl.color.y; l.colorIntensity[2] = pl.color.z; l.colorIntensity[3] = pl.intensity;
-      rtLightsCpu_.push_back(l);
+      cands.push_back({scoreOf(pl), l});
     }
     for (const auto& sl : fr.spots) {
-      if (rtLightsCpu_.size() >= 32) break;
       if (sl.intensity <= 0.f || sl.radius <= 0.f) continue;
+      if (!(sl.flags & LightPrism::LightFlag_CastShadows) || (sl.flags & LightPrism::LightFlag_HasShadowMap)) continue;
       RtLocalLight l{};
       l.posRadius[0] = sl.position.x; l.posRadius[1] = sl.position.y; l.posRadius[2] = sl.position.z; l.posRadius[3] = sl.radius;
       l.colorIntensity[0] = sl.color.x; l.colorIntensity[1] = sl.color.y; l.colorIntensity[2] = sl.color.z; l.colorIntensity[3] = sl.intensity;
       l.dirScale[0] = sl.direction.x; l.dirScale[1] = sl.direction.y; l.dirScale[2] = sl.direction.z; l.dirScale[3] = std::max(1e-4f, sl.spotScale);
       l.spotOffsetPad[0] = sl.spotOffset;
-      rtLightsCpu_.push_back(l);
+      cands.push_back({scoreOf(sl), l});
     }
+    if (cands.size() > 32) {
+      std::partial_sort(cands.begin(), cands.begin() + 32, cands.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
+      cands.resize(32);
+    }
+    for (const Cand& c : cands) rtLightsCpu_.push_back(c.light);
   }
   rtLocalLightCount_ = static_cast<u32>(rtLightsCpu_.size());
   if (rtLightsCpu_.empty()) rtLightsCpu_.push_back(RtLocalLight{});

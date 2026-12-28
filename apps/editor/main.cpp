@@ -27,6 +27,7 @@
 #include "profiler_model.hpp"
 #include "project_start.hpp"
 #include "selftest.hpp"
+#include "splash_state.hpp"
 #include "viewport_tools.hpp"
 #include "script_window.hpp"
 editor::script_window::Panel* gScriptPanel = nullptr;   // janela de script (SpriteUI); dono: main

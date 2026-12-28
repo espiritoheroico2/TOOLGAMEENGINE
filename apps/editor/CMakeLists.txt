@@ -39,6 +39,7 @@ add_executable(tool_editor main.cpp selftest.cpp selftest_project.cpp selftest_p
 # Versao e metadados do .exe (Windows). O .rc so entra no build do MSVC/Windows.
 if(WIN32)
   target_sources(tool_editor PRIVATE tool_editor.rc)
+  set_source_files_properties(tool_editor.rc PROPERTIES OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/assets/icons/malus_icon.ico")
 endif()
 target_include_directories(tool_editor PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
 target_link_libraries(tool_editor PRIVATE tool_editor_state)
@@ -248,6 +249,16 @@ if(TOOL_WITH_SPRITEUI)
   target_include_directories(editor_sprite_anim_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_sprite_anim_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
   add_test(NAME Editor.SpriteAnim COMMAND editor_sprite_anim_tests)
+
+  add_executable(editor_splash_and_export_name_tests tests/test_splash_and_export_name.cpp)
+  target_include_directories(editor_splash_and_export_name_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_splash_and_export_name_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI tool_editor_engine)
+  add_test(NAME Editor.SplashAndExportName COMMAND editor_splash_and_export_name_tests)
+
+  add_executable(editor_config_split_tests tests/test_config_split.cpp)
+  target_include_directories(editor_config_split_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_config_split_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_state)
+  add_test(NAME Editor.ConfigSplit COMMAND editor_config_split_tests)
 
   # Varias animacoes no mesmo objeto (sprite_play.hpp) e o leitor dos arquivos (sprite_library.hpp). Sem janela.
   add_executable(editor_sprite_play_tests tests/test_sprite_play.cpp)
@@ -742,6 +753,7 @@ add_test(NAME Editor.SssProfileSlots COMMAND editor_sss_profile_slots_tests)
 
 # Vigia de script preso (TOOL-E005) e tamanho de sprite digitado (TOOL-W162). Sem janela.
 add_executable(editor_script_watchdog_tests tests/test_script_watchdog.cpp)
+target_link_libraries(editor_script_watchdog_tests PRIVATE tool::core)
 add_test(NAME Editor.ScriptWatchdog COMMAND editor_script_watchdog_tests)
 if(WIN32)   # compilam scripts de verdade
   foreach(name script_interrupt script_compiler)

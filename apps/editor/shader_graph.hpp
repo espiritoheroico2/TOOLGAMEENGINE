@@ -948,7 +948,7 @@ inline std::string generate(const Graph& g, bool hlsl) {
   if (needVor) s += kHelperVoronoi;
   if (needChk) s += kHelperChecker;
   if (needRot) s += kHelperRotate;
-  std::string text = s + "@SIG@ {\n" + body;
+  std::string text = s + "@SIG@ {\n  float gTime = time;\n" + body;
   if (!hlsl) toGlsl(text);
   replaceAll(text, "@SIG@", mainSignature(hlsl));   // a assinatura ja sai na linguagem certa
   return text;

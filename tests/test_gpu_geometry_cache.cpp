@@ -177,3 +177,20 @@ TEST(gpu_geometry_cache_pack_and_bounds) {
   m.pos[0].x = std::numeric_limits<f32>::quiet_NaN();
   CHECK(!GpuGeometryCache::meshSphere(m).valid);
 }
+
+TEST(gpu_geometry_cache_aba_same_address_reuploads) {
+  MockGeoDevice dev;
+  GpuGeometryCache cache;
+  alignas(Mesh) std::byte buf[sizeof(Mesh)];
+  Mesh* a = new (buf) Mesh(makeTriangle(1));
+  const GpuMesh& g1 = cache.upload(dev, *a, 1);
+  const u64 uid1 = g1.meshUid;
+  const u32 updatesBefore = dev.bufferUpdates;
+  a->~Mesh();
+
+  Mesh* b = new (buf) Mesh(makeTriangle(1));   // mesmo endereco, mesma revisao, uniqueId novo
+  const GpuMesh& g2 = cache.upload(dev, *b, 2);
+  CHECK(g2.meshUid != uid1);
+  CHECK(dev.bufferUpdates > updatesBefore);
+  b->~Mesh();
+}

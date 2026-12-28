@@ -49,6 +49,7 @@ struct ChangeTracker {
   std::atomic<u32> gen{1};
   std::atomic<u64> bulkAt{0};
   std::atomic<bool> saturated{false};     // janela encheu: ate o proximo changeMark nao registra mais nada (vale como escrita em massa)
+  std::atomic<u64> satCount{0};           // B3: contador de saturacoes para telemetria
   std::atomic_flag lock = ATOMIC_FLAG_INIT;
   size_t limit = 4096;                    // janela cheia SATURA (ver saturated): limita memoria, custo de enumerar e custo de escrita
 
@@ -73,7 +74,11 @@ struct ChangeTracker {
     const u32 g = gen.load(std::memory_order_relaxed);
     if (logGen[i] != g) {
       logGen[i] = g; cur.push_back(i);
-      if (cur.size() >= limit) { bulkAt.store(e, std::memory_order_relaxed); saturated.store(true, std::memory_order_relaxed); }
+      if (cur.size() >= limit) {
+        bulkAt.store(e, std::memory_order_relaxed);
+        saturated.store(true, std::memory_order_relaxed);
+        satCount.fetch_add(1, std::memory_order_relaxed);
+      }
     }
     lock.clear(std::memory_order_release);
   }
@@ -409,6 +414,16 @@ public:
   }
   // Eventos de entidade: criar, destruir, dormencia, renew, resetTo.
   template <class F> bool entitiesChangedSince(u64 since, F&& fn) const { return entTrack_.visit(since, std::forward<F>(fn)); }
+  // B3: ajusta o limite da janela de rastreio por componente (default 4096, faixa 64..65536).
+  template <class T> void setChangeLimit(size_t maxEntries) {
+    storage<T>().track.limit = std::clamp<size_t>(maxEntries, 64u, 65536u);
+  }
+  template <class T> u64 saturationCount() const {
+    const auto* st = findStorage<T>();
+    return st ? st->track.satCount.load(std::memory_order_relaxed) : 0u;
+  }
+  void setEntityChangeLimit(size_t maxEntries) { entTrack_.limit = std::clamp<size_t>(maxEntries, 64u, 65536u); }
+  u64 entitySaturationCount() const noexcept { return entTrack_.satCount.load(std::memory_order_relaxed); }
 
 private:
   struct IStorage {

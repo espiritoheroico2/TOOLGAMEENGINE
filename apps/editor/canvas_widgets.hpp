@@ -54,18 +54,49 @@ inline void drawMenu(view::ShapeList& out, view::Pixel a, view::Pixel b, const f
   }
 }
 
+struct CanvasScrollBounds { float maxScroll = 0.f, clamped = 0.f, thumbFrac = 1.f, thumbPos = 0.f; };
+
+// PN-09: calcula limites e geometria do polegar da barra de rolagem vertical.
+inline CanvasScrollBounds computeCanvasScrollBounds(float contentH, float viewH, float scrollY) {
+  CanvasScrollBounds s;
+  if (!(viewH > 0.f) || !(contentH > viewH)) return s;
+  s.maxScroll = contentH - viewH;
+  s.clamped = std::clamp(scrollY, 0.f, s.maxScroll);
+  s.thumbFrac = std::clamp(viewH / contentH, 0.1f, 1.f);
+  s.thumbPos = s.maxScroll > 0.f ? (s.clamped / s.maxScroll) * (1.f - s.thumbFrac) : 0.f;
+  return s;
+}
+
+inline void drawScrollBar(view::ShapeList& out, view::Pixel a, view::Pixel b, const CanvasScrollBounds& s, float radius) {
+  if (s.maxScroll <= 0.f) return;
+  const float barW = std::clamp((b.x - a.x) * 0.04f, 4.f, 8.f);
+  const float tx0 = b.x - barW - 2.f, tx1 = b.x - 2.f;
+  const float ty0 = a.y + 2.f, ty1 = b.y - 2.f;
+  const float trackH = std::max(1.f, ty1 - ty0);
+  const float th0 = ty0 + trackH * s.thumbPos;
+  const float th1 = th0 + std::max(6.f, trackH * s.thumbFrac);
+  const float r = std::min(radius, barW * 0.5f);
+  out.rectFilled({tx0, ty0}, {tx1, ty1}, view::Rgba(255, 255, 255, 28), r);
+  out.rectFilled({tx0, th0}, {tx1, std::min(ty1, th1)}, view::Rgba(255, 255, 255, 130), r);
+}
+
 // List: fundo escuro, linhas de texto (cor do elemento) com uma linha separadora entre elas. Linha = 1,8 x a fonte.
-// So as linhas que cabem inteiras sao desenhadas.
+// So as linhas que cabem inteiras sao desenhadas. Quando excede a altura, desenha barra de rolagem automatica (PN-09).
 template <class EntryList>
 inline void drawList(view::ShapeList& out, view::Pixel a, view::Pixel b, const float color[4], float radius, float fs,
-                     const EntryList& entries, int count) {
+                     const EntryList& entries, int count, float scrollY = 0.f) {
   out.panel(a, b, canvas_paint::clampRadius(radius, b.x - a.x, b.y - a.y), view::Rgba(0, 0, 0, 120), view::Rgba(255, 255, 255, 90), 1.f);
   const float row = fs * 1.8f;
-  for (int i = 0; i < count && a.y + row * static_cast<float>(i + 1) <= b.y; ++i) {
-    const float y0 = a.y + row * static_cast<float>(i);
-    out.text({a.x + fs * 0.5f, y0 + (row - fs) * 0.5f}, entries[i], fs, canvas_paint::shapeColor(color), false, b.x - a.x - fs);
-    if (i > 0) out.line({a.x + 2.f, y0}, {b.x - 2.f, y0}, 1.f, view::Rgba(255, 255, 255, 60));
+  const float viewH = std::max(0.f, b.y - a.y);
+  const CanvasScrollBounds sb = computeCanvasScrollBounds(row * static_cast<float>(count), viewH, scrollY);
+  const float textW = (sb.maxScroll > 0.f) ? (b.x - a.x - fs - 10.f) : (b.x - a.x - fs);
+  const int first = row > 0.f ? std::max(0, static_cast<int>(sb.clamped / row)) : 0;
+  for (int i = first, vis = 0; i < count && a.y + row * static_cast<float>(vis + 1) <= b.y; ++i, ++vis) {
+    const float y0 = a.y + row * static_cast<float>(vis);
+    out.text({a.x + fs * 0.5f, y0 + (row - fs) * 0.5f}, entries[i], fs, canvas_paint::shapeColor(color), false, textW);
+    if (vis > 0) out.line({a.x + 2.f, y0}, {b.x - (sb.maxScroll > 0.f ? 10.f : 2.f), y0}, 1.f, view::Rgba(255, 255, 255, 60));
   }
+  drawScrollBar(out, a, b, sb, radius);
 }
 
 // Inventory: grade rows x cols de slots quadrados que preenchem a caixa (cada slot = o menor lado da celula menos o

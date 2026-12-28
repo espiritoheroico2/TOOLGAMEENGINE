@@ -131,10 +131,20 @@ inline void composite(State& s) {
   }
 }
 
+// Teto de memoria do historico de Undo no Sprite Editor (128 MB, preservando sempre ao menos 1 snapshot).
+inline constexpr std::size_t kMaxUndoBytes = 128ull * 1024ull * 1024ull;
+
+inline std::size_t snapshotBytes(const Snapshot& sn) {
+  std::size_t total = 0;
+  for (const Layer& l : sn.layers) total += l.rgba.capacity();
+  return total;
+}
+
 // Registra snapshot antes de uma operacao para suportar Ctrl+Z / Ctrl+Y.
 inline void pushUndo(State& s) {
   ensureLayers(s);
   s.history.push(Snapshot{s.w, s.h, s.layers, s.activeLayer});
+  s.history.pruneBytes(kMaxUndoBytes, snapshotBytes);
 }
 
 [[nodiscard]] inline bool canUndo(const State& s) { return s.history.canUndo(); }

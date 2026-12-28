@@ -95,6 +95,94 @@ inline void loadFlags(tool::World& w, tool::Entity e, const tool::Json& j) {
   if (j["locked"].isBool() && j["locked"].asBool()) w.add<Locked>(e, Locked{});
 }
 
+inline void saveNarrativeManager(tool::World& w, tool::Entity e, tool::Json& j) {
+  if (const auto* nm = std::as_const(w).get<NarrativeManagerComp>(e)) {
+    tool::Json o = tool::Json::object();
+    o.set("graphPath", std::string(nm->graphPath));
+    o.set("persistGlobals", nm->persistGlobals);
+    j.set("narrativeManager", o);
+  }
+}
+
+inline void loadNarrativeManager(tool::World& w, tool::Entity e, const tool::Json& j) {
+  if (!j.has("narrativeManager") || !j["narrativeManager"].isObject()) return;
+  const auto& o = j["narrativeManager"];
+  NarrativeManagerComp nm;
+  ser::copyStr(nm.graphPath, sizeof nm.graphPath, o["graphPath"].asString());
+  nm.persistGlobals = ser::flag(o, "persistGlobals", true);
+  w.add<NarrativeManagerComp>(e, nm);
+}
+
+inline void saveEffectBox(tool::World& w, tool::Entity e, tool::Json& j) {
+  if (const auto* b = std::as_const(w).get<tool::scene::EffectBoxComp>(e)) {
+    tool::Json o = tool::Json::object();
+    o.set("shape", static_cast<int>(b->shape));
+    o.set("halfExtents", ser::vec(b->halfExtents, 3));
+    o.set("radius", static_cast<double>(b->radius));
+    o.set("blendDistance", static_cast<double>(b->blendDistance));
+    o.set("priority", b->priority);
+    o.set("enabled", b->enabled);
+    o.set("overridePostFx", b->overridePostFx);
+    o.set("exposure", static_cast<double>(b->exposure));
+    o.set("saturation", static_cast<double>(b->saturation));
+    o.set("overrideFog", b->overrideFog);
+    o.set("fogDensity", static_cast<double>(b->fogDensity));
+    o.set("overrideReverb", b->overrideReverb);
+    o.set("reverbWet", static_cast<double>(b->reverbWet));
+    o.set("reverbRoomSize", static_cast<double>(b->reverbRoomSize));
+    o.set("overrideParticles", b->overrideParticles);
+    o.set("particleRateScale", static_cast<double>(b->particleRateScale));
+    j.set("effectBox", o);
+  }
+}
+
+inline void loadEffectBox(tool::World& w, tool::Entity e, const tool::Json& j) {
+  if (!j.has("effectBox") || !j["effectBox"].isObject()) return;
+  const auto& o = j["effectBox"];
+  tool::scene::EffectBoxComp b;
+  b.shape = static_cast<tool::scene::EffectBoxComp::Shape>(std::clamp(static_cast<int>(ser::num(o, "shape", 0.f)), 0, 2));
+  ser::readVec(o["halfExtents"], b.halfExtents, 3);
+  b.radius = ser::clampNum(o, "radius", 5.f, 0.f, 10000.f);
+  b.blendDistance = ser::clampNum(o, "blendDistance", 1.5f, 0.f, 1000.f);
+  b.priority = std::clamp(static_cast<int>(ser::num(o, "priority", 0.f)), -1000, 1000);
+  b.enabled = ser::flag(o, "enabled", true);
+  b.overridePostFx = ser::flag(o, "overridePostFx", false);
+  b.exposure = ser::clampNum(o, "exposure", 1.f, 0.05f, 10.f);
+  b.saturation = ser::clampNum(o, "saturation", 1.f, 0.f, 3.f);
+  b.overrideFog = ser::flag(o, "overrideFog", false);
+  b.fogDensity = ser::clampNum(o, "fogDensity", 0.02f, 0.f, 1.f);
+  b.overrideReverb = ser::flag(o, "overrideReverb", false);
+  b.reverbWet = ser::clampNum(o, "reverbWet", 0.35f, 0.f, 1.f);
+  b.reverbRoomSize = ser::clampNum(o, "reverbRoomSize", 1.5f, 0.1f, 10.f);
+  b.overrideParticles = ser::flag(o, "overrideParticles", false);
+  b.particleRateScale = ser::clampNum(o, "particleRateScale", 1.f, 0.f, 10.f);
+  w.add<tool::scene::EffectBoxComp>(e, b);
+}
+
+inline void saveProjectile(tool::World& w, tool::Entity e, tool::Json& j) {
+  if (const auto* pr = std::as_const(w).get<tool::scene::ProjectileComp>(e)) {
+    tool::Json o = tool::Json::object();
+    o.set("speed", static_cast<double>(pr->speed));
+    o.set("maxLife", static_cast<double>(pr->maxLife));
+    o.set("radius", static_cast<double>(pr->radius));
+    o.set("maxCapacity", static_cast<double>(pr->maxCapacity));
+    o.set("recycleOldest", pr->recycleOldest);
+    j.set("projectile", o);
+  }
+}
+
+inline void loadProjectile(tool::World& w, tool::Entity e, const tool::Json& j) {
+  if (!j.has("projectile") || !j["projectile"].isObject()) return;
+  const auto& o = j["projectile"];
+  tool::scene::ProjectileComp pr;
+  pr.speed = ser::clampNum(o, "speed", 20.f, 0.f, 5000.f);
+  pr.maxLife = ser::clampNum(o, "maxLife", 2.f, 0.05f, 300.f);
+  pr.radius = ser::clampNum(o, "radius", 0.15f, 0.01f, 50.f);
+  pr.maxCapacity = static_cast<std::uint32_t>(std::clamp(static_cast<int>(ser::num(o, "maxCapacity", 256.f)), 1, 16384));
+  pr.recycleOldest = ser::flag(o, "recycleOldest", false);
+  w.add<tool::scene::ProjectileComp>(e, pr);
+}
+
 inline void saveEntityManager(tool::World& w, tool::Entity e, tool::Json& j) {
   using tool::Json;
   if (w.has<EntityManagerTag>(e)) {   // Entity Manager da cena (M8) + ajustes do caminho de GPU

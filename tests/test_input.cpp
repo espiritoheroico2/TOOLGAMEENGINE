@@ -1,4 +1,5 @@
 #include "test.hpp"
+#include "tool/input/input_map.hpp"
 #include "tool/input/touch.hpp"
 #include "tool/platform/window.hpp"
 
@@ -138,4 +139,18 @@ TEST(platform_null_window_events) {
   CHECK(resizes == 1 && lastW == 1024 && a == 1024 && b == 768);
   w.requestClose();
   CHECK(!w.pump(in));
+}
+
+TEST(input_map_core_engine_boundary) {
+  tool::input::InputMapCore map = tool::input::InputMapCore::defaults();
+  tool::InputSystem in;
+  map.apply(in);
+  tool::RawInput raw;
+  raw.keys[44] = true; // Space -> jump
+  raw.keys[7] = true;  // D -> moveX+
+  in.update(raw);
+  CHECK(map.down(in, 0, "jump"));
+  CHECK(map.axis(in, 0, "moveX") > 0.5f);
+  tool::ActionState st{};
+  CHECK(map.read(in, "jump", st) && st.down);
 }

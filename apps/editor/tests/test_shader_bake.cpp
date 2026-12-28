@@ -211,7 +211,9 @@ int main() {
     { std::ofstream f(file); f << "{invalid"; }
     sb::BakeCache cache;
     CHECK(cache.get(file.string(), 16, 10.0, {}) == nullptr);
-    { std::ofstream f(file); f << sg::toJson(sg::defaultGraph()).dump(); }
+    sg::Graph okGraph;
+    okGraph.add(sg::Op::Output, "Material Output");
+    { std::ofstream f(file); f << sg::toJson(okGraph).dump(); }
     // Mesmo timestamp (10.1s < 11.0s): deve recuperar sem esperar 1 s nem ficar preso em failed.
     CHECK(cache.get(file.string(), 16, 10.1, {}) != nullptr);
     std::filesystem::remove_all(tmpDir, ec);

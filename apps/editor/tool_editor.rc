@@ -1,6 +1,8 @@
-// Recurso de versao do ToolEditor.exe (Windows): aparece em Propriedades > Detalhes do executavel.
+// Recurso de versao e icone do ToolEditor.exe (Windows): aparece na barra de tarefas e em Propriedades > Detalhes.
 // Mantenha a versao igual a project(ToolEngine VERSION ...) do CMakeLists.txt raiz (1.0.0).
 #include <winver.h>
+
+IDI_ICON1 ICON "../../assets/icons/malus_icon.ico"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION     1,0,0,0

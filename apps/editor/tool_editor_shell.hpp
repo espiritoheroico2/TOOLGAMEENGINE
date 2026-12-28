@@ -250,6 +250,16 @@ public:
   [[nodiscard]] std::size_t redoCount() const { return redo_.size(); }
   void clear() { undo_.clear(); redo_.clear(); }
 
+  template <class SizeFn>
+  void pruneBytes(std::size_t maxBytes, SizeFn&& sizeOf) {
+    std::size_t total = 0;
+    for (const T& item : undo_) total += sizeOf(item);
+    while (undo_.size() > 1 && total > maxBytes) {
+      total -= sizeOf(undo_.front());
+      undo_.erase(undo_.begin());
+    }
+  }
+
 private:
   std::size_t maxSteps_ = 64;
   std::vector<T> undo_;

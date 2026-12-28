@@ -8,7 +8,7 @@ void InspectorPanel::physics() {
     if (!beginSection(im::Section::Physics, T("Physics (Newtoon)"))) return;
     drop(T("Body"), tr({"Static", "Dynamic", "Kinematic"}), static_cast<std::size_t>(std::clamp(p.body, 0, 2)),
          [&p](std::size_t i) { p.body = static_cast<int>(i); });
-    drop(T("Collider"), tr({"Auto (from mesh)", "Box", "Sphere"}), static_cast<std::size_t>(std::clamp(p.collider, 0, 2)),
+    drop(T("Collider"), tr({"Auto (from mesh)", "Box", "Sphere", "Cylinder", "Capsule"}), static_cast<std::size_t>(std::clamp(p.collider, 0, 4)),
          [&p](std::size_t i) { p.collider = static_cast<int>(i); });
     const bool dynamic = p.body == 1;
     if (dynamic) {
@@ -59,7 +59,7 @@ void InspectorPanel::physics() {
 void InspectorPanel::solidBodySection() {
     SolidBodyComp& sb = *ctx_.solidBody;
     if (!beginSection(im::Section::SolidBody, T("SolidBody (Static Rigid)"))) return;
-    drop(T("Collider"), tr({"Auto (from mesh)", "Box", "Sphere"}), static_cast<std::size_t>(std::clamp(sb.collider, 0, 2)),
+    drop(T("Collider"), tr({"Auto (from mesh)", "Box", "Sphere", "Cylinder", "Capsule"}), static_cast<std::size_t>(std::clamp(sb.collider, 0, 4)),
          [&sb](std::size_t i) { sb.collider = static_cast<int>(i); });
     slider(T("Friction"), &sb.friction, {0.f, 2.f});
     slider(T("Bounciness"), &sb.bounciness, {0.f, 1.f});
@@ -497,6 +497,8 @@ void InspectorPanel::canvasSection() {
     slider(T("Anchor Y"), &ui.layout.anchorY, {-2.f, 3.f});
     numberRow(T("Offset X"), &ui.layout.offsetX, 0, {-1e5f, 1e5f});
     numberRow(T("Offset Y"), &ui.layout.offsetY, 0, {-1e5f, 1e5f});
+    slider(T("Safe margin (px)"), &ui.safeMargin, {0.f, 128.f});
+    checkField(T("Show anchors"), &ui.showAnchors);
     numberRow(T("Canvas width"), &ui.layout.width, 0, {1.f, 1e5f});
     numberRow(T("Canvas height"), &ui.layout.height, 0, {1.f, 1e5f});
     // Escala do elemento a partir do centro (1 = normal). Campo livre: aceita valores fora do slider.
@@ -560,6 +562,65 @@ void InspectorPanel::smallButtons(std::initializer_list<std::pair<const char*, s
     nextRow();
 }
 
+void InspectorPanel::uiElemAnchorSection(UiElem& it) {
+    checkField(T("Use 9-point anchor"), &it.useAnchor9);
+    static const char* const kLabels[9] = {"TL", "TC", "TR", "ML", "MC", "MR", "BL", "BC", "BR"};
+    static const char* const kSelected[9] = {"[TL]", "[TC]", "[TR]", "[ML]", "[MC]", "[MR]", "[BL]", "[BC]", "[BR]"};
+    UiElem* target = &it;
+    for (int row = 0; row < 3; ++row) {
+        const int b0 = row * 3, b1 = b0 + 1, b2 = b0 + 2;
+        const char* l0 = (it.useAnchor9 && it.anchor9 == b0) ? kSelected[b0] : kLabels[b0];
+        const char* l1 = (it.useAnchor9 && it.anchor9 == b1) ? kSelected[b1] : kLabels[b1];
+        const char* l2 = (it.useAnchor9 && it.anchor9 == b2) ? kSelected[b2] : kLabels[b2];
+        smallButtons({{l0, [target, b0] { target->anchor9 = b0; target->useAnchor9 = true; }},
+                      {l1, [target, b1] { target->anchor9 = b1; target->useAnchor9 = true; }},
+                      {l2, [target, b2] { target->anchor9 = b2; target->useAnchor9 = true; }}});
+    }
+    static const char* const kAnims[6] = {"", "Fade", "ScalePulse", "Shake", "Rotate", "Slide"};
+    std::vector<std::string> aOpts{T("(none)"), "Fade", "ScalePulse", "Shake", "Rotate", "Slide"};
+    std::size_t aSel = 0;
+    for (std::size_t ai = 1; ai < 6; ++ai) if (std::string(it.animName) == kAnims[ai]) aSel = ai;
+    drop(T("UI animation"), std::move(aOpts), aSel, [target](std::size_t idx) {
+        std::snprintf(target->animName, sizeof target->animName, "%s", idx < 6 ? kAnims[idx] : "");
+    });
+}
+
+void InspectorPanel::uiElemShadowAndEntriesSection(UiElem& it, bool isInventory, bool hasEntries) {
+    checkField(T("Shadow"), &it.shadow);
+    if (it.shadow) {
+        numberRow(T("Shadow offset X"), &it.shadowX, 1, {-200.f, 200.f});
+        numberRow(T("Shadow offset Y"), &it.shadowY, 1, {-200.f, 200.f});
+        slider(T("Shadow blur"), &it.shadowBlur, {0.f, 100.f});
+        swatch(T("Shadow color"), it.shadowColor);
+        slider(T("Shadow opacity"), &it.shadowColor[3], {0.f, 1.f});
+    }
+    if (isInventory) {
+        intRow(T("Rows"), &it.rows, 1, 16);
+        intRow(T("Columns"), &it.cols, 1, 16);
+        uiImageRow(T("Slot background image"), it.slotBackImage, sizeof it.slotBackImage);
+        uiImageRow(T("Slot front image"), it.slotFrontImage, sizeof it.slotFrontImage);
+        checkField(T("Preserve image"), &it.preserveAspect);
+    }
+    if (hasEntries) {
+        canvas_.addText(innerX_, y_ + 5.f, F("%s: %d / %d", isInventory ? T("Slot labels") : T("Entries"), it.entryCount, kMaxUiEntries),
+                        Metrics::kFont, headingColor_, width_ - innerX_ - Metrics::kPad);
+        nextRow();
+        UiElem* target = &it;
+        for (int i = 0; i < it.entryCount && i < kMaxUiEntries; ++i) {
+            const std::string entryLabel = F("%s %d", T("Entry"), i + 1);
+            tipKey_ = "List entry";
+            textRow(entryLabel.c_str(), it.entries[i], kUiEntryLen);
+            smallButtons({{T("Up"), [target, i] { editor::canvas_elems::MoveEntry(*target, i, -1); }},
+                          {T("Down"), [target, i] { editor::canvas_elems::MoveEntry(*target, i, 1); }},
+                          {T("Remove"), [target, i] { editor::canvas_elems::RemoveEntry(*target, i); }}});
+        }
+        if (it.entryCount < kMaxUiEntries) {
+            button(ctrlX_, T("+ Add entry"), [target] { editor::canvas_elems::AddEntry(*target); }, Metrics::kButtonW);
+            nextRow();
+        }
+    }
+}
+
 void InspectorPanel::uiElemSection() {
     UiElem& it = *ctx_.uiElem;
     const int kind = std::clamp(it.kind, 0, static_cast<int>(UiKind::Count) - 1);
@@ -593,6 +654,7 @@ void InspectorPanel::uiElemSection() {
     slider(T("Position Y (anchor)"), &it.y, {0.f, 1.f});
     slider(T("Width"), &it.w, {0.f, 1.f});
     slider(T("Height"), &it.h, {0.f, 1.f});
+    uiElemAnchorSection(it);
     // Escala a partir do centro (1 = normal; animacao de crescer e diminuir). Campo livre: aceita fora do slider.
     numberRow(T("Scale"), &it.scale, 2, {0.01f, 100.f});
     slider(T("Corner radius"), &it.radius, {0.f, 200.f});
@@ -610,40 +672,7 @@ void InspectorPanel::uiElemSection() {
         checkField(T("Preserve image"), &it.preserveAspect);   // mantem a proporcao da imagem ao redimensionar
     }
     if (isButton) uiImageRow(T("Background image"), it.image, sizeof it.image);
-    // Sombra projetada: liga e desliga; deslocamento, suavizacao e cor.
-    checkField(T("Shadow"), &it.shadow);
-    if (it.shadow) {
-        numberRow(T("Shadow offset X"), &it.shadowX, 1, {-200.f, 200.f});
-        numberRow(T("Shadow offset Y"), &it.shadowY, 1, {-200.f, 200.f});
-        slider(T("Shadow blur"), &it.shadowBlur, {0.f, 100.f});
-        swatch(T("Shadow color"), it.shadowColor);
-        slider(T("Shadow opacity"), &it.shadowColor[3], {0.f, 1.f});
-    }
-    if (isInventory) {
-        intRow(T("Rows"), &it.rows, 1, 16);
-        intRow(T("Columns"), &it.cols, 1, 16);
-        uiImageRow(T("Slot background image"), it.slotBackImage, sizeof it.slotBackImage);   // vazio = quadrado
-        uiImageRow(T("Slot front image"), it.slotFrontImage, sizeof it.slotFrontImage);
-        checkField(T("Preserve image"), &it.preserveAspect);
-    }
-    if (hasEntries) {   // lista editavel: um campo por entrada, com subir, descer e remover; "Add" no fim
-        canvas_.addText(innerX_, y_ + 5.f, F("%s: %d / %d", isInventory ? T("Slot labels") : T("Entries"), it.entryCount, kMaxUiEntries),
-                        Metrics::kFont, headingColor_, width_ - innerX_ - Metrics::kPad);
-        nextRow();
-        UiElem* target = &it;
-        for (int i = 0; i < it.entryCount && i < kMaxUiEntries; ++i) {
-            const std::string entryLabel = F("%s %d", T("Entry"), i + 1);
-            tipKey_ = "List entry";   // rotulo montado em tempo de execucao ("Entry N")
-            textRow(entryLabel.c_str(), it.entries[i], kUiEntryLen);
-            smallButtons({{T("Up"), [target, i] { editor::canvas_elems::MoveEntry(*target, i, -1); }},
-                          {T("Down"), [target, i] { editor::canvas_elems::MoveEntry(*target, i, 1); }},
-                          {T("Remove"), [target, i] { editor::canvas_elems::RemoveEntry(*target, i); }}});
-        }
-        if (it.entryCount < kMaxUiEntries) {
-            button(ctrlX_, T("+ Add entry"), [target] { editor::canvas_elems::AddEntry(*target); }, Metrics::kButtonW);
-            nextRow();
-        }
-    }
+    uiElemShadowAndEntriesSection(it, isInventory, hasEntries);
     endSection();
 }
 
@@ -885,6 +914,25 @@ void InspectorPanel::tagRenameRow(std::size_t i) {
     nextRow();
 }
 
+void InspectorPanel::entityManagerPresetRow() {
+    std::vector<std::string> opts{T("Default (Settings)")};
+    std::vector<std::string> paths{std::string{}};
+    std::size_t sel = 0;
+    for (const auto& pr : ctx_.configPresets) {
+        if (pr.second == ctx_.emPresetPath) sel = opts.size();
+        opts.push_back(pr.first);
+        paths.push_back(pr.second);
+    }
+    if (!ctx_.emPresetPath.empty() && sel == 0) {
+        opts.push_back(ctx_.emPresetPath);
+        paths.push_back(ctx_.emPresetPath);
+        sel = opts.size() - 1;
+    }
+    drop(T("Scene config profile"), std::move(opts), sel, [this, paths](std::size_t idx) {
+        if (idx < paths.size() && hooks_.setScenePreset) hooks_.setScenePreset(paths[idx]);
+    });
+}
+
 void InspectorPanel::entityManagerSection() {
     EntityManagerTag& em = *ctx_.emTag;
     if (!beginSection(im::Section::EntityManager, T("Entity Manager (GPU scene)"))) return;
@@ -893,6 +941,7 @@ void InspectorPanel::entityManagerSection() {
         nextRow();
     }
     checkField(T("GPU-driven rendering"), &em.gpuDriven);
+    entityManagerPresetRow();
     checkField(T("Region streaming (Load/Unload)"), &em.streamingEnabled);
     if (em.streamingEnabled) {
         slider(T("Load radius (m)"), &em.loadRadius, {8.f, 5000.f});
@@ -1091,6 +1140,55 @@ void InspectorPanel::audio() {
     });
     button(ctrlX_ + Metrics::kButtonW + Metrics::kGap, T("Stop"), [this] { hooks_.stopSound(); });
     nextRow();
+    endSection();
+}
+
+void InspectorPanel::projectileSection() {
+    tool::scene::ProjectileComp& pr = *ctx_.projectile;
+    if (!beginSection(im::Section::Tools, T("Projectile"))) return;
+    numberRow(T("Speed"), &pr.speed, 2, {0.f, 5000.f});
+    numberRow(T("Max life (s)"), &pr.maxLife, 2, {0.05f, 300.f});
+    numberRow(T("Radius"), &pr.radius, 2, {0.01f, 50.f});
+    int cap = static_cast<int>(pr.maxCapacity);
+    intRow(T("Pool capacity"), &cap, 1, 16384);
+    pr.maxCapacity = static_cast<std::uint32_t>(std::clamp(cap, 1, 16384));
+    checkField(T("Recycle oldest"), &pr.recycleOldest);
+    endSection();
+}
+
+void InspectorPanel::effectBoxSection() {
+    tool::scene::EffectBoxComp& b = *ctx_.effectBox;
+    if (!beginSection(im::Section::Tools, T("Effect Box"))) return;
+    checkField(T("Enabled"), &b.enabled);
+    int sh = static_cast<int>(b.shape);
+    drop(T("Shape"), tr({"Box", "Sphere", "Global"}), static_cast<std::size_t>(std::clamp(sh, 0, 2)),
+         [&b](std::size_t i) { b.shape = static_cast<tool::scene::EffectBoxComp::Shape>(i); });
+    if (b.shape == tool::scene::EffectBoxComp::Shape::Sphere) numberRow(T("Radius"), &b.radius, 2, {0.f, 10000.f});
+    else if (b.shape == tool::scene::EffectBoxComp::Shape::Box) vecRow(T("Half extents"), b.halfExtents, 2, {0.f, 10000.f});
+    numberRow(T("Blend distance"), &b.blendDistance, 2, {0.f, 1000.f});
+    intRow(T("Priority"), &b.priority, -1000, 1000);
+    checkField(T("Override PostFx"), &b.overridePostFx);
+    if (b.overridePostFx) {
+        slider(T("Exposure"), &b.exposure, {0.05f, 10.f});
+        slider(T("Saturation"), &b.saturation, {0.f, 3.f});
+    }
+    checkField(T("Override Fog"), &b.overrideFog);
+    if (b.overrideFog) slider(T("Fog density"), &b.fogDensity, {0.f, 1.f});
+    checkField(T("Override Reverb"), &b.overrideReverb);
+    if (b.overrideReverb) {
+        slider(T("Reverb wet"), &b.reverbWet, {0.f, 1.f});
+        slider(T("Reverb room size"), &b.reverbRoomSize, {0.1f, 10.f});
+    }
+    checkField(T("Override Particles"), &b.overrideParticles);
+    if (b.overrideParticles) slider(T("Particle rate scale"), &b.particleRateScale, {0.f, 10.f});
+    endSection();
+}
+
+void InspectorPanel::narrativeManagerSection() {
+    NarrativeManagerComp& nm = *ctx_.narrativeMgr;
+    if (!beginSection(im::Section::Tools, T("Narrative Manager"))) return;
+    textRow(T("Narrative graph"), nm.graphPath, sizeof nm.graphPath);
+    checkField(T("Persist globals"), &nm.persistGlobals);
     endSection();
 }
 

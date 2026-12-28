@@ -1,7 +1,40 @@
 #pragma once
 // Preparacao de layout, renderizacao 3D/SpriteUI em duas passadas, present, benchmark e shutdown.
+#ifdef _WIN32
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#endif
 
 namespace editor::main_rt {
+
+struct HighResWaitTimer {
+#ifdef _WIN32
+  HANDLE h = nullptr;
+  HighResWaitTimer() noexcept {
+    h = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+  }
+  ~HighResWaitTimer() {
+    if (h) CloseHandle(h);
+  }
+  HighResWaitTimer(const HighResWaitTimer&) = delete;
+  HighResWaitTimer& operator=(const HighResWaitTimer&) = delete;
+  bool sleepNs(Uint64 ns) const noexcept {
+    if (!h || ns < 100000ull) return false;
+    LARGE_INTEGER due{};
+    due.QuadPart = -static_cast<LONGLONG>(ns / 100ull);
+    if (!SetWaitableTimer(h, &due, 0, nullptr, nullptr, FALSE)) return false;
+    WaitForSingleObject(h, INFINITE);
+    return true;
+  }
+#else
+  bool sleepNs(Uint64) const noexcept { return false; }
+#endif
+};
 
 inline void prepareDockAndInspectorLayout(MainRuntime& rt, bool mouseHeld) {
   auto& ed = rt.ed;
@@ -207,16 +240,17 @@ inline void drawPassCorePanels(MainRuntime& rt, int pass, double nowSec) {
     applyHierarchyRequests(ed, requests);
   }
   {
+    tool::CpuPassScope uiCpu(ed.gpuDev.get(), "cpu:hotreload");
     std::string cppMsg;
     const int cr = ed.scriptHost.pollBackgroundBuild(&cppMsg);
     if (cr == 1) { ed.statusLine = cppMsg; tool::logInfo(cppMsg); if (ed.playing) ed.startScripts(); }
     else if (cr < 0) { ed.statusLine = cppMsg; tool::logError(cppMsg); }
-  }
-  if (ed.apiActive != 0) {
-    std::string shMsg;
-    const int sr = ed.gpu.pollPbrHotReload(&shMsg);
-    if (sr == 1) { ed.statusLine = shMsg; tool::logInfo(shMsg); }
-    else if (sr < 0) { ed.statusLine = shMsg; tool::logError(shMsg); }
+    if (ed.apiActive != 0) {
+      std::string shMsg;
+      const int sr = ed.gpu.pollPbrHotReload(&shMsg);
+      if (sr == 1) { ed.statusLine = shMsg; tool::logInfo(shMsg); }
+      else if (sr < 0) { ed.statusLine = shMsg; tool::logError(shMsg); }
+    }
   }
   if (p.coding && onPass(DK::Coding)) {
     tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:Coding");
@@ -548,18 +582,23 @@ inline void drawMainOverlaysAndCursor(MainRuntime& rt, double nowSec) {
   } else if (SDL_Cursor* defCur = SDL_GetDefaultCursor(); SDL_GetCursor() != defCur && !SDL_SetCursor(defCur) && !p.cursorWarningLogged) {
     tool::logWarn(std::string("Could not restore default cursor: ") + SDL_GetError()); p.cursorWarningLogged = true;
   }
-  if (p.tipLayer && !gameOnly(rt)) {
-    int tw = 0, th = 0; SDL_GetWindowSize(rt.window, &tw, &th);
-    editor::tooltip::Tooltip* sceneTip = (p.scenes && ed.showScenes) ? &p.scenes->view().tooltip() : nullptr;
-    if (!p.tipLayer->draw(rt.renderer, static_cast<float>(tw), static_cast<float>(th), sceneTip)) tool::logError(std::string("Tooltip render failed: ") + SDL_GetError());
-  }
-  if (gDock && !gameOnly(rt)) gDock->overlayDrag(rt.renderer);
-  if (p.hierarchy && !gameOnly(rt) && !p.hierarchy->drawMenus(rt.renderer)) tool::logError(std::string("Hierarchy menu render failed: ") + SDL_GetError());
-  if (p.inspector && !gameOnly(rt) && !p.inspector->drawPopups(rt.renderer)) tool::logError(std::string("Inspector popup render failed: ") + SDL_GetError());
-  if (p.settings && !gameOnly(rt) && !p.settings->drawPopups(rt.renderer)) tool::logError(std::string("Settings popup render failed: ") + SDL_GetError());
-  if (gModal && gModal->isOpen()) {
-    int mw = 0, mh = 0; SDL_GetWindowSize(rt.window, &mw, &mh);
-    (void)gModal->draw(rt.renderer, static_cast<float>(mw), static_cast<float>(mh));
+  {
+    tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:overlays");
+    if (p.tipLayer && !gameOnly(rt)) {
+      int tw = 0, th = 0; SDL_GetWindowSize(rt.window, &tw, &th);
+      editor::tooltip::Tooltip* sceneTip = (p.scenes && ed.showScenes) ? &p.scenes->view().tooltip() : nullptr;
+      if (!p.tipLayer->draw(rt.renderer, static_cast<float>(tw), static_cast<float>(th), sceneTip)) tool::logError(std::string("Tooltip render failed: ") + SDL_GetError());
+    }
+    if (gDock && !gameOnly(rt)) gDock->overlayDrag(rt.renderer);
+    if (p.hierarchy && !gameOnly(rt) && !p.hierarchy->drawMenus(rt.renderer)) tool::logError(std::string("Hierarchy menu render failed: ") + SDL_GetError());
+    if (p.inspector && !gameOnly(rt) && !p.inspector->drawPopups(rt.renderer)) tool::logError(std::string("Inspector popup render failed: ") + SDL_GetError());
+    if (p.settings && !gameOnly(rt) && !p.settings->drawPopups(rt.renderer)) tool::logError(std::string("Settings popup render failed: ") + SDL_GetError());
+    if (gModal && gModal->isOpen()) {
+      int mw = 0, mh = 0; SDL_GetWindowSize(rt.window, &mw, &mh);
+      (void)gModal->draw(rt.renderer, static_cast<float>(mw), static_cast<float>(mh));
+    }
+    if (!rt.splash.done() && !rt.splashOverlay.draw(rt.renderer, rt.window, rt.uiRenderer, rt.uiText, rt.splash))
+      tool::logError(std::string("Splash render failed: ") + SDL_GetError());
   }
   if (editor::uianim::anim().busy()) ed.requestFrame();
 }
@@ -578,11 +617,12 @@ inline void presentMainFrame(MainRuntime& rt, editor::ZoneTimer& zone) {
     editor::shot::request().serve(grab);
     zone.restart(editor::Zone::Present);
     ed.endRenderStatsFrame();
-    rt.uiGpu->endFrame();
+    { tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:endFrame"); rt.uiGpu->endFrame(); }
     if (tool::passCpuLog().perFrame() && ed.gpuDev) {
       const auto pt = ed.gpuDev->presentTimes();
       tool::passCpuLog().add("present:flush", pt.flush);
       tool::passCpuLog().add("present:swap", pt.swap);
+      if (pt.postFlush > 0.0) tool::passCpuLog().add("present:postFlush", pt.postFlush);
       tool::passCpuLog().add("present:gpu wait", pt.gpuWait);
       if (ed.gpuDev->gpuTimersEnabled()) {
         double sum = 0;
@@ -627,17 +667,29 @@ inline void stepFpsLimiterAndStartupLog(MainRuntime& rt, Uint64 frameStart) {
       const Uint64 deadlineNs = rt.fpsLimiter.next(frameStart, nowBeforeWait, capNs);
       if (nowBeforeWait < deadlineNs) {
         const auto waitStart = editor::FrameProfiler::Clock::now();
+        static HighResWaitTimer hiTimer;
         const bool has1msTimer = rt.osPerf.timer1ms || rt.fpsTimer1ms.active();
-        const Uint64 coarseMargin = has1msTimer ? 2000000ull : 16000000ull;
+        const Uint64 coarseMargin = hiTimer.h ? 800000ull : (has1msTimer ? 2000000ull : 16000000ull);
         const Uint64 now0 = SDL_GetTicksNS();
-        if (deadlineNs > now0 && deadlineNs - now0 > coarseMargin) SDL_DelayNS(deadlineNs - now0 - coarseMargin);
-        while (SDL_GetTicksNS() < deadlineNs) {}
+        if (deadlineNs > now0 && deadlineNs - now0 > coarseMargin) {
+          const Uint64 dur = deadlineNs - now0 - coarseMargin;
+          if (!hiTimer.sleepNs(dur)) SDL_DelayNS(dur);
+        }
+        while (SDL_GetTicksNS() < deadlineNs) {
+#ifdef _WIN32
+          SwitchToThread();
+#endif
+        }
         ed.prof.addWait(std::chrono::duration<float, std::milli>(editor::FrameProfiler::Clock::now() - waitStart).count());
       }
     }
   } else { prevOverranCap = false; rt.fpsLimiter.reset(); }
   ed.prof.add(editor::Zone::LoopGap, std::max(0.f, std::chrono::duration<float, std::milli>(editor::FrameProfiler::Clock::now() - gapEndT0).count() - (ed.prof.waitMs - gapEndW0)));
-  if (!rt.gamepadStarted) { rt.gamepadStarted = true; if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) tool::logWarn(std::string("SDL gamepad: ") + SDL_GetError()); }
+  if (!rt.gamepadStarted) {
+    tool::CpuPassScope uiCpu(ed.gpuDev.get(), "cpu:initGamepad");
+    rt.gamepadStarted = true;
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) tool::logWarn(std::string("SDL gamepad: ") + SDL_GetError());
+  }
   {
     static std::string firstFrames;
     static const auto tOpen = std::chrono::steady_clock::now();
@@ -719,6 +771,8 @@ inline void renderEditorFrame(MainRuntime& rt, Uint64 frameStart, editor::ZoneTi
   frameIn.refresh();
   frameIn.typing = SDL_TextInputActive(rt.window);
   frameIn.dt = std::min(0.1f, static_cast<float>(rt.frameClock.dt()));
+  rt.splash.advance(frameIn.dt);
+  if (!rt.splash.done()) ed.requestFrame();
   if (rt.cfg.headless) editor::uianim::setEnabled(false);
   editor::uianim::anim().beginFrame(frameIn.dt);
   if (rt.frame < 3) editor::palette::fade().init = false;

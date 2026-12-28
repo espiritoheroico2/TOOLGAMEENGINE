@@ -27,7 +27,7 @@ inline void waitForNextFrame(MainRuntime& rt, bool& idled) {
     in.anyViewBusy = !ed.viewsIdle();
     in.frameRequested = ed.frameRequested.load(std::memory_order_relaxed);
     in.alwaysRender = gameOnly(rt) || rt.cfg.scriptPlayer != nullptr || rt.frame < 30 || ed.view.freeFly ||
-                      ed.apiPending >= 0 || editor::consoleBusy(ed);
+                      ed.apiPending >= 0 || editor::consoleBusy(ed) || !rt.splash.done();
     in.nowSec = nowS;
     double deadline = editor::frame_pacing::kNoDeadline;
     if (rt.trailingAt > 0.0) deadline = std::min(deadline, rt.trailingAt);
@@ -334,6 +334,7 @@ inline void dispatchEditorEvent(MainRuntime& rt, const SDL_Event& e, int& nEvent
   auto& ed = rt.ed;
   auto& p = rt.panels;
   rt.trailingAt = static_cast<double>(SDL_GetTicksNS()) * 1e-9 + 0.45;
+  if (!rt.splash.done() && (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_KEY_DOWN)) { rt.splash.skip(); ed.requestFrame(); return; }
   if (editor::fullscreenEscape(e) || forwardTouch(ed, e, rt.window, gameOnly(rt) || dockShown(editor::dock_host::Kind::Game, ed.showGame))) return;
   editor::frameInput().onEvent(e);
   handleDragRefAndLeftGuard(rt, e);
@@ -429,7 +430,19 @@ inline void stepMainUpdate(MainRuntime& rt, Uint64 frameStart, editor::ZoneTimer
   { tool::CpuPassScope cs(ed.gpuDev.get(), "upd:imports"); editor::processImports(ed); syncTextureCompression(ed); }
   {
     static editor::ProjectWatch projectWatch;
-    if (projectWatch.poll(ed.project.root)) { editor::touchAssets(); ed.requestFrame(); }
+    if (projectWatch.poll(ed.project.root)) {
+      ed.lib.clearFailedTextures();
+      editor::touchAssets();
+      if (!ed.playing) {
+        ed.scene.world().eachRead<editor::ScriptComp>([&](tool::Entity, const editor::ScriptComp& sc) {
+          if (sc.path[0] == '\0') return;
+          std::string src;
+          if (editor::readTextFile(ed.project.resolve(sc.path), src, 1u << 20))
+            (void)ed.scriptHost.requestBackgroundBuild(src, std::filesystem::path(sc.path).filename().string());
+        });
+      }
+      ed.requestFrame();
+    }
   }
   editor::openPendingProject(ed, modalConfirm());
   editor::stepQuit(ed, rt.quitState, rt.quit, !rt.cfg.headless && !rt.cfg.playerMode, modalConfirm());

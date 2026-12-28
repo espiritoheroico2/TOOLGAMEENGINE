@@ -21,6 +21,7 @@
 #include "canvas_edit.hpp"
 #include "canvas_elems_model.hpp"
 #include "canvas_paint.hpp"
+#include "SpriteUi/Animation/AnimRegistry.hpp"
 #include "canvas_widgets.hpp"
 #include "ui_element_scale.hpp"
 #include "image_io.hpp"
@@ -252,8 +253,15 @@ inline bool elemBox(const CanvasComp& cv, int i, tool::canvas::Rect r, vm::Pixel
   const auto eb = editor::ui_element_scale::scaledBox(it.x, it.y, it.w, it.h, sc);
   const int p = canvas_elems::ParentIndex(cv, i);
   if (p < 0) {
-    a = {r.x + eb.x * r.w, r.y + eb.y * r.h};
-    b = {a.x + eb.w * r.w, a.y + eb.h * r.h};
+    if (it.useAnchor9) {
+      const auto ar = tool::canvas::resolveAnchoredRect(r.w, r.h, 0.f, static_cast<tool::canvas::Anchor9>(it.anchor9),
+                                                        eb.x * r.w, eb.y * r.h, eb.w * r.w, eb.h * r.h);
+      a = {r.x + ar.x, r.y + ar.y};
+      b = {a.x + ar.w, a.y + ar.h};
+    } else {
+      a = {r.x + eb.x * r.w, r.y + eb.y * r.h};
+      b = {a.x + eb.w * r.w, a.y + eb.h * r.h};
+    }
     return false;
   }
   vm::Pixel pa{}, pb{};
@@ -263,8 +271,16 @@ inline bool elemBox(const CanvasComp& cv, int i, tool::canvas::Rect r, vm::Pixel
   const float th = std::min(winFs * 2.f, (pb.y - pa.y) * 0.5f);
   const vm::Pixel ca{pa.x + 2.f, pa.y + th + 2.f};
   const vm::Pixel cb{std::max(ca.x + 1.f, pb.x - 2.f), std::max(ca.y + 1.f, pb.y - 2.f)};
-  a = {ca.x + eb.x * (cb.x - ca.x), ca.y + eb.y * (cb.y - ca.y)};
-  b = {a.x + eb.w * (cb.x - ca.x), a.y + eb.h * (cb.y - ca.y)};
+  const float cw = cb.x - ca.x, ch = cb.y - ca.y;
+  if (it.useAnchor9) {
+    const auto ar = tool::canvas::resolveAnchoredRect(cw, ch, 0.f, static_cast<tool::canvas::Anchor9>(it.anchor9),
+                                                      eb.x * cw, eb.y * ch, eb.w * cw, eb.h * ch);
+    a = {ca.x + ar.x, ca.y + ar.y};
+    b = {a.x + ar.w, a.y + ar.h};
+  } else {
+    a = {ca.x + eb.x * cw, ca.y + eb.y * ch};
+    b = {a.x + eb.w * cw, a.y + eb.h * ch};
+  }
   if (clipA) *clipA = ca;
   if (clipB) *clipB = cb;
   return true;
@@ -301,6 +317,45 @@ inline std::vector<int> canvasDrawOrder(const CanvasComp& cv) {
   return order;
 }
 
+inline void drawCanvasAnchorMarkers(view::ShapeList& out, tool::canvas::Rect r) {
+  const view::Color col = view::Rgba(80, 210, 255, 190);
+  for (int row = 0; row < 3; ++row) {
+    for (int colIdx = 0; colIdx < 3; ++colIdx) {
+      const float cx = r.x + (colIdx == 0 ? 0.f : (colIdx == 1 ? 0.5f : 1.f)) * r.w;
+      const float cy = r.y + (row == 0 ? 0.f : (row == 1 ? 0.5f : 1.f)) * r.h;
+      out.line({cx - 5.f, cy}, {cx + 5.f, cy}, 1.5f, col);
+      out.line({cx, cy - 5.f}, {cx, cy + 5.f}, 1.5f, col);
+    }
+  }
+}
+
+inline void drawConfigCanvasOverlay(Editor& ed, tool::canvas::Rect r, view::ShapeList& out) {
+  const float pad = std::max(8.f, r.w * 0.02f);
+  const float tabW = std::max(40.f, (r.w - 5.f * pad) * 0.25f);
+  const float tabH = std::max(20.f, std::min(32.f, r.h * 0.08f));
+  const float fs = std::max(10.f, tabH * 0.45f);
+  static const char* const kTabs[4] = {"Graphics", "Audio", "Accessibility", "Effects"};
+  for (int t = 0; t < 4; ++t) {
+    const float x = r.x + pad + static_cast<float>(t) * (tabW + pad);
+    const vm::Pixel a{x, r.y + pad}, b{x + tabW, r.y + pad + tabH};
+    out.rectFilled(a, b, view::Rgba(45, 52, 68, 220), 4.f);
+    out.textAligned({(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f}, T(kTabs[t]), fs, view::Rgba(235, 240, 248), 0.5f, 0.5f, tabW - 6.f, 0.f);
+  }
+  const float bodyY = r.y + 2.f * pad + tabH;
+  const std::string summary = std::string(T("Audio")) + ": " + std::to_string(ed.projSettings.audio.maxVoices) + "v | " +
+                              T("Exposure") + ": " + std::to_string(ed.sceneInfo.render.post.exposure).substr(0, 4);
+  out.textAligned({r.x + pad, bodyY + 8.f}, summary, fs, view::Rgba(200, 210, 225), 0.f, 0.f, r.w - 2.f * pad, 0.f);
+  const float btnW = std::max(48.f, (r.w - 4.f * pad) / 3.f);
+  const float btnY = r.y + r.h - pad - tabH;
+  static const char* const kFoot[3] = {"Save", "Reset", "Close"};
+  for (int b = 0; b < 3; ++b) {
+    const float x = r.x + pad + static_cast<float>(b) * (btnW + pad);
+    const vm::Pixel fa{x, btnY}, fb{x + btnW, btnY + tabH};
+    out.rectFilled(fa, fb, view::Rgba(60, 74, 98, 230), 4.f);
+    out.textAligned({(fa.x + fb.x) * 0.5f, (fa.y + fb.y) * 0.5f}, T(kFoot[b]), fs, view::Rgba(245, 248, 255), 0.5f, 0.5f, btnW - 6.f, 0.f);
+  }
+}
+
 // Um canvas no retangulo r (pixels de janela): fundo, borda e elementos (fracoes do canvas). Os botoes viram acertos
 // em cell.hits quando interactive; a previa da Scene desenha sem acertos.
 inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool interactive, int hoverIdx, std::span<const int> pressed,
@@ -309,16 +364,37 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
   bindCanvasImageLoader();
   const float k = cv.layout.width > 0.f ? r.w / cv.layout.width : 1.f;   // raio e borda acompanham a escala do canvas
   canvas_paint::drawBase(out, {r.x, r.y}, {r.x + r.w, r.y + r.h}, cv.bg, cv.edge, cv.style.radius * k, cv.style.borderWidth * k);
+  // PN-04: margem interna das bordas (safeMargin) aplicada ao retangulo de layout dos filhos.
+  tool::canvas::Rect layoutR = r;
+  if (cv.safeMargin > 0.f) {
+    const float m = std::min({cv.safeMargin * k, layoutR.w * 0.45f, layoutR.h * 0.45f});
+    layoutR.x += m; layoutR.y += m;
+    layoutR.w = std::max(0.f, layoutR.w - 2.f * m);
+    layoutR.h = std::max(0.f, layoutR.h - 2.f * m);
+  }
   const std::vector<int> order = canvasDrawOrder(cv);
   for (int i : order) {
     UiElem& it = cv.items[i];
     const float sc = editor::ui_element_scale::clampScale(it.scale);
     vm::Pixel a{}, b{}, clipA{}, clipB{};
-    const bool clipped = elemBox(cv, i, r, a, b, &clipA, &clipB);
+    const bool clipped = elemBox(cv, i, layoutR, a, b, &clipA, &clipB);
+    float animAlpha = it.color[3];
+    if (it.animName[0] != 0) {
+      static const ToolEngine::SpriteUi::Animation::AnimRegistry kAnimReg;
+      ToolEngine::SpriteUi::Animation::AnimState st;
+      const float tNorm = ed.playing ? std::fmod(std::max(0.f, static_cast<float>(ed.time)), 1.f) : 0.5f;
+      if (kAnimReg.evaluate(it.animName, tNorm, 1.f, ToolEngine::SpriteUi::Animation::Easing::EaseInOut, st)) {
+        const float cx = (a.x + b.x) * 0.5f + st.offsetX * k, cy = (a.y + b.y) * 0.5f + st.offsetY * k;
+        const float hw = (b.x - a.x) * 0.5f * st.scaleX, hh = (b.y - a.y) * 0.5f * st.scaleY;
+        a = {cx - hw, cy - hh}; b = {cx + hw, cy + hh};
+        animAlpha = std::clamp(animAlpha * st.opacity, 0.f, 1.f);
+      }
+    }
     if (clipped) out.pushClip(clipA, clipB);
     const std::string txt = uiFormat(ed, it.text);
     const float fs = kUiFont * it.fontScale * std::max(0.5f, r.h / 600.f) * sc;
-    const view::Color col = canvas_paint::shapeColor(it.color);
+    float animCol[4]{it.color[0], it.color[1], it.color[2], animAlpha};
+    const view::Color col = canvas_paint::shapeColor(animCol);
     const auto place = canvas_text_place::placeText(a, b, it.alignX, it.alignY, it.padding * k * sc);
     auto label = [&](view::Color c) { out.textAligned(place.at, txt, fs, c, place.ax, place.ay, place.room, 0.f); };
     // Sombra do elemento: deslocamento e blur em pixels de projeto, escalados para a tela.
@@ -370,6 +446,8 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
     }
     if (clipped) out.popClip();
   }
+  if (cv.isConfigCanvas) drawConfigCanvasOverlay(ed, layoutR, out);
+  if (cv.showAnchors) drawCanvasAnchorMarkers(out, layoutR);
 }
 
 // UI do jogo de uma camera: os Canvas visiveis no jogo que pertencem a camEnt. Cada canvas se posiciona na area da

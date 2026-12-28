@@ -597,10 +597,11 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
         const float win = max(0.0, 1.0 - rr * rr * rr * rr);
         const float att = (win * win) * spotAtt / max(d2, 0.01);
         const float3 contrib = L.colorIntensity.rgb * (inten * ndl * att / 3.14159265);
-        shadowSub += min(base * 0.88, contrib * 0.75);
+        // BUG-012: remove teto arbitrario de 75%; limita contra a luz real do pixel ao final.
+        shadowSub += contrib;
       }
     }
-    o.giAo.rgb -= shadowSub;
+    if (hasBase) o.giAo.rgb -= min(shadowSub, base);
   }
 
   // 5) Sombra do Sol via Light Prism BVH (bit 4: quando nao ha DXR ou modo Light Prism puro)

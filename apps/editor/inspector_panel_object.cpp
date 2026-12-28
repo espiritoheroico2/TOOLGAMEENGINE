@@ -94,8 +94,8 @@ void InspectorPanel::materialRows(MeshRenderer& m) {
 }
 
 void InspectorPanel::advancedMaterialRows(MeshRenderer& m, bool hasMat) {
+    (void)hasMat;   // PN-19: nao bloqueia edicao de parametros do material quando ha shader/material vinculado
     const bool prevDisabled = disabled_;
-    disabled_ = prevDisabled || hasMat;   // todos os controles abaixo ficam cinzas com material
     assetRowStr(T("Normal map"), editor::AssetKind::Image, m.normalMapPath(), [&m](const std::string& s) { m.setNormalMapPath(s); });
     // Gerar normal map a partir do modelo/textura do objeto ou excluir o normal map atual.
     button(ctrlX_, T("Generate normal"), [this] { if (hooks_.generateNormalMap) hooks_.generateNormalMap(); }, Metrics::kButtonW + 18.f);

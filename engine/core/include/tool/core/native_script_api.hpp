@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define TOOL_SCRIPT_API_VERSION 9u
+#define TOOL_SCRIPT_API_VERSION 10u
 
 #if defined(_WIN32)
   #define TOOL_SCRIPT_EXPORT __declspec(dllexport)
@@ -83,7 +83,10 @@ typedef struct ToolScriptCtx {
   // Toque numero index no jogo (dedo ou mouse), fora dos botoes do Canvas: posicao de 0 a 1 na imagem, a partir do canto de
   // cima a esquerda, e o dedo (0 a 9, o mesmo ate sair). False = acabaram os toques.
   bool (*touchState)(void* host, int index, float position[2], int* finger, bool* pressed, bool* released);
+  uint32_t structSize;   // sempre por ultimo: preserva offsets dos campos anteriores
 } ToolScriptCtx;
+
+typedef uint32_t (*ToolScriptApiVersionFn)(void);
 
 typedef void (*ToolScriptStartFn)(ToolScriptCtx* ctx);
 typedef void (*ToolScriptUpdateFn)(ToolScriptCtx* ctx, float dt);

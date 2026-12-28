@@ -29,18 +29,21 @@ constexpr std::array<Step, 6> kSteps{{
 }  // namespace
 
 void BloomPass::init(rhi::IDevice& dev, const std::string& hlsl, rhi::ShaderId fullscreenVs, rhi::Format colorFormat, const MakeShader& makeShader) {
-  rhi::ShaderDesc s; s.stage = rhi::ShaderStage::Pixel; s.source = hlsl;
+  rhi::ShaderDesc s; s.stage = rhi::ShaderStage::Pixel; s.source = hlsl; s.separateSamplers = true;
   s.name = "bloom.thr"; s.entry = "BloomThreshold"; thresholdPs_ = makeShader(s);
   s.name = "bloom.blur"; s.entry = "BloomBlur"; blurPs_ = makeShader(s);
   s.name = "bloom.comp"; s.entry = "BloomComposite"; compositePs_ = makeShader(s);
 
+  const rhi::ImmutableSampler linearClamp{"LinearClamp", {rhi::FilterMode::Bilinear, rhi::AddressMode::Clamp, rhi::AddressMode::Clamp, 1}};
   rhi::PipelineDesc p; p.vs = fullscreenVs; p.layout = {{3, 0}}; p.vertexStride = 12;
   p.depth = rhi::Format::None; p.cull = rhi::CullMode::None; p.uniformNames = {"BloomCB"};
   p.name = "bloomthr"; p.ps = thresholdPs_; p.textureNames = {"Src"}; p.color = rhi::Format::RGBA16F;
   thresholdPipe_ = dev.createPipeline(p);
   p.name = "bloomblur"; p.ps = blurPs_; p.textureNames = {"Halo"};
+  p.immutableSamplers = {linearClamp};
   blurPipe_ = dev.createPipeline(p);
   p.name = "bloomcomp"; p.ps = compositePs_; p.textureNames = {"Src", "Halo"}; p.color = colorFormat;
+  p.immutableSamplers = {linearClamp};
   compositePipe_ = dev.createPipeline(p);
   cb_ = dev.createBuffer({sizeof(BloomCB), rhi::BufferUsage::Uniform, true}, nullptr);
 }

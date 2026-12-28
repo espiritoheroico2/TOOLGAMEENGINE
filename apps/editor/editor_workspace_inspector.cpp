@@ -155,6 +155,9 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   c.principalCount = ed.principalCameras().size();
   c.splitVertical = ed.sceneInfo.splitVertical;
   c.audio = w.get<ed_::AudioSource>(e);
+  c.projectile = w.get<tool::scene::ProjectileComp>(e);
+  c.effectBox = w.get<tool::scene::EffectBoxComp>(e);
+  c.narrativeMgr = w.get<ed_::NarrativeManagerComp>(e);
   if ((c.animator = w.get<ed_::AnimatorComp>(e))) {
     const auto g = ed.animGraph(c.animator->graph);
     c.animGraphBad = c.animator->graph[0] && !g;
@@ -171,6 +174,10 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
         c.emStatus += " | Areas: " + std::to_string(ed.emStreamLoaded_) + " loaded, " + std::to_string(ed.emStreamUnloaded_) + " unloaded";
       }
     } else c.emStatus = "Not active (Vulkan/D3D12 only; TOOL_EM=0 disables)";
+    c.emPresetPath = ed.sceneInfo.presetPath;
+    for (const auto& entry : editor::config_preset::list(ed.project.root.string())) {
+      c.configPresets.emplace_back(entry.name, editor::config_preset::toStored(ed.project.root.string(), entry.path));
+    }
   }
   // Script: o componente, o caminho do arquivo e, durante o Play, o status vindo do ScriptHost.
   c.script = w.get<ed_::ScriptComp>(e);
@@ -429,6 +436,10 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
   h.saveRenderLayers = [&ed] {
     ed.sanitizeDeletedRenderLayers();
     ed.projSettings.save(ed.project);
+  };
+  h.setScenePreset = [&ed](const std::string& path) {
+    ed.setScenePreset(ed.sceneInfo.name, path);
+    ed.refreshScenes();
   };
   h.assetChosen = [&ed](ed_::AssetKind kind, const std::string& rel) {
     if (!rel.empty()) {

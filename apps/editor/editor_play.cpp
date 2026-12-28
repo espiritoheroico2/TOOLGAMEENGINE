@@ -33,6 +33,13 @@ Newtoon::Collider Editor::colliderFor(tool::Entity e) {
   const bool automatic = kind == 0;                          // modo automatico (o usuario nao escolheu a forma)
   if (kind == 0) kind = (m && m->shape == 1) ? 2 : 1;       // automatico: esfera -> esfera, o resto -> caixa
   if (kind == 2) { c.type = Newtoon::ShapeType::Sphere; c.radius = 0.5f * std::max({sx, sy, sz, 0.01f}); return c; }
+  if (kind == 3 || kind == 4) {
+    c.type = Newtoon::ShapeType::Cylinder;
+    c.radius = 0.5f * std::max({sx, sz, 0.01f});
+    c.halfHeight = 0.5f * std::max(sy, 0.01f);
+    c.extents = {c.radius, c.halfHeight, c.radius};
+    return c;
+  }
   // Automatico (C05): formas primitivas deixam de virar caixa. Cilindro usa o colisor de cilindro do motor; cone, capsula
   // e prismas (convexos) usam o casco convexo da propria malha. A roda (nao convexa) continua em caixa.
   if (automatic && m && (m->shape == 4 || m->shape == 5 || m->shape == 6 || m->shape == 8 || m->shape == 9)) {
@@ -430,6 +437,18 @@ void stepPlayPhysics3D(Editor& ed, const std::vector<tool::Entity>& cams, float 
   syncPhysicsLinks(ed);
   play.world.ClearEvents();
 }
+
+void stepPlayProjectiles(tool::World& w, PlayRuntime& play, float dt) {
+  play.projectilePool.step(dt, [](std::uint32_t, const float[3]) { return false; });
+  w.each<tool::scene::ProjectileComp, Transform>([&](tool::Entity e, tool::scene::ProjectileComp& pr, Transform& t) {
+    if (!pr.active || w.has<Inactive>(e)) return;
+    t.pos[0] += pr.velocity[0] * dt;
+    t.pos[1] += pr.velocity[1] * dt;
+    t.pos[2] += pr.velocity[2] * dt;
+    pr.life += dt;
+    if (pr.life >= pr.maxLife) pr.active = 0;
+  });
+}
 }  // namespace
 
 void Editor::readPlayInput() {
@@ -457,6 +476,7 @@ void Editor::stepPlay(float dt) {
     play.phys2d.world->ClearEvents();
   }
   stepPlayPhysics3D(*this, cams, dt, contacts);
+  stepPlayProjectiles(w, play, dt);
   // 5) contatos dos dois mundos -> Tool OnCollision e scripts. Aqui, com os mundos parados: um script pode apagar objetos.
   runCollisionTools(*this, contacts);
   deliverContacts(*this, contacts);

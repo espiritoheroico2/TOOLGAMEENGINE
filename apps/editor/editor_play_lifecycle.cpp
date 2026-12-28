@@ -71,6 +71,7 @@ void Editor::stopPlay() {
   cancelProgressiveTests();
   clearGrassTest();
   narrRun.reset();
+  tool::narr::NarrativeGlobals::clearGlobals();
   stopScripts();
   animInsts_.clear();
   stopRigs();

@@ -4,9 +4,11 @@
 // custava mais que compilar. Scripts diferentes compilam ao mesmo tempo; o mesmo script pedido duas vezes espera o primeiro.
 // O jogo exportado leva as DLLs prontas (packScripts) e nao precisa de compilador.
 #pragma once
+#include "tool/core/log.hpp"
 #include "tool/core/native_script_api.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
@@ -17,6 +19,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -81,6 +84,36 @@ inline void parseMsvcError(const std::string& log, int& lineOut, std::string& ms
     }
   }
   msgOut = log.empty() ? "C++ script compilation failed" : log.substr(0, 240);
+}
+
+// Detecta `static` mutavel em script C++ (ignora strings, comentarios, const, constexpr, thread_local e static inline de funcao).
+inline bool detectMutableStaticInScript(std::string_view src) {
+  auto isId = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+  for (std::size_t i = 0; i < src.size();) {
+    const char c = src[i];
+    if (c == '/' && i + 1 < src.size() && src[i + 1] == '/') { while (i < src.size() && src[i] != '\n') ++i; continue; }
+    if (c == '/' && i + 1 < src.size() && src[i + 1] == '*') {
+      i += 2; while (i + 1 < src.size() && !(src[i] == '*' && src[i + 1] == '/')) ++i; i = std::min(src.size(), i + 2); continue;
+    }
+    if (c == '"' || c == '\'') {
+      const char q = c; ++i;
+      while (i < src.size() && src[i] != q) { if (src[i] == '\\' && i + 1 < src.size()) ++i; ++i; }
+      if (i < src.size()) ++i;
+      continue;
+    }
+    if (isId(c) && (i == 0 || !isId(src[i - 1])) && src.substr(i, 6) == "static" && (i + 6 == src.size() || !isId(src[i + 6]))) {
+      std::size_t end = i + 6;
+      while (end < src.size() && src[end] != ';' && src[end] != '{' && src[end] != '\n') ++end;
+      const std::string_view decl = src.substr(i, end - i);
+      const bool safe = decl.find("const") != std::string_view::npos || decl.find("thread_local") != std::string_view::npos ||
+                        decl.find("inline") != std::string_view::npos || (decl.find('(') != std::string_view::npos && decl.find('=') == std::string_view::npos);
+      if (!safe) return true;
+      i = end;
+      continue;
+    }
+    ++i;
+  }
+  return false;
 }
 
 inline std::uint64_t scriptSourceHash(const std::string& source) {
@@ -218,6 +251,9 @@ inline bool compileCppToDll(const std::string& source, std::filesystem::path& dl
   const std::string key = hex64(scriptSourceHash(keyText)), stem = "script_" + key;
   dllOut = cacheDir / (stem + ".dll");
   const BuildSlot slot(key);
+  if (detectMutableStaticInScript(source)) {
+    tool::logWarn("TOOL-W019: Mutable static detected in script; use tool::state<T>(ctx) for per-instance state.");
+  }
   if (std::filesystem::exists(dllOut, ec) && std::filesystem::file_size(dllOut, ec) > 0) return true;
 
   const Compiler& cl = compiler();

@@ -11,9 +11,11 @@ static_assert(sizeof(FxaaCB) == 16, "layout do FxaaCB (fxaa.hlsl)");
 void FxaaPass::init(rhi::IDevice& dev, const std::string& hlsl, rhi::ShaderId fullscreenVs, rhi::Format colorFormat, const MakeShader& makeShader) {
   release(dev);
   color_ = colorFormat;
-  rhi::ShaderDesc fs; fs.stage = rhi::ShaderStage::Pixel; fs.source = hlsl;
+  rhi::ShaderDesc fs; fs.stage = rhi::ShaderStage::Pixel; fs.source = hlsl; fs.separateSamplers = true;
   fs.name = "fxaa.ps"; fs.entry = "FxaaMain"; ps_ = makeShader(fs);
-  pipe_ = dev.createPipeline(fullscreenPipeline("fxaa", fullscreenVs, ps_, "FxaaCB", {"Src"}, color_));
+  rhi::PipelineDesc pd = fullscreenPipeline("fxaa", fullscreenVs, ps_, "FxaaCB", {"Src"}, color_);
+  pd.immutableSamplers = {{"LinearClamp", {rhi::FilterMode::Bilinear, rhi::AddressMode::Clamp, rhi::AddressMode::Clamp, 1}}};
+  pipe_ = dev.createPipeline(pd);
   cb_ = dev.createBuffer({sizeof(FxaaCB), rhi::BufferUsage::Uniform, true}, nullptr);
 }
 

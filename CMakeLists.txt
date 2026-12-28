@@ -60,6 +60,19 @@ if(WIN32)
 endif()
 # Light Prism (third_party/LightPrism): iluminacao, clusters, cascatas de sombra e BRDF. So o nucleo entra aqui
 # (sem os testes e sem o renderizador de referencia da propria biblioteca). O backend Diligent e ligado por TOOL_WITH_DILIGENT.
+# C4: alvo utilitario que espelha os 24 shaders da LightPrism para assets/shaders/lightprism/ (copy_if_different).
+file(GLOB_RECURSE LP_MIRROR_SHADERS RELATIVE "${CMAKE_SOURCE_DIR}/third_party/LightPrism/shaders"
+     "${CMAKE_SOURCE_DIR}/third_party/LightPrism/shaders/*.hlsl"
+     "${CMAKE_SOURCE_DIR}/third_party/LightPrism/shaders/*.hlsli")
+set(LP_SYNC_COMMANDS)
+foreach(_lp_sh IN LISTS LP_MIRROR_SHADERS)
+  list(APPEND LP_SYNC_COMMANDS
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_SOURCE_DIR}/third_party/LightPrism/shaders/${_lp_sh}"
+      "${CMAKE_SOURCE_DIR}/assets/shaders/lightprism/${_lp_sh}")
+endforeach()
+add_custom_target(sync_lightprism_shaders ${LP_SYNC_COMMANDS}
+  COMMENT "Sincronizando shaders espelhados da LightPrism (copy_if_different)")
 set(LP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LP_BUILD_SOFT OFF CACHE BOOL "" FORCE)
 set(LP_ENABLE_DILIGENT ${TOOL_WITH_DILIGENT} CACHE BOOL "" FORCE)

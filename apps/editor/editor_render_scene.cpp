@@ -506,6 +506,28 @@ struct RenderSceneCtx {
   ed.drawGiDebugProbes(ctx.cam, tool::Frustum::fromViewProj(ctx.proj * ctx.view));
 }
 
+  static void applyEffectBoxesToPostFx(Editor& ed, const tool::Vec3& camPos, tool::PostFx& fx) {
+    struct Hit { int prio; float w; const tool::scene::EffectBoxComp* b; };
+    std::vector<Hit> hits;
+    const float sample[3]{camPos.x, camPos.y, camPos.z};
+    ed.scene.world().eachRead<tool::scene::EffectBoxComp>([&](tool::Entity e, const tool::scene::EffectBoxComp& b) {
+      if (ed.scene.world().has<Inactive>(e) || (!b.overridePostFx && !b.overrideFog)) return;
+      const tool::Vec3 wp = ed.worldPos(e);
+      const float center[3]{wp.x, wp.y, wp.z};
+      const float w = tool::scene::evaluateWeight(b, center, sample);
+      if (w > 1e-4f) hits.push_back({b.priority, w, &b});
+    });
+    if (hits.empty()) return;
+    std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.prio < b.prio; });
+    for (const Hit& h : hits) {
+      if (h.b->overridePostFx) {
+        fx.enabled = true;
+        fx.exposure = fx.exposure * (1.f - h.w) + h.b->exposure * h.w;
+        fx.saturation = fx.saturation * (1.f - h.w) + h.b->saturation * h.w;
+      }
+    }
+  }
+
   static void submitGpuPostAndSss(RenderSceneCtx& ctx) {
   Editor& ed = ctx.ed;
   { tool::CpuPassScope cs(ed.gpuDev.get(), "cpu:fx"); ed.submitFx(ctx.cam); }
@@ -559,7 +581,9 @@ struct RenderSceneCtx {
   ed.gpu.setSssProfiles(ed.sssProfileTable_.data(), ed.sssProfileCount_, anyVisiblePhysicalSss);
   ed.gpu.setFxaa(ed.aaMode == 1);
   ed.gpu.setTextureFilter(ed.sceneInfo.render.textureFilter);
-  ed.gpu.setPostFx((ed.pendingFx_ && ed.gpuPostPossible() && (ed.skyOnGpu_[ctx.vi] || !ed.skyActive() || ctx.cam.ortho)) ? *ed.pendingFx_ : tool::PostFx{});
+  tool::PostFx gpuFx = (ed.pendingFx_ && ed.gpuPostPossible() && (ed.skyOnGpu_[ctx.vi] || !ed.skyActive() || ctx.cam.ortho)) ? *ed.pendingFx_ : tool::PostFx{};
+  applyEffectBoxesToPostFx(ed, ctx.cam.eye, gpuFx);
+  ed.gpu.setPostFx(gpuFx);
 }
 
   static void updateGpuBadFrames(Editor& ed, std::size_t errBefore) {

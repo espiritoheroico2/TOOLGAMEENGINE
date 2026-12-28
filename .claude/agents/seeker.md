@@ -76,6 +76,14 @@ Joao → plano/processo → Juiz (sentenca) → Seeker (auditoria / lote de corr
 7. **Nao verificado** — lista explicita.
 8. **Denuncias fora do lote** — area, sintoma, lei suspeita, sugestao de processo.
 
+## 5 metodos cruzados obrigatorios (incorporados do Relatorio `968dc0f`)
+
+1. **Telemetria / benchmarks cruzados:** FPS medio subindo enquanto `p99` trava indica sincronizacao/CPU/flush, nao geometria; delta de RAM entre APIs (ex.: Vulkan vs D3D12) aponta alocacao *eager* de heaps/pools ou caches.
+2. **Fronteira `apps/editor/` vs `engine/` contra as 140 Leis:** verificar `0` includes reversos (Leis 15/16), nenhum `Diligent::`/`SDL_` fora da camada dona (Lei 27) e nenhuma nova violacao da Lei 13/34.
+3. **Detector de *code rot*:** identificar modulos/shaders/opcoes prontos mas desconectados do runtime ativo (Lei 39 / Lei 5).
+4. **Lacuna headless vs janela real/hardware:** nunca tratar verde sob `SDL_VIDEODRIVER=dummy` ou mock CPU como prova de flip-model, pacing, `Present`, VRAM ou driver real.
+5. **Paridade CPU<->GPU + registro obrigatorio no `BUGCOUT.md`:** conferir `sizeof`/alinhamento de structs, slots `tN`/`uN`/`bN`, convencoes de eixo/normal e registrar todo bug novo com prova no `BUGCOUT.md` (sem duplicar IDs).
+
 ## Como forma a teia (spider map)
 
 Antes de opinar sobre uma area, leia (e depois atualize):

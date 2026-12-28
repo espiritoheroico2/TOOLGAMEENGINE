@@ -18,6 +18,7 @@
 #include "LightPrism/Shadow/Csm.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <utility>
@@ -30,6 +31,11 @@ namespace tool {
 // `uv` e opcional (2 floats por vertice, origem no canto superior esquerdo, como no glTF); vazio = sem UV.
 // Importadores (engine/assets) preenchem esta mesma estrutura, entao SoftRenderer e GpuRenderer desenham
 // formas geradas por codigo e modelos importados pelo mesmo caminho.
+inline u64 nextMeshUniqueId() noexcept {
+  static std::atomic<u64> seq{1};
+  return seq.fetch_add(1, std::memory_order_relaxed);
+}
+
 struct Mesh {
   std::vector<Vec3> pos, normal;
   std::vector<u32> idx;
@@ -37,6 +43,7 @@ struct Mesh {
   // Versao da geometria: toda edicao in-place de pos/normal/idx/uv deve subir este numero. GPU, bounds e caches de
   // sombra usam a revisao para detectar mudancas mesmo quando o tamanho e o endereco dos vetores nao mudaram.
   u32 revision = 0;
+  u64 uniqueId = nextMeshUniqueId();
 
   // Quad no plano XZ (y = 0), de lado 2 * half, com normal para cima e UV de 0 a 1.
   static Mesh plane(f32 half = 5.f) {

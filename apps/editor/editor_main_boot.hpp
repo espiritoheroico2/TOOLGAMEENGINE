@@ -85,6 +85,8 @@ inline bool initMainWindowAndRenderer(int argc, char** argv, MainRuntime& rt, in
   rt.ed.mainWindow = rt.window;
   if (!rt.cfg.headless && !rt.cfg.playerMode) { rt.ed.scriptWatchdog = editor::makeScriptWatchdog(); rt.ed.scriptHost.warmUp(); }
   rt.ed.uiGpuWanted = rt.uiGpuWanted;
+  const char* splashVd = SDL_GetCurrentVideoDriver();
+  rt.splash.reset(!rt.cfg.headless && !rt.cfg.selfTest && !rt.cfg.bo.benchScene && (!splashVd || std::strcmp(splashVd, "dummy") != 0));
   return true;
 }
 
@@ -277,7 +279,13 @@ inline void loadInitialProjectContent(MainRuntime& rt, const std::string& lastSc
   ed.applyInputMap();
   ed.refreshScenes();
   loadStep("scene and models");
-  ed.openFirstScene(!rt.cfg.startScene.empty() ? rt.cfg.startScene : lastScene);
+  std::string bootFirst = !ed.sceneList.empty() ? ed.sceneList.front() : lastScene;
+  if (!ed.projSettings.sceneOrder.empty()) {
+    const std::string& firstOrd = ed.projSettings.sceneOrder.front();
+    if (std::find(ed.sceneList.begin(), ed.sceneList.end(), firstOrd) != ed.sceneList.end()) bootFirst = firstOrd;
+    else if (std::find(ed.sceneList.begin(), ed.sceneList.end(), std::string("Main")) != ed.sceneList.end()) bootFirst = "Main";
+  }
+  ed.openFirstScene(!rt.cfg.startScene.empty() ? rt.cfg.startScene : bootFirst);
   ed.applyProjectModeDefaults();
   loadStep(nullptr);
   tool::logInfo("Startup: abertura pronta t=" + std::to_string(procMs()) + " ms");

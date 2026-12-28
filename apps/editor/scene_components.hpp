@@ -29,9 +29,11 @@ inline constexpr auto kSceneComponents = std::make_tuple(
     SceneComponent<RagdollComp>{"ragdoll"}, SceneComponent<ToolsComp>{"tools"}, SceneComponent<ScriptComp>{"script"},
     SceneComponent<ScriptVars>{"scriptVars"}, SceneComponent<AudioSource>{"audio"}, SceneComponent<AnimatorComp>{"animator"},
     SceneComponent<RigComp>{"rigComp"}, SceneComponent<Inactive>{"inactive"}, SceneComponent<Locked>{"locked"},
-    SceneComponent<VoxelChunk>{"voxels"}, SceneComponent<CanvasComp>{"canvas"}, SceneComponent<ParticleFxComp>{"particlesFx"},
+    SceneComponent<VoxelChunk>{"voxels"}, SceneComponent<tool::scene::ProjectileComp>{"projectile"},
+    SceneComponent<tool::scene::EffectBoxComp>{"effectBox"}, SceneComponent<CanvasComp>{"canvas"}, SceneComponent<ParticleFxComp>{"particlesFx"},
     SceneComponent<Parent>{"parent", false},                  // quem duplica religa o pai
     SceneComponent<EntityManagerTag>{"entityManager", false},  // um por cena
+    SceneComponent<NarrativeManagerComp>{"narrativeManager", false},
     SceneComponent<SceneLayers>{"sceneLayers", false});        // a lista de camadas mora no Entity Manager
 
 template <class F> constexpr void forEachSceneComponent(F&& f) {

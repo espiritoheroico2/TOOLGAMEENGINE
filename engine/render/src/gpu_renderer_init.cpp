@@ -529,13 +529,14 @@ void GpuRenderer::buildSunVisPipeline(rhi::IDevice& dev, const std::string& hlsl
   pipes_.sunVisCb = dev.createBuffer({sizeof(SunVisCB), rhi::BufferUsage::Uniform, true}, nullptr);
   std::string cpSrc;
   if (loadHlsl(hlslDir, "sunvis_copy.hlsl", cpSrc)) {
-    rhi::ShaderDesc cps; cps.stage = rhi::ShaderStage::Pixel; cps.entry = "SunVisCopyPS"; cps.name = "sunvis.copy.ps"; cps.source = cpSrc;
+    rhi::ShaderDesc cps; cps.stage = rhi::ShaderStage::Pixel; cps.entry = "SunVisCopyPS"; cps.name = "sunvis.copy.ps"; cps.source = cpSrc; cps.separateSamplers = true;
     pipes_.sunVisCopyPs = dev.createShader(cps);
   }
   if (!pipes_.sunVisCopyPs.isNull()) {
     rhi::PipelineDesc cpd; cpd.vs = pipes_.fsVs; cpd.ps = pipes_.sunVisCopyPs; cpd.name = "sunvis_copy";
     cpd.layout = {{3, 0}}; cpd.vertexStride = 12; cpd.depth = rhi::Format::None;
     cpd.uniformNames = {"SunCB"}; cpd.textureNames = {"GBuf"}; cpd.storageNames = {"SunVisSrc"}; cpd.color = rhi::Format::R8; cpd.cull = rhi::CullMode::None;
+    cpd.immutableSamplers = {{"PointClamp", {rhi::FilterMode::Nearest, rhi::AddressMode::Clamp, rhi::AddressMode::Clamp, 1}}};
     pipes_.sunVisCopyPipe = dev.createPipeline(cpd);
   }
   sunVisReady_ = !pipes_.sunVisCs.isNull() && !pipes_.sunVisPipe.isNull() && !pipes_.sunVisCb.isNull() && !pipes_.sunVisCopyPipe.isNull();

@@ -480,14 +480,14 @@ void Editor::bakeWorld(tool::Entity e) {
 
 void Editor::destroy(tool::Entity e) {
   auto& w = scene.world(); if (!w.alive(e)) return;
-  if (w.has<EntityManagerTag>(e)) { statusLine = "The Entity Manager cannot be deleted."; return; }   // M8: nada some (nem os filhos)
+  if (w.has<EntityManagerTag>(e)) { statusLine = T("The Entity Manager is required in every scene and cannot be deleted."); return; }   // M8: nada some (nem os filhos)
   std::vector<tool::Entity> all; // e + descendentes em O(K) / 1 passada com protecao contra ciclos
   collectSubtree(e, all);
   for (auto d : all) {
     if (!w.alive(d)) continue;
     if (w.has<EntityManagerTag>(d)) {   // M8: o Entity Manager nunca e destruido (nem como filho de um objeto apagado: so solta do pai)
       if (w.has<Parent>(d)) w.remove<Parent>(d);
-      statusLine = "The Entity Manager cannot be deleted.";
+      statusLine = T("The Entity Manager is required in every scene and cannot be deleted.");
       continue;
     }
     if (playing) removeBodies(play, d);

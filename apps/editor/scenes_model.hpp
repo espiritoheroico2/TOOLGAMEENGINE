@@ -33,6 +33,63 @@ struct Row {
   return out;
 }
 
+// Reordena `order` movendo o elemento de `fromIdx` para `toIdx`. Seguro contra indices fora da faixa.
+inline bool reorderSceneList(std::vector<std::string>& order, std::size_t fromIdx, std::size_t toIdx) {
+  if (fromIdx >= order.size() || toIdx >= order.size() || fromIdx == toIdx) return false;
+  if (fromIdx < toIdx) {
+    std::rotate(order.begin() + static_cast<std::ptrdiff_t>(fromIdx),
+                order.begin() + static_cast<std::ptrdiff_t>(fromIdx + 1),
+                order.begin() + static_cast<std::ptrdiff_t>(toIdx + 1));
+  } else {
+    std::rotate(order.begin() + static_cast<std::ptrdiff_t>(toIdx),
+                order.begin() + static_cast<std::ptrdiff_t>(fromIdx),
+                order.begin() + static_cast<std::ptrdiff_t>(fromIdx + 1));
+  }
+  return true;
+}
+
+// Aplica `order` sobre `scenes`: cenas em `order` vem primeiro na ordem salva; novas/restantes vem em ordem alfabetica ("Main" primeiro se nao listada).
+inline void applySceneOrder(std::vector<std::string>& scenes, const std::vector<std::string>& order) {
+  std::vector<std::string> out;
+  out.reserve(scenes.size());
+  for (const std::string& o : order) {
+    if (std::find(scenes.begin(), scenes.end(), o) != scenes.end() &&
+        std::find(out.begin(), out.end(), o) == out.end()) {
+      out.push_back(o);
+    }
+  }
+  std::vector<std::string> rest;
+  for (const std::string& s : scenes) {
+    if (std::find(out.begin(), out.end(), s) == out.end()) rest.push_back(s);
+  }
+  std::sort(rest.begin(), rest.end());
+  auto mainIt = std::find(rest.begin(), rest.end(), std::string("Main"));
+  if (mainIt != rest.end() && mainIt != rest.begin()) std::rotate(rest.begin(), mainIt, mainIt + 1);
+  for (std::string& r : rest) out.push_back(std::move(r));
+  scenes = std::move(out);
+}
+
+// Calcula o indice de destino do drop na lista de cenas a partir da posicao Y local na lista.
+[[nodiscard]] inline std::size_t computeSceneDropIndex(float localY, float rowH, std::size_t listFirst, std::size_t count) {
+  if (count == 0 || rowH <= 0.f) return 0;
+  const float fidx = localY / rowH;
+  const std::size_t rel = fidx <= 0.f ? 0u : static_cast<std::size_t>(fidx);
+  return std::min(listFirst + rel, count - 1);
+}
+
+// Lista das cenas respeitando `sceneOrder` (migra projetos antigos colocando "Main" primeiro e o resto alfabetico).
+[[nodiscard]] inline std::vector<Row> Rows(std::vector<std::string> scenes, const std::vector<std::string>& sceneOrder,
+                                           std::string_view current) {
+  applySceneOrder(scenes, sceneOrder);
+  std::vector<Row> out;
+  out.reserve(scenes.size());
+  for (std::string& n : scenes) {
+    const bool isCurrent = n == current;
+    out.push_back(Row{std::move(n), isCurrent});
+  }
+  return out;
+}
+
 // Acoes sobre a cena selecionada. Abrir e apagar nunca valem para a cena atual (ela e salva antes de trocar, e nao
 // se apaga aberta). Renomear vale para qualquer selecionada: a atual e salva antes.
 struct Actions {
@@ -81,6 +138,7 @@ enum class NameMode : std::uint8_t { None, New, Rename, Delete };
 
 struct Model {
   std::vector<std::string> scenes;
+  std::vector<std::string> sceneOrder;
   std::string current;
   std::string selected;
   std::vector<std::string> assets;
