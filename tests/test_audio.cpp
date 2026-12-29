@@ -452,3 +452,67 @@ TEST(audio_069_runtime_settings_reverb_and_ambient_bus) {
   a.applySettings(s);
   CHECK(!a.settings().reverbEnabled && a.settings().dopplerFactor == 1.5f);
 }
+
+TEST(audio_mp3_offline_mix_non_zero) {
+  const fs::path samples = fs::path(TOOL_SAMPLES_DIR);
+  const fs::path pssData = samples.parent_path().parent_path() / "third_party" / "PrincipiaSound" / "tests" / "data";
+  const std::vector<fs::path> files = {
+      samples / "tom.mp3",
+      pssData / "cbr128.mp3",
+      pssData / "vbr2.mp3",
+      pssData / "mpeg2.mp3",
+      pssData / "mpeg25.mp3",
+  };
+  for (const fs::path& f : files) {
+    CHECK(fs::exists(f));
+    std::string err;
+    const AudioClipPtr clip = loadAudioClip(f, &err);
+    CHECK(clip != nullptr);
+    if (!clip) continue;
+    AudioSystem a;
+    pss::PlayParams p;
+    p.spatial = false;
+    const VoiceId v = a.play(clip, p);
+    CHECK(v);
+    CHECK(peak(frames(a, 2048)) > 1e-4f);
+  }
+}
+
+TEST(audio_mp3_spatial_distance_5m_vs_500m) {
+  std::string err;
+  const AudioClipPtr clip = loadAudioClip(fs::path(TOOL_SAMPLES_DIR) / "tom.mp3", &err);
+  CHECK(clip != nullptr);
+  if (!clip) return;
+  {
+    AudioSystem nearSys;
+    nearSys.setListener({});
+    CHECK(nearSys.play(clip, at(5.f, 1.f, 30.f)));
+    CHECK(peak(settled(nearSys)) > 1e-4f);
+  }
+  {
+    AudioSystem farSys;
+    farSys.setListener({});
+    CHECK(farSys.play(clip, at(500.f, 1.f, 30.f)));
+    CHECK(peak(settled(farSys)) < 1e-4f);
+  }
+}
+
+TEST(audio_missing_device_reports_w112_and_rewarns_on_drop) {
+  debug().reset();
+  {
+    AudioSystem a;
+    a.openDevice(std::make_unique<NoDevice>());
+    CHECK(waitFor([&] { a.update(); return a.output() == AudioSystem::Output::Missing; }));
+    CHECK(debug().hasCode("TOOL-W112"));
+  }
+  debug().reset();
+  {
+    AudioSystem a;
+    auto dev = std::make_unique<RecoveringDevice>();
+    auto* raw = dev.get();
+    a.openDevice(std::move(dev));
+    CHECK(waitFor([&] { a.update(); return a.output() == AudioSystem::Output::Ready && raw->periods > 2; }));
+    CHECK(waitFor([&] { a.update(); return raw->stage == 2 && a.output() == AudioSystem::Output::Ready; }));
+    CHECK(debug().hasCode("TOOL-W112"));
+  }
+}

@@ -44,10 +44,15 @@ bool Editor::openScene(const std::string& name, bool saveCurrent) {
   // Aplica antes de a cena ser montada. Arquivo inexistente = a cena segue com os proprios valores; erro = aviso e segue.
   {
     const std::string presetFile = config_preset::resolveForScene(project.root.string(), info.presetPath);
-    std::error_code pec;
-    if (fs::is_regular_file(presetFile, pec)) {
-      std::string perr;
-      if (!config_preset::load(presetFile, info, perr)) tool::logWarn("Scene config ignored: " + perr);
+    std::string ptext;
+    if (readTextFile(presetFile, ptext, 1u << 20)) {
+      const auto pj = tool::Json::parse(ptext);
+      if (pj && pj->isObject() && (!info.presetPath.empty() || pj->has("render") || pj->has("physics"))) {
+        std::string perr;
+        if (!config_preset::load(presetFile, info, perr)) tool::logWarn("Scene config ignored: " + perr);
+      } else if (!pj || !pj->isObject()) {
+        tool::logWarn("Scene config ignored: config file is not valid JSON");
+      }
     }
   }
   motionTeleport();

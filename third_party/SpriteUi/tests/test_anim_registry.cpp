@@ -33,7 +33,7 @@ int main() {
 
   // Nome inexistente nao crasheia
   AnimState missing;
-  assert(!reg.evaluate("DoesNotExist", 0.5f, 1.0f, Easing::EaseInOut, missing));
+  assert(!reg.evaluate("DoesNotExist", 0.5f, 1.0f, Easing::EaseInOutCubic, missing));
 
   // Animador customizado
   reg.registerCustom("BounceY", [](AnimState& out, float t, float s) { out.offsetY = -20.f * s * t; });

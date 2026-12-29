@@ -186,7 +186,8 @@ inline tool::Entity pickByRay(Editor& ed, const Ray& ray) {
     if (w.has<Inactive>(e) || w.has<MeshRenderer>(e)) return;
     const tool::Mat4 wm = ed.worldMat(e);
     const tool::Vec3 lo{0.f, 0.f, 0.f};
-    const tool::Vec3 hi{static_cast<float>(vc.dimX) * vc.voxelSize, static_cast<float>(vc.dimY) * vc.voxelSize, static_cast<float>(vc.dimZ) * vc.voxelSize};
+    const float side = vc.cell * static_cast<float>(kChunkSize);
+    const tool::Vec3 hi{side, side, side};
     const tool::Mat4 inv = inverseAffine(wm);
     auto pt = [&](tool::Vec3 v) { const tool::Vec4 q = inv.mul({v.x, v.y, v.z, 1.f}); return tool::Vec3{q.x, q.y, q.z}; };
     auto dir = [&](tool::Vec3 v) { const tool::Vec4 q = inv.mul({v.x, v.y, v.z, 0.f}); return tool::Vec3{q.x, q.y, q.z}; };

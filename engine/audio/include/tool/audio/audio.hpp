@@ -104,7 +104,8 @@ private:
   pss::Mixer mixer_;
   std::unique_ptr<pss::StreamWorker> worker_;   // so nasce com o primeiro som longo
   std::unique_ptr<pss::OutputDevice> device_;
-  bool tried_ = false, warned_ = false;
+  bool tried_ = false;
+  Output lastOutput_ = Output::Closed;
 };
 
 } // namespace tool

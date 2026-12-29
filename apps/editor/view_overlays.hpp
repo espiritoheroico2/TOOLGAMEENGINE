@@ -383,7 +383,7 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
       static const ToolEngine::SpriteUi::Animation::AnimRegistry kAnimReg;
       ToolEngine::SpriteUi::Animation::AnimState st;
       const float tNorm = ed.playing ? std::fmod(std::max(0.f, static_cast<float>(ed.time)), 1.f) : 0.5f;
-      if (kAnimReg.evaluate(it.animName, tNorm, 1.f, ToolEngine::SpriteUi::Animation::Easing::EaseInOut, st)) {
+      if (kAnimReg.evaluate(it.animName, tNorm, 1.f, ToolEngine::SpriteUi::Animation::Easing::EaseInOutCubic, st)) {
         const float cx = (a.x + b.x) * 0.5f + st.offsetX * k, cy = (a.y + b.y) * 0.5f + st.offsetY * k;
         const float hw = (b.x - a.x) * 0.5f * st.scaleX, hh = (b.y - a.y) * 0.5f * st.scaleY;
         a = {cx - hw, cy - hh}; b = {cx + hw, cy + hh};

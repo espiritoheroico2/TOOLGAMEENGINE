@@ -4,6 +4,7 @@ Registro mantido pela coordenação (o Seeker não edita seus próprios poderes)
 
 - **Poderes atuais do Seeker:** Nível **3** (Auditar, atualizar teia/quadro/biblioteca e corrigir código liberado pós-Juiz).
 - **Metodologia de busca reforçada (2026-12-28, Relatório `968dc0f`):** (1) cruzamento de telemetria/benchmarks (`avg` vs `p99` e delta de RAM entre APIs), (2) fronteira `apps/editor/` vs `engine/` contra as 140 Leis, (3) detector de *code rot* (módulos desconectados do runtime), (4) lacuna headless (`SDL_VIDEODRIVER=dummy`) vs hardware/janela real, e (5) paridade CPU↔GPU + registro obrigatório no `BUGCOUT.md`.
+- **REGRA INEGOCIÁVEL DE REGISTRO NO `BUGCOUT.md` (2026-12-29):** todo bug real descoberto pelo Seeker **DEVE** ser escrito imediatamente como nova linha na seção `## 4. Abertos e corrigidos em parte` de `docs/referencia/BUGCOUT.md` (próximo número `BUG-XXX` livre) e contabilizado com `python tools/docs/bugcout.py`. Bug apenas citado em relatório `docs/seeker/*.md` sem linha no `BUGCOUT.md` é irregularidade de registro.
 
 ## Lotes executados
 

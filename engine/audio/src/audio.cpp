@@ -156,10 +156,14 @@ void AudioSystem::setBusVolume(BusId bus, f32 volume) { mixer_.setBusGain(bus, f
 
 void AudioSystem::update() {
   mixer_.update();
-  if (warned_ || output() != Output::Missing) return;
-  warned_ = true;
-  logWarn("No audio output device available (" + (device_ ? device_->lastError() : std::string("not built for this system")) +
-          "). Sound starts by itself when a device appears.");
+  const Output cur = output();
+  if (cur == Output::Missing && lastOutput_ != Output::Missing) {
+    debug().report("TOOL-W112", Severity::Warning,
+                   "No audio output device available (" +
+                       (device_ ? device_->lastError() : std::string("not built for this system")) +
+                       "). Sound starts by itself when a device appears.");
+  }
+  lastOutput_ = cur;
 }
 
 } // namespace tool

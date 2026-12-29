@@ -128,13 +128,32 @@ public:
     return native_script_detail::compileCppToDll(source, dll, line, msg);
   }
 
+  struct BgResult {
+    bool ok = false;
+    int errLine = 0;
+    std::string errMsg;
+    std::uint64_t srcHash = 0;
+    std::filesystem::path dllPath;
+  };
+  struct CompiledEntry {
+    bool ok = false;
+    int errLine = 0;
+    std::string errMsg;
+    std::filesystem::path dllPath;
+  };
+
   ScriptHost() = default;
   ScriptHost(const ScriptHost&) = delete;
   ScriptHost& operator=(const ScriptHost&) = delete;
   // Sem stopScripts antes, o dono pode ja ter destruido o que as funcoes ligadas capturam.
-  ~ScriptHost() { lookup = nullptr; exists = nullptr; readLoose = nullptr; readSprite = nullptr; readVehicle = nullptr; close(); }
+  ~ScriptHost() {
+    lookup = nullptr; exists = nullptr; readLoose = nullptr; readSprite = nullptr; readVehicle = nullptr;
+    waitBackgroundBuilds();
+    close();
+  }
 
   void open(const std::vector<Entry>& list) {
+    flushReadyBackgroundBuild();   // colhe build assincrono ja pronto antes de compilar para o Play
     close();
     open_ = true;
     now_ = 0.0;   // cada Play comeca com timeNow zerado antes mesmo do primeiro tickScripts
@@ -142,9 +161,19 @@ public:
     warned_.clear();
     found.clear();
     spawnSeq = 0;
-    std::vector<std::string> sources;   // os novos compilam juntos; add() depois so os encontra prontos
-    for (const Entry& en : list) if (en.enabled && !en.source.empty()) sources.push_back(en.source);
+    std::vector<std::string> sources;   // so os ainda nao cacheados nem em compilacao em background entram no lote
+    for (const Entry& en : list) {
+      if (!en.enabled || en.source.empty()) continue;
+      const std::uint64_t srcHash = native_script_detail::scriptSourceHash(en.source);
+      if (hasValidCompiledCache(srcHash)) continue;
+      if (bgBusy_ && bgFut_.valid() && bgSrcHash_ == srcHash) continue;
+      sources.push_back(en.source);
+    }
     native_script_detail::compileMany(std::move(sources));
+    for (const Entry& en : list) {
+      if (!en.enabled || en.source.empty()) continue;
+      awaitMatchingBackgroundBuild(native_script_detail::scriptSourceHash(en.source));
+    }
     for (const Entry& en : list) add(en);
   }
 
@@ -167,7 +196,7 @@ public:
     }
     std::filesystem::path dllPath;
     int errLine = 0; std::string errMsg;
-    if (!native_script_detail::compileCppToDll(en.source, dllPath, errLine, errMsg)) {
+    if (!resolveCompiledDll(en.source, dllPath, errLine, errMsg)) {
       in->failed = true; in->errLine = errLine; in->error = errMsg;
       error(in.get(), "TOOL-C001", errMsg, errLine);
       insts_.push_back(std::move(in));
@@ -341,35 +370,31 @@ public:
 #endif
   }
 
-  // Compilacao em background ao salvar um .tool.cpp no painel Coding (nao trava o editor; fila de 1 slot para Ctrl+S seguidos).
+  // Compilacao em background ao salvar/checar um .tool.cpp no painel Coding (nao trava o editor; fila de 1 slot para Ctrl+S seguidos).
   bool requestBackgroundBuild(const std::string& source, const std::string& name) {
+    const std::uint64_t srcHash = native_script_detail::scriptSourceHash(source);
     if (bgBusy_) {
+      if (!bgHasPending_ && bgSrcHash_ == srcHash) return true;   // ja esta compilando exatamente este codigo
       bgHasPending_ = true;
       bgPendingSource_ = source;
       bgPendingName_ = name;
       return true;
     }
-    launchBackgroundBuild(source, name);
+    if (hasValidCompiledCache(srcHash)) return false;   // ja compilado e em cache: evita disparar cl.exe de novo
+    launchBackgroundBuild(source, name, srcHash);
     return true;
   }
+  bool backgroundBuildBusy() const { return bgBusy_; }
   int pollBackgroundBuild(std::string* msgOut = nullptr) {
     if (!bgBusy_ || !bgFut_.valid()) return 0;
     if (bgFut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return 0;
-    bgBusy_ = false;
-    const std::string finishedName = bgName_;
-    const BgResult r = bgFut_.get();
-    if (bgHasPending_) {
-      bgHasPending_ = false;
-      std::string nextSrc = std::move(bgPendingSource_);
-      std::string nextName = std::move(bgPendingName_);
-      launchBackgroundBuild(nextSrc, nextName);
+    return finishBackgroundBuild(msgOut);
+  }
+  // Recolhe sem bloquear qualquer compilacao em background que ja tenha terminado (ex.: antes de startPlay).
+  void flushReadyBackgroundBuild() {
+    if (bgBusy_ && bgFut_.valid() && bgFut_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+      (void)finishBackgroundBuild(nullptr);
     }
-    if (r.ok) {
-      if (msgOut) *msgOut = "C++ script compiled OK: " + finishedName + " (ready for hot-reload)";
-      return 1;
-    }
-    if (msgOut) *msgOut = "C++ compile error [" + finishedName + "]: " + r.errMsg;
-    return -1;
   }
 
   std::vector<Cmd> cmds;
@@ -441,8 +466,6 @@ private:
   std::future<void> warm_;
   std::string spriteClip_;   // texto devolvido por spriteClip
   std::string tagged_;       // texto devolvido por findByTag
-
-  struct BgResult { bool ok = false; int errLine = 0; std::string errMsg; };
 
   static void cbLogInfo(void* h, const char* m) { if (m) tool::logInfo(std::string("[C++ Script] ") + m); (void)h; }
   static void cbLogWarn(void* h, const char* m) { if (auto* in = static_cast<Inst*>(h); in && in->host && m) in->host->warn(in, "TOOL-C010", m); }
@@ -687,13 +710,78 @@ private:
     in.ctx.touchState = &cbTouchState;
   }
 
-  void launchBackgroundBuild(const std::string& source, const std::string& name) {
+  bool hasValidCompiledCache(std::uint64_t srcHash) const {
+    const auto it = compiledCache_.find(srcHash);
+    if (it == compiledCache_.end() || !it->second.ok || it->second.dllPath.empty()) return false;
+    std::error_code ec;
+    return std::filesystem::exists(it->second.dllPath, ec) && std::filesystem::file_size(it->second.dllPath, ec) > 0;
+  }
+
+  void storeCompiledResult(const BgResult& r) {
+    if (r.srcHash == 0) return;
+    compiledCache_[r.srcHash] = CompiledEntry{r.ok, r.errLine, r.errMsg, r.dllPath};
+  }
+
+  int finishBackgroundBuild(std::string* msgOut) {
+    bgBusy_ = false;
+    const std::string finishedName = bgName_;
+    const BgResult r = bgFut_.get();
+    bgSrcHash_ = 0;
+    storeCompiledResult(r);
+    if (bgHasPending_) {
+      bgHasPending_ = false;
+      std::string nextSrc = std::move(bgPendingSource_);
+      std::string nextName = std::move(bgPendingName_);
+      const std::uint64_t nextHash = native_script_detail::scriptSourceHash(nextSrc);
+      if (!hasValidCompiledCache(nextHash)) launchBackgroundBuild(nextSrc, nextName, nextHash);
+    }
+    if (r.ok) {
+      if (msgOut) *msgOut = "C++ script compiled OK: " + finishedName + " (ready for hot-reload)";
+      return 1;
+    }
+    if (msgOut) *msgOut = "C++ compile error [" + finishedName + "]: " + r.errMsg;
+    return -1;
+  }
+
+  void awaitMatchingBackgroundBuild(std::uint64_t srcHash) {
+    while (bgBusy_ && bgFut_.valid() && bgSrcHash_ == srcHash) {
+      bgFut_.wait();
+      (void)finishBackgroundBuild(nullptr);
+    }
+  }
+
+  void waitBackgroundBuilds() {
+    bgHasPending_ = false;
+    if (bgBusy_ && bgFut_.valid()) {
+      bgFut_.wait();
+      bgBusy_ = false;
+      (void)bgFut_.get();
+    }
+    if (warm_.valid()) warm_.wait();
+  }
+
+  bool resolveCompiledDll(const std::string& source, std::filesystem::path& dllOut, int& errLine, std::string& errMsg) {
+    const std::uint64_t srcHash = native_script_detail::scriptSourceHash(source);
+    awaitMatchingBackgroundBuild(srcHash);
+    if (hasValidCompiledCache(srcHash)) {
+      dllOut = compiledCache_[srcHash].dllPath;
+      errLine = 0;
+      errMsg.clear();
+      return true;
+    }
+    const bool ok = native_script_detail::compileCppToDll(source, dllOut, errLine, errMsg);
+    compiledCache_[srcHash] = CompiledEntry{ok, errLine, errMsg, dllOut};
+    return ok;
+  }
+
+  void launchBackgroundBuild(const std::string& source, const std::string& name, std::uint64_t srcHash) {
     bgBusy_ = true;
     bgName_ = name;
-    bgFut_ = std::async(std::launch::async, [source, name]() -> BgResult {
+    bgSrcHash_ = srcHash;
+    bgFut_ = std::async(std::launch::async, [source, srcHash]() -> BgResult {
       BgResult r;
-      std::filesystem::path dll;
-      r.ok = native_script_detail::compileCppToDll(source, dll, r.errLine, r.errMsg);
+      r.srcHash = srcHash;
+      r.ok = native_script_detail::compileCppToDll(source, r.dllPath, r.errLine, r.errMsg);
       return r;
     });
   }
@@ -701,10 +789,12 @@ private:
   bool open_ = false;
   std::vector<std::unique_ptr<Inst>> insts_;
   std::unordered_map<std::uint64_t, std::shared_ptr<DllModule>> dllCache_;
+  std::unordered_map<std::uint64_t, CompiledEntry> compiledCache_;
   std::set<std::string> warned_;
   uint64_t dllLoadSeq_ = 0;
   bool bgBusy_ = false;
   bool bgHasPending_ = false;
+  std::uint64_t bgSrcHash_ = 0;
   std::string bgName_, bgPendingName_, bgPendingSource_;
   std::future<BgResult> bgFut_;
 };

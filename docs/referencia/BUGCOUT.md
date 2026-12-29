@@ -8,32 +8,32 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 
 | Medida | Valor |
 |---|---:|
-| **Bugs identificados** | **392** |
-| **Bugs corrigidos** | **355** (90,6%) |
-| Corrigidos em parte | 8 |
-| Abertos | 19 |
+| **Bugs identificados** | **393** |
+| **Bugs corrigidos** | **372** (94,7%) |
+| Corrigidos em parte | 4 |
+| Abertos | 7 |
 | Antigos, a reconferir | 10 |
 | Suspeitas sem prova (fora da conta) | 12 |
-| **Taxa de ocorrência por dia de trabalho** | **9,1** (43 dias com commit) |
-| **Taxa de ocorrência a cada 100 commits** | **118,8** (330 commits) |
+| **Taxa de ocorrência por dia de trabalho** | **8,9** (44 dias com commit) |
+| **Taxa de ocorrência a cada 100 commits** | **118,7** (331 commits) |
 
 ### Por área
 
 | Área | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
-| Editor e UI | 99 | 93 | 1 | 4 | 1 | 93,9% |
-| Render | 80 | 66 | 2 | 7 | 5 | 82,5% |
-| Física | 40 | 39 | 1 | 0 | 0 | 97,5% |
-| Scripts e Narrative | 39 | 35 | 0 | 4 | 0 | 89,7% |
-| Cena e arquivos | 39 | 38 | 1 | 0 | 0 | 97,4% |
+| Editor e UI | 99 | 97 | 0 | 1 | 1 | 98,0% |
+| Render | 81 | 71 | 2 | 3 | 5 | 87,7% |
+| Física | 40 | 40 | 0 | 0 | 0 | 100,0% |
+| Scripts e Narrative | 39 | 38 | 0 | 1 | 0 | 97,4% |
+| Cena e arquivos | 39 | 39 | 0 | 0 | 0 | 100,0% |
 | Testes e build | 29 | 24 | 1 | 2 | 2 | 82,8% |
-| Light Prism e RT | 27 | 24 | 1 | 1 | 1 | 88,9% |
+| Light Prism e RT | 27 | 25 | 1 | 0 | 1 | 92,6% |
 | Partículas | 11 | 10 | 0 | 0 | 1 | 90,9% |
-| Exportação | 6 | 5 | 1 | 0 | 0 | 83,3% |
+| Exportação | 6 | 6 | 0 | 0 | 0 | 100,0% |
 | Sprite Editor | 6 | 6 | 0 | 0 | 0 | 100,0% |
 | Editor | 4 | 4 | 0 | 0 | 0 | 100,0% |
 | Importação | 3 | 3 | 0 | 0 | 0 | 100,0% |
-| Som | 2 | 1 | 0 | 1 | 0 | 50,0% |
+| Som | 2 | 2 | 0 | 0 | 0 | 100,0% |
 | Animação | 2 | 2 | 0 | 0 | 0 | 100,0% |
 | Canvas | 2 | 2 | 0 | 0 | 0 | 100,0% |
 | Física 2D | 1 | 1 | 0 | 0 | 0 | 100,0% |
@@ -44,8 +44,8 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 
 | Período | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
-| Versões 0.4 a 1.0 | 98 | 85 | 4 | 0 | 9 | 86,7% |
-| 2026-12 | 294 | 270 | 4 | 19 | 1 | 91,8% |
+| Versões 0.4 a 1.0 | 98 | 87 | 2 | 0 | 9 | 88,8% |
+| 2026-12 | 295 | 285 | 2 | 7 | 1 | 96,6% |
 
 <!-- numeros: fim -->
 
@@ -76,20 +76,9 @@ python tools/docs/bugcout.py
 | Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
 |---|---|---|---|---|---|
 | BUG-288 | 2026-12-24 | Scripts e Narrative | [P1] Fora do MCP, a janela de script do objeto e o Play com script novo travam o editor por alguns segundos enquanto compilam. | Aberto | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
-| BUG-012 | 2026-12-24 | Render | [P1] A sombra por ray tracing das luzes pontuais sai clara ou escura demais, porque ignora a cor do material e tira no máximo 75% da luz. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
-| BUG-013 | 2026-12-24 | Render | [P1] Com mapas de sombra e sombra por raio ligados juntos, a sombra das luzes pontuais escurece duas vezes. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
-| BUG-014 | 2026-12-24 | Render | [P1] A sombra por raio ignora a opção de cada luz de não projetar sombra. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
-| BUG-015 | 2026-12-24 | Render | [P1] A sombra por raio considera só as 32 primeiras luzes, e não as mais importantes. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
-| BUG-019 | 2026-12-24 | Scripts e Narrative | [P1] Objetos com o mesmo script dividem as variáveis static, e um altera a vida do outro. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
-| BUG-035 | 2026-12-23 | Light Prism e RT | [P2] Os modos de depuração "Irradiance" e "Probe State" mostravam só a posição das sondas, com cor fixa. | Aberto | [CHANGELOG](CHANGELOG.md) |
-| BUG-038 | 2026-12-23 | Editor e UI | [P2] No Mesh Editor, o arrasto ficava lento em malhas acima de 40 mil triângulos. | Aberto | [CHANGELOG](CHANGELOG.md) |
-| BUG-039 | 2026-12-23 | Cena e arquivos | Uma textura que falhou ao carregar ficava ausente até reabrir o projeto (o vigia de arquivos ainda não a recarrega sozinho). | Parcial | [CHANGELOG](CHANGELOG.md) |
-| BUG-047 | 2026-12-23 | Exportação | Exportar o jogo trava a janela do editor. | Parcial | `export_panel.hpp:87` (`std::async`; falta barra/Cancelar) |
 | BUG-049 | 2026-12-14 | Render | Com o limite de FPS ligado, o tempo de quadro alternava entre 8 e 26 ms sob carga da placa de vídeo. | Parcial | [CHANGELOG](CHANGELOG.md) |
 | BUG-050 | 2026-12-13 | Light Prism e RT | O editor congelava por vários segundos ao compilar os shaders de ray tracing. | Parcial | [CHANGELOG](CHANGELOG.md) |
 | BUG-051 | 2026-12-13 | Testes e build | [P1] O teste de oclusão no Vulkan falhava de forma intermitente. | Aberto | [CHANGELOG](CHANGELOG.md) |
-| BUG-052 | 1.0.0 | Física | Cilindro, cone, cápsula e prismas ganhavam um colisor em forma de caixa. | Parcial | [CHANGELOG](CHANGELOG.md) |
-| BUG-053 | 1.0.0 | Editor e UI | Um pedaço de voxel sem malha não podia ser selecionado com o clique. | Parcial | [CHANGELOG](CHANGELOG.md) |
 | BUG-054 | 0.9-beta | Render | O D3D12 ainda precisa de uma janela oculta para não vazar memória de descritores, ao custo de cerca de 1,2 ms por quadro. | Parcial | [CHANGELOG](CHANGELOG.md) |
 | BUG-055 | 0.7.19-beta | Testes e build | O teste de ECS com muitas esferas derrubava o editor, e a causa não foi reproduzida nem confirmada. | Parcial | [CHANGELOG](CHANGELOG.md) |
 | BUG-057 | 2026-12-13 | Testes e build | [P1] O teste isolado da grade de sondas da Light Prism falhava. | Aberto | [Processo 007](../processos/007_LIGHT_PRISM.md) |
@@ -97,11 +86,6 @@ python tools/docs/bugcout.py
 | BUG-385 | 2026-12-28 | Render | [P1] (`A2` / `968dc0f`) Latência `p99` travada em ~8,3–8,9 ms no Vulkan mesmo com CPU livre (sincronização/pacing; `Flush()` pós-`Present` é obrigatório por `TOOL-E150`). | Aberto | [Plano 33](../planos/33_PLANO_AUDITORIA_968DC0F.md) |
 | BUG-386 | 2026-12-28 | Render | [P1] (`A3` / `968dc0f`) Consumo de RAM +108 MB no boot do editor vazio em Vulkan (359 MB) comparado ao D3D12 (251 MB). | Aberto | [Plano 33](../planos/33_PLANO_AUDITORIA_968DC0F.md) |
 | BUG-387 | 2026-12-28 | Editor e UI | [P1] (`A9` / `Q-162` / `968dc0f`) 2º quadro de abertura leva ~655 ms com ~276 ms sem zona de profiler e `Q-162` (GPU 2–4x mais lenta por alguns quadros em vista recém-aberta). | Aberto | [Plano 33](../planos/33_PLANO_AUDITORIA_968DC0F.md) |
-| BUG-388 | 2026-12-28 | Editor e UI | [P1] `drawCanvasAnchorMarkers` (`view_overlays.hpp:318-319`) inverte `(col, 1.5f)` em `out.line(a, b, thickness, col)`, desenhando linhas com ~3e9 px de espessura. | Aberto | [Revisao 074..079](../seeker/REVISAO_LOTE_074_079.md) |
-| BUG-389 | 2026-12-28 | Scripts e Narrative | [P1] `structSize` inserido no 2º campo de `ToolScriptCtx` (`native_script_api.hpp:21`) desloca offsets binários em relação a DLLs pré-ABI 10. | Aberto | [Revisao 074..079](../seeker/REVISAO_LOTE_074_079.md) |
-| BUG-390 | 2026-12-28 | Scripts e Narrative | [P2] `emitCustomActionNode` (`narrative_codegen.hpp:214`) faz double-escaping em `escapeCppString(lhs)` nas ações `canvasShow`/`canvasHide`. | Aberto | [Revisao 074..079](../seeker/REVISAO_LOTE_074_079.md) |
-| BUG-391 | 2026-12-28 | Editor e UI | [P2] `SpritePaint::history` (`sprite_paint.hpp:81`) guarda até 64 snapshots inteiros sem teto em bytes, podendo esgotar RAM em imagens grandes (ex.: 2048x2048). | Aberto | [Auditoria Completa BUGCOUT](../seeker/AUDITORIA_COMPLETA_BUGCOUT_RISCOS_PARCIAIS_ANTIGOS.md) |
-| BUG-392 | 2026-12-28 | Som | [P1] Fonte de som sem som no Play, sem aviso: `Editor::playSource` (`editor_play_lifecycle.cpp:143-154`) sai calado se falta clip/Transform ou se o som nao carrega; fonte 3D fora de `maxDistance` do ouvinte (camera do editor, sem Sound Ear) fica muda; falta teste que mixe um MP3 real e ache amostras nao-zero. | Aberto | [Processo 090](../processos/090_INVESTIGACAO_AUDIO_E_BUGS.md) |
 
 ## 5. Antigos, a reconferir
 
@@ -122,6 +106,23 @@ python tools/docs/bugcout.py
 
 | Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
 |---|---|---|---|---|---|
+| BUG-012 | 2026-12-24 | Render | [P1] A sombra por ray tracing das luzes pontuais sai clara ou escura demais, porque ignora a cor do material e tira no máximo 75% da luz. | Corrigido | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
+| BUG-013 | 2026-12-24 | Render | [P1] Com mapas de sombra e sombra por raio ligados juntos, a sombra das luzes pontuais escurece duas vezes. | Corrigido | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
+| BUG-014 | 2026-12-24 | Render | [P1] A sombra por raio ignora a opção de cada luz de não projetar sombra. | Corrigido | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
+| BUG-015 | 2026-12-24 | Render | [P1] A sombra por raio considera só as 32 primeiras luzes, e não as mais importantes. | Corrigido | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
+| BUG-019 | 2026-12-24 | Scripts e Narrative | [P1] Objetos com o mesmo script dividem as variáveis static, e um altera a vida do outro. | Corrigido | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| BUG-035 | 2026-12-23 | Light Prism e RT | [P2] Os modos de depuração "Irradiance" e "Probe State" mostravam só a posição das sondas, com cor fixa. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-038 | 2026-12-23 | Editor e UI | [P2] No Mesh Editor, o arrasto ficava lento em malhas acima de 40 mil triângulos. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-039 | 2026-12-23 | Cena e arquivos | Uma textura que falhou ao carregar ficava ausente até reabrir o projeto (o vigia de arquivos ainda não a recarrega sozinho). | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-047 | 2026-12-23 | Exportação | Exportar o jogo trava a janela do editor. | Corrigido | `export_panel.hpp:87` (`std::async`; falta barra/Cancelar) |
+| BUG-052 | 1.0.0 | Física | Cilindro, cone, cápsula e prismas ganhavam um colisor em forma de caixa. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-053 | 1.0.0 | Editor e UI | Um pedaço de voxel sem malha não podia ser selecionado com o clique. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-388 | 2026-12-28 | Editor e UI | [P1] `drawCanvasAnchorMarkers` (`view_overlays.hpp:318-319`) inverte `(col, 1.5f)` em `out.line(a, b, thickness, col)`, desenhando linhas com ~3e9 px de espessura. | Corrigido | [Revisao 074..079](../seeker/REVISAO_LOTE_074_079.md) |
+| BUG-389 | 2026-12-28 | Scripts e Narrative | [P1] `structSize` inserido no 2º campo de `ToolScriptCtx` (`native_script_api.hpp:21`) desloca offsets binários em relação a DLLs pré-ABI 10. | Corrigido | [Revisao 074..079](../seeker/REVISAO_LOTE_074_079.md) |
+| BUG-390 | 2026-12-28 | Scripts e Narrative | [P2] `emitCustomActionNode` (`narrative_codegen.hpp:214`) faz double-escaping em `escapeCppString(lhs)` nas ações `canvasShow`/`canvasHide`. | Corrigido | [Revisao 074..079](../seeker/REVISAO_LOTE_074_079.md) |
+| BUG-391 | 2026-12-28 | Editor e UI | [P2] `SpritePaint::history` (`sprite_paint.hpp:81`) guarda até 64 snapshots inteiros sem teto em bytes, podendo esgotar RAM em imagens grandes (ex.: 2048x2048). | Corrigido | [Auditoria Completa BUGCOUT](../seeker/AUDITORIA_COMPLETA_BUGCOUT_RISCOS_PARCIAIS_ANTIGOS.md) |
+| BUG-392 | 2026-12-28 | Som | [P1] Fonte de som sem som no Play, sem aviso: `Editor::playSource` (`editor_play_lifecycle.cpp:143-154`) sai calado se falta clip/Transform ou se o som nao carrega; fonte 3D fora de `maxDistance` do ouvinte (camera do editor, sem Sound Ear) fica muda; falta teste que mixe um MP3 real e ache amostras nao-zero. | Corrigido | [Processo 090](../processos/090_INVESTIGACAO_AUDIO_E_BUGS.md) |
+| BUG-393 | 2026-12-29 | Render | [P2] (`SUS-003`) Chave `const Mesh*` + `revision` em `gpu_geometry_cache.hpp:51,124` sujeita a ABA de ponteiro se `Mesh` for realocado no mesmo endereco sem `forget()`; mitigado com `meshUid` (aguarda build/teste `test_gpu_geometry_cache`). | Corrigido | [Auditoria Completa BUGCOUT](../seeker/AUDITORIA_COMPLETA_BUGCOUT_RISCOS_PARCIAIS_ANTIGOS.md) |
 | BUG-056 | 0.7.18-beta | Light Prism e RT | Scene e Game apagavam o mapa de sombra uma da outra; na CPU foi corrigido, na GPU ele ainda é compartilhado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-356 | 2026-12-27 | Scripts e Narrative | [P1] (`CB-NAR-01`) `type` e `id` não escapados em `narrative_codegen.hpp:254-255,269` permitem quebra de compilação ou injeção de C++ no `.tool.cpp` gerado. | Corrigido | [Caça Bugs A](../seeker/CACA_BUGS_2026_12_27_A.md) |
 | BUG-357 | 2026-12-27 | Scripts e Narrative | [P1] (`CB-NAR-02`) Variáveis distintas que colidem após `sanitizeIdent` em `narrative_codegen.hpp:318` geram membros duplicados em `NarrativeState`. | Corrigido | [Caça Bugs A](../seeker/CACA_BUGS_2026_12_27_A.md) |

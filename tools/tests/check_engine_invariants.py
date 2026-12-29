@@ -20,6 +20,11 @@ BAD_CMAKE_RX = re.compile(r'\bCMAKE_MSVC_RUNTIME_LIBRARY\b|/std:c\+\+latest', re
 MD_LINK_RX = re.compile(r'\[[^\]]+\]\(([^)]+)\)')
 FRESNEL_POW_RX = re.compile(r'\bpow\s*\(\s*1(?:\.0+f?|\.f)?\s*-\s*')
 BUGCOUT_ROW_RX = re.compile(r'^\| (BUG-\d+) \|', re.M)
+HLSL_FN_RX = re.compile(
+    r'^[ \t]*(?:\[[^\]\n]*\]\s*)*(?:static\s+|inline\s+)*[\w]+\s+(\w+)\s*\(([^;{}]*)\)\s*(?::\s*\w+\s*)?\{',
+    re.M,
+)
+HLSL_OUT_PARAM_RX = re.compile(r'\bout\s+(?:const\s+)?\w+\s+(\w+)\s*(?:\[[^\]]*\])?')
 
 
 def _read(path: Path) -> str:

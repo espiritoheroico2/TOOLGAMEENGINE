@@ -80,7 +80,7 @@ template <class Clone, class Check> void duplicateKeepsEverySavedComponent(Clone
   // O que o arquivo grava dos dois e igual, fora o que a copia muda de proposito.
   for (const tool::Entity x : {e, c}) {
     w.get<CameraComp>(x)->soundEar = false;
-    w.remove<EntityManagerTag>(x); w.remove<SceneLayers>(x); w.removeTag(x, main);
+    w.remove<EntityManagerTag>(x); w.remove<NarrativeManagerComp>(x); w.remove<SceneLayers>(x); w.removeTag(x, main);
   }
   check(saveEntity(sc, e).dump() == saveEntity(sc, c).dump(), "the copy saves the same text as the original");
 }

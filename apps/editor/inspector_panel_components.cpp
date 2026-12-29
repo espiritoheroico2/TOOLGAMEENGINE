@@ -1133,7 +1133,7 @@ void InspectorPanel::audio() {
     checkField(T("3D sound (needs a Sound Ear)"), &a.spatial);
     if (a.spatial) {
         slider(T("Min distance"), &a.minDistance, {0.1f, 100.f});
-        slider(T("Max distance"), &a.maxDistance, {1.f, 1000.f});
+        slider(T("Max distance (m, silent beyond Sound Ear)"), &a.maxDistance, {1.f, 1000.f});
     }
     button(ctrlX_, T("Preview"), [this, &a] {
         if (a.clip[0]) hooks_.previewSound(a.clip);

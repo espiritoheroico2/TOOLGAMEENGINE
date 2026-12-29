@@ -64,18 +64,18 @@ Linhas contadas em 24/12, só de C++ e shaders, sem testes nem autoteste no caso
 | P0 Bugs `011`/`040` + `DdgiPass` lazy + `BvhVerts` `t6` | [071](../finalizados/071_P0_BUGS_011_040.md) | **APROVADO e VALIDADO** (28/12; arquivado em `docs/finalizados/`): 202/202 `ctest` verdes |
 | Triagem zerar `BUGCOUT` (Lotes 1–5) | [072](072_TRIAGEM_ZERAR_BUGCOUT.md) | Lote 2 (`BUG-056`, `060`, `067`) **validado e baixado**; Lotes 1/3/4/5 em execução |
 | Blocos A–D (Vulkan, RAM, Samplers) | [073](../finalizados/073_BLOCOS_AD_VULKAN_RAM_SAMPLERS.md) | **VALIDADO** (28/12; arquivado em `docs/finalizados/`) |
-| Onda 3 (`BUGCOUT` Lotes 3/4 + Quick Wins `A13`/`C3`/`E1`) | [074](074_ONDA3_BUGCOUT_E_AUDITORIA.md) | **Executado (28/12)** — em validação final de build/ctest |
-| Quick Wins Vulkan (`fxaa`, `sunvis_copy`, `PresentTimes::postFlush`) | [075](075_QUICK_WINS_VULKAN_E_SAMPLERS.md) | **Executado (28/12)** — em validação final de build/ctest |
-| Lotes 1 (RT pontual) e 5 (higiene/reconferência) | [076](076_LOTES_1_E_5_BUGCOUT.md) | **Executado (28/12)** — em validação final de build/ctest |
-| `PN-04`, `PN-09`, `PN-11` (Canvas / UI pequenos) | [077](077_PN_UI_CANVAS_PEQUENOS.md) | **Executado (28/12)** — `BUG-388`/`390` corrigidos; em validação final de build/ctest |
-| `ShadowAtlasAdapter`, `emCanBatchDeferred`, `World::saturationCount` | [078](078_SHADOW_ATLAS_EM_BATCH_E_WORLD_TELEMETRIA.md) | **Executado (28/12)** — em validação final de build/ctest |
-| `glTF` Skins, Animações e `metallicRoughnessTex`/`occlusionTex` | [079](079_GLTF_SKINS_ANIM_E_TEXTURAS_ORM.md) | **Executado (28/12)** — em validação final de build/ctest |
-| `PN-03` (nome/ícone `.exe`) + `PN-07` (Splash MALUS) | [080](080_PN_SPLASH_ICONE_E_EXPORT_NOME.md) | **Executado (28/12)** — auditado APTO; em validação final de build/ctest |
-| `PN-08` (ordem Scenes DnD) + `PN-10` (9 âncoras Canvas) | [081](081_PN_SCENES_ORDEM_E_ANCORAS_CANVAS.md) | **Executado (28/12)** — guarda `sceneOrder.front()` aplicada; em validação final de build/ctest |
-| `fluid_mechanics`, `input_map` e proteção inicial `Entity Manager` | [082](082_EXTRACOES_CORE_E_ENTITY_MANAGER.md) | **Executado (28/12)** — em validação final de build/ctest |
-| `ConfigSplit`, `Entity Manager` completo e `ProjectilePool` (`PN-15`, `PN-18`) | [083](083_PN_CONFIG_SPLIT_EM_E_PROJECTILE_POOL.md) | **Executado (28/12)** — em validação final de build/ctest |
-| `PN-13` (Effect Box) + `PN-17` (animações SpriteUI) | [084](084_PN_EFFECT_BOX_E_SPRITEUI_ANIM.md) | **Executado (28/12)** — auditado APTO; em validação final de build/ctest |
-| Etapa 1: `PN-16`, `PN-19`, `PN-20` (Config Canvas / Shader GPU / Narrative Mgr) | [085](085_PN_CONFIG_CANVAS_SHADER_GPU_NARRATIVE_MGR.md) | **Executado (28/12)** — auditado APTO; em validação final de build/ctest |
+| Onda 3 (`BUGCOUT` Lotes 3/4 + Quick Wins `A13`/`C3`/`E1`) | [074](074_ONDA3_BUGCOUT_E_AUDITORIA.md) | **Concluído e validado (29/12, C++23 Release, 205/205 ctest)** |
+| Quick Wins Vulkan (`fxaa`, `sunvis_copy`, `PresentTimes::postFlush`) | [075](075_SAMPLERS_TMU_E_VULKAN_P99.md) | **Concluído e validado (29/12, C++23 Release, 205/205 ctest)** |
+| Lotes 1 (RT pontual) e 5 (higiene/reconferência) | [076](076_LOTES_1_E_5_BUGCOUT.md) | **Concluído e validado (29/12, C++23 Release, 205/205 ctest)** |
+| `PN-04`, `PN-09`, `PN-11` (Canvas / UI pequenos) | [077](077_PN_UI_CANVAS_PEQUENOS.md) | **Concluído e validado (29/12, C++23 Release, 205/205 ctest)** — `BUG-388`/`390` corrigidos |
+| `ShadowAtlasAdapter`, `emCanBatchDeferred`, `World::saturationCount` | [078](078_CODE_ROT_E_DIRTY_TRACKING.md) | **Concluído e validado (29/12, C++23 Release, 205/205 ctest)** |
+| `glTF` Skins, Animações e `metallicRoughnessTex`/`occlusionTex` | [079](079_GLTF_SKINS_ANIMS_ETAPA1.md) | **Concluído e validado (29/12, C++23 Release, 205/205 ctest)** |
+| `PN-03` (nome/ícone `.exe`) + `PN-07` (Splash MALUS) | [080](080_PN_SPLASH_ICONE_E_EXPORT_NOME.md) | **Concluído e validado (29/12, C++23 Release, 205/205 ctest)** |
+| `PN-08` (ordem Scenes DnD) + `PN-10` (9 âncoras Canvas) | [081](081_PN_SCENES_ORDEM_E_ANCORAS_CANVAS.md) | **Concluído e validado (29/12, C++23 Release, 205/205 ctest)** — guarda `sceneOrder.front()` aplicada |
+| `fluid_mechanics`, `input_map` e proteção inicial `Entity Manager` | [082](082_AUDITORIA_B1_FRONTEIRA_RUNTIME_ETAPA1.md) | **Concluído e validado (29/12, C++23 Release, 205/205 ctest)** |
+| `ConfigSplit`, `Entity Manager` completo e `ProjectilePool` (`PN-15`, `PN-18`) | [083](083_PN_ENTITY_MANAGER_PERFIS_E_PROJECTILE.md) | **Concluído e validado (29/12, C++23 Release, 205/205 ctest)** |
+| `PN-13` (Effect Box) + `PN-17` (animações SpriteUI) | [084](084_PN_EFFECT_BOX_E_SPRITEUI_ANIM.md) | **Concluído e validado (29/12, C++23 Release, 205/205 ctest)** |
+| Etapa 1: `PN-16`, `PN-19`, `PN-20` (Config Canvas / Shader GPU / Narrative Mgr) | [085](085_PN_CONFIG_CANVAS_SHADER_GPU_NARRATIVE_MGR.md) | **Concluído e validado (29/12, C++23 Release, 205/205 ctest)** |
 
 ## Editor (97.796 linhas): o que falta julgar
 
@@ -103,6 +103,41 @@ Linhas contadas em 24/12, só de C++ e shaders, sem testes nem autoteste no caso
 | 024 | Animação, Narrative e IA (`engine/anim`, `engine/narrative`, `engine/ai`) | 2.452 |
 | 025 | O que sobra: rede, mods, pacotes, entrada, plataforma, matemática, depuração | 1.697 |
 | 026 | Ferramentas e testes (`tools/`, `apps/gpu_test`, `CMakeLists.txt`) | não contado por inteiro |
+
+
+## Ordem final de execucao (29/12/2026, fila consolidada por prioridade `P0 -> P1 -> P2 -> P3`)
+
+### P0 — Build, Audio (`BUG-392`), Determinismo e Validacao GPU
+
+| # | Processo | Situacao |
+|---|---|---|
+| 1 | [091](091_CORRECAO_BUILD_TOOL_EDITOR.md) | **Concluído e validado (29/12, C++23 Release, 205/205 ctest)**: build de `tool_editor` verde |
+| 2 | [090](090_INVESTIGACAO_AUDIO_E_BUGS.md) | **Concluído e validado (29/12, C++23 Release, 205/205 ctest)**: `BUG-392` (áudio MP3 + `TOOL-W111/W112` + `audio_hint.hpp`) |
+| 3 | [087](087_BUG_384_DETERMINISMO_SCENE.md) | **`087-A` APROVADO / `087-C` PRONTO PARA O JUIZ**: dossie consolidado de Determinismo (`BUG-384` P0) & Validacao GPU/Oclusao (`BUG-051` P1, absorve antigo `092`) |
+
+### P1 — Render, Shaders, Sombras CSM, Light Prism e Performance Vulkan/D3D12
+
+| # | Processo | Situacao |
+|---|---|---|
+| 4 | [086](086_BUGS_PEQUENOS_SHADER_E_CHUNK.md) | **`086-A` APROVADO / `086-B` AGUARDANDO JOAO**: dossie consolidado de Shaders (`BUG-064`), Sombras CSM (`BUG-068`) e `ProbeGrid` (`BUG-057` — decisao A3 do Joao, absorve antigo `097`) |
+| 5 | [088](088_VULKAN_P99_RAM_E_ABERTURA.md) | **`088-M` + `rows_` LIBERADOS**: dossie consolidado de Performance Vulkan/D3D12, RAM (`BUG-386`), p99 (`BUG-385`), Abertura (`BUG-387`), Frame Pacer (`BUG-049`), RT Warm-up (`BUG-050`), D3D12 legado (`BUG-054`) e Build Background (`BUG-288`) — absorve antigos `095`, `098` e `BUG-054` de `096` |
+
+### P2 — Fechamento Pos-Build, Mesh Editor, Estresse ECS e Triagem no `BUGCOUT.md`
+
+| # | Processo | Situacao |
+|---|---|---|
+| 6 | [089](089_MEDICOES_E_ANTIGOS_PARA_FECHAR.md) | **PRONTO PARA O JUIZ**: roteiro unico pos-build de validacao, Mesh Editor > 40k (`BUG-038`), Estresse ECS (`BUG-055`) e triagem de antigos/suspeitas no `BUGCOUT.md` (absorve antigos `093`, `094` e `BUG-055` de `096`) |
+
+### P3 — Arquitetura UI & Somente Features (Estritamente Por Ultimo)
+
+| # | Processo / Plano | Tipo | Situacao |
+|---|---|---|---|
+| 7 | [099](099_SPRITEUI_UPSTREAM_CORRECOES_EDITOR.md) | Arquitetura UI | **PRONTO PARA O JUIZ**: subir 7 correcoes do editor para `third_party/SpriteUi/` (pos-bugs) |
+| 8 | [045](045_FLOW_PARTICULAS_IMAGEM_SHADER_MESH.md) (`PN-12`) | Somente Feature | Aprovado no plano; aguarda decisoes do Joao (particulas com imagem/shader/mesh) |
+| 9 | [047](047_FLOW_UI_INPUT_BOTAO_E_JOYSTICK.md) + [063](063_PAINTER_INSPECTOR_E_CONTROLES_TOUCH.md) | Somente Feature | Aprovados no plano; aguardam decisoes D1/D2/UX do Joao (`InputButton` e `Joystick` touch) |
+| 10 | [049](049_PLANO_TESTE_PESO_RECURSOS.md) + [050](050_PLANO_PILARES_LEI4.md) | Somente Feature / Meta | Aprovados no plano (teste de peso de recursos graficos e fechamento dos 6 pilares da Lei 4) |
+| 11 | [064](064_FLOW_EXPORTACAO_ANDROID.md) (`PN-21`) | Somente Feature | Aprovado no plano v2 (exportacao Android / Play Store; producao pausada ate fechar bugs) |
+| 12 | [085](085_PN_CONFIG_CANVAS_SHADER_GPU_NARRATIVE_MGR.md) (`PN-14`/`16`/`19`/`20` Etapa 2) | Somente Feature | Etapa 1 executada; Etapa 2 (expansoes de Canvas, Shader GPU, Narrative Mgr e `PN-14`) fica por ultimo |
 
 ## Regras da fila
 

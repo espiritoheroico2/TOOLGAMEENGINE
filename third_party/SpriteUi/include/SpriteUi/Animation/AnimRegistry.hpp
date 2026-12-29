@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SpriteUi/Animation/ToonMotion.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -8,12 +10,6 @@
 #include <unordered_map>
 
 namespace ToolEngine::SpriteUi::Animation {
-
-enum class Easing : std::uint8_t {
-  Linear = 0,
-  EaseInOut = 1,
-  EaseOutBack = 2
-};
 
 struct AnimState {
   float offsetX = 0.f;
@@ -29,20 +25,7 @@ struct AnimState {
 }
 
 [[nodiscard]] inline float applyEasing(Easing easing, float t) noexcept {
-  const float u = clampUnit(t);
-  switch (easing) {
-    case Easing::EaseInOut:
-      return u < 0.5f ? (2.f * u * u) : (1.f - std::pow(-2.f * u + 2.f, 2.f) * 0.5f);
-    case Easing::EaseOutBack: {
-      constexpr float c1 = 1.70158f;
-      constexpr float c3 = c1 + 1.f;
-      const float x = u - 1.f;
-      return 1.f + c3 * x * x * x + c1 * x * x;
-    }
-    case Easing::Linear:
-    default:
-      return u;
-  }
+  return EvaluateEasing(easing, clampUnit(t));
 }
 
 using AnimatorFn = std::function<void(AnimState& out, float tEased, float strength)>;

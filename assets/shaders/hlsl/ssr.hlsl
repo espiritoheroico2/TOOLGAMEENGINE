@@ -67,6 +67,7 @@ float2 ScreenOf(float3 q, out float invZ) {
 // Amostra o raio no parametro t da reta na tela: devolve o pixel, a profundidade do raio e a do GBuf nesse pixel.
 // Retorna false se o pixel cair fora da tela.
 bool Probe(float2 s0, float2 s1, float iz0, float iz1, float t, out int2 hp, out float rayD, out float sd) {
+  hp = int2(0, 0); rayD = 0.0; sd = 0.0;
   float2 sp = lerp(s0, s1, t);
   if (any(sp < 0.0) || any(sp >= float2(Size))) return false;
   rayD = 1.0 / lerp(iz0, iz1, t);

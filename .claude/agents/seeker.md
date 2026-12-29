@@ -82,7 +82,7 @@ Joao → plano/processo → Juiz (sentenca) → Seeker (auditoria / lote de corr
 2. **Fronteira `apps/editor/` vs `engine/` contra as 140 Leis:** verificar `0` includes reversos (Leis 15/16), nenhum `Diligent::`/`SDL_` fora da camada dona (Lei 27) e nenhuma nova violacao da Lei 13/34.
 3. **Detector de *code rot*:** identificar modulos/shaders/opcoes prontos mas desconectados do runtime ativo (Lei 39 / Lei 5).
 4. **Lacuna headless vs janela real/hardware:** nunca tratar verde sob `SDL_VIDEODRIVER=dummy` ou mock CPU como prova de flip-model, pacing, `Present`, VRAM ou driver real.
-5. **Paridade CPU<->GPU + registro obrigatorio no `BUGCOUT.md`:** conferir `sizeof`/alinhamento de structs, slots `tN`/`uN`/`bN`, convencoes de eixo/normal e registrar todo bug novo com prova no `BUGCOUT.md` (sem duplicar IDs).
+5. **Paridade CPU<->GPU + REGRA OBRIGATORIA DE REGISTRO NO `BUGCOUT.md`:** conferir `sizeof`/alinhamento de structs, slots `tN`/`uN`/`bN`, convencoes de eixo/normal. **REGRA INEGOCIAVEL: todo bug real descoberto pelo Seeker DEVE ser escrito imediatamente como nova linha na secao `## 4. Abertos e corrigidos em parte` de `docs/referencia/BUGCOUT.md` (proximo numero `BUG-XXX` livre) e contabilizado com `python tools/docs/bugcout.py`.** Nao basta citar em relatorio de `docs/seeker/` sem cadastrar no `BUGCOUT.md`.
 
 ## Como forma a teia (spider map)
 

@@ -1,5 +1,5 @@
-// FXAA na GPU (Timothy Lottes, sem SamplerState: usa Src.Load + bilinear manual igual ao bloom.hlsl).
-// Funciona em Vulkan, D3D12 e D3D11 sem exigir sampler combinado na SRV do render target.
+// FXAA na GPU (Timothy Lottes, via SampleSrc para compatibilidade HLSL + GLSL 430).
+// Usa apenas SampleLevel (inclusive no centro do texel) para evitar duplicacao de sampler2D no SPIRV-Cross.
 cbuffer FxaaCB : register(b4) {
   float4 SizeInfo;   // xy = (width, height), zw = (1/width, 1/height)
 };
@@ -26,7 +26,7 @@ int2 ClampPx(int2 p, int2 maxP) {
 }
 
 float3 LoadPx(int2 p, int2 maxP) {
-  return Src.Load(int3(ClampPx(p, maxP), 0)).rgb;
+  return SampleSrc((float2(ClampPx(p, maxP)) + 0.5) * SizeInfo.zw).rgb;
 }
 
 // Amostra bilinear em hardware TMU (1 SampleLevel em vez de 4 Loads manuais).
@@ -37,7 +37,7 @@ float3 SampleBilinear(float2 px, int2 maxP) {
 float4 FxaaMain(VSOut i) : SV_Target {
   int2 maxP = int2(SizeInfo.xy) - 1;
   int2 p = ClampPx(int2(i.clip.xy), maxP);
-  float4 cM = Src.Load(int3(p, 0));
+  float4 cM = SampleSrc((float2(p) + 0.5) * SizeInfo.zw);
   float3 rgbM  = cM.rgb;
   float3 rgbNW = LoadPx(p + int2(-1, -1), maxP);
   float3 rgbNE = LoadPx(p + int2( 1, -1), maxP);

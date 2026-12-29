@@ -3,6 +3,7 @@
 #include <limits>
 
 #include "test.hpp"
+#include "../apps/editor/chunk_cull_radius.hpp"
 #include "tool/render/bind_state_cache.hpp"
 #include "tool/render/gpu_timing_ring.hpp"
 #include "tool/render/indirect_plan.hpp"
@@ -234,4 +235,15 @@ TEST(size_lru_falha_de_criacao_nao_guarda_e_clear_libera) {
   CHECK(!c.get(1, 1, 0, mk, rm).isNull());   // tenta de novo
   c.clear(rm); CHECK(drops == 1);
   c.clear(rm); CHECK(drops == 1);
+}
+
+// ---------- Raio envolvente no mundo para chunks voxel escalados (BUG-068) ----------
+TEST(chunk_cull_radius_escala_1x_vs_3x_e_nao_uniforme) {
+  const float r1 = editor::chunkWorldBoundingRadius(1.f, 16, tool::Mat4::identity());
+  const float r3 = editor::chunkWorldBoundingRadius(1.f, 16, tool::Mat4::scale({3.f, 3.f, 3.f}));
+  CHECK(std::fabs(r1 - 8.f * 1.73205081f) < 1e-4f);
+  CHECK(std::fabs(r3 - 3.f * r1) < 1e-4f);
+  const tool::Mat4 nonUni = tool::Mat4::rotationY(0.6f) * tool::Mat4::scale({1.f, 4.f, 2.f});
+  const float rNonUni = editor::chunkWorldBoundingRadius(1.f, 16, nonUni);
+  CHECK(std::fabs(rNonUni - 4.f * r1) < 1e-4f);
 }

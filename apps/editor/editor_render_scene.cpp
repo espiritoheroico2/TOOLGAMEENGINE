@@ -1,7 +1,7 @@
 // ToolEngine Editor - implementacao fatiada de Editor::renderScene() (Processo 017, Passo 2).
 // Todas as funcoes <= 80 linhas (Lei 34); comportamento identico ao corpo original de editor_state.hpp.
 #include "editor_state.hpp"
-
+#include "chunk_cull_radius.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -178,7 +178,7 @@ struct RenderSceneCtx {
       };
       const ChunkNeighbors nb = {neighborAt(1, 0, 0), neighborAt(-1, 0, 0), neighborAt(0, 1, 0), neighborAt(0, -1, 0), neighborAt(0, 0, 1), neighborAt(0, 0, -1)};
       if (doCull) {
-        const float half = vc.cell * kChunkSize * 0.5f, r = half * 1.7321f;
+        const float half = vc.cell * kChunkSize * 0.5f, r = chunkWorldBoundingRadius(vc.cell, kChunkSize, wm);
         const tool::Vec3 c = wm.transformPoint({half, half, half});
         if (!(shadows && sunShadowNeeded(c, r)))
           for (const tool::Vec4& p : planes) if (p.x * c.x + p.y * c.y + p.z * c.z + p.w < -r) { ++ed.prof.counters.culled; return; }

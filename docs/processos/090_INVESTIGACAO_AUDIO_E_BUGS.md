@@ -87,3 +87,29 @@ Novo: `BUG-392` registrado (Aberto), contagem recalculada: 392 bugs, 355 corrigi
 ## 11. Como reverter
 
 Esta rodada nao alterou codigo. Para desfazer o registro: remover a linha `BUG-392` de `docs/referencia/BUGCOUT.md` e rodar `python tools/docs/bugcout.py`.
+
+## 12. Parecer do Juiz (28/12/2026): DEVOLVIDO, receita reescrita abaixo (substitui secoes 5 e 6 onde divergir)
+
+Conferido no codigo: `components.hpp:513-519` (AudioSource, `spatial=true`, `maxDistance=30`; a citacao `:515-521` estava 2 linhas deslocada), `editor_play_lifecycle.cpp:143-154` (3 retornos mudos), `audio.cpp:157-164`, `selftest_project.cpp:476`. `TOOL-W110` so em `audio.cpp:133,145`; W111/W112 sem uso em codigo (reservar no catalogo, `docs/CHANGELOG.md`, antes).
+
+**Lacunas achadas**
+1. Teste 4 usa `openDevice(NoDevice)`: **nao existe** (`audio.hpp:73` so aceita endpoint). Sem `openDevice`, `AudioSystem::render` mixa offline (`audio.hpp:95-96`). Mas `Editor::play` abre o dispositivo (`:35`); entao o teste de mixagem vai em `tests/test_audio.cpp` (sistema isolado), nao no selftest do Play.
+2. Teste 3 (Python, cabecalho MPEG) nao prova nada de decodificacao: **cortado** (Lei 5: prova ponta a ponta e a mixagem do teste 1).
+3. "`playSource` loga uma vez por fonte" sem estado: nao precisa de flag. `playSource` roda uma vez por fonte por Play; basta logar ali. Nao adicionar campo em `AudioSource` (serializacao) nem em `editor_state.hpp` (1.193 L, Lei 13).
+4. Aviso de distancia exige o ouvinte: `playSource` deve chamar o calculo com a posicao do ouvinte ja definida por `updateListener` (`:53-65` chama `updateListener` antes de `playSource`; manter a ordem).
+5. Escrita em `docs/referencia/BUGCOUT.md` foi feita; ok, mas nao e do escopo de codigo.
+
+**Receita final (aceita)**
+- A. `playSource`: 4 motivos distintos -> `tool::debug().report("TOOL-W111", Severity::Warning, nome + ": " + motivo)`: sem clip, sem Transform, som nao carregou, mixer recusou. Funcao <= 80 L (hoje ~12).
+- B. `audioHint(const AudioSource&, Vec3 ouvinte, Vec3 fonte)` pura, em arquivo novo `apps/editor/audio_hint.hpp` (nao em `audio_debug_overlay.hpp` sem checar tamanho). Devolve texto se `spatial && dist > maxDistance`; `playSource` reporta como `TOOL-W111`.
+- C. `AudioSystem::update`: `logWarn` -> `debug().report("TOOL-W112", ...)`; trocar `warned_` bool por reaviso na transicao `Ready -> Missing` (guardar ultimo `Output`).
+- D. Inspector: rotulo com distancia maxima e camera usada (texto i18n, ambos idiomas sincronizados).
+- **Padrao `spatial`: manter `true`, so avisar.** Mudar para `false` (1) viola Lei 28 (esconde o erro de posicao em vez de dize-lo), (2) muda o som 3D de projetos que gravam a flag ausente: `scene_io_misc.hpp:54` le `ser::flag(o,"spatial",true)`, entao cena antiga sem a chave mudaria de comportamento (Lei 17), (3) 3D e o uso normal de fonte no mundo. Cenas que gravam `spatial` explicito nao seriam afetadas, mas o risco nao compensa.
+
+**Testes (substituem a secao 6)**
+1. `tests/test_audio.cpp`: `AudioSystem` sem `openDevice`; `play(tom.mp3, spatial=false)`; `render`; `max|out| > 1e-4`. Repetir com `cbr128/vbr2/mpeg2/mpeg25.mp3`. Falha antes? Ainda nao provado (nao rodado); registrar.
+2. Mesmo arquivo: `spatial=true`, fonte a 5 m (>0) e a 500 m (~0, `maxDistance=30`): prova a causa 1.
+3. `audioHint`: teste puro (dentro/fora de `maxDistance`, `spatial=false` nunca avisa).
+4. `playSource`/W111: teste no selftest do editor com clip inexistente: `tool::debug()` contem `TOOL-W111` com o nome do objeto. W112: endpoint falso que falha ao abrir (`openDevice(std::unique_ptr<IAudioEndpoint>)`), `update()` -> `TOOL-W112`; fechar/reabrir -> reaviso.
+
+**Aceite** igual a secao 7, mais: `selftest_project.cpp:476` continua e nenhum teste e afrouxado. **Nao verificado**: build, execucao, existencia do catalogo W em `docs/CHANGELOG.md` alem de `:249`, nome exato do tipo de relato no `debug()`. **Veredito: DEVOLVIDO** ate a defesa reapresentar os autos com a receita acima e o campo "quem pode editar o que" (faltava: liberar `apps/editor/editor_play_lifecycle.cpp`, `audio_hint.hpp` novo, `engine/audio/src/audio.cpp`, `audio.hpp` se for preciso o ultimo `Output`, `tests/test_audio.cpp`, `selftest_project.cpp`, i18n).

@@ -109,7 +109,8 @@ class View {
 
     const SU::Rect content = frame_.content();
     content_ = content;
-    rows_ = SM::Rows(model_.scenes, model_.sceneOrder, model_.current);
+    rows_ = model_.sceneOrder.empty() ? SM::Rows(model_.scenes, model_.current)
+                                      : SM::Rows(model_.scenes, model_.sceneOrder, model_.current);
     scroll_ = std::clamp(scroll_, 0.f, std::max(0.f, naturalH_ - content.size.y));
     listScroll_ = ui_scrollbar::clampScroll(listScroll_, listContentH(), listViewH());
     if (enterPending_) {   // Enter no campo de nome: mesmas regras do botao Confirmar

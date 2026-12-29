@@ -1,5 +1,9 @@
 // Corpos de ciclo de vida do Play, Undo/Redo, audio de previa, animators e rigs, extraidos de editor_state.hpp (Plano 29, E-E3).
+#include "audio_hint.hpp"
 #include "editor_state.hpp"
+#include "tool/debug/debug.hpp"
+
+#include <utility>
 
 namespace editor {
 
@@ -124,31 +128,49 @@ void Editor::updateAudio() {
   audio.update();
 }
 
-void Editor::updateListener() {
+static std::pair<tool::Camera, float> resolveListenerCamera(Editor& ed) {
   tool::Entity ear;
-  for (auto e : principalCameras()) if (scene.world().get<CameraComp>(e)->soundEar) { ear = e; break; }
-  if (!scene.world().alive(ear)) scene.world().eachRead<CameraComp, Transform>([&](tool::Entity e, const CameraComp& c, const Transform&) { if (!scene.world().alive(ear) && c.soundEar) ear = e; });
-  const bool hasEar = scene.world().alive(ear);
-  const tool::Camera ec = hasEar ? cameraFor(ear) : view.sceneCamera(sceneInfo.render.drawDistance);
+  for (auto e : ed.principalCameras()) if (ed.scene.world().get<CameraComp>(e)->soundEar) { ear = e; break; }
+  if (!ed.scene.world().alive(ear)) {
+    ed.scene.world().eachRead<CameraComp, Transform>([&](tool::Entity e, const CameraComp& c, const Transform&) {
+      if (!ed.scene.world().alive(ear) && c.soundEar) ear = e;
+    });
+  }
+  const bool hasEar = ed.scene.world().alive(ear);
+  return {hasEar ? ed.cameraFor(ear) : ed.view.sceneCamera(ed.sceneInfo.render.drawDistance),
+          hasEar ? ed.scene.world().get<CameraComp>(ear)->earVolume : 1.f};
+}
+
+void Editor::updateListener() {
+  const auto [ec, earVol] = resolveListenerCamera(*this);
   const tool::Vec3 f = tool::normalize(ec.target - ec.eye); const float n = std::sqrt(f.x * f.x + f.z * f.z);
   tool::AudioListener l; l.position = audioVec(ec.eye);
   if (n > 1e-4f) l.right = {-f.z / n, 0.f, f.x / n};
   l.forward = audioVec(f);
   l.up = {-l.right.z * f.y, l.right.z * f.x - l.right.x * f.z, l.right.x * f.y};   // right x forward (right.y = 0)
   audio.setListener(l);
-  audio.setBusVolume(tool::kBusMaster, hasEar ? scene.world().get<CameraComp>(ear)->earVolume : 1.f);
+  audio.setBusVolume(tool::kBusMaster, earVol);
 }
 
 void Editor::playSource(tool::Entity e) {
-  auto* a = scene.world().get<AudioSource>(e); auto* t = scene.world().get<Transform>(e);
-  if (!a || !t || !a->clip[0]) return;
+  auto* a = scene.world().get<AudioSource>(e);
+  if (!a) return;
+  const auto* nm = scene.world().get<Name>(e);
+  const std::string nome = (nm && nm->text[0]) ? nm->text : "AudioSource";
+  auto* t = scene.world().get<Transform>(e);
+  if (!t) { tool::debug().report("TOOL-W111", tool::Severity::Warning, nome + ": missing Transform"); return; }
+  if (!a->clip[0]) { tool::debug().report("TOOL-W111", tool::Severity::Warning, nome + ": no sound clip"); return; }
   const tool::AudioClipPtr s = lib.sound(a->clip);
-  if (!s) return;
+  if (!s) { tool::debug().report("TOOL-W111", tool::Severity::Warning, nome + ": failed to load clip '" + std::string(a->clip) + "'"); return; }
+  const tool::Vec3 pos = worldPos(e);
+  const std::string hint = audioHint(*a, resolveListenerCamera(*this).first.eye, pos);
+  if (!hint.empty()) tool::debug().report("TOOL-W111", tool::Severity::Warning, nome + ": " + hint);
   tool::PlayParams p; p.gain = a->volume; p.loop = a->loop; p.spatial = a->spatial;
-  p.space.position = audioVec(worldPos(e)); p.space.minDistance = a->minDistance; p.space.maxDistance = a->maxDistance;
+  p.space.position = audioVec(pos); p.space.minDistance = a->minDistance; p.space.maxDistance = a->maxDistance;
   audio.stop(a->voice);
   a->voice = audio.play(s, p);
-  if (a->voice) playingSources.push_back({e, a->voice});
+  if (!a->voice) { tool::debug().report("TOOL-W111", tool::Severity::Warning, nome + ": mixer refused voice"); return; }
+  playingSources.push_back({e, a->voice});
 }
 
 void Editor::undoTick(bool interacting) {

@@ -10,15 +10,14 @@
 
 Antes de puxar itens do Presente de Natal, este é o retrato exato da fila ativa na [`LISTA_DO_JUIZ.md`](../processos/LISTA_DO_JUIZ.md):
 
-### Processos entregues em validação final de build/ctest (28/12)
+### Processos entregues e validados em build C++23 Release (`205/205 ctest`, 29/12)
 - **Monólitos eliminados da Lei 13 (100% em produção):** `013` (`main.cpp` 189L), `017`/`054`/`058` (`editor_state.hpp` 1.193L), `018`/`052`/`059` (`gpu_renderer.hpp` 1.133L), `019` (`diligent_device.cpp` 257L / `soft_renderer.hpp` 1.119L), `053` (`console_commands.hpp` 1.100L / `coding_panel.hpp` 1.070L), `055` (`sprite_editor_panel.hpp` 756L / `shader_graph_panel.hpp` 975L), `scenes_spriteui.hpp` (1.169L).
-- **Entregas funcionais e bugs (27–28/12):** `031`, `033`, `034`, `036`–`044`, `046`, `048`, `056`–`062`, `065`, `067`–`069`, `071`–`085` (incluindo `PN-03`, `PN-04`, `PN-07`–`PN-11`, `PN-13`, `PN-15`, `PN-16`–`PN-20` Etapa 1, além de correções `BUG-012..015`, `019`, `035`, `038`, `039`, `047`, `049`, `052`, `053`, `288`, `388..391`, `SUS-003`).
-- **Build Release 28/12:** em compilação/validação (`cmake --build out --config Release` + `ctest`).
+- **Entregas funcionais e bugs validados (29/12, C++23 Release, 205/205 ctest):** `031`, `033`, `034`, `036`–`044`, `046`, `048`, `056`–`062`, `065`, `067`–`069`, `071`–`085`, `090`, `091` (incluindo `PN-03`, `PN-04`, `PN-07`–`PN-11`, `PN-13`, `PN-15`, `PN-16`–`PN-20` Etapa 1, além de `BUG-012..015`, `019`, `035`, `038`, `039`, `047`, `052`, `053`, `388..393`).
+- **Build Release 29/12:** **VERDE** (`Projeto Final\ToolEditor.exe` C++23 Release + **205/205 `ctest`**).
 
 ### Processos abertos / em espera de decisão ou base
 | Processo | Tema | Estado atual |
 |---|---|---|
-| `017` / `018` (`051`) | Fechar os 2 últimos monólitos (`editor_state.hpp` 1.995L e `gpu_renderer.hpp` 2.001L ≤ 1.200L) | Aguardando Passo 1 (imagens de referência) para quebrar `renderScene()` e `end()` |
 | `035` | Dois sistemas de partículas,se não for necessario, unifique | Em **CONSULTA AO JOÃO** |
 | `045` | Plano 24 — Partículas com Imagem, Shader e Meshes | Plano aprovado; aguarda decisões do João (coincide com item **PN-12** abaixo) |
 | `047` / `063` | Plano 25 — `InputButton`, `Joystick` virtual e UX do Inspector Touch | Planos aprovados; aguarda decisões D1/D2 + 2 decisões UX do João |
@@ -37,9 +36,9 @@ Antes de puxar itens do Presente de Natal, este é o retrato exato da fila ativa
   - Ao criar objetos com o mesmo nome na Hierarchy, numerar automaticamente: `cube`, `cube(1)`, `cube(2)`...
 - **[x] Concluído em 27/12 — PN-02 · Alinhamento visual da barra de janela e botão `?` (Help)**
   - Revisar encaixes visuais quebrados da interface do editor e corrigir o alinhamento do botão `?` (Help) na barra superior das janelas.
-- **[x] Concluído (em validação build 28/12, Processo `080`) — PN-03 · Caminho de destino obrigatório na Exportação + nome e ícone do executável**
+- **[x] Concluído (validado 29/12, C++23 Release, 205/205 ctest, Processo `080`) — PN-03 · Caminho de destino obrigatório na Exportação + nome e ícone do executável**
   - Pasta de destino obrigatória entregue em 27/12; nome personalizado (`exeName`) e ícone (`iconPath` + `embedWindowsIco`) entregues no Processo `080`.
-- **[x] Concluído (em validação build 28/12, Processo `077`) — PN-04 · Margem do Canvas afastada das bordas da tela + slider configurável**
+- **[x] Concluído (validado 29/12, C++23 Release, 205/205 ctest, Processo `077`) — PN-04 · Margem do Canvas afastada das bordas da tela + slider configurável**
   - `CanvasComp::safeMargin` com slider no Inspector/Canvas (`0..128 px`) e integração em `drawCanvas` entregues no Processo `077`.
 - **[x] Concluído em 27/12 — PN-05 · Triagem de `docs/estudos/Inovações e Recursos para MGE.docx`**
   - Concluída pelo Juiz em [`docs/estudos/TRIAGEM_INOVACOES_MGE.md`](../estudos/TRIAGEM_INOVACOES_MGE.md).
@@ -50,19 +49,19 @@ Antes de puxar itens do Presente de Natal, este é o retrato exato da fila ativa
 
 ### Nível 2 — Média (integração entre 2–3 subsistemas, requer testes dedicados)
 
-- **[x] Concluído (em validação build 28/12, Processo `080`) — PN-07 · Splash Screen oficial da MGE (Fade in/out) + Ícone oficial do software**
+- **[x] Concluído (validado 29/12, C++23 Release, 205/205 ctest, Processo `080`) — PN-07 · Splash Screen oficial da MGE (Fade in/out) + Ícone oficial do software**
   - `SplashState` (`splash_state.hpp`), `assets/icons/malus_icon.ico`, `tool_editor.rc` e `assets/branding/malus_logo_dark.png` entregues no Processo `080`.
-- **[x] Concluído (em validação build 28/12, Processo `081`) — PN-08 · Ordem das cenas na janela `Scenes` com drag-and-drop**
+- **[x] Concluído (validado 29/12, C++23 Release, 205/205 ctest, Processo `081`) — PN-08 · Ordem das cenas na janela `Scenes` com drag-and-drop**
   - `sceneOrder` em `project_settings.hpp`, `scenes_model.hpp`, `scenes_drag_helper.hpp` e guarda de boot em `editor_main_boot.hpp` entregues no Processo `081`.
-- **[x] Concluído (em validação build 28/12, Processo `077`) — PN-09 · Scrollbar em elementos do Canvas (Lista) e no componente Janela (`Window`)**
+- **[x] Concluído (validado 29/12, C++23 Release, 205/205 ctest, Processo `077`) — PN-09 · Scrollbar em elementos do Canvas (Lista) e no componente Janela (`Window`)**
   - `drawScrollBar` em `canvas_widgets.hpp` entregue no Processo `077`.
-- **[x] Concluído (em validação build 28/12, Processo `081`) — PN-10 · Pontos de âncora automáticos no Canvas (9 âncoras + debug visual)**
+- **[x] Concluído (validado 29/12, C++23 Release, 205/205 ctest, Processo `081`) — PN-10 · Pontos de âncora automáticos no Canvas (9 âncoras + debug visual)**
   - `Anchor9`, `resolveAnchoredRect` (`canvas_layout.hpp`), grade 3×3 e `drawCanvasAnchorMarkers` entregues no Processo `081` (`BUG-388` corrigido).
-- **[x] Concluído (em validação build 28/12, Processo `077`) — PN-11 · Triggers de ativar/desativar Canvas via C++ e Narrative Code**
+- **[x] Concluído (validado 29/12, C++23 Release, 205/205 ctest, Processo `077`) — PN-11 · Triggers de ativar/desativar Canvas via C++ e Narrative Code**
   - `canvasShow` / `canvasHide` no `narrative_codegen.hpp` e `ctx->setActive` entregues no Processo `077`.
 - **PN-12 · Partículas com Mesh e Sprite/Imagem (→ vinculado ao [Plano 24](24_PLANO_PARTICULAS_IMAGEM_SHADER_MESH.md) / Processo `045`)**
   - **Não duplicar plano:** execução pertence ao Plano 24 (`045`), aguardando decisões do João (inclui consulta `035` sobre os dois sistemas de partículas).
-- **[x] Concluído (em validação build 28/12, Processo `084`) — PN-13 · Caixa de Efeitos (Effect Box) e recursos pendentes anteriores**
+- **[x] Concluído (validado 29/12, C++23 Release, 205/205 ctest, Processo `084`) — PN-13 · Caixa de Efeitos (Effect Box) e recursos pendentes anteriores**
   - `EffectBoxComp` (`effect_box.hpp`), serialização, Inspector e `applyEffectBoxesToPostFx` entregues no Processo `084`.
 
 ---
@@ -71,13 +70,13 @@ Antes de puxar itens do Presente de Natal, este é o retrato exato da fila ativa
 
 - **PN-14 · Exportação limpa sem o Editor (runtime standalone)**
   - Garantir que o pacote exportado contenha **somente o jogo** (runtime enxuto sem código/UI do editor), integrado com nome personalizado e ícone do **PN-03**.
-- **[x] Concluído (em validação build 28/12, Processo `083`) — PN-15 · Entity Manager evoluído + Separação de Settings em 2 arquivos (Projeto vs. Perfis Gráficos/Som)**
+- **[x] Concluído (validado 29/12, C++23 Release, 205/205 ctest, Processo `083`) — PN-15 · Entity Manager evoluído + Separação de Settings em 2 arquivos (Projeto vs. Perfis Gráficos/Som)**
   - `Entity Manager` protegido contra exclusão/duplicação e separação `project.json` vs `Configs/default.json` (com migração Lei 17) entregues no Processo `083`.
 - **[x] Parcial (Etapa 1 entregue em 28/12, Processo `085`) — PN-16 · Configuration Canvas automático em toda cena**
   - Etapa 1 entregue (`isConfigCanvas`, `createDefaultConfigCanvas` em `newScene()`, `drawConfigCanvasOverlay`). **Etapa 2 restante:** interatividade completa das abas/botões (`Save`/`Reset`/`Close`) em Play.
-- **[x] Concluído (em validação build 28/12, Processo `084`) — PN-17 · Animações nativas extensíveis no SpriteUI**
+- **[x] Concluído (validado 29/12, C++23 Release, 205/205 ctest, Processo `084`) — PN-17 · Animações nativas extensíveis no SpriteUI**
   - `AnimRegistry.hpp` extensível no núcleo do `SpriteUi` + `test_anim_registry.cpp` entregues no Processo `084`.
-- **[x] Concluído (em validação build 28/12, Processo `083`) — PN-18 · Componente `Projectile` com Object Pooling/Cache + caminho GPU-driven**
+- **[x] Concluído (validado 29/12, C++23 Release, 205/205 ctest, Processo `083`) — PN-18 · Componente `Projectile` com Object Pooling/Cache + caminho GPU-driven**
   - `ProjectilePool` (`projectile_pool.hpp`), serialização e `stepPlayProjectiles` entregues no Processo `083`.
 
 ---

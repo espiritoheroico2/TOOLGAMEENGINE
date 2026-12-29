@@ -1,5 +1,7 @@
 // Autoteste do editor (selftest.hpp), parte: projeto, cenas, cameras, modelos, sol e scripts.
 #include "selftest_context.hpp"
+#include "audio_hint.hpp"
+#include "tool/debug/debug.hpp"
 #include "dev_flags.hpp"
 #include "mesh_edit.hpp"
 #include "assets_panel.hpp"
@@ -31,6 +33,7 @@
 namespace editor {
 
 static void runAssetRenameRegression(SelfTestContext& t);
+static void runAudioDiagnosticRegression(SelfTestContext& t);
 
 void selfTestProject(SelfTestContext& t) {
   const SelfTestCheck& check = t.check;
@@ -878,6 +881,7 @@ void selfTestProject(SelfTestContext& t) {
           "ortho ray: pixel maps to the visible plane, not to the eye"); }
   // ---- BUG-300 / BUG-301 / BUG-303: rename de material e textura entre cenas + duplicar extensao composta
   runAssetRenameRegression(t);
+  runAudioDiagnosticRegression(t);
 }
 
 // Regressao BUG-300, BUG-301 e BUG-303: renomear material/textura atualiza cena aberta, cena em disco e Inspector.
@@ -907,6 +911,31 @@ static void runAssetRenameRegression(SelfTestContext& t) {
   std::string other;
   check(readTextFile(tmp / "Scenes" / "Outra.scene.json", other) && other.find("\"OuroVelho\"") != std::string::npos, "bug301: disk scene tracks renamed material");
   ed.destroy(obj);
+}
+
+static void runAudioDiagnosticRegression(SelfTestContext& t) {
+  Editor& ed = t.ed;
+  const SelfTestCheck& check = t.check;
+  AudioSource src;
+  src.spatial = true;
+  src.maxDistance = 30.f;
+  check(audioHint(src, {0, 0, 0}, {5, 0, 0}).empty(), "audioHint: inside maxDistance is quiet");
+  check(!audioHint(src, {0, 0, 0}, {500, 0, 0}).empty(), "audioHint: beyond maxDistance warns");
+  src.spatial = false;
+  check(audioHint(src, {0, 0, 0}, {500, 0, 0}).empty(), "audioHint: non-spatial never warns");
+
+  tool::debug().reset();
+  const tool::Entity bad = ed.make("SomSemClip", false);
+  AudioSource as;
+  std::snprintf(as.clip, sizeof as.clip, "%s", "Assets/nao_existe.wav");
+  ed.scene.world().add<AudioSource>(bad, as);
+  ed.playSource(bad);
+  bool hasObjWarning = false;
+  for (const auto& d : tool::debug().history()) {
+    if (d.code == "TOOL-W111" && d.message.find("SomSemClip") != std::string::npos) hasObjWarning = true;
+  }
+  check(tool::debug().hasCode("TOOL-W111") && hasObjWarning, "playSource: missing clip reports TOOL-W111 with object name");
+  ed.destroy(bad);
 }
 
 } // namespace editor
