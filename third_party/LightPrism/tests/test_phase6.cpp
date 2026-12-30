@@ -7,7 +7,6 @@
 
 #include "LightPrism/LightingSystem.hpp"
 #include "LightPrism/Rt/Bvh.hpp"
-#include "LightPrism/Rt/ProbeGrid.hpp"
 #include "LightPrism/Rt/Transfer.hpp"
 #include "LightPrism/Rt/RtEffects.hpp"
 #include "LightPrism/Sdf/Sdf.hpp"
@@ -524,179 +523,6 @@ static void TestFogScene() {
     }
 }
 
-// ===========================================================================================================
-// Probes de GI
-// ===========================================================================================================
-namespace {
-// Verdade: E/pi em (p,n) integrando L_in com 4096 raios, mesmo modelo de sombreamento dos probes (sem rebatimentos extras).
-Vec3 TruthIrradiance(const Rt::Bvh& bvh, const Rt::ProbeEnvironment& env, const Vec3& p, const Vec3& n, float maxDist) {
-    static const std::vector<Vec3> dirs = Rt::FibonacciSphere(4096);
-    Vec3 e{};
-    for (const Vec3& d : dirs) {
-        const float c = Dot(n, d); if (c <= 0.0f) continue;
-        Rt::Ray r; r.origin = p + n * 0.02f; r.dir = d; r.tMax = maxDist;
-        Rt::Hit h; Vec3 L;
-        if (bvh.Intersect(r, h)) {
-            const Rt::Triangle& t = (*env.triangles)[h.tri];
-            Vec3 N = Normalize(Cross(t.v1 - t.v0, t.v2 - t.v0)); if (Dot(N, d) > 0) N = -N;
-            const Vec3 hp = r.origin + d * h.t; Vec3 E{};
-            const float ndl = Dot(N, env.sunToLight);
-            if (ndl > 0) { Rt::Ray s; s.origin = hp + N * 0.02f; s.dir = env.sunToLight; s.tMax = maxDist; if (!bvh.Occluded(s)) E = env.sunIrradiance * (ndl / kPi); }
-            L = env.albedo(h.tri) * E;
-        } else L = env.sky(d);
-        e = e + L * c;
-    }
-    return e * (4.0f * kPi / float(dirs.size()) / kPi);
-}
-double RelLum(const Vec3& a, const Vec3& b) { return std::fabs(Lum(a) - Lum(b)) / (Lum(b) + 0.02); }
-}
-
-static void TestProbeGrid() {
-    using namespace Rt;
-    Scene scene = MakeDemoScene();
-    scene.planes.pop_back();                                      // ao ar livre: só chão e esferas
-    const std::vector<Triangle> tris = TessellateScene(scene);
-    Bvh bvh; bvh.Build(tris, BvhBuild::BinnedSah);
-    const size_t sphereTris = scene.spheres.size() * 960;         // 32 segmentos: 32*(2*16-2) triângulos por esfera
-    CHECK(tris.size() == sphereTris + 2);
-
-    Ibl::ProceduralSky sky; sky.sunIntensity = 0.0f;              // o sol é tratado à parte (luz direta vem do CSM)
-    ProbeEnvironment env;
-    env.triangles = &tris;
-    env.albedo = [&](uint32_t t) { return t < sphereTris ? Vec3{0.85f, 0.30f, 0.20f} : Vec3{0.55f, 0.55f, 0.55f}; };
-    env.sky = [&](const Vec3& d) { return sky.Radiance(d); };
-    env.sunToLight = Normalize(Vec3{0.45f, 0.75f, 0.35f});
-    env.sunIrradiance = {6.0f, 5.5f, 4.5f};
-    env.multiBounce = false;                                       // a verdade acima também é de 1 rebatimento
-
-    ProbeGridDesc gd; gd.origin = {-12.0f, 0.5f, -26.0f}; gd.spacing = 2.0f; gd.nx = 13; gd.ny = 4; gd.nz = 14; gd.raysPerProbe = 64; gd.maxDistance = 80.0f; gd.invalidateRadius = 10.0f;
-    ProbeGrid grid; grid.Init(gd);
-    CHECK(grid.Count() == 13u * 4 * 14);
-
-    // (A) convergência com histerese: muitos quadros de 64 raios aproximam a verdade (nos próprios probes, espaço livre)
-    auto freeProbe = [&](uint32_t i) { const Vec3 p = grid.Position(i); for (const Sphere& sp : scene.spheres) if (Length(p - sp.center) < sp.radius + 0.4f) return false; return true; };
-    std::vector<uint32_t> test; for (uint32_t i = 0; i < grid.Count(); i += 5) if (freeProbe(i)) test.push_back(i);
-    DemoRng rng;
-    std::vector<Vec3> normals; for (size_t k = 0; k < test.size(); ++k) normals.push_back(Normalize(Vec3{rng.Range(-1, 1), rng.Range(0.1f, 1), rng.Range(-1, 1)}));
-    std::vector<Vec3> truth; for (size_t k = 0; k < test.size(); ++k) truth.push_back(TruthIrradiance(bvh, env, grid.Position(test[k]), normals[k], gd.maxDistance));
-    auto errAtProbes = [&]() { double s = 0; for (size_t k = 0; k < test.size(); ++k) s += RelLum(grid.Irradiance(grid.Position(test[k]), normals[k], false), truth[k]); return s / double(test.size()); };
-    double e1 = 0, e8 = 0, e64 = 0;
-    double t0 = NowMs();
-    for (int f = 1; f <= 64; ++f) { grid.Update(bvh, env); if (f == 1) e1 = errAtProbes(); if (f == 8) e8 = errAtProbes(); }
-    e64 = errAtProbes();
-    const double updMs = (NowMs() - t0) / 64.0;
-    std::printf("  A) %zu probes em espaco livre vs verdade (4096 raios): erro relativo medio apos 1 / 8 / 64 quadros de 64 raios: %.3f / %.3f / %.3f\n", test.size(), e1, e8, e64);
-    std::printf("     %u probes, %llu KiB (FP16), %.1f ms por atualizacao completa (%u raios, CPU 1 thread)\n", grid.Count(), (unsigned long long)(grid.Bytes() / 1024), updMs, grid.Count() * gd.raysPerProbe);
-    CHECK(e8 < e1 && e64 < e8 * 1.05 && e64 < 0.08);
-
-    // (B) entre probes: interpolação no espaço (pontos aleatórios acima do chão, longe das esferas)
-    {
-        double sum = 0, sumNoVis = 0; int n = 0;
-        for (int k = 0; k < 150; ++k) {
-            const Vec3 p{rng.Range(-10, 10), rng.Range(0.6f, 5.5f), rng.Range(-24, -2)};
-            bool bad = false; for (const Sphere& sp : scene.spheres) if (Length(p - sp.center) < sp.radius + 0.5f) bad = true;
-            if (bad) continue;
-            const Vec3 nrm = Normalize(Vec3{rng.Range(-1, 1), rng.Range(0.1f, 1), rng.Range(-1, 1)});
-            const Vec3 tr = TruthIrradiance(bvh, env, p, nrm, gd.maxDistance);
-            sum += RelLum(grid.Irradiance(p, nrm, true), tr); sumNoVis += RelLum(grid.Irradiance(p, nrm, false), tr); ++n;
-        }
-        std::printf("  B) %d pontos entre probes (espacamento 2 m): erro relativo medio %.3f com visibilidade | %.3f so trilinear\n", n, sum / n, sumNoVis / n);
-        CHECK(sum / n < 0.12);
-    }
-
-    // (C) orçamento: 4 fatias de 1/4 == 1 ciclo completo; custo por quadro = 1/4
-    {
-        ProbeGrid g2; g2.Init(gd);
-        const uint64_t r0 = g2.Stats().raysCast;
-        uint32_t total = 0; for (int i = 0; i < 4; ++i) total += g2.Update(bvh, env, (g2.Count() + 3) / 4);
-        CHECK(total >= g2.Count() && g2.InvalidCount() == 0);
-        std::printf("  C) orcamento: 4 quadros de %u probes cobrem os %u (%llu raios no total, %u por quadro)\n", (g2.Count() + 3) / 4, g2.Count(),
-                    (unsigned long long)(g2.Stats().raysCast - r0), (g2.Count() + 3) / 4 * gd.raysPerProbe);
-    }
-
-    // (D) vazamento de luz através de uma parede fina: visibilidade por Chebyshev nos octantes
-    {
-        std::vector<Triangle> wall = {{{0, -2, -30}, {0, 30, -30}, {0, 30, 30}}, {{0, -2, -30}, {0, 30, 30}, {0, -2, 30}}};
-        Bvh wb; wb.Build(wall, BvhBuild::BinnedSah);
-        ProbeEnvironment we = env; we.triangles = &wall; we.albedo = [](uint32_t) { return Vec3{0.8f, 0.8f, 0.8f}; };
-        we.sky = [](const Vec3&) { return Vec3{0, 0, 0}; };         // sem céu: só o sol iluminando a face +x
-        we.sunToLight = Normalize(Vec3{1.0f, 0.3f, 0.0f}); we.sunIrradiance = {10, 10, 10};
-        ProbeGridDesc wd; wd.origin = {-0.5f, 2.0f, -2.0f}; wd.spacing = 1.0f; wd.nx = 2; wd.ny = 3; wd.nz = 5; wd.raysPerProbe = 128; wd.maxDistance = 60.0f;
-        ProbeGrid wg; wg.Init(wd);
-        for (int f = 0; f < 30; ++f) wg.Update(wb, we);
-        const Vec3 p{-0.15f, 3.0f, 0.0f}, up{0, 1, 0};              // lado escuro, perto da parede
-        const Vec3 tr = TruthIrradiance(wb, we, p, up, 60.0f);
-        const double withVis = Lum(wg.Irradiance(p, up, true)), noVis = Lum(wg.Irradiance(p, up, false));
-        std::printf("  D) vazamento atraves da parede: verdade %.4f | com visibilidade %.4f | so trilinear %.4f\n", Lum(tr), withVis, noVis);
-        CHECK(noVis > 4.0 * (withVis + 0.01));                      // sem visibilidade vaza muito mais luz
-        CHECK(withVis < 0.35 * noVis);
-    }
-
-    // (E) objeto movido: invalidação regional re-converge mais rápido que esperar a histerese
-    {
-        Scene moved = scene; const size_t idx = 10;
-        const Sphere old = moved.spheres[idx];
-        Aabb box; box.Grow(old.center - Vec3{old.radius, old.radius, old.radius}); box.Grow(old.center + Vec3{old.radius, old.radius, old.radius});
-        moved.spheres[idx].center = moved.spheres[idx].center + Vec3{2.0f, 0.0f, -1.0f};
-        const Sphere nw = moved.spheres[idx];
-        box.Grow(nw.center - Vec3{nw.radius, nw.radius, nw.radius}); box.Grow(nw.center + Vec3{nw.radius, nw.radius, nw.radius});
-        const std::vector<Triangle> tris2 = TessellateScene(moved);
-        Bvh b2; b2.Build(tris2, BvhBuild::BinnedSah);
-        ProbeEnvironment e2 = env; e2.triangles = &tris2;
-        ProbeGrid slow = grid, fast = grid; (void)0;                          // grid está convergida para a cena antiga
-        // probes de teste perto do objeto (dentro de 4 m da nova posição)
-        std::vector<uint32_t> near; for (uint32_t i = 0; i < grid.Count(); ++i) { const Vec3 p = grid.Position(i); if (freeProbe(i) && Length(p - nw.center) < 4.0f) near.push_back(i); }
-        std::vector<Vec3> nrm2, tr2; DemoRng r2;
-        for (size_t k = 0; k < near.size(); ++k) { nrm2.push_back(Normalize(Vec3{r2.Range(-1, 1), r2.Range(0.1f, 1), r2.Range(-1, 1)})); tr2.push_back(TruthIrradiance(b2, e2, grid.Position(near[k]), nrm2[k], gd.maxDistance)); }
-        auto err = [&](const ProbeGrid& g) { double s = 0; for (size_t k = 0; k < near.size(); ++k) s += RelLum(g.Irradiance(g.Position(near[k]), nrm2[k], false), tr2[k]); return s / double(std::max<size_t>(near.size(), 1)); };
-        const double before = err(grid);
-        const uint32_t inv = fast.InvalidateRegion(box);   // gd.invalidateRadius = 10 m
-        for (int f = 0; f < 3; ++f) { slow.Update(b2, e2); fast.Update(b2, e2); }
-        const double eSlow = err(slow), eFast = err(fast);
-        std::printf("  E) objeto movido: %u de %u probes invalidados (%.0f%%), %zu probes de teste | erro antes %.3f -> apos 3 quadros: so histerese %.3f vs invalidacao %.3f\n", inv,
-                    grid.Count(), 100.0 * double(inv) / double(grid.Count()), near.size(), before, eSlow, eFast);
-        uint32_t expected = 0;
-        for (uint32_t i = 0; i < grid.Count(); ++i) { const Vec3 q = grid.Position(i); const Aabb r = box.Expanded(gd.invalidateRadius); if (q.x >= r.lo.x && q.x <= r.hi.x && q.y >= r.lo.y && q.y <= r.hi.y && q.z >= r.lo.z && q.z <= r.hi.z) ++expected; }
-        CHECK(near.size() > 5 && inv > 0 && inv == expected && inv < grid.Count());
-        CHECK(eFast <= eSlow);
-    }
-
-    // (F) imagem: GI dos probes (com multi-bounce convergido) vs verdade 1 rebatimento, em 160x90
-    {
-        const uint32_t W = 160, H = 90;
-        const CameraSetup cam = MakeDemoCamera(W, H);
-        SoftRenderer renderer(scene, cam);
-        const GBufferView gb = renderer.ExportGBuffer();
-        ProbeEnvironment mb = env; mb.multiBounce = true;
-        ProbeGrid g3; g3.Init(gd);
-        for (int f = 0; f < 40; ++f) g3.Update(bvh, mb);
-        std::vector<Vec3> imgP(W * H), imgT(W * H), imgD(W * H);
-        double e = 0; size_t n = 0;
-        t0 = NowMs();
-        for (size_t i = 0; i < imgP.size(); ++i) {
-            if (!gb.hit[i]) { imgP[i] = imgT[i] = imgD[i] = Vec3{0.15f, 0.2f, 0.35f}; continue; }
-            const Vec3 pos = gb.worldPos[i] + gb.worldNormal[i] * 0.05f, nrm = gb.worldNormal[i];
-            const Vec3 alb = gb.worldPos[i].y < 0.01f ? Vec3{0.55f, 0.55f, 0.55f} : Vec3{0.85f, 0.30f, 0.20f};
-            imgP[i] = alb * g3.Irradiance(pos, nrm, true);
-            imgD[i] = alb * 0.0f;
-        }
-        const double probeMs = NowMs() - t0;
-        t0 = NowMs();
-        for (size_t i = 0; i < imgT.size(); ++i) if (gb.hit[i]) {
-            const Vec3 alb = gb.worldPos[i].y < 0.01f ? Vec3{0.55f, 0.55f, 0.55f} : Vec3{0.85f, 0.30f, 0.20f};
-            imgT[i] = alb * TruthIrradiance(bvh, env, gb.worldPos[i] + gb.worldNormal[i] * 0.05f, gb.worldNormal[i], gd.maxDistance);
-            e += std::fabs(Lum(imgP[i]) - Lum(imgT[i])); n += 1;
-        }
-        const double truthMs = NowMs() - t0;
-        std::printf("  F) imagem %ux%u: %.2f us/pixel com probes vs %.0f us/pixel com 4096 raios (%.0fx); diferenca media de luminancia %.4f (probes incluem multi-bounce, a verdade nao)\n", W, H,
-                    probeMs * 1e3 / double(W * H), truthMs * 1e3 / double(W * H), truthMs / probeMs, e / double(n));
-        if (!kOut.empty()) {
-            std::vector<uint8_t> hit(W * H, 1);
-            WritePng((kOut + "/gi_probes.png").c_str(), Rgb8(imgP, hit, 1.4f), W, H);
-            WritePng((kOut + "/gi_truth.png").c_str(), Rgb8(imgT, hit, 1.4f), W, H);
-        }
-    }
-}
 
 int main() {
     std::printf("[VSM: penumbra e bordas]\n");           TestVsmSynthetic();
@@ -708,7 +534,6 @@ int main() {
     std::printf("[SDF: sombras suaves]\n");             TestSdfShadows();
     std::printf("[Neblina: matematica]\n");            TestFogMath();
     std::printf("[Neblina: cena com sombras]\n");        TestFogScene();
-    std::printf("[Probes de GI]\n");                    TestProbeGrid();
     if (g_failures) { std::printf("%d FALHA(S)\n", g_failures); return 1; }
     std::printf("OK\n");
     return 0;

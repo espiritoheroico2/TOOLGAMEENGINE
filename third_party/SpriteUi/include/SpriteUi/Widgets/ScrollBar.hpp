@@ -17,9 +17,32 @@
 #include "SpriteUi/Core/Math.hpp"
 #include "SpriteUi/Widgets/Widgets.hpp"
 
+#include <algorithm>
 #include <cstdint>
 
 namespace ToolEngine::SpriteUi::Widgets {
+
+struct ScrollBounds {
+    float maxScroll = 0.0f;
+    float clamped = 0.0f;
+    float thumbFrac = 1.0f;
+    float thumbPos = 0.0f;
+};
+
+// Calcula limites e fracao do polegar para containers/listas sem depender de UIScrollViewComponent.
+[[nodiscard]] inline ScrollBounds ComputeScrollBounds(float contentSize, float viewSize,
+                                                      float scrollOffset, float minThumbFrac = 0.1f) noexcept {
+    if (!IsFinite(contentSize) || !IsFinite(viewSize) || !IsFinite(scrollOffset) ||
+        viewSize <= 0.0f || contentSize <= viewSize) {
+        return {0.0f, 0.0f, 1.0f, 0.0f};
+    }
+    const float maxScroll = contentSize - viewSize;
+    const float clamped = std::clamp(scrollOffset, 0.0f, maxScroll);
+    const float minFrac = IsFinite(minThumbFrac) ? std::clamp(minThumbFrac, 0.01f, 1.0f) : 0.1f;
+    const float thumbFrac = std::clamp(viewSize / contentSize, minFrac, 1.0f);
+    const float thumbPos = maxScroll > 0.0f ? (clamped / maxScroll) * (1.0f - thumbFrac) : 0.0f;
+    return {maxScroll, clamped, thumbFrac, thumbPos};
+}
 
 enum class ScrollAxis : std::uint8_t { Vertical, Horizontal };
 

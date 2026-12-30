@@ -1085,6 +1085,7 @@ struct Editor {
 
 private:
   friend struct RenderSceneAccess;
+  struct EmSyncDetail;
   // Isolamento vale so na vista Scene (vi == 0): o Game continua mostrando a cena toda. Ativo durante renderScene.
   bool renderIsolated_ = false;
   // Mascara de RenderLayers ativa na vista atual (~0ull = todas; nas cameras de jogo vem de CameraComp::layerMask).

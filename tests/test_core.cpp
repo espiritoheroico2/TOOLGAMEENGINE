@@ -65,3 +65,21 @@ TEST(thread_budget_reads_setting) {
   CHECK(threadBudget("0", 8) == 8 && threadBudget("-1", 8) == 8 && threadBudget("2x", 8) == 8 && threadBudget("99", 8) == 8 && threadBudget("1", 0) == 1);
   CHECK(ParallelPool::get().threads() == std::min(threadBudget(), ParallelPool::kMaxThreads));
 }
+
+TEST(frame_deadline_clamps_and_advances) {
+  auto nextDeadline = [](u64& prevDeadline, u64 frameStartNs, u64 nowNs, u64 periodNs) -> u64 {
+    if (periodNs == 0) { prevDeadline = 0; return nowNs; }
+    const u64 base = (prevDeadline != 0 && frameStartNs >= prevDeadline && frameStartNs - prevDeadline < periodNs) ? prevDeadline : frameStartNs;
+    prevDeadline = std::max(base + periodNs, nowNs);
+    return prevDeadline;
+  };
+  u64 dl = 0;
+  // fpsLimit == 0: sem espera, zera grade
+  CHECK(nextDeadline(dl, 1000, 1200, 0) == 1200 && dl == 0);
+  // Grade fixa: 16ms por quadro, avanco sem acumular atraso
+  const u64 p = 16000000ull;
+  CHECK(nextDeadline(dl, 1000, 2000, p) == 1000 + p);
+  CHECK(nextDeadline(dl, 1000 + p + 500, 1000 + p + 900, p) == 1000 + 2 * p);
+  // waitUs <= 0 (nowNs ja passou do deadline): devolve nowNs e nao dorme
+  CHECK(nextDeadline(dl, 1000 + 2 * p, 1000 + 4 * p, p) == 1000 + 4 * p);
+}

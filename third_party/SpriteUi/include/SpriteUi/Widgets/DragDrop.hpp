@@ -18,12 +18,14 @@
 
 #include "SpriteUi/Core/Handle.hpp"
 #include "SpriteUi/Core/Math.hpp"
+#include "SpriteUi/Rendering/DrawList.hpp"
 
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace ToolEngine::SpriteUi::Widgets {
 
@@ -89,5 +91,30 @@ class DragDropControl {
     Vec2 pointer_{};
     std::optional<UIHandle> hovered_;
 };
+
+// Reordenacao drag-and-drop em lista com linha guia de 2 px.
+struct ListDragReorderState {
+    bool armed = false;
+    bool dragging = false;
+    int fromIndex = -1;
+    int dropIndex = -1;
+    float threshold = 5.0f;
+    Vec2 pressPoint{};
+};
+
+// Calcula indice de insercao [0..count] a partir da coordenada Y do ponteiro numa lista de linhas uniformes.
+[[nodiscard]] int ComputeListDropIndex(float pointerY, float listTopY, float rowHeight, int count) noexcept;
+
+// Gera UIRenderItem solido de 2 px de altura indicando a posicao de insercao `dropIndex`.
+[[nodiscard]] Rendering::UIRenderItem BuildDropIndicatorLine(UIHandle handle, Rect listRect, int dropIndex,
+                                                             float rowHeight, Vec4 color,
+                                                             std::uint32_t clipIndex = 0, float zOrder = 0.0f,
+                                                             std::uint64_t paintOrder = 0) noexcept;
+
+// Inicia, atualiza e finaliza o arraste de reordenacao em lista.
+void BeginListDragReorder(ListDragReorderState& state, int fromIndex, Vec2 pointer) noexcept;
+void UpdateListDragReorder(ListDragReorderState& state, Vec2 pointer, float listTopY,
+                           float rowHeight, int count) noexcept;
+[[nodiscard]] std::optional<std::pair<int, int>> FinishListDragReorder(ListDragReorderState& state) noexcept;
 
 } // namespace ToolEngine::SpriteUi::Widgets

@@ -2,7 +2,6 @@
 #include "tool/render/lighting.hpp"
 #include "tool/render/occlusion.hpp"
 #include "LightPrism/Rt/Bvh.hpp"
-#include "LightPrism/Rt/ProbeGrid.hpp"
 #include "LightPrism/Rt/Restir.hpp"
 #include "LightPrism/Rt/RtEffects.hpp"
 #include "LightPrism/Reference/Tonemap.hpp"
@@ -741,5 +740,76 @@ TEST(mipmap_npot_dimensions) {
   CHECK(mips.size() == 2);
   CHECK(mips[0].w == 2 && mips[0].h == 1);
   CHECK(mips[1].w == 1 && mips[1].h == 1);
+}
+
+// ---------- Determinismo de render (BUG-384 / 087-A) ----------
+namespace {
+struct RgbaDiff {
+  std::size_t count = 0;
+  int firstX = -1, firstY = -1;
+  std::array<std::uint8_t, 4> a{}, b{};
+};
+
+RgbaDiff compareRgbaBuffers(const std::uint8_t* a, const std::uint8_t* b, int w, int h) {
+  RgbaDiff d;
+  if (!a || !b || w <= 0 || h <= 0) return d;
+  const std::size_t n = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
+  for (std::size_t i = 0; i < n; ++i) {
+    const std::size_t o = i * 4u;
+    if (a[o] != b[o] || a[o + 1] != b[o + 1] || a[o + 2] != b[o + 2] || a[o + 3] != b[o + 3]) {
+      if (d.count == 0) {
+        d.firstX = static_cast<int>(i % static_cast<std::size_t>(w));
+        d.firstY = static_cast<int>(i / static_cast<std::size_t>(w));
+        d.a = {a[o], a[o + 1], a[o + 2], a[o + 3]};
+        d.b = {b[o], b[o + 1], b[o + 2], b[o + 3]};
+      }
+      ++d.count;
+    }
+  }
+  return d;
+}
+} // namespace
+
+TEST(rgba_comparator_detects_single_byte_diff) {
+  std::vector<std::uint8_t> a(4 * 4 * 4, 42), b = a;
+  CHECK(compareRgbaBuffers(a.data(), b.data(), 4, 4).count == 0);
+  b[(2 * 4 + 3) * 4 + 1] = 43;   // 1 unico byte diferente em (3, 2)
+  const RgbaDiff d = compareRgbaBuffers(a.data(), b.data(), 4, 4);
+  CHECK(d.count == 1 && d.firstX == 3 && d.firstY == 2 && d.a[1] == 42 && d.b[1] == 43);
+}
+
+TEST(scene_determinism_same_frame) {
+  constexpr int W = 160, H = 90;
+  const Mesh ground = Mesh::plane(6.f), cube = Mesh::cube(1.f);
+  Light sun; sun.type = LightType::Directional; sun.direction = {-0.4f, -1.f, -0.3f}; sun.intensity = 2.5f; sun.castShadow = true;
+  Light pt; pt.type = LightType::Point; pt.position = {1.5f, 1.8f, 1.2f}; pt.range = 8.f; pt.intensity = 3.f;
+  Camera cam; cam.eye = {0.f, 2.5f, 5.f}; cam.target = {0.f, 0.5f, 0.f};
+  PostFx fx; fx.enabled = true; fx.exposure = 0.2f; fx.vignette = 0.15f;
+
+  // TimeInfo.x = 0 e historico limpo a cada render: a imagem precisa ser identica byte a byte.
+  GpuRenderer gr;
+  gr.setPersistentTime(0.f);
+  gr.resetMotionHistory();
+
+  auto renderFixed = [&]() {
+    LightRig rig;
+    const Mat4 view = Mat4::lookAt(cam.eye, cam.target, cam.up);
+    const Mat4 proj = cam.projection(static_cast<f32>(W), static_cast<f32>(H));
+    rig.build({sun, pt}, {0.03f, 0.03f, 0.04f}, cam.eye, view, proj.m[0][0], proj.m[1][1], cam.nearZ, cam.farZ);
+    SoftRenderer r(W, H);
+    r.begin(cam, {0.02f, 0.02f, 0.03f});
+    r.setLighting(rig.frame(), true, true);
+    r.draw(ground, Mat4::identity(), Material{{0.5f, 0.5f, 0.55f}, 0.7f, 0.f, true, true});
+    r.draw(cube, Mat4::translation({0.f, 0.5f, 0.f}), Material{{0.8f, 0.35f, 0.2f}, 0.35f, 0.1f, true, true});
+    std::vector<u8> out(r.pixels(), r.pixels() + static_cast<std::size_t>(W) * H * 4u);
+    tool::applyGlowRgba8(out.data(), static_cast<unsigned>(W), static_cast<unsigned>(H), r.glowLinear(), 0.5f);
+    tool::applyPostFx(out.data(), W, H, fx);
+    return out;
+  };
+
+  const std::vector<u8> frameA = renderFixed();
+  const std::vector<u8> frameB = renderFixed();
+  const RgbaDiff diff = compareRgbaBuffers(frameA.data(), frameB.data(), W, H);
+  CHECK(diff.count == 0);
 }
 

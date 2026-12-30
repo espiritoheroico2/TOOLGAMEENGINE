@@ -98,6 +98,12 @@ struct RenderExtractionScratch {
     std::vector<const UIRenderItem*> ordered;
 };
 
+enum class ExtractionTarget : std::uint8_t {
+    LegacyInstances,
+    UberPrimitives,
+    Both,
+};
+
 [[nodiscard]] bool IsFramePacketValid(const FramePacket& packet) noexcept;
 
 class RenderExtractor {
@@ -110,7 +116,8 @@ public:
         const std::vector<UIRenderItem>& items,
         ExtractionStats* stats = nullptr,
         std::span<const ClipRectGPU> clipRects = {},
-        RenderExtractionScratch* scratch = nullptr) const;
+        RenderExtractionScratch* scratch = nullptr,
+        ExtractionTarget target = ExtractionTarget::Both) const;
 
     // Mesma coisa para um trecho de itens (sem copiar para um vetor). Os itens devem viver ate o fim da chamada.
     void BuildInto(
@@ -119,13 +126,15 @@ public:
         std::span<const UIRenderItem> items,
         ExtractionStats* stats = nullptr,
         std::span<const ClipRectGPU> clipRects = {},
-        RenderExtractionScratch* scratch = nullptr) const;
+        RenderExtractionScratch* scratch = nullptr,
+        ExtractionTarget target = ExtractionTarget::Both) const;
 
     [[nodiscard]] FramePacket Build(
         std::uint64_t frameId,
         const std::vector<UIRenderItem>& items,
         ExtractionStats* stats = nullptr,
-        std::span<const ClipRectGPU> clipRects = {}) const;
+        std::span<const ClipRectGPU> clipRects = {},
+        ExtractionTarget target = ExtractionTarget::Both) const;
 };
 
 } // namespace ToolEngine::SpriteUi::Rendering

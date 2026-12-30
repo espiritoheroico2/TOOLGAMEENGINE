@@ -1,0 +1,59 @@
+TRILOGIA DE ENGENHARIA E DESIGN DE INTERFACES PARA SPRITEUI
+Pacote Completo das 18 Pranchas Tecnicas Ilustradas (1344x756 px, JPEG)
+======================================================================
+
+Guia rapido de onde colar cada prancha nos documentos do Google Docs:
+
+- L1/L1_Prancha_01_Zonas_Percepcao_Visual_HUD.jpg
+  Inserir em: Livro 1 — Cap. 1 (Seção 1.1) — [ILUSTRAÇÃO DE REFERÊNCIA 1]: Zonas de Percepção Visual (Foveal, Parafoveal e Periférica) em HUDs
+
+- L1/L1_Prancha_02_Proporcao_Aurea_Fibonacci_e_Grid_8pt.jpg
+  Inserir em: Livro 1 — Cap. 2 (Seção 2.1 / 2.3) — [ILUSTRAÇÃO DE REFERÊNCIA 2]: Proporção Áurea, Espiral de Fibonacci e Grid Modular Base-8
+
+- L1/L1_Prancha_03_Pilha_Z_Order_e_NineSlice_vs_SDF.jpg
+  Inserir em: Livro 1 — Cap. 3 (Seção 3.2 / 3.4) — [ILUSTRAÇÃO DE REFERÊNCIA 3]: Pilha Isométrica de Camadas Z-Order e Nine-Slice vs. SDF Analítico
+
+- L1/L1_Prancha_04_Anatomia_Tipografica_Tabulares_e_MSDF.jpg
+  Inserir em: Livro 1 — Cap. 4 (Seção 4.1 / 4.3) — [ILUSTRAÇÃO DE REFERÊNCIA 4]: Anatomia Métrica Tipográfica, Numerais Tabulares e Zoom Bitmap/SDF/MSDF
+
+- L1/L1_Prancha_05_4_Dimensoes_UI_Jogos_e_Safe_Zones_HUD.jpg
+  Inserir em: Livro 1 — Cap. 5 (Seção 5.1 / 5.2) — [ILUSTRAÇÃO DE REFERÊNCIA 5]: As 4 Dimensões da UI de Jogos e Matriz de Ancoragem / Safe Zones 90%-93%
+
+- L1/L1_Prancha_06_Fisica_Animacao_Molas_e_Timing_Budget.jpg
+  Inserir em: Livro 1 — Cap. 6 (Seção 6.2 / 6.3) — [ILUSTRAÇÃO DE REFERÊNCIA 6]: Curvas de Física de Animação, Molas Amortecidas e Orçamento de Tempo
+
+- L2/L2_Prancha_01_Ciclo_de_Acao_Norman_e_Dois_Golfos.jpg
+  Inserir em: Livro 2 — Cap. 1 (Seção 1.3) — [ILUSTRAÇÃO DE REFERÊNCIA 1]: Ciclo de Ação de Donald Norman e os Dois Golfos da Usabilidade
+
+- L2/L2_Prancha_02_Leis_Fitts_Hick_Hyman_e_Doherty.jpg
+  Inserir em: Livro 2 — Cap. 2 (Seção 2.5) — [ILUSTRAÇÃO DE REFERÊNCIA 2]: Painel Técnico de IHC — Lei de Fitts, Lei de Hick-Hyman e Limiar de Doherty
+
+- L2/L2_Prancha_03_Arquitetura_Informacao_e_Formularios_Undo.jpg
+  Inserir em: Livro 2 — Cap. 3 (Seção 3.4) — [ILUSTRAÇÃO DE REFERÊNCIA 3]: Arquitetura da Informação (Rasa vs. Profunda) e Ergonomia de Formulários + Undo
+
+- L2/L2_Prancha_04_Daltonismo_Redundancia_Semantica_WCAG.jpg
+  Inserir em: Livro 2 — Cap. 5 (Seção 5.2) — [ILUSTRAÇÃO DE REFERÊNCIA 4]: Simulação de Daltonismo, Redundância Semântica e Escala de Contraste WCAG 2.2
+
+- L2/L2_Prancha_05_Navegacao_Espacial_Focus_Trap_Multimodal.jpg
+  Inserir em: Livro 2 — Cap. 6 (Seção 6.3) — [ILUSTRAÇÃO DE REFERÊNCIA 5]: Navegação Espacial 2D, Focus Trap em Modais e Entrada Multimodal
+
+- L2/L2_Prancha_06_10_Heuristicas_Nielsen_5_Usuarios_SUS.jpg
+  Inserir em: Livro 2 — Cap. 7 (Seção 7.3) — [ILUSTRAÇÃO DE REFERÊNCIA 6]: As 10 Heurísticas de Nielsen, Curva de 5 Usuários (85%) e Playtesting/SUS
+
+- L3/L3_Prancha_01_Teoria_Cor_OKLCH_e_Rampa_Tonal_50_950.jpg
+  Inserir em: Livro 3 — Cap. 1 (Seção 1.3) — [ILUSTRAÇÃO DE REFERÊNCIA 1]: Teoria Avançada da Cor, Harmonias, sRGB vs. OKLCH e Rampa Tonal 50-950
+
+- L3/L3_Prancha_02_Anatomia_da_Luz_2D_e_4_Materiais_UI.jpg
+  Inserir em: Livro 3 — Cap. 2 (Seção 2.2) — [ILUSTRAÇÃO DE REFERÊNCIA 2]: Anatomia da Luz em 2D e Estudo de 4 Materiais Pintados para UI
+
+- L3/L3_Prancha_03_Pipeline_Pintura_Icone_e_Moldura_NineSlice.jpg
+  Inserir em: Livro 3 — Cap. 3 (Seção 3.2) — [ILUSTRAÇÃO DE REFERÊNCIA 3]: Pipeline de Pintura de Ícone em 4 Etapas e Construção de Moldura Nine-Slice
+
+- L3/L3_Prancha_04_Curvas_Bezier_Squircle_G2_e_Booleanas.jpg
+  Inserir em: Livro 3 — Cap. 4 (Seção 4.3) — [ILUSTRAÇÃO DE REFERÊNCIA 4]: Matemática de Curvas Bézier, Continuidade G0/G1/G2 (Squircle) e Booleanas
+
+- L3/L3_Prancha_05_Engenharia_Icones_Keylines_24dp_e_Pixel_Grid.jpg
+  Inserir em: Livro 3 — Cap. 5 (Seção 5.2) — [ILUSTRAÇÃO DE REFERÊNCIA 5]: Matriz de Keylines 24x24 dp, Família Coesa e Alinhamento ao Pixel
+
+- L3/L3_Prancha_06_Design_Tokens_3_Camadas_e_Atomic_Design.jpg
+  Inserir em: Livro 3 — Cap. 6 (Seção 6.3) — [ILUSTRAÇÃO DE REFERÊNCIA 6]: Arquitetura de Design Tokens em 3 Camadas e Atomic Design na SpriteUI

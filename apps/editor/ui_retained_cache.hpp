@@ -10,6 +10,7 @@
 // entao o hash e bem mais barato, mas nao e de graca (tela em movimento so paga o hash, nao a copia: ver shouldStore).
 #include "SpriteUi/Rendering/DrawList.hpp"
 #include "SpriteUi/Rendering/SpriteInstanceGPU.hpp"
+#include "SpriteUi/Rendering/UIPrimitiveGPU.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -43,6 +44,32 @@ inline std::uint64_t hashFramePacket(const ToolEngine::SpriteUi::Rendering::Fram
   return h;
 }
 
+// Hash do pacote Uber-SDF (uberPrimitives, clipVolumes e batches) com semente de escala/alvo/texturas.
+inline std::uint64_t hashUberPacket(const ToolEngine::SpriteUi::Rendering::FramePacket& packet, std::uint64_t seed) {
+  std::uint64_t h = 1469598103934665603ull ^ seed;
+  h = hashMix(h, packet.uberPrimitives.data(),
+              packet.uberPrimitives.size() * sizeof(ToolEngine::SpriteUi::Rendering::UIPrimitiveGPU));
+  h = hashMix(h, packet.clipVolumes.data(),
+              packet.clipVolumes.size() * sizeof(ToolEngine::SpriteUi::Rendering::ClipVolumeGPU));
+  h = hashMix(h, packet.batches.data(), packet.batches.size() * sizeof(ToolEngine::SpriteUi::Rendering::DrawBatch));
+  return h;
+}
+
+struct UberDraw {
+  std::uint32_t firstPrim = 0;   // relativo ao inicio de `prims` na entrada
+  std::uint32_t primCount = 0;
+  std::uint64_t texPacked = 0;   // (index << 32) | generation
+  bool linear = true;
+};
+
+struct UberEntry {
+  std::vector<ToolEngine::SpriteUi::Rendering::UIPrimitiveGPU> prims;
+  std::vector<ToolEngine::SpriteUi::Rendering::ClipVolumeGPU> clips;   // sem o slot 0 neutro
+  std::vector<UberDraw> draws;
+  bool hasBackdropBlur = false;
+  std::uint64_t lastFrame = 0;
+};
+
 // V = vertice, D = registro de desenho (campo `first` em indices, relativo ao inicio da faixa guardada).
 template <class V, class D>
 class RetainedUiCache {
@@ -70,6 +97,10 @@ class RetainedUiCache {
         if (frame_ - it->second.lastFrame > kIdleFrames) it = entries_.erase(it);
         else ++it;
       }
+      for (auto it = uberEntries_.begin(); it != uberEntries_.end();) {
+        if (frame_ - it->second.lastFrame > kIdleFrames) it = uberEntries_.erase(it);
+        else ++it;
+      }
     }
   }
 
@@ -79,6 +110,16 @@ class RetainedUiCache {
     cur_.insert(h);
     const auto it = entries_.find(h);
     if (it == entries_.end()) { ++misses_; return nullptr; }
+    it->second.lastFrame = frame_;
+    ++hits_;
+    return &it->second;
+  }
+
+  const UberEntry* findUber(std::uint64_t h) {
+    if (!enabled_) return nullptr;
+    cur_.insert(h);
+    const auto it = uberEntries_.find(h);
+    if (it == uberEntries_.end()) { ++misses_; return nullptr; }
     it->second.lastFrame = frame_;
     ++hits_;
     return &it->second;
@@ -94,16 +135,31 @@ class RetainedUiCache {
     entries_[h] = std::move(e);
   }
 
-  void clear() { entries_.clear(); prev_.clear(); cur_.clear(); }
+  void storeUber(std::uint64_t h, UberEntry&& e) {
+    if (!enabled_) return;
+    if (uberEntries_.size() >= kMaxEntries && uberEntries_.count(h) == 0) {
+      auto lru = uberEntries_.begin();
+      for (auto it = uberEntries_.begin(); it != uberEntries_.end(); ++it) {
+        if (it->second.lastFrame < lru->second.lastFrame) lru = it;
+      }
+      if (lru != uberEntries_.end()) uberEntries_.erase(lru);
+    }
+    e.lastFrame = frame_;
+    uberEntries_[h] = std::move(e);
+  }
+
+  void clear() { entries_.clear(); uberEntries_.clear(); prev_.clear(); cur_.clear(); }
 
   [[nodiscard]] std::uint64_t hits() const { return hits_; }
   [[nodiscard]] std::uint64_t misses() const { return misses_; }
   [[nodiscard]] std::size_t size() const { return entries_.size(); }
+  [[nodiscard]] std::size_t uberSize() const { return uberEntries_.size(); }
 
  private:
   bool enabled_ = true;
   std::uint64_t frame_ = 0, hits_ = 0, misses_ = 0;
   std::unordered_map<std::uint64_t, Entry> entries_;
+  std::unordered_map<std::uint64_t, UberEntry> uberEntries_;
   std::unordered_set<std::uint64_t> prev_, cur_;
 };
 

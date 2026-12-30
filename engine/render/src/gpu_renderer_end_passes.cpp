@@ -230,6 +230,46 @@ bool GpuRenderer::renderTransparentPass(const EndFrameCtx& ctx) {
   return true;
 }
 
+void GpuRenderer::applyTransientAliases(const render::FramePlan& frame) {
+  const u32 hw = std::max(1u, w_ / 2), hh = std::max(1u, h_ / 2);
+  const u32 fmtColor = static_cast<u32>(colorFmt_);
+  const u32 fmtHalf = static_cast<u32>(rhi::Format::RGBA16F);
+  std::array<render::ImageSpec, render::RenderGraph::kMaxImages> specs{};
+  specs[3] = specs[4] = {w_, h_, fmtHalf};          // kSssMask, kSssTmp
+  specs[6] = specs[7] = specs[14] = {w_, h_, fmtColor};   // kFull, kScreen, kLit
+  specs[12] = specs[13] = {hw, hh, fmtHalf};        // kHaloA, kHaloB
+  // Nunca aliasa kGBuf(0), kDepth(1), kColor(2), kGlow(8).
+  const u32 persistentMask = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 8);
+  const render::AliasPlan alias = render::planTransientAliases(frame.plan, specs, persistentMask);
+  std::array<u32, render::RenderGraph::kMaxImages> localIdx{};
+  for (u32 s = 0; s < alias.physicalCount; ++s) {
+    u32 idx = 0;
+    const render::ImageSpec* ref = nullptr;
+    for (u32 b = 0; b < 18; ++b) if (alias.slotOf[b] == s) { ref = &specs[b]; break; }
+    if (!ref) continue;
+    for (u32 p = 0; p < s; ++p) {
+      for (u32 b = 0; b < 18; ++b) if (alias.slotOf[b] == p) { if (specs[b] == *ref) ++idx; break; }
+    }
+    localIdx[s] = idx;
+  }
+  const u64 key = (static_cast<u64>(w_) << 32) | h_;
+  auto resolve = [&](u32 bit, u32 w, u32 h, rhi::Format fmt) -> rhi::TextureId {
+    const u8 s = alias.slotOf[bit];
+    return s == render::AliasPlan::kNoSlot ? kNullHandle : acquireAliasSlot(key, localIdx[s], w, h, fmt);
+  };
+  if (auto t = resolve(3, w_, h_, rhi::Format::RGBA16F); !t.isNull()) sssMask_ = t;
+  if (auto t = resolve(4, w_, h_, rhi::Format::RGBA16F); !t.isNull()) sssTmp_ = t;
+  if (auto t = resolve(12, hw, hh, rhi::Format::RGBA16F); !t.isNull()) bloomA_ = t;
+  if (auto t = resolve(13, hw, hh, rhi::Format::RGBA16F); !t.isNull()) bloomB_ = t;
+  const u32 outBit = alias.slotOf[14] != render::AliasPlan::kNoSlot ? 14u : 6u;
+  if (auto t = resolve(outBit, w_, h_, colorFmt_); !t.isNull()) outFull_ = t;
+  if (auto t = resolve(7, w_, h_, colorFmt_); !t.isNull()) {
+    // BloomPass usa ssr_ como spare quando lit == outFull_: nunca compartilha o mesmo handle.
+    if (bloomOn_ && t == outFull_) ssr_ = acquireAliasSlot(key, render::RenderGraph::kMaxImages, w_, h_, colorFmt_);
+    else ssr_ = t;
+  }
+}
+
 void GpuRenderer::runPostOpaqueEffects(EndFrameCtx& ctx) {
   const render::ScreenPlan screen = ctx.planScreen(ctx.rtScreenWanted && softReady_, ctx.ssrWanted && softReady_ && !ssr_.isNull(), !outFull_.isNull());
   render::FrameInput want; want.screen = screen;
@@ -242,6 +282,7 @@ void GpuRenderer::runPostOpaqueEffects(EndFrameCtx& ctx) {
   want.fxaa = fxaaOn_ && fxaa_.ready();
   want.postFx = postFxOn_ && postFxPass_.ready();
   const render::FramePlan frame = render::planFrame(want);
+  if (transientAliasEnabled() && frame.plan.ok()) applyTransientAliases(frame);
   if (!frame.plan.ok() && !framePlanWarned_) {
     framePlanWarned_ = true;
     debug().report("TOOL-E149", Severity::Error, std::string("plano do quadro invalido no passe '") + frame.errorName() + "'; todos os passes ligados vao rodar");
@@ -254,7 +295,12 @@ void GpuRenderer::runPostOpaqueEffects(EndFrameCtx& ctx) {
   }
   if (skyWanted_ && skyReady_) { GpuZoneScope gpuZone(dev_, "skybox"); renderSkybox(); }
   if (!renderTransparentPass(ctx)) return;
-  if (runs(render::FramePass::Sss, want.sss)) { GpuZoneScope gpuZone(dev_, "sss"); runSssSeparable(ctx.view, ctx.proj); }
+  if (runs(render::FramePass::Sss, want.sss)) {
+    GpuZoneScope gpuZone(dev_, "sss");
+    ensureSssPass();
+    if (sssPass_.ready()) runSssSeparable(ctx.view, ctx.proj);
+    else passFailed(render::RenderPassId::Sss);
+  }
   rtReflActive_ = false; lpRtActive_ = false; rtAccumUsed_ = false;
   rhi::TextureId lit = color_;
   for (u32 k = 0; k < screen.count; ++k) {
@@ -304,7 +350,10 @@ void GpuRenderer::runUpscaleAndFinalPost(rhi::TextureId lit, const render::Frame
   if (runs(render::FramePass::Upscale, want.upscale)) {
     rhi::TextureId up;
     if (fsr4Use_) { GpuZoneScope gpuZone(dev_, "fsr4"); up = runFsr4(); fsr4Ran_ = !up.isNull(); }
-    if (up.isNull() && fsrOk_) up = fsr_.run(out_, w_, h_, fsrOutW_, fsrOutH_, fsrSharp_);
+    if (up.isNull() && fsrOk_) {
+      ensureFsrPass();
+      if (fsrOk_) up = fsr_.run(out_, w_, h_, fsrOutW_, fsrOutH_, fsrSharp_);
+    }
     if (!up.isNull()) { out_ = up; fsrActive_ = true; }
     else {
       fsrOk_ = false;

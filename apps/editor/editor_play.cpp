@@ -7,6 +7,7 @@
 #include "play_body_active.hpp"
 #include "play_body_sync.hpp"
 
+#include <cmath>
 #include <cstring>
 #include <utility>
 
@@ -186,11 +187,20 @@ void stepPhysics2D(tool::World& w, Physics2DRuntime& p2, float dt) {
   p2.shift.ready = interp;
   for (size_t i = 0; i < p2.ents.size(); ++i) {
     if (!w.alive(p2.ents[i])) continue;
+    // Pula estaticos e dormindo (sem shift pendente) para nao marcar epochOf<Transform>().
+    if (p2.rb[i].inverseMass == 0.f) continue;
+    if (p2.rb[i].isSleeping && !p2.shift.ready) continue;
+    const Newtoon::Transform2D& pose = interp ? p2.renderTf[i] : p2.tf[i];
+    const float rotZ = pose.rotation / kDeg2Rad;
+    const Transform* ct = std::as_const(w).get<Transform>(p2.ents[i]);
+    if (!ct) continue;
+    if (std::fabs(ct->pos[0] - pose.position.x) <= 1e-6f &&
+        std::fabs(ct->pos[1] - pose.position.y) <= 1e-6f &&
+        std::fabs(ct->rot[2] - rotZ) <= 1e-6f) continue;
     Transform* t = w.get<Transform>(p2.ents[i]);
     if (!t) continue;
-    const Newtoon::Transform2D& pose = interp ? p2.renderTf[i] : p2.tf[i];
     t->pos[0] = pose.position.x; t->pos[1] = pose.position.y;
-    t->rot[2] = pose.rotation / kDeg2Rad;
+    t->rot[2] = rotZ;
   }
 }
 

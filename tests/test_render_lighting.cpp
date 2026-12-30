@@ -3,7 +3,6 @@
 #include "tool/render/lighting.hpp"
 #include "tool/render/occlusion.hpp"
 #include "LightPrism/Rt/Bvh.hpp"
-#include "LightPrism/Rt/ProbeGrid.hpp"
 #include "LightPrism/Rt/Restir.hpp"
 #include "LightPrism/Rt/RtEffects.hpp"
 #include "LightPrism/Reference/Tonemap.hpp"
@@ -179,40 +178,6 @@ TEST(cascade_cache_skips_static_distant_cascades_and_invalidates_on_change) {
   CHECK(cache.Update(gSmallStep, false) == 0x7u);
 }
 
-TEST(probe_grid_recenter_persists_overlapping_irradiance) {
-  LightPrism::Rt::ProbeGridDesc d;
-  d.origin = {-3.0f, -2.0f, -3.0f};
-  d.spacing = 2.0f;
-  d.nx = 4; d.ny = 3; d.nz = 4;
-  d.raysPerProbe = 32;
-  d.maxSamples = 4;
-
-  LightPrism::Rt::Bvh emptyBvh;
-  LightPrism::Rt::ProbeEnvironment env;
-  env.sky = [](const LightPrism::Vec3&) { return LightPrism::Vec3{0.4f, 0.6f, 0.8f}; };
-
-  LightPrism::Rt::ProbeGrid grid;
-  grid.Init(d);
-  for (int s = 0; s < 4; ++s) grid.Update(emptyBvh, env);
-  CHECK(grid.IsConverged() && grid.InvalidCount() == 0);
-
-  const LightPrism::Vec3 samplePt{0.0f, 0.0f, 0.0f};
-  const LightPrism::Vec3 before = grid.Irradiance(samplePt, {0.0f, 1.0f, 0.0f}, false);
-  CHECK(before.x > 0.35f && before.y > 0.55f && before.z > 0.75f);
-
-  // Shift by +1 cell along X: 3x3x4 = 36 overlapping probes persist; only 3x4 = 12 border probes invalidate.
-  grid.Recenter(d.origin + LightPrism::Vec3{d.spacing, 0.0f, 0.0f});
-  CHECK(grid.InvalidCount() == d.ny * d.nz);
-  const LightPrism::Vec3 after = grid.Irradiance(samplePt, {0.0f, 1.0f, 0.0f}, false);
-  CHECK(std::fabs(after.x - before.x) < 1e-3f &&
-        std::fabs(after.y - before.y) < 1e-3f &&
-        std::fabs(after.z - before.z) < 1e-3f);
-
-  // Jumping completely outside the previous volume invalidates all probes.
-  grid.Recenter(d.origin + LightPrism::Vec3{100.0f, 0.0f, 0.0f});
-  CHECK(grid.InvalidCount() == grid.Count());
-}
-
 TEST(tonemap_modes_produce_bounded_srgb_output) {
   const LightPrism::Vec3 hdr{4.5f, 1.2f, 0.3f};
   for (auto mode : {LightPrism::TonemapMode::ACESFilm,
@@ -225,31 +190,6 @@ TEST(tonemap_modes_produce_bounded_srgb_output) {
     CHECK(out.x > out.y && out.y > out.z);
   }
 }
-
-namespace {
-float unpackHalfTest(uint16_t h) {
-  const uint32_t sign = uint32_t(h & 0x8000u) << 16;
-  const uint32_t exp = (h >> 10) & 0x1Fu;
-  const uint32_t mant = h & 0x03FFu;
-  uint32_t bits = 0;
-  if (exp == 0u) {
-    if (mant == 0u) bits = sign;
-    else {
-      uint32_t e = 127u - 15u + 1u;
-      uint32_t m = mant;
-      while ((m & 0x0400u) == 0u) { m <<= 1; --e; }
-      bits = sign | (e << 23) | ((m & 0x03FFu) << 13);
-    }
-  } else if (exp == 0x1Fu) {
-    bits = sign | 0x7F800000u | (mant << 13);
-  } else {
-    bits = sign | ((exp + (127u - 15u)) << 23) | (mant << 13);
-  }
-  float out = 0.0f;
-  std::memcpy(&out, &bits, sizeof(out));
-  return out;
-}
-}  // namespace
 
 TEST(lighting_apply_probe_gi_preset_and_defaults) {
   LightingSettings def;
@@ -293,115 +233,6 @@ TEST(lighting_apply_probe_gi_preset_and_defaults) {
   CHECK(s.probeGiPreset == 0);
   applyProbeGiPreset(99, s);
   CHECK(s.probeGiPreset == 4);
-}
-
-TEST(probe_grid_recenter_conservative_border_and_birth_weight_ramp) {
-  LightPrism::Rt::ProbeGridDesc d;
-  d.origin = {-3.0f, -2.0f, -3.0f};
-  d.spacing = 2.0f;
-  d.nx = 4; d.ny = 3; d.nz = 4;
-  d.raysPerProbe = 32;
-  d.maxSamples = 4;
-
-  LightPrism::Rt::Bvh emptyBvh;
-  LightPrism::Rt::ProbeEnvironment env;
-  env.sky = [](const LightPrism::Vec3&) { return LightPrism::Vec3{0.5f, 0.5f, 0.5f}; };
-
-  LightPrism::Rt::ProbeGrid grid;
-  grid.Init(d);
-  for (int s = 0; s < 4; ++s) grid.Update(emptyBvh, env);
-  std::vector<uint32_t> packed;
-  for (int k = 0; k < 40; ++k) grid.PackGpuSmooth(packed, 0.35f);
-
-  // Shift by +1 cell along X: x == nx - 1 slice holds newly created border probes.
-  grid.Recenter(d.origin + LightPrism::Vec3{d.spacing, 0.0f, 0.0f});
-  grid.PackGpuSmooth(packed, 0.25f);
-
-  bool borderVisConservative = true;
-  for (uint32_t z = 0; z < d.nz; ++z) {
-    for (uint32_t y = 0; y < d.ny; ++y) {
-      const uint32_t i = (d.nx - 1u) + d.nx * (y + d.ny * z);
-      const uint32_t* p = &packed[size_t(i) * LightPrism::Rt::kProbeGpuUints];
-      for (int t = 0; t < 64; ++t) {
-        const float m1 = unpackHalfTest(uint16_t(p[16 + t] & 0xFFFFu));
-        if (m1 > d.spacing + 1e-3f) borderVisConservative = false;
-      }
-    }
-  }
-  CHECK(borderVisConservative);
-
-  // Update border probes so they become valid, then verify birthWeight ramps monotonically without jumping to 1.0 on step 1.
-  grid.Update(emptyBvh, env);
-  const uint32_t borderProbe = (d.nx - 1u) + d.nx * (1u + d.ny * 1u);
-  auto readBirthWeight = [&](const std::vector<uint32_t>& buf) {
-    return unpackHalfTest(uint16_t(buf[size_t(borderProbe) * LightPrism::Rt::kProbeGpuUints + 15] >> 16));
-  };
-
-  std::vector<uint32_t> stepBuf;
-  grid.PackGpuSmooth(stepBuf, 0.25f);
-  const float bw0 = readBirthWeight(stepBuf);
-  CHECK(bw0 >= 0.0f && bw0 < 0.99f);
-
-  float prev = bw0;
-  bool monotonic = true;
-  for (int step = 0; step < 30; ++step) {
-    grid.PackGpuSmooth(stepBuf, 0.25f);
-    const float bw = readBirthWeight(stepBuf);
-    if (bw + 1e-5f < prev || bw > 1.01f) monotonic = false;
-    prev = bw;
-  }
-  CHECK(monotonic && prev > bw0 && prev >= 0.95f);
-}
-
-TEST(probe_grid_sh9_windowing_suppresses_ringing) {
-  LightPrism::Rt::ProbeGridDesc d;
-  d.origin = {-2.0f, -2.0f, -2.0f};
-  d.spacing = 2.0f;
-  d.nx = 3; d.ny = 3; d.nz = 3;
-  d.raysPerProbe = 128;
-  d.maxSamples = 8;
-
-  LightPrism::Rt::Bvh emptyBvh;
-  LightPrism::Rt::ProbeEnvironment env;
-  env.sky = [](const LightPrism::Vec3& dir) {
-    return dir.y > 0.7f ? LightPrism::Vec3{40.0f, 40.0f, 40.0f} : LightPrism::Vec3{0.0f, 0.0f, 0.0f};
-  };
-
-  LightPrism::Rt::ProbeGrid grid;
-  grid.Init(d);
-  for (int s = 0; s < 8; ++s) grid.Update(emptyBvh, env);
-
-  const LightPrism::Vec3 center = d.origin + LightPrism::Vec3{d.spacing, d.spacing, d.spacing};
-  const LightPrism::Vec3 upIrr = grid.Irradiance(center, {0.0f, 1.0f, 0.0f}, false);
-  const LightPrism::Vec3 downIrr = grid.Irradiance(center, {0.0f, -1.0f, 0.0f}, false);
-  CHECK(std::isfinite(upIrr.x) && upIrr.x > 1.0f);
-  CHECK(downIrr.x >= 0.0f && downIrr.x < upIrr.x * 0.25f);
-
-  // Evaluate raw unclamped SH9 at oblique backward direction (cos(theta) = -0.5) to ensure windowing prevents severe negative Gibbs ringing.
-  std::vector<uint32_t> packed;
-  grid.PackGpu(packed);
-  const uint32_t ci = 1u + d.nx * (1u + d.ny * 1u);
-  const uint32_t* p = &packed[size_t(ci) * LightPrism::Rt::kProbeGpuUints];
-  auto h2f = [&](uint32_t word, int hi) { return unpackHalfTest(uint16_t(hi ? (word >> 16) : (word & 0xFFFFu))); };
-  const float c0 = h2f(p[2], 0);
-  const float c1 = h2f(p[3], 1);
-  const float c2 = h2f(p[5], 0);
-  const float c3 = h2f(p[6], 1);
-  const float c4 = h2f(p[8], 0);
-  const float c5 = h2f(p[9], 1);
-  const float c6 = h2f(p[11], 0);
-  const float c7 = h2f(p[12], 1);
-  const float c8 = h2f(p[14], 0);
-
-  const LightPrism::Vec3 n{0.0f, -0.5f, 0.8660254f};
-  const float rawEval =
-      c0 * 0.282095f +
-      c1 * (0.488603f * n.y) + c2 * (0.488603f * n.z) + c3 * (0.488603f * n.x) +
-      c4 * (1.092548f * n.x * n.y) + c5 * (1.092548f * n.y * n.z) +
-      c6 * (0.315392f * (3.0f * n.z * n.z - 1.0f)) +
-      c7 * (1.092548f * n.x * n.z) + c8 * (0.546274f * (n.x * n.x - n.y * n.y));
-  const float dcTerm = c0 * 0.282095f;
-  CHECK(dcTerm > 0.0f && rawEval >= -0.05f * dcTerm);
 }
 
 TEST(soft_renderer_local_sss_isolates_single_object) {

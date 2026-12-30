@@ -163,6 +163,45 @@ def check_bugcout_unique_ids(root: Path) -> list[str]:
     return errs
 
 
+def _hlsl_body(txt: str, open_brace: int) -> str:
+    depth = 0
+    for idx in range(open_brace, len(txt)):
+        if txt[idx] == '{':
+            depth += 1
+        elif txt[idx] == '}':
+            depth -= 1
+            if depth == 0:
+                return txt[open_brace + 1:idx]
+    return ''
+
+
+def check_hlsl_out_init(root: Path) -> list[str]:
+    """Garante que todo parametro `out` seja inicializado antes de `return` em HLSL (BUG-064 / X4000)."""
+    errs: list[str] = []
+    exts = {'.hlsl', '.hlsli'}
+    for rel in ('assets/shaders', 'Projeto Final/assets/shaders'):
+        base = root / rel
+        if not base.exists():
+            continue
+        for p in base.rglob('*'):
+            if p.suffix.lower() not in exts or not p.is_file():
+                continue
+            txt = LINE_COMMENT_RX.sub('', BLOCK_COMMENT_RX.sub('', _read(p)))
+            for m in HLSL_FN_RX.finditer(txt):
+                outs = HLSL_OUT_PARAM_RX.findall(m.group(2))
+                if not outs:
+                    continue
+                body = _hlsl_body(txt, m.end() - 1)
+                for ret in re.finditer(r'\breturn\b', body):
+                    pre = body[:ret.start()]
+                    for param in outs:
+                        if not re.search(rf'\b{re.escape(param)}\s*(?:\[[^\]]+\]\s*)?(?:\.\w+\s*)?=', pre):
+                            line = txt.count('\n', 0, m.start()) + 1
+                            errs.append(f'HLSL parametro out `{param}` nao inicializado antes de return (BUG-064): {p.relative_to(root).as_posix()}:{line}')
+                            break
+    return errs
+
+
 def run_all(root: Path) -> list[str]:
     errs: list[str] = []
     for fn in (
@@ -173,6 +212,7 @@ def run_all(root: Path) -> list[str]:
         check_doc_links,
         check_hlsl_fresnel_pow,
         check_bugcout_unique_ids,
+        check_hlsl_out_init,
     ):
         errs.extend(fn(root))
     return errs
@@ -205,6 +245,7 @@ def run_self_test() -> int:
         _write(r, 'assets/shaders/fake.hlsl', 'float3 hitN = normalize(lerp(-dir, float3(0.0f, 1.0f, 0.0f), 0.35f));\n')
         _write(r, 'assets/shaders/unbal.hlsli', '#if defined(A)\nfloat x = 1;\n')
         _write(r, 'assets/shaders/fresnel.hlsl', 'float f = pow(1.0 - NdotV, 5.0);\n')
+        _write(r, 'assets/shaders/out_uninit.hlsl', 'bool Probe(float t, out float d) {\n  if (t < 0.0) return false;\n  d = t;\n  return true;\n}\n')
         _write(r, 'third_party/BadLib/CMakeLists.txt', 'set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")\n')
         _write(r, 'docs/processos/LISTA_DO_JUIZ.md', '[quebrado](nao_existe.md)\n')
         _write(r, 'docs/referencia/BUGCOUT.md', '| BUG-001 | x | x | x | Aberto | x |\n| BUG-001 | x | x | x | Corrigido | x |\n')
@@ -217,12 +258,13 @@ def run_self_test() -> int:
             ('doc_links', check_doc_links(r)),
             ('fresnel_pow', check_hlsl_fresnel_pow(r)),
             ('bugcout_ids', check_bugcout_unique_ids(r)),
+            ('hlsl_out_init', check_hlsl_out_init(r)),
         ]
         failed = [name for name, res in checks if not res]
         if failed:
             print('SELF-TEST FALHOU (nao detectou):', failed)
             return 1
-    print('check_engine_invariants --self-test: 7/7 invariantes OK')
+    print(f'check_engine_invariants --self-test: {len(checks)}/{len(checks)} invariantes OK')
     return 0
 
 
@@ -235,7 +277,7 @@ def main() -> int:
             print('ERRO:', e)
         print(f'check_engine_invariants: {len(errs)} erro(s)')
         return 1
-    print('check_engine_invariants: 0 erros (7 invariantes OK)')
+    print('check_engine_invariants: 0 erros (8 invariantes OK)')
     return 0
 
 

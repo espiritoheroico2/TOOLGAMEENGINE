@@ -20,6 +20,7 @@ namespace ToolEngine::SpriteUi::Widgets {
 
 struct TooltipConfig {
     float showDelay = 0.5f;          // Segundos sobre o alvo ate a dica aparecer.
+    float moveSlop = 3.0f;           // Tremor tolerado (px) sem reiniciar o atraso antes de aparecer.
     Vec2 offset{12.0f, 16.0f};       // Distancia do ponteiro ao canto da dica.
 };
 
@@ -36,6 +37,10 @@ public:
 
     // Ponteiro saiu do alvo, clicou ou pressionou tecla: esconde na hora.
     void Leave() noexcept;
+
+    // Suprime tooltips (ex.: durante clique ou menu aberto): esconde e zera o timer enquanto ativo.
+    void Suppress(bool active) noexcept;
+    [[nodiscard]] bool Suppressed() const noexcept { return suppressed_; }
 
     [[nodiscard]] bool HasTarget() const noexcept { return hasTarget_; }
     [[nodiscard]] std::uint64_t Target() const noexcept { return target_; }
@@ -56,6 +61,7 @@ private:
     float hoverStart_ = 0.0f;
     bool hasTarget_ = false;
     bool shown_ = false;
+    bool suppressed_ = false;
 };
 
 } // namespace ToolEngine::SpriteUi::Widgets

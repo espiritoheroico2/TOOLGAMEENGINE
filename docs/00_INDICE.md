@@ -1,6 +1,6 @@
 # Índice da documentação
 
-Atualizado em 2026-12-25. O que já foi feito está no [`CHANGELOG`](referencia/CHANGELOG.md), no [`BOOK.md`](../BOOK.md) e no [`Engine_Book.docx`](livro/Engine_Book.docx). Documentos concluídos ou sem uso ficam fora do projeto, em `C:\Notused\docs\`.
+Atualizado em 2026-12-29. O que já foi feito está no [`CHANGELOG`](referencia/CHANGELOG.md), no [`BOOK.md`](../BOOK.md) e no [`Engine_Book.docx`](livro/Engine_Book.docx). Documentos concluídos ou sem uso ficam fora do projeto, em `C:\Notused\docs\`.
 
 ## Regras
 
@@ -47,6 +47,8 @@ Atualizado em 2026-12-25. O que já foi feito está no [`CHANGELOG`](referencia/
 | [`flow/LIVRO_DO_FLOW.md`](flow/LIVRO_DO_FLOW.md) | Pareceres do Flow: uso, scripts e ajuda |
 | [`painter/LIVRO_DO_PAINTER.md`](painter/LIVRO_DO_PAINTER.md) | Pareceres do Painter: janelas e SpriteUI |
 | [`painter/MAPA_DA_UI.md`](painter/MAPA_DA_UI.md) | Como a interface do editor é montada |
+| [`arch/LIVRO_DO_ARCH.md`](arch/LIVRO_DO_ARCH.md) | Pareceres e registro do Architech (arquitetura UI/Editor) |
+| [`arch/ANALISE_ARQUITETURA_EDITOR_E_SPRITEUI.md`](arch/ANALISE_ARQUITETURA_EDITOR_E_SPRITEUI.md) | Análise arquitetural do editor e do `SpriteUI` |
 
 ## Referência
 
@@ -93,3 +95,4 @@ Atualizado em 2026-12-25. O que já foi feito está no [`CHANGELOG`](referencia/
 - [`livro/Engine_Book.docx`](livro/Engine_Book.docx): o livro da engine.
 - [`diag/perf_roteiro/`](diag/perf_roteiro/baseline_20261210_042135.md): baseline e rodadas de `tools/perf_roteiro.py`.
 - [`imagens/`](imagens/): capturas usadas pelo `README.md`.
+- [`LIVROS UI E UX com imagens/`](LIVROS%20UI%20E%20UX%20com%20imagens/): Trilogia UI/UX ilustrada (18 pranchas) para referência e absorção pelo Painter (`Livro 1` Arquitetura UI/HUDs, `Livro 2` UX/Acessibilidade e `Livro 3` Teorias Visuais/Design Systems).

@@ -219,11 +219,13 @@ public:
       dl::Uint32 n = 0;
       for (u32 i = 0; i < uavPostCount_; ++i) {
         const auto bf = uavPost_[i]->GetDesc().BindFlags;
-        const dl::RESOURCE_STATE dst =
-            (bf & dl::BIND_INDIRECT_DRAW_ARGS) ? dl::RESOURCE_STATE_INDIRECT_ARGUMENT :
-            (bf & dl::BIND_VERTEX_BUFFER)      ? dl::RESOURCE_STATE_VERTEX_BUFFER :
-                                                 dl::RESOURCE_STATE_SHADER_RESOURCE;
-        st[n++] = dl::StateTransitionDesc(uavPost_[i], dl::RESOURCE_STATE_UNKNOWN, dst, dl::STATE_TRANSITION_FLAG_UPDATE_STATE);
+        // Inclui SHADER_RESOURCE mesmo em buffers indiretos/VB para evitar leitura sem barreira UAV->SRV no Vulkan.
+        dl::Uint32 dstMask = 0;
+        if (bf & dl::BIND_INDIRECT_DRAW_ARGS) dstMask |= dl::RESOURCE_STATE_INDIRECT_ARGUMENT;
+        if (bf & dl::BIND_VERTEX_BUFFER)      dstMask |= dl::RESOURCE_STATE_VERTEX_BUFFER;
+        if (bf & dl::BIND_SHADER_RESOURCE)    dstMask |= dl::RESOURCE_STATE_SHADER_RESOURCE;
+        if (dstMask != 0)
+          st[n++] = dl::StateTransitionDesc(uavPost_[i], dl::RESOURCE_STATE_UNKNOWN, static_cast<dl::RESOURCE_STATE>(dstMask), dl::STATE_TRANSITION_FLAG_UPDATE_STATE);
       }
       for (u32 i = 0; i < texUavPostCount_; ++i) {
         st[n++] = dl::StateTransitionDesc(texUavPost_[i], dl::RESOURCE_STATE_UNKNOWN, dl::RESOURCE_STATE_SHADER_RESOURCE, dl::STATE_TRANSITION_FLAG_UPDATE_STATE);

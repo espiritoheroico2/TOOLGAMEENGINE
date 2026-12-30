@@ -5,7 +5,7 @@
 - **Status:** **PRONTO PARA O JUIZ** — roteiro pós-build de validação e fechamento (nenhuma edição de código nesta fase; correções confirmadas como `BUG-038` ou achados de triagem viram sub-processo `089-B` ao Juiz).
 - **Dependência:** executa **depois** de `091` (build verde) e de `090`, `086-A`, `087-A`, `088-M`.
 - **Regra absoluta (Lei 5):** nenhum bug vai para **Corrigidos** em `docs/referencia/BUGCOUT.md` sem **prova objetiva** (log/ctest/selftest/ASan/captura) colada nos autos; depois rodar `python tools/docs/bugcout.py`.
-- **Áudio (`BUG-392`):** removido deste arquivo por duplicação; tratado exclusivamente em `docs/processos/090_INVESTIGACAO_AUDIO_E_BUGS.md` (seção 12).
+- **Áudio (`BUG-392`):** removido deste arquivo por duplicação; tratado exclusivamente em `docs/finalizados/090_INVESTIGACAO_AUDIO_E_BUGS.md` (seção 12).
 
 ---
 

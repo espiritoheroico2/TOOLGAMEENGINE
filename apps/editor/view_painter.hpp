@@ -379,7 +379,8 @@ inline bool drawItemRange(SDL_Renderer* renderer, sui::SpriteUiSdlRenderer& sdl,
   if (from >= to) return true;
   // Sem copia: o trecho e uma janela sobre `items`; o pacote reaproveita a capacidade e o rascunho de ordenacao e unico (sem concorrencia).
   static thread_local SR::RenderExtractionScratch scratch;
-  extractor.BuildInto(packet, ++frameId, std::span<const SR::UIRenderItem>(items.data() + from, to - from), nullptr, clips, &scratch);
+  extractor.BuildInto(packet, ++frameId, std::span<const SR::UIRenderItem>(items.data() + from, to - from), nullptr, clips, &scratch,
+                      sdl.extractionTarget());
   if (!SR::IsFramePacketValid(packet)) return true;
   return sdl.draw(renderer, packet);
 }

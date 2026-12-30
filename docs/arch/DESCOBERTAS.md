@@ -1,0 +1,61 @@
+# Descobertas Arquiteturais e Lacunas de Inovação — Architech (Arch)
+
+Documento **vivo** mantido pelo agente **Architech (`arch`)** para registrar imediatamente toda descoberta arquitetural nova sobre a **MGE — Malus Game Engine (ToolEngine)** e toda lacuna que pode ser trabalhada com recursos, otimizações ou inovações técnicas de alto impacto.
+
+- **Regra de manutenção (`.claude/agents/arch.md`):** toda descoberta arquitetural nova ou lacuna identificada entra aqui imediatamente com data, evidência (`arquivo:linha`), impacto esperado e status.
+- **Índices relacionados:** `docs/arch/LIVRO_DO_ARCH.md`, `docs/arch/DIAGRAMAS_UML_ARCHITECH.md`, `docs/processos/LISTA_DO_JUIZ.md`.
+
+---
+
+## 1. Status das Ondas Arquiteturais (`100`–`103`)
+
+| Processo | Foco | Status (2026-12-30) | Ganho Alvo |
+|---|---|---|---|
+| [`100_ARCH_SPRITEUI_ZERO_TRABALHO_EM_DOBRO_E_RETENCAO_UBER.md`](../processos/100_ARCH_SPRITEUI_ZERO_TRABALHO_EM_DOBRO_E_RETENCAO_UBER.md) | Extração seletiva `FramePacket` (`SpriteUI`) + retenção por painel no `UiGpuBackend` (Uber-SDF) | **Em build / validação** | `-40%` a `-55%` escritas CPU na UI + redução de `Zone::Ui` (rumo a `<= 1 ms`) |
+| [`101_ARCH_RENDERGRAPH_ALIASING_RTS_TRANSIENTES.md`](../processos/101_ARCH_RENDERGRAPH_ALIASING_RTS_TRANSIENTES.md) | Aliasing de Render Targets transientes via `RenderGraph::Plan::first/last` | **Concluído** | `-30%` a `-50%` de VRAM em RTs transientes de efeitos (Scene + Game) |
+| [`102_ARCH_PLAY_STOP_SNAPSHOT_BINARIO_E_EMSYNC_FATIADO.md`](../processos/102_ARCH_PLAY_STOP_SNAPSHOT_BINARIO_E_EMSYNC_FATIADO.md) | Snapshot binário no Play/Stop + fatiamento de `Editor::emSyncScene()` (`644L → <= 80L`) | **Em build / validação** | `5×` a `20×` menos latência no Play/Stop (Doherty `< 400 ms`) + fim da maior violação Lei 34 |
+| [`103_ARCH_PCH_ESTAVEL_CI_EDITOR_E_FRONTEIRA_RUNTIME.md`](../processos/103_ARCH_PCH_ESTAVEL_CI_EDITOR_E_FRONTEIRA_RUNTIME.md) | PCH estável no Editor + CI cobrindo `tool_editor` + guarda `isSleeping` em `stepPhysics2D()` | **Concluído** | `-40%` a `-70%` build incremental, CI protegendo `tool_editor` e `0` `epochOf<Transform>()` espúrios em 2D |
+
+---
+
+## 2. Descobertas Arquiteturais Registradas
+
+### `[2026-12-30]` Fronteira Assimétrica `engine/` vs `apps/editor/` (~5.000 LOC de Runtime no Editor)
+- **Evidência:** `engine/` tem `0` includes de `apps/editor/`, porém `apps/editor/` hospeda `components.hpp` (755L), `em_sync.cpp` (798L), `play_runtime.hpp` (338L), `editor_play.cpp` (489L), `physics_ragdoll.cpp` (513L), `physics_vehicle.cpp` (296L), `physics_links.cpp` (195L), `fx_particles.cpp` (499L), `script_host.hpp` (803L) e `rig_play.hpp` (64L).
+- **Impacto:** Impede gerar executável **Standalone Runtime** leve para jogos exportados sem carregar o binário inteiro do editor (`playerMode`).
+- **Status:** Aberta (próxima grande onda estrutural: extração gradual para `engine/runtime/`).
+
+### `[2026-12-30]` Fork Silencioso de 6+ Subsistemas entre `apps/editor/` e `third_party/SpriteUi/`
+- **Evidência:** `third_party/SpriteUi/` é 100% isolada (`0` deps de `engine/`/`apps/editor/`), mas 9+ módulos prontos têm **`0` usos** no Editor (`ToolEngineRhi.hpp`, `RenderListCache.hpp`, `RetainedGpuBuffer.hpp`, `DirtyFlags.hpp`, `Modal.hpp`, `Tooltip.hpp`, `FontAtlasCache.hpp`, `MsdfAtlas.hpp`, `SpatialNavigation.hpp`), pois o editor manteve implementações paralelas (`ui_gpu_backend.hpp`, `ui_retained_cache.hpp`, `confirm_modal.hpp`, `tooltip.hpp`, `text_atlas_set.hpp`, `sui_palette.hpp`).
+- **Impacto:** Trabalho em dobro de manutenção; evoluções da Trilogia UI/UX na `SpriteUI` não beneficiam automaticamente o Editor.
+- **Status:** Parcialmente atacada na onda `100`; unificação de `Modal`/`Tooltip`/`ToolEngineRhi` aberta.
+
+### `[2026-12-30]` `RenderGraph` Calculava Lifetimes Sem Aliasing de VRAM + 32 Splits de Command List
+- **Evidência:** `engine/render/include/tool/render/render_graph.hpp:62-63` já produzia `first[i]`/`last[i]`, mas `gpu_renderer_resources.cpp:6-28` mantinha RTs dedicados permanentes por efeito × resolução. Além disso, `engine/render/src/` soma 32 chamadas `dev_->beginCommands()`/`submit()`.
+- **Impacto:** Desperdício de VRAM em efeitos + fragmentação de barreiras de transição de estado.
+- **Status:** Aliasing **concluído** no Processo `101`; consolidação de command lists/barreiras permanece como lacuna futura.
+
+### `[2026-12-30]` Dois Sistemas de Partículas Coexistindo em Paralelo
+- **Evidência:** `engine/particles/` (CPU chunked SOA, `system.hpp:177-306`, `effect.hpp:174-391`) vs `engine/particles_ecs/` (GPU compute 5-pass `integrate→flags→scan→blockScan→scatter` em `gpu_backend.cpp:361-492`) ligados por `bridge.hpp:15-119`.
+- **Impacto:** Duplicação de modelo de dados, serialização JSON e manutenção.
+- **Status:** Em decisão no Processo `035`.
+
+### `[2026-12-30]` Bot Arquitetural `tools/bot/mge_bot.py` Equipado com `deps`, `corda` e `hotspots`
+- **Evidência:** `tools/bot/mge_bot.py` evoluiu com subcomandos stdlib-puro para grafo de `#include` + Mermaid (`deps`), rastreio de chamadas + alerta Lei 34 (`corda`) e radar de dívida estrutural/headers órfãos (`hotspots`).
+- **Impacto:** Reduz tempo de auditoria arquitetural e elimina inspeções manuais repetitivas.
+- **Status:** Ativo.
+
+---
+
+## 3. Lacunas de Recursos e Inovações Técnicas (Radar de Alto Impacto)
+
+| ID | Lacuna / Inovação | Situação Atual (`arquivo:linha`) | Ganho / Inovação Proposta | Prioridade Sugerida |
+|---|---|---|---|---|
+| **L-01** | **GPU Skinning (Vertex/Compute)** | `apps/editor/rig_play.hpp` + `editor_state.hpp:15` fazem skinning de malhas na **CPU** por quadro durante o Play. | Mover skinning para `StructuredBuffer<float4x4>` de matrizes de ossos no vertex/compute shader, integrando com `EntityManager` e instancing de multidões animadas. | `P1` |
+| **L-02** | **Pipeline `glTF` Animação + Skins End-to-End** | `engine/assets/include/tool/assets/gltf.hpp` e `gltf_anim_adapter.hpp` já parseiam skins/animações (Processo `079`), mas texturas embutidas (`data:`/`bufferView`) ainda são puladas (`gltf.hpp:10, 80`) e falta playback direto GPU-skinned no runtime. | Suportar texturas embutidas `.glb` (`bufferView` → `AssetLib`), blend trees leves e vinculação automática `glTF → AnimatorComp + GPU Skinning`. | `P1` |
+| **L-03** | **Shadow Atlas Virtual / Dinâmico (Spot + Point)** | `LightPrism/include/LightPrism/Shadow/ShadowAtlas.hpp` existe (229L) e `GpuRenderer` usa `pointStrip_[4]` fixo (`gpu_renderer_end_passes.cpp:104`), limitando luzes com sombra simultâneas e desperdiçando resolução em luzes distantes. | Adotar **Shadow Atlas Virtual** com alocação por tamanho em tela (LOD de sombra por distância) + cache de páginas estáticas (re-render apenas quando caster/luz move). | `P1` |
+| **L-04** | **Extração de `engine/runtime/` (Executável Standalone Puro)** | ~5.000 LOC de runtime (`components.hpp`, `em_sync.cpp`, `play_runtime.hpp`, `physics_*.cpp`) ainda residem em `apps/editor/`. | Criar módulo `engine/runtime/` desacoplado de SDL/UI/Editor, permitindo exportar jogos 3D/2D leves (Desktop + Android) sem embarcar o editor. | `P1` |
+| **L-05** | **Evolução Trilogia UI/UX na `SpriteUI` + Unificação com Editor** | `SpriteUI` ainda sem `TonalRamp 50–950` (3 camadas formais), Squircle G2 + sombra dupla analítica em `PanelSdf`, `forceTabularDigits` em `TextLayout` e `FocusManager` integrado ao `UIEventRouter`. | Implementar essas 4 primitivas na `SpriteUI` e aposentar os forks do Editor (`confirm_modal.hpp`, `tooltip.hpp`, `ToolEngineRhi` vs `UiGpuBackend`). | `P2` |
+| **L-06** | **RenderGraph v2: Barreiras Automáticas + Consolidação de Command Lists** | Processo `101` adicionou aliasing de RTs, mas `engine/render/src/` ainda dispara 32 `beginCommands()`/`submit()` separados com transições implícitas do Diligent. | Evoluir `RenderGraph` para emitir grupos de `StateTransitionDesc` explícitos entre passes e reduzir submits por quadro, melhorando p99 em Vulkan/D3D12. | `P2` |
+| **L-07** | **CI Multi-Backend + ASan + Regressão Visual (Golden Images)** | `.github/workflows/ci.yml` roda 9 checks Python + build CPU (`dev` + `tool_editor` após `103`), mas ainda não executa `asan`/`asan-msvc` nem captura regressão visual (`VisualHarness` / `pass_snapshot_test` em software/Warp/Lavapipe). | Adicionar job noturno/PR de `asan-msvc` + `SpriteUI` visual diff (`tests/Visual/`) + `pass_snapshot_test` em software rasterizer para blindar regressões gráficas e de memória. | `P2` |
+| **L-08** | **Fatiamento dos 3 Arquivos no Limite da Lei 13 (`> 1.180L`)** | `inspector_panel_components.cpp` (1.195L), `editor_state.hpp` (1.193L), `scenes_spriteui.hpp` (1.182L) estão a menos de 20 linhas do teto de 1.200L. | Fatiar preventivamente antes de novas features para eliminar risco de bloqueio na Lei 13. | `P2` |

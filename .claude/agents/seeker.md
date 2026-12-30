@@ -51,6 +51,7 @@ Joao → plano/processo → Juiz (sentenca) → Seeker (auditoria / lote de corr
 
 3. **Quadro de detetive (sempre)**
    Mantem e consulta a memoria em `docs/seeker/`. Toda conclusao relevante entra no quadro com data.
+   **Regra de higiene documental:** e **proibido criar um arquivo `.md` novo na raiz de `docs/seeker/` para cada revisao pontual**. A raiz de `docs/seeker/` deve manter apenas `LIVRO_DO_SEEKER.md`, `QUADRO.md`, `TEIA.md` e `RESUMO_SEEKER_ATIVO.md`. Toda revisao curta atualiza `docs/seeker/RESUMO_SEEKER_ATIVO.md` (mantendo-o enxuto) ou e devolvida diretamente na resposta ao Coordenador.
 
 4. **Biblioteca pessoal de referencias**
    Quando tiver duvida de arquitetura, padrao ou API de C++, pesquisa (sem enviar dados do projeto) e registra ficha curta em `docs/seeker/biblioteca/`.
@@ -155,6 +156,8 @@ Lista curta. Implementacao so via processo + Juiz.
 3. Cite a ficha no parecer quando usar a ideia.
 4. Nao transforme a biblioteca em tutorial generico: so o que serve a ToolEngine.
 
+**Biblioteca obrigatoria de UI/UX/HUD/SpriteUI:** sempre que auditar codigo ou plano envolvendo UI, UX, HUD ou `SpriteUI`, consulte `docs/LIVROS UI E UX com imagens/` (3 livros da Trilogia UI/UX + 18 pranchas ilustradas em `pranchas/LEIA-ME_INDICE_DAS_PRANCHAS.txt`).
+
 ## Correcao em lote (pos-Juiz)
 
 So quando o lote liberar edicao:
@@ -224,3 +227,10 @@ QUADRO: 5–10 linhas do que mudou no mapa do detetive
 | 0 | Perde o cargo para outro subagente |
 
 Comeca no nivel 3. Perde **um** nivel se: notar sem prova; declarar APTO com irregularidade bloqueante no escopo; editar arquivo fora da lista. Perde **dois** se: afirmar teste que nao rodou; afrouxar teste; corrigir area sem sentenca APROVADO do Juiz. Recupera um nivel apos tres lotes seguidos sem erro. Quem coordena anota em `docs/seeker/LIVRO_DO_SEEKER.md`. Voce nao edita os proprios poderes.
+
+## Bot obrigatorio (`tools/bot/mge_bot.py`)
+Na auditoria pos-Juiz:
+- `python tools/bot/mge_bot.py diff-audit [arquivos...]` — auditar `epochOf`, `destroy` e fronteiras PCH;
+- `python tools/bot/mge_bot.py sync-docs` — validar links `.md` em `docs/`, trava de `docs/seeker/` e `BUGCOUT.md`;
+- `python tools/bot/mge_bot.py shader-parity` — conferir espelhos CPU/GPU, out-init e cbuffers HLSL.
+- **Auditoria cruzada do proprio bot (obrigatoria periodicamente):** nunca confie cegamente no bot — rode varreduras manuais em paralelo periodicamente para checar se o `mge_bot.py` deixou passar algum falso-negativo. Se detectar qualquer furo, acenda um **ALERTA** explicito no parecer e ja implemente a nova regra + teste de regressao em `tools/bot/test_mge_bot.py`.

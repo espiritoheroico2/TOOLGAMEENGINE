@@ -2,6 +2,7 @@
 
 #include "SpriteUi/Core/Math.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <vector>
@@ -132,5 +133,45 @@ private:
         Rect bounds,
         LayoutStats* stats) const;
 };
+
+// Ancoragem em 9 pontos dentro da area segura (safeMargin) da viewport.
+enum class Anchor9 : std::uint8_t {
+    TopLeft, TopCenter, TopRight,
+    MiddleLeft, MiddleCenter, MiddleRight,
+    BottomLeft, BottomCenter, BottomRight
+};
+
+[[nodiscard]] constexpr Vec2 AnchorFactors(Anchor9 anchor) noexcept {
+    switch (anchor) {
+    case Anchor9::TopLeft:      return {0.0f, 0.0f};
+    case Anchor9::TopCenter:    return {0.5f, 0.0f};
+    case Anchor9::TopRight:     return {1.0f, 0.0f};
+    case Anchor9::MiddleLeft:   return {0.0f, 0.5f};
+    case Anchor9::MiddleCenter: return {0.5f, 0.5f};
+    case Anchor9::MiddleRight:  return {1.0f, 0.5f};
+    case Anchor9::BottomLeft:   return {0.0f, 1.0f};
+    case Anchor9::BottomCenter: return {0.5f, 1.0f};
+    case Anchor9::BottomRight:  return {1.0f, 1.0f};
+    }
+    return {0.0f, 0.0f};
+}
+
+// Resolve retangulo ancorado em 9 pontos com safeMargin (protegido contra NaN/Inf e margem maior que metade da tela).
+[[nodiscard]] inline Rect ResolveAnchoredRect(float viewportW, float viewportH, float safeMargin,
+                                              Anchor9 anchor, float offsetX, float offsetY,
+                                              float elemW, float elemH) noexcept {
+    if (!IsFinite(viewportW) || !IsFinite(viewportH) || !IsFinite(safeMargin) ||
+        !IsFinite(offsetX) || !IsFinite(offsetY) || !IsFinite(elemW) || !IsFinite(elemH) ||
+        viewportW <= 0.0f || viewportH <= 0.0f) {
+        return {};
+    }
+    const float w = std::max(0.0f, elemW);
+    const float h = std::max(0.0f, elemH);
+    const float margin = std::clamp(safeMargin, 0.0f, std::min(viewportW, viewportH) * 0.5f);
+    const float safeW = std::max(0.0f, viewportW - 2.0f * margin);
+    const float safeH = std::max(0.0f, viewportH - 2.0f * margin);
+    const Vec2 f = AnchorFactors(anchor);
+    return {{margin + f.x * (safeW - w) + offsetX, margin + f.y * (safeH - h) + offsetY}, {w, h}};
+}
 
 } // namespace ToolEngine::SpriteUi

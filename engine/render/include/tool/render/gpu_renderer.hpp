@@ -5,6 +5,7 @@
 #include "tool/render/bloom_pass.hpp"
 #include "tool/render/emission_pass.hpp"
 #include "tool/render/frame_graph.hpp"
+#include "tool/render/transient_alias.hpp"
 #include "tool/render/fxaa_pass.hpp"
 #include "tool/render/particle_pass.hpp"
 #include "tool/render/postfx_pass.hpp"
@@ -401,7 +402,7 @@ public:
   void setAerialFog(const AerialFogSettings& f) { aerialFog_ = f; }
   void setSssPrismatic(bool enabled, Vec3 shadow, Vec3 neutral, Vec3 highlight, f32 wrap, f32 strength);
   void setSssProfiles(const SssProfileGPU* profiles, u32 count, bool anyPhysicalSss);
-  bool sssAvailable() const { return sssPass_.ready(); }
+  bool sssAvailable() const { return sssPass_.ready() || sssPending_; }
   bool reversedZ() const { return reversedZ_; }
 
   // Escopo 06: pre-processamento em segundo plano (worker thread) + hot-reload atomico de pbr.hlsl / surface_common.hlsl.
@@ -559,7 +560,11 @@ private:
   void prepareSssFrame(const render::Frustum& cameraFrustum);
   // Alvos dos efeitos deste quadro (lazy_target.hpp): so os que o plano dos passes de tela ou o bloom usam.
   void acquireEffectTargets(const render::ScreenPlan& plan);
-  bool sssFrame() const { return anyPhysicalSss_ && !sssMaskDraws_.empty() && sssPass_.ready() && !gbuf_.isNull(); }
+  bool sssFrame() const { return anyPhysicalSss_ && !sssMaskDraws_.empty() && (sssPass_.ready() || sssPending_) && !gbuf_.isNull(); }
+  void ensureSssPass();
+  void ensureSsrPass();
+  void ensureVolumetricPass();
+  void ensureFsrPass();
   render::PassStats& passStats(render::RenderPassId id) { return stats_.passes[static_cast<std::size_t>(id)]; }
   // Um aviso por passe ate o renderer ser recriado; o quadro segue sem o efeito.
   void passFailed(render::RenderPassId id) {
@@ -1069,7 +1074,7 @@ private:
   f32 sssShadow_[4] = {0.25f, 0.18f, 0.35f, 0.3f};
   f32 sssNeutral_[4] = {0.7f, 0.6f, 0.55f, 1.f};
   f32 sssHighlight_[4] = {1.f, 0.95f, 0.8f, 0.f};
-  std::string hlslDir_;
+  std::string shaderDir_, hlslDir_;
   bool shaderReloadBusy_ = false;
   std::future<std::string> shaderReloadFut_;
   render::RenderViewStats stats_{};
@@ -1089,6 +1094,10 @@ private:
   std::vector<u8> drawSssSlots_, tdrawSssSlots_;
   u32 sssCallerCount_ = 0;
   bool sssCallerAnyPhysical_ = false, sssCallerSet_ = false, sssProfilesDirty_ = false, anyPhysicalSss_ = false;
+  bool sssPending_ = false, sssAttempted_ = false;   // lazy-init de passes opcionais na 1a ativacao (BUG-386/050)
+  bool ssrPending_ = false, ssrAttempted_ = false;
+  bool volPending_ = false, volAttempted_ = false;
+  bool fsrPending_ = false, fsrAttempted_ = false;
   bool ensureDeferredTargets();
   RenderPath renderPath_ = RenderPath::ForwardPlus;
   bool defReady_ = false, defWarned_ = false;
@@ -1122,8 +1131,13 @@ private:
   void runPostOpaqueEffects(EndFrameCtx& ctx);
   void runUpscaleAndFinalPost(rhi::TextureId lit, const render::FrameInput& want, const render::FramePlan& frame);
   void destroyTarget(Target& t);
+  static bool transientAliasEnabled();
+  rhi::TextureId acquireAliasSlot(u64 key, u32 localIdx, u32 w, u32 h, rhi::Format fmt);
+  void applyTransientAliases(const render::FramePlan& frame);
+  struct AliasSlot { u32 w = 0, h = 0; rhi::Format fmt = rhi::Format::RGBA8_SRGB; u32 localIdx = 0; rhi::TextureId tex; };
   rhi::Format colorFmt_ = rhi::Format::RGBA8_SRGB;
   std::unordered_map<u64, Target> targets_;
+  std::unordered_map<u64, std::vector<AliasSlot>> aliasPools_;
   u64 frame_ = 0;
   std::unique_ptr<rhi::ICommandList> cl_;
   render::GpuGeometryCache geomCache_;

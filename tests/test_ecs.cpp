@@ -384,3 +384,49 @@ TEST(change_tracker_configurable_limit_and_telemetry) {
   CHECK(visited == ents.size());
   CHECK(w.saturationCount<Pos>() == satBefore);
 }
+
+TEST(ecs_many_spheres_stress_no_crash) {
+  World w;
+  std::vector<Entity> ents;
+  ents.reserve(2000);
+  for (int i = 0; i < 2000; ++i) {
+    const Entity e = w.create();
+    w.add<Pos>(e, static_cast<f32>(i), static_cast<f32>(i) * 0.5f);
+    w.add<Vel>(e, 1.f, -1.f);
+    ents.push_back(e);
+  }
+  int iterCount = 0;
+  w.each<Pos, Vel>([&](Entity, Pos& p, const Vel& v) {
+    p.x += v.x;
+    p.y += v.y;
+    ++iterCount;
+  });
+  CHECK(iterCount == 2000);
+
+  // Remove 50% (indices pares = 1000 entidades) e verifica handles antigos invalidados.
+  std::vector<Entity> removed;
+  removed.reserve(1000);
+  for (size_t i = 0; i < ents.size(); i += 2) {
+    removed.push_back(ents[i]);
+    CHECK(w.destroy(ents[i]));
+    CHECK(!w.alive(ents[i]));
+    CHECK(w.get<Pos>(ents[i]) == nullptr);
+  }
+  for (size_t i = 1; i < ents.size(); i += 2) {
+    CHECK(w.alive(ents[i]));
+    CHECK(w.get<Pos>(ents[i])->x == static_cast<f32>(i) + 1.f);
+  }
+
+  // Recria 1000 entidades reutilizando slots/geracoes sem corromper componentes.
+  for (size_t i = 0; i < 1000; ++i) {
+    const Entity n = w.create();
+    CHECK(w.alive(n));
+    CHECK(!w.has<Pos>(n));
+    CHECK(!w.has<Vel>(n));
+    CHECK(n.generation != removed[i].generation || n.index != removed[i].index);
+    w.add<Pos>(n, static_cast<f32>(i) * 2.f, 0.f);
+  }
+  int posCount = 0;
+  w.each<Pos>([&](Entity, Pos&) { ++posCount; });
+  CHECK(posCount == 2000);
+}

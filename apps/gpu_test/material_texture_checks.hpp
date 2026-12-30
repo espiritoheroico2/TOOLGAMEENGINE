@@ -185,8 +185,10 @@ inline bool objectMemoryIsExact(TopView& v) {
   const tool::u64 steady = mem->total() - base - mesh;
   v.gpu.forget(plane); v.gpu.forgetTexture(t.id);
   const tool::u64 after = mem->total() - base;
-  // Bloom: os alvos nascem quando ele liga (brilho e saida, 4 bytes por pixel; dois de meia resolucao, 8) e saem ao desligar.
-  draw(); const tool::u64 idle = mem->total(), wantBloom = 320u * 180u * 8u + 160u * 90u * 16u;
+  // Bloom: com aliasing ativo, full-res (320*180*8) e reaproveitado e so half-res (160*90*16) aloca; sem aliasing, soma ambos.
+  const char* aliasEnv = std::getenv("TOOL_RT_ALIAS");
+  const bool aliasOff = aliasEnv && aliasEnv[0] == '0' && aliasEnv[1] == '\0';
+  draw(); const tool::u64 idle = mem->total(), wantBloom = aliasOff ? (320u * 180u * 8u + 160u * 90u * 16u) : (160u * 90u * 16u);
   v.gpu.setBloom(true, 0.f); draw(); const tool::u64 bloom = mem->total() - idle;
   v.gpu.setBloom(false, 0.f); settle(); draw(); const tool::u64 left = mem->total() - idle; v.gpu.forget(plane); v.quiet = false;
   std::printf("alvos do bloom: %llu bytes ligado (esperado %llu), %llu depois de desligar\n", static_cast<unsigned long long>(bloom),

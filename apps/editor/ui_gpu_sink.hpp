@@ -41,6 +41,8 @@ class UiGpuSink {
 
   // Geracao deste backend (nunca repete dentro do processo).
   [[nodiscard]] virtual std::uint32_t generation() const = 0;
+  // true quando o pipeline Uber-SDF instanciado esta ativo (evita montar instances legadas).
+  [[nodiscard]] virtual bool usingUber() const noexcept { return false; }
 
   // Cria ou substitui o slice `slice` (RGBA8, bytes crus). `linear` = filtro bilinear (glifos, icones, materiais).
   virtual bool setSlice(std::uint32_t slice, int w, int h, const std::uint8_t* rgba, bool linear) = 0;

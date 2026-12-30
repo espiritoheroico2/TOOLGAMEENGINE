@@ -1,0 +1,6 @@
+# gerado por tools/perf_roteiro.py
+wait 30
+perf.snapshot 60
+cull.stats
+perf.sweep 60
+perf.soak 30

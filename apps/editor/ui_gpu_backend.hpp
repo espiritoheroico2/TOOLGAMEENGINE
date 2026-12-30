@@ -177,33 +177,18 @@ class UiGpuBackend final : public UiGpuSink {
   bool drawPacket(const SR::FramePacket& packet) override {
     if (!ready_) return false;
     tool::CpuPassScope cpu(&dev_, "ui:packets (total)");
-    batchTex_.resize(packet.batches.size());
     std::uint64_t seed = 0;
-    const bool retain = !uberReady_ && retain_.enabled() && packet.instances.size() >= kRetainMinInstances;
-    for (std::size_t b = 0; b < packet.batches.size(); ++b) {
-      const auto& batch = packet.batches[b];
-      BatchTex& bt = batchTex_[b];
-      bt.textured = batch.textureSlice != SR::WhiteTextureSlice && resolveSlice(batch.textureSlice, bt.tex);
-      if (!bt.textured) bt.tex = Tex{white_, 1, 1, false};
-      if (retain) {
-        seed = hashMixU64(seed, (static_cast<std::uint64_t>(bt.tex.id.index) << 32) | bt.tex.id.generation);
-        seed = hashMixU64(seed, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(bt.tex.w)) << 32) | static_cast<std::uint32_t>(bt.tex.h));
-        seed = hashMixU64(seed, (bt.textured ? 1u : 0u) | (bt.tex.linear ? 2u : 0u) | (bt.tex.srgb ? 4u : 0u));
-      }
-    }
+    const std::size_t itemCount = uberReady_ ? packet.uberPrimitives.size() : packet.instances.size();
+    const bool retain = retain_.enabled() && itemCount >= kRetainMinInstances;
+    resolvePacketTextures(packet, retain, seed);
 
     if (uberReady_) {
-      return drawPacketUber(packet);
+      return drawPacketUber(packet, seed, retain);
     }
 
     std::uint64_t key = 0;
     if (retain) {
-      std::uint32_t sx = 0, sy = 0;
-      std::memcpy(&sx, &scaleX_, 4); std::memcpy(&sy, &scaleY_, 4);
-      seed = hashMixU64(seed, (static_cast<std::uint64_t>(sx) << 32) | sy);
-      seed = hashMixU64(seed, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(pxW_)) << 32) | static_cast<std::uint32_t>(pxH_));
-      seed = hashMixU64(seed, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(swapW_)) << 32) | static_cast<std::uint32_t>(swapH_));
-      key = hashFramePacket(packet, seed);
+      key = hashFramePacket(packet, buildRetainSeed(seed));
       if (const auto* e = retain_.find(key)) {
         const std::uint32_t vBase = static_cast<std::uint32_t>(vertices_.size());
         const std::uint32_t iBase = static_cast<std::uint32_t>(indices_.size());
@@ -307,6 +292,7 @@ class UiGpuBackend final : public UiGpuSink {
   [[nodiscard]] std::size_t drawCount() const { return draws_.size(); }
   [[nodiscard]] std::size_t vertexCount() const { return vertices_.size(); }
   [[nodiscard]] std::size_t primitiveCount() const { return uberPrims_.size(); }
+  [[nodiscard]] bool usingUber() const noexcept override { return uberReady_; }
   [[nodiscard]] bool usingUberPipeline() const noexcept { return uberReady_; }
   [[nodiscard]] bool usingComputeCull() const noexcept { return false; }
 
@@ -453,9 +439,81 @@ class UiGpuBackend final : public UiGpuSink {
     kawaseReady_ = !kawasePipe_.isNull() && !kawaseVb_.isNull() && !kawaseParams_.isNull() && !unitIb_.isNull();
   }
 
-  bool drawPacketUber(const SR::FramePacket& packet) {
-    if (packet.instances.empty()) return true;
-    if (packet.uberPrimitives.size() != packet.instances.size() || packet.clipVolumes.size() != packet.clipRects.size() + 1) {
+  void resolvePacketTextures(const SR::FramePacket& packet, bool retain, std::uint64_t& seed) {
+    batchTex_.resize(packet.batches.size());
+    std::uint32_t lastSlice = SR::WhiteTextureSlice;
+    bool lastTextured = false, hasLastSlice = false;
+    Tex lastTex{white_, 1, 1, false};
+    for (std::size_t b = 0; b < packet.batches.size(); ++b) {
+      const auto& batch = packet.batches[b];
+      BatchTex& bt = batchTex_[b];
+      if (hasLastSlice && batch.textureSlice == lastSlice) {
+        bt.textured = lastTextured;
+        bt.tex = lastTex;
+      } else {
+        bt.textured = batch.textureSlice != SR::WhiteTextureSlice && resolveSlice(batch.textureSlice, bt.tex);
+        if (!bt.textured) bt.tex = Tex{white_, 1, 1, false};
+        lastSlice = batch.textureSlice;
+        lastTextured = bt.textured;
+        lastTex = bt.tex;
+        hasLastSlice = true;
+      }
+      if (retain) {
+        seed = hashMixU64(seed, (static_cast<std::uint64_t>(bt.tex.id.index) << 32) | bt.tex.id.generation);
+        seed = hashMixU64(seed, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(bt.tex.w)) << 32) | static_cast<std::uint32_t>(bt.tex.h));
+        seed = hashMixU64(seed, (bt.textured ? 1u : 0u) | (bt.tex.linear ? 2u : 0u) | (bt.tex.srgb ? 4u : 0u));
+      }
+    }
+  }
+
+  std::uint64_t buildRetainSeed(std::uint64_t seed) const noexcept {
+    std::uint32_t sx = 0, sy = 0;
+    std::memcpy(&sx, &scaleX_, 4); std::memcpy(&sy, &scaleY_, 4);
+    seed = hashMixU64(seed, (static_cast<std::uint64_t>(sx) << 32) | sy);
+    seed = hashMixU64(seed, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(pxW_)) << 32) | static_cast<std::uint32_t>(pxH_));
+    return hashMixU64(seed, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(swapW_)) << 32) | static_cast<std::uint32_t>(swapH_));
+  }
+
+  void replayRetainedUber(const UberEntry& e) {
+    const std::uint32_t clipShift = static_cast<std::uint32_t>(uberClips_.size()) - 1u;
+    const std::uint32_t primBase = static_cast<std::uint32_t>(uberPrims_.size());
+    uberClips_.insert(uberClips_.end(), e.clips.begin(), e.clips.end());
+    if (clipShift == 0u) {
+      uberPrims_.insert(uberPrims_.end(), e.prims.begin(), e.prims.end());
+    } else {
+      uberPrims_.reserve(uberPrims_.size() + e.prims.size());
+      for (SR::UIPrimitiveGPU prim : e.prims) {
+        if (prim.meta[1] != SR::NeutralSlot) prim.meta[1] += clipShift;
+        uberPrims_.push_back(prim);
+      }
+    }
+    for (const UberDraw& d : e.draws) {
+      const tool::rhi::TextureId tex{static_cast<tool::u32>(d.texPacked >> 32),
+                                     static_cast<tool::u32>(d.texPacked & 0xffffffffull)};
+      addUberDraw(primBase + d.firstPrim, d.primCount, tex, d.linear);
+    }
+    if (e.hasBackdropBlur) hasBackdropBlur_ = true;
+  }
+
+  void storeRetainedUber(std::uint64_t key, std::size_t clipStart, std::size_t primStart,
+                         std::uint32_t clipShift, bool packetBackdropBlur) {
+    UberEntry e;
+    e.clips.assign(uberClips_.begin() + static_cast<std::ptrdiff_t>(clipStart), uberClips_.end());
+    e.prims.assign(uberPrims_.begin() + static_cast<std::ptrdiff_t>(primStart), uberPrims_.end());
+    if (clipShift != 0u) {
+      for (SR::UIPrimitiveGPU& prim : e.prims) {
+        if (prim.meta[1] != SR::NeutralSlot) prim.meta[1] -= clipShift;
+      }
+    }
+    e.draws = recUberDraws_;
+    e.hasBackdropBlur = packetBackdropBlur;
+    retain_.storeUber(key, std::move(e));
+  }
+
+  bool drawPacketUber(const SR::FramePacket& packet, std::uint64_t texSeed, bool retain) {
+    if (packet.uberPrimitives.empty()) return true;
+    if ((!packet.instances.empty() && packet.uberPrimitives.size() != packet.instances.size()) ||
+        packet.clipVolumes.size() != packet.clipRects.size() + 1) {
       fail("FramePacket sem as tabelas do uber-shader (monte com RenderExtractor)");
       return false;
     }
@@ -464,40 +522,66 @@ class UiGpuBackend final : public UiGpuSink {
         fail("material de UI " + std::to_string(batch.materialIndex) + " fora da tabela (chame setUiMaterials antes)");
         return false;
       }
+    std::uint64_t key = 0;
+    if (retain) {
+      key = hashUberPacket(packet, buildRetainSeed(texSeed));
+      if (const auto* e = retain_.findUber(key)) { replayRetainedUber(*e); return true; }
+    }
     // Junta os recortes do pacote na tabela do quadro. O neutro (posicao 0) e um so para o quadro inteiro.
-    const std::uint32_t clipShift = static_cast<std::uint32_t>(uberClips_.size()) - 1u;
-    const float avgScale = 0.5f * (scaleX_ + scaleY_);
-    uberClips_.reserve(uberClips_.size() + packet.clipRects.size());
-    for (std::size_t c = 1; c < packet.clipVolumes.size(); ++c) {
-      SR::ClipVolumeGPU scaled = packet.clipVolumes[c];
-      scaled.rect[0] *= scaleX_; scaled.rect[1] *= scaleY_;
-      scaled.rect[2] *= scaleX_; scaled.rect[3] *= scaleY_;
-      for (float& r : scaled.cornerRadii) r *= avgScale;
-      uberClips_.push_back(scaled);
+    const std::size_t clipStart = uberClips_.size(), primStart = uberPrims_.size();
+    const std::uint32_t clipShift = static_cast<std::uint32_t>(clipStart) - 1u;
+    uberClips_.reserve(clipStart + packet.clipRects.size());
+    if (scaleX_ == 1.f && scaleY_ == 1.f) {
+      uberClips_.insert(uberClips_.end(), packet.clipVolumes.begin() + 1, packet.clipVolumes.end());
+    } else {
+      const float avgScale = 0.5f * (scaleX_ + scaleY_);
+      for (std::size_t c = 1; c < packet.clipVolumes.size(); ++c) {
+        SR::ClipVolumeGPU scaled = packet.clipVolumes[c];
+        scaled.rect[0] *= scaleX_; scaled.rect[1] *= scaleY_;
+        scaled.rect[2] *= scaleX_; scaled.rect[3] *= scaleY_;
+        for (float& r : scaled.cornerRadii) r *= avgScale;
+        uberClips_.push_back(scaled);
+      }
     }
 
-    uberPrims_.reserve(uberPrims_.size() + packet.instances.size());
+    const bool recordRetain = retain && retain_.shouldStore(key);
+    recUberDraws_.clear();
+    uberPrims_.reserve(primStart + packet.uberPrimitives.size());
+    std::uint32_t lastClip = SR::NoClipIndex;
+    bool hasLastClip = false, lastScOk = false, packetBackdropBlur = false;
+    Scissor lastSc{};
     for (std::size_t b = 0; b < packet.batches.size(); ++b) {
       const auto& batch = packet.batches[b];
       const BatchTex& bt = batchTex_[b];
-      Scissor sc;
-      if (!scissorFor(packet, batch.clipIndex, sc)) continue;
+      if (!hasLastClip || batch.clipIndex != lastClip) {
+        lastScOk = scissorFor(packet, batch.clipIndex, lastSc);
+        lastClip = batch.clipIndex;
+        hasLastClip = true;
+      }
+      if (!lastScOk) continue;
       const std::uint32_t firstPrim = static_cast<std::uint32_t>(uberPrims_.size());
       const bool linear = bt.textured ? bt.tex.linear : false;
       for (std::uint32_t i = 0; i < batch.instanceCount; ++i) {
         const std::uint32_t idx = batch.firstInstance + i;
-        const auto& inst = packet.instances[idx];
-        if (inst.tint[3] <= 0.f && (inst.resourceIds[3] & (SR::FlagDropShadow | SR::FlagBackdropBlur)) == 0u) continue;
         SR::UIPrimitiveGPU prim = packet.uberPrimitives[idx];
+        // Compativel com ExtractionTarget::UberPrimitives (instances pode estar vazio).
+        if (prim.fillColor0[3] <= 0.f && (prim.meta[3] & (SR::FlagDropShadow | SR::FlagBackdropBlur)) == 0u) continue;
         if (prim.meta[1] != SR::NeutralSlot) prim.meta[1] += clipShift;
         if (bt.textured && !bt.tex.srgb) prim.meta[3] |= SR::FlagSrgbTexture;
         if (linear) prim.meta[3] |= SR::FlagLinearFilter;
-        if ((prim.meta[3] & SR::FlagBackdropBlur) != 0u) hasBackdropBlur_ = true;
+        if ((prim.meta[3] & SR::FlagBackdropBlur) != 0u) { hasBackdropBlur_ = true; packetBackdropBlur = true; }
         uberPrims_.push_back(prim);
       }
       const std::uint32_t primCount = static_cast<std::uint32_t>(uberPrims_.size()) - firstPrim;
-      if (primCount > 0) addUberDraw(firstPrim, primCount, bt.tex.id, linear);
+      if (primCount > 0) {
+        if (recordRetain) {
+          const std::uint64_t packed = (static_cast<std::uint64_t>(bt.tex.id.index) << 32) | bt.tex.id.generation;
+          recUberDraws_.push_back(UberDraw{firstPrim - static_cast<std::uint32_t>(primStart), primCount, packed, linear});
+        }
+        addUberDraw(firstPrim, primCount, bt.tex.id, linear);
+      }
     }
+    if (recordRetain) storeRetainedUber(key, clipStart, primStart, clipShift, packetBackdropBlur);
     return true;
   }
 
@@ -859,6 +943,7 @@ class UiGpuBackend final : public UiGpuSink {
   Retained retain_;
   std::vector<BatchTex> batchTex_;
   std::vector<Draw> recDraws_;
+  std::vector<UberDraw> recUberDraws_;
   int pxW_ = 1, pxH_ = 1, swapW_ = 0, swapH_ = 0;
   float scaleX_ = 1.f, scaleY_ = 1.f;
 };

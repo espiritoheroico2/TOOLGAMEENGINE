@@ -1,4 +1,5 @@
 #include "diligent_device_internal.hpp"
+#include <cstdlib>
 
 namespace tool::rhi {
 
@@ -21,7 +22,14 @@ std::string initVulkanDevice(DiligentDevice& dev, const DeviceInfo& info, const 
 #if TOOL_HAS_VULKAN
   auto* f = dl::GetEngineFactoryVk();
   dl::EngineVkCreateInfo ci;
-  ci.DynamicHeapSize = info.dynamicHeapMB << 20;
+  // Permite A/B em runtime da heap dinamica Vulkan (default 64 MB, clamp [8, 256] MB).
+  u32 dynamicHeapMB = info.dynamicHeapMB;
+  if (const char* env = std::getenv("TOOL_DYNAMIC_HEAP_MB"); env && env[0] != '\0') {
+    char* end = nullptr;
+    const long parsed = std::strtol(env, &end, 10);
+    if (end != env && parsed > 0) dynamicHeapMB = static_cast<u32>(std::clamp<long>(parsed, 8L, 256L));
+  }
+  ci.DynamicHeapSize = dynamicHeapMB << 20;
   ci.DynamicHeapPageSize = 1u << 20;
   ci.RobustBufferAccess = info.robustBufferAccess;
   ci.EnableValidation = info.validation;

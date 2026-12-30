@@ -19,17 +19,18 @@ struct HighResWaitTimer {
     h = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
   }
   ~HighResWaitTimer() {
-    if (h) CloseHandle(h);
+    if (h) { CloseHandle(h); h = nullptr; }
   }
   HighResWaitTimer(const HighResWaitTimer&) = delete;
   HighResWaitTimer& operator=(const HighResWaitTimer&) = delete;
   bool sleepNs(Uint64 ns) const noexcept {
     if (!h || ns < 100000ull) return false;
+    const Uint64 ticks100ns = ns / 100ull;
+    if (ticks100ns == 0 || ticks100ns > static_cast<Uint64>(std::numeric_limits<LONGLONG>::max())) return false;
     LARGE_INTEGER due{};
-    due.QuadPart = -static_cast<LONGLONG>(ns / 100ull);
+    due.QuadPart = -static_cast<LONGLONG>(ticks100ns);
     if (!SetWaitableTimer(h, &due, 0, nullptr, nullptr, FALSE)) return false;
-    WaitForSingleObject(h, INFINITE);
-    return true;
+    return WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0;
   }
 #else
   bool sleepNs(Uint64) const noexcept { return false; }
@@ -660,27 +661,31 @@ inline void stepFpsLimiterAndStartupLog(MainRuntime& rt, Uint64 frameStart) {
   if (ed.fpsMode >= 1 && ed.fpsMode <= 3 && !rt.cfg.headless) {
     static const Uint64 target[4] = {0, 1000000000ull / 30, 1000000000ull / 60, 1000000000ull / 120};
     const Uint64 capNs = target[ed.fpsMode], nowBeforeWait = SDL_GetTicksNS();
-    const Uint64 activeNs = nowBeforeWait >= frameStart ? (nowBeforeWait - frameStart) : 0ull;
-    if (activeNs > capNs) { prevOverranCap = true; rt.fpsLimiter.reset(); }
-    else if (prevOverranCap) { prevOverranCap = false; rt.fpsLimiter.reset(); }
+    if (capNs == 0) { prevOverranCap = false; rt.fpsLimiter.reset(); }
     else {
-      const Uint64 deadlineNs = rt.fpsLimiter.next(frameStart, nowBeforeWait, capNs);
-      if (nowBeforeWait < deadlineNs) {
-        const auto waitStart = editor::FrameProfiler::Clock::now();
-        static HighResWaitTimer hiTimer;
-        const bool has1msTimer = rt.osPerf.timer1ms || rt.fpsTimer1ms.active();
-        const Uint64 coarseMargin = hiTimer.h ? 800000ull : (has1msTimer ? 2000000ull : 16000000ull);
-        const Uint64 now0 = SDL_GetTicksNS();
-        if (deadlineNs > now0 && deadlineNs - now0 > coarseMargin) {
-          const Uint64 dur = deadlineNs - now0 - coarseMargin;
-          if (!hiTimer.sleepNs(dur)) SDL_DelayNS(dur);
-        }
-        while (SDL_GetTicksNS() < deadlineNs) {
+      const Uint64 activeNs = nowBeforeWait >= frameStart ? (nowBeforeWait - frameStart) : 0ull;
+      if (activeNs > capNs) { prevOverranCap = true; rt.fpsLimiter.reset(); }
+      else if (prevOverranCap) { prevOverranCap = false; rt.fpsLimiter.reset(); }
+      else {
+        const Uint64 deadlineNs = rt.fpsLimiter.next(frameStart, nowBeforeWait, capNs);
+        if (nowBeforeWait < deadlineNs) {
+          const auto waitStart = editor::FrameProfiler::Clock::now();
+          static HighResWaitTimer hiTimer;
+          const bool has1msTimer = rt.osPerf.timer1ms || rt.fpsTimer1ms.active();
+          const Uint64 coarseMargin = hiTimer.h ? 800000ull : (has1msTimer ? 2000000ull : 16000000ull);
+          const Uint64 now0 = SDL_GetTicksNS();
+          const Uint64 waitNs = (deadlineNs > now0) ? (deadlineNs - now0) : 0ull;
+          if (waitNs > coarseMargin) {
+            const Uint64 dur = waitNs - coarseMargin;
+            if (!hiTimer.sleepNs(dur)) SDL_DelayNS(dur);
+          }
+          while (SDL_GetTicksNS() < deadlineNs) {
 #ifdef _WIN32
-          SwitchToThread();
+            SwitchToThread();
 #endif
+          }
+          ed.prof.addWait(std::chrono::duration<float, std::milli>(editor::FrameProfiler::Clock::now() - waitStart).count());
         }
-        ed.prof.addWait(std::chrono::duration<float, std::milli>(editor::FrameProfiler::Clock::now() - waitStart).count());
       }
     }
   } else { prevOverranCap = false; rt.fpsLimiter.reset(); }

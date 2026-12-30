@@ -3,6 +3,7 @@
 #include "editor_state.hpp"
 #include "tool/debug/debug.hpp"
 
+#include <cstdlib>
 #include <utility>
 
 namespace editor {
@@ -41,11 +42,22 @@ void Editor::startPlay() {
   play.clear(); vars.clear(); uiEvents.clear(); screenInput.clear();
   {   // Sempre: script, Narrative, animacao, fisica e console mudam objetos no Play, e o Stop devolve a cena de antes.
     tool::CpuPassScope cs(gpuDev.get(), "play:snapshot");
-    const UndoState st = captureState();
-    play.snapshot = st.data; play.snapshotSel = st.selected; play.hasSnapshot = true;
-    scene.world().eachEntity([&](tool::Entity e) { play.snapshotObjects += scene.world().has<WbTransient>(e) ? 0u : 1u; });
+    const char* envJson = std::getenv("TOOL_PLAY_JSON_SNAPSHOT");
+    const bool useJson = envJson && envJson[0] == '1' && envJson[1] == '\0';
+    if (useJson) {
+      const UndoState st = captureState();
+      play.snapshot = st.data; play.snapshotSel = st.selected; play.hasSnapshot = true;
+      scene.world().eachEntity([&](tool::Entity e) { play.snapshotObjects += scene.world().has<WbTransient>(e) ? 0u : 1u; });
+    } else {
+      play.binSnapshot = capturePlaySnapshot(scene, selected);
+      play.hasSnapshot = true;
+      play.snapshotObjects = play.binSnapshot.entitiesCount();
+    }
   }
-  if (scriptWatchdog) scriptWatchdog->start(sceneFileText(sceneInfo, play.snapshot), project.scenePath(sceneInfo.name + ".recovery"));
+  if (scriptWatchdog) {
+    const std::string recJson = play.snapshot.empty() ? saveAllEntities(scene).dump() : play.snapshot;
+    scriptWatchdog->start(sceneFileText(sceneInfo, recJson), project.scenePath(sceneInfo.name + ".recovery"));
+  }
   scriptHost.watchdog = scriptWatchdog.get();
   collectPhysicsLinks(*this);   // solta do pai corpos e rodas (a fisica trabalha em espaco de mundo); Stop restaura
   applyInputMap();
@@ -85,7 +97,20 @@ void Editor::stopPlay() {
   scene.world().each<AudioSource>([&](tool::Entity, AudioSource& a) { a.voice = {}; });
   audio.setBusVolume(tool::kBusMaster, 1.f);   // volume do jogo: nao fica na previa
   vars.clear();   // o jogo acabou: o Canvas volta ao texto da cena
-  if (play.hasSnapshot) { if (restoreState(UndoState{play.snapshot, play.snapshotSel})) statusLine = "Play stopped: scene restored"; }
+  if (play.hasSnapshot) {
+    if (play.binSnapshot.valid) {
+      boundsCache_.clear();
+      motionTeleport();
+      isolatedRoot = {};
+      selected = restorePlaySnapshot(scene, play.binSnapshot);
+      emReset();
+      interactingPrev = false;
+      requestViews();
+      statusLine = "Play stopped: scene restored";
+    } else if (restoreState(UndoState{play.snapshot, play.snapshotSel})) {
+      statusLine = "Play stopped: scene restored";
+    }
+  }
   wbAi.restore(scene.world());   // depois do restoreState: agentes sao WbTransient e sobrevivem, entao so o estado deles volta
   play.clear();
 }

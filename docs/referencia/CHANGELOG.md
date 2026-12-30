@@ -5,6 +5,16 @@
 
 > Nas entradas antigas, nomes e caminhos de documentos são históricos: os concluídos foram arquivados em 22/12/2026 (ver [`../00_INDICE.md`](../00_INDICE.md)).
 
+## Não lançado — 2026-12-29 (Fechamento C++23 Release `205/205 ctest`, processos `074`–`085`, `090`, `091`, `099`, `BUGCOUT 97,7%`, Architech & Trilogia UI/UX)
+
+**Estado:** Build C++23 Release verde (`ToolEditor.exe`, `-DTOOL_CXX23=ON`); **205/205 `ctest`**, **`occlusion_test` Vulkan `10/10`**, **`SpriteUI.Upstream099` `37/37`**, **`BUGCOUT` em `384/393` corrigidos (`97,7%`, `0` parciais, `5` abertos)**, **`0` monólitos de produção `> 1.200L`** (`check_laws.py` = `13: 2, 15: 0, 32: 0, 36: 0, 136: 0 | pioras: 0`) e `check_engine_invariants.py` (`0` erros, `8` invariantes OK).
+
+- **Fechamento e arquivamento (`051`, `072`, `074`–`085`, `090`, `091`, `099` + Planos `29` e `32`):**
+  - **Build e Áudio (`091`, `090`):** build de `tool_editor` estabilizado em C++23 Release; `BUG-392` corrigido com teste de mixagem MP3 real, diagnósticos `TOOL-W111/W112` e `audio_hint.hpp`.
+  - **Onda 3, Vulkan e Code Rot (`074`–`076`, `078`):** fechamento dos lotes 1, 3, 4 e 5 do `BUGCOUT`, quick wins Vulkan (`fxaa`, `sunvis_copy`, `PresentTimes::postFlush`) e limpeza de `ShadowAtlasAdapter`, `emCanBatchDeferred` e `World::saturationCount`.
+  - **Presente de Natal & Runtime (`077`, `079`–`085`):** `PN-03` (nome/ícone `.exe`), `PN-04` (margem Canvas), `PN-07` (Splash MALUS), `PN-08` (ordem Scenes DnD), `PN-09` (scrollbar Canvas/`Window`), `PN-10` (9 âncoras Canvas), `PN-11` (`canvasShow`/`canvasHide`), `PN-13` (Effect Box), `PN-15` (ConfigSplit `project.json` vs `Configs/` + proteção `Entity Manager`), `PN-17` (`AnimRegistry` SpriteUI), `PN-18` (`ProjectilePool`), além de Etapa 1 de `glTF` skins/animações (`079`), fronteira `fluid_mechanics`/`input_map` (`082`) e Etapa 1 de `PN-16`/`PN-19`/`PN-20` (`085`).
+  - **SpriteUI Upstream & Governança UI/UX (`099`):** biblioteca `third_party/SpriteUi/` validada (`37/37` checks) e sincronizada no repositório principal (`959cf66`); criação do agente **Architech** (`docs/arch/LIVRO_DO_ARCH.md` e `ANALISE_ARQUITETURA_EDITOR_E_SPRITEUI.md`) e absorção da Trilogia UI/UX ilustrada (`docs/LIVROS UI E UX com imagens/`) pelo **Painter**.
+
 ## Não lançado — 2026-12-27, segundo lote (Ondas 1 e 2 de caça/correção de bugs: 31 bugs + invariantes Python)
 
 **Estado:** `check_engine_invariants.py` (**0 erros / 7 invariantes OK em < 1 s**), `build_glsl.py --check` (`43 arquivos`), `check_bindings.py` (`exit 0`), `check_mirror.py` (`24 espelhados, 0 divergentes`), `check_laws.py` (`13: 2, 15: 0, 32: 0, 36: 0, 136: 0 | pioras: 0`). Build/ctest em execução.

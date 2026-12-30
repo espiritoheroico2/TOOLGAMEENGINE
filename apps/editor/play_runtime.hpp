@@ -3,6 +3,7 @@
 #pragma once
 #include "components.hpp"
 #include "physics_links.hpp"
+#include "play_snapshot.hpp"
 #include "tool/core/parallel.hpp"
 #include "tool/ecs/world.hpp"
 #include "tool/physics/newtoon.hpp"
@@ -119,6 +120,7 @@ struct PlayRuntime {
   tool::scene::ProjectilePool projectilePool;      // pool O(1) de projeteis em Play
   std::vector<tool::Entity> destroyQueue;
   std::string snapshot;
+  PlayWorldSnapshot binSnapshot;
   int snapshotSel = -1;
   std::size_t snapshotObjects = 0;                 // quantos objetos ha em `snapshot`
   bool hasSnapshot = false;

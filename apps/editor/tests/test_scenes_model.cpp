@@ -86,6 +86,15 @@ int main() {
   const auto orderedRows = SM::Rows({"Zeta", "Main", "Alpha"}, {"Zeta", "Alpha"}, "Main");
   Check(orderedRows.size() == 3 && orderedRows[0].name == "Zeta" && orderedRows[1].name == "Alpha" && orderedRows[2].name == "Main", "Rows respeita sceneOrder");
 
+  // 8. BUG-387: assinatura (scenes, sceneOrder, current) para cache de rows_ preserva ambos os caminhos.
+  std::vector<std::string> sigScenes = {"B", "A"}, sigOrder = {};
+  std::string sigCurrent = "A";
+  auto rEmptyOrder = sigOrder.empty() ? SM::Rows(sigScenes, sigCurrent) : SM::Rows(sigScenes, sigOrder, sigCurrent);
+  Check(rEmptyOrder.size() == 2 && rEmptyOrder[0].name == "A" && rEmptyOrder[0].current && rEmptyOrder[1].name == "B", "assinatura com sceneOrder vazio");
+  sigOrder = {"B", "A"};
+  auto rWithOrder = sigOrder.empty() ? SM::Rows(sigScenes, sigCurrent) : SM::Rows(sigScenes, sigOrder, sigCurrent);
+  Check(rWithOrder.size() == 2 && rWithOrder[0].name == "B" && !rWithOrder[0].current && rWithOrder[1].name == "A" && rWithOrder[1].current, "assinatura com sceneOrder preenchido");
+
   editor::ProjectSettings ps;
   ps.sceneOrder = {"Cutscene", "Main", "Credits"};
   editor::ProjectSettings psLoaded;

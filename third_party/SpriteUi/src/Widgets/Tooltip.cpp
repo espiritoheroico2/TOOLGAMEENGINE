@@ -1,6 +1,7 @@
 #include "SpriteUi/Widgets/Tooltip.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace ToolEngine::SpriteUi::Widgets {
 
@@ -30,7 +31,14 @@ Rect PlaceTooltip(Vec2 anchor, Vec2 size, Rect canvas, Vec2 offset) noexcept {
 }
 
 void TooltipControl::Enter(std::uint64_t target, Vec2 pointer, float now) noexcept {
-    if (hasTarget_ && target_ == target) return;
+    if (suppressed_ || !IsFinite(pointer) || !IsFinite(now)) return;
+    if (hasTarget_ && target_ == target) {
+        if (!shown_ && std::hypot(pointer.x - anchor_.x, pointer.y - anchor_.y) > std::max(0.0f, config_.moveSlop)) {
+            anchor_ = pointer;
+            hoverStart_ = now; // Movimento alem do moveSlop antes de aparecer reinicia a espera.
+        }
+        return;
+    }
     hasTarget_ = true;
     target_ = target;
     anchor_ = pointer;
@@ -39,6 +47,14 @@ void TooltipControl::Enter(std::uint64_t target, Vec2 pointer, float now) noexce
 
 void TooltipControl::Leave() noexcept {
     hasTarget_ = false;
+}
+
+void TooltipControl::Suppress(bool active) noexcept {
+    suppressed_ = active;
+    if (active) {
+        hasTarget_ = false;
+        shown_ = false;
+    }
 }
 
 bool TooltipControl::Visible(float now) const noexcept {

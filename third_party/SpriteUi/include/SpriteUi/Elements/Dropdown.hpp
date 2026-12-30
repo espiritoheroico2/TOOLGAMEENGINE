@@ -124,6 +124,9 @@ class Dropdown final : public Element {
     // Retangulo da lista aberta no canvas. Vazio quando fechada.
     [[nodiscard]] Rect Popup() const noexcept { return popup_; }
 
+    // Verdadeiro se o popup esta aberto e contem o ponto (guarda contra click-through).
+    [[nodiscard]] bool PointInPopup(Vec2 point) const noexcept;
+
   private:
     void OpenAt(Rect window) noexcept;
     void EnsureHighlightVisible() noexcept;

@@ -1,5 +1,6 @@
 // Script x fisica (play_body_sync.hpp): mover, girar e empurrar corpos dinamicos 3D e 2D durante o Play, com e sem
 // passo fixo no quadro. Sem janela. Roda como Editor.PlayBodySync.
+#include "editor_play.hpp"
 #include "play_body_sync.hpp"
 
 #include <cmath>
@@ -52,6 +53,37 @@ struct Rig3D {
     drawn = to;
   }
 };
+
+void checkStepPhysics2DEpoch() {
+  tool::World wStatic;
+  tool::Entity g0 = wStatic.create();
+  wStatic.add<Transform>(g0);
+  RigidBody2DComp rStatic; rStatic.mass = 0.f;
+  wStatic.add<RigidBody2DComp>(g0, rStatic);
+  Physics2DRuntime p2Static;
+  PhysicsSettings ps;
+  buildPhysics2D(wStatic, p2Static, ps);
+  const tool::u64 e0 = wStatic.epochOf<Transform>();
+  for (int i = 0; i < 10; ++i) stepPhysics2D(wStatic, p2Static, 1.f / 60.f);
+  check(wStatic.epochOf<Transform>() == e0, "2D: static body does not increment Transform epoch");
+
+  tool::World w;
+  tool::Entity g1 = w.create();
+  Transform tg; tg.pos[1] = -1.f;
+  w.add<Transform>(g1, tg);
+  w.add<RigidBody2DComp>(g1, rStatic);
+  tool::Entity dyn = w.create();
+  w.add<Transform>(dyn);
+  w.add<RigidBody2DComp>(dyn);
+  Physics2DRuntime p2;
+  buildPhysics2D(w, p2, ps);
+  for (int i = 0; i < 240; ++i) stepPhysics2D(w, p2, 1.f / 60.f);
+  const size_t dynIdx = p2.indexOf[dyn.index];
+  check(p2.rb[dynIdx].isSleeping, "2D: dynamic body sleeps on static ground");
+  const tool::u64 eSleep = w.epochOf<Transform>();
+  for (int i = 0; i < 10; ++i) stepPhysics2D(w, p2, 1.f / 60.f);
+  check(w.epochOf<Transform>() == eSleep, "2D: sleeping body does not increment Transform epoch");
+}
 
 }  // namespace
 
@@ -193,6 +225,7 @@ int main() {
     for (int i = 0; i < 60; ++i) p2.world->Simulate(p2.tf, p2.rb, p2.col, 1.f / 60.f);
     check(p2.tf[0].position.y < -2.f, "2D: without the base the box falls");
   }
+  checkStepPhysics2DEpoch();
   if (g_fail == 0) std::printf("OK: play_body_sync\n");
   return g_fail == 0 ? 0 : 1;
 }

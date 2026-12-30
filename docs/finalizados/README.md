@@ -15,5 +15,8 @@ Os demais concluídos foram arquivados em `C:\Notused\docs\` (lista em `C:\Notus
 | [12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md](12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) | Registro das 10 etapas arquiteturais de 22/12 (arquivado em 26/12) | histórico; trabalho aberto redistribuído em 01, 03, 08 e 14 |
 | [REVISAO_PLANOS_2026-12-23.md](REVISAO_PLANOS_2026-12-23.md) | Auditoria de reestruturação dos planos de 23/12 (arquivado em 26/12) | revisão concluída |
 | [001_MESH_EDITOR.md](001_MESH_EDITOR.md) | Processo 001 do Juiz: Mesh Editor — aprovado na 5ª rodada e compilado em 23/12 (arquivado em 26/12) | histórico de julgamento fechado |
+| [29_PLANO_EMERGENCIAL_MONOLITOS_GPU_E_EDITOR.md](29_PLANO_EMERGENCIAL_MONOLITOS_GPU_E_EDITOR.md) | Plano 29: redução de `gpu_renderer.hpp` (5.020L → 1.133L) e `editor_state.hpp` (3.540L → 1.193L) (arquivado em 29/12) | 0 monólitos de produção `> 1.200L` |
+| [32_PLANO_MIGRACAO_CPP23.md](32_PLANO_MIGRACAO_CPP23.md) | Plano 32: migração opt-in `TOOL_CXX23` (C++23 Release `205/205 ctest`, `third_party/*` em C++17/20) (arquivado em 29/12) | contrato de compatibilidade C++20/C++23 |
+| Processos `051`, `072`, `074`–`085`, `090`, `091`, `099` | Lote de processos 100% validados em C++23 Release (`205/205 ctest`, `37/37 SpriteUI.Upstream099`, `10/10 occlusion_test vulkan`) (arquivados em 29/12) | histórico de execução e auditoria encerrado |
 
 **Versões dos planos anteriores à reestruturação de 23/12/2026:** pasta [`planos_antes_2026-12-23/`](planos_antes_2026-12-23/). Só para consulta; valem os de `docs/planos/`.

@@ -420,12 +420,20 @@ void GpuRenderer::updateRtAndFxState(const LightFrame& fr, const LightPrism::Ibl
     dev_->updateBuffer(rtLightsBuf_, rtLightsCpu_.data(), rtLightsCpu_.size() * sizeof(RtLocalLight));
   }
 
-  ssrOn_ = fr.ssrOn && ssrPass_.ready();
-  if (ssrOn_) ssrPass_.update(*dev_, {fr.ssrSteps, fr.ssrMaxDist, fr.ssrThickness, fr.ssrStrength, fr.ssrRoughCutoff, fr.ssrBlur}, proj, w_, h_);
+  ssrOn_ = false;
+  if (fr.ssrOn && (ssrPass_.ready() || ssrPending_)) {
+    ensureSsrPass();
+    ssrOn_ = ssrPass_.ready();
+    if (ssrOn_) ssrPass_.update(*dev_, {fr.ssrSteps, fr.ssrMaxDist, fr.ssrThickness, fr.ssrStrength, fr.ssrRoughCutoff, fr.ssrBlur}, proj, w_, h_);
+  }
   ddgiPointCount_ = static_cast<u32>(std::min<size_t>(fr.points.size(), 64u));
   ddgiSpotCount_ = static_cast<u32>(std::min<size_t>(fr.spots.size(), 64u));
-  volOn_ = volumetric_.ready() && !cam_.ortho && !gbuf_.isNull() &&
-           volumetric_.update(*dev_, {fr, view, proj, cam_.eye, sunTo_, w_, h_, shadowCount_, pointCount_});
+  const bool volWanted = fr.volSunOn || !fr.volLocals.empty() || !fr.volWindows.empty();
+  volOn_ = false;
+  if (volWanted && !cam_.ortho && !gbuf_.isNull() && (volumetric_.ready() || volPending_)) {
+    ensureVolumetricPass();
+    volOn_ = volumetric_.ready() && volumetric_.update(*dev_, {fr, view, proj, cam_.eye, sunTo_, w_, h_, shadowCount_, pointCount_});
+  }
   sunBeams_ = fr.volSunOn || !fr.volWindows.empty();
   ssaoOn_ = fr.ssaoOn; aoMethod_ = std::clamp(fr.aoMethod, 0, 1);
   updateDdgi2();

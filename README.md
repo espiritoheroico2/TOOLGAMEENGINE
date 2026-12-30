@@ -56,12 +56,12 @@ Engine 3D leve, multi-API, em C++23 (opt-in via `TOOL_CXX23`, com fallback C++20
 - **Som próprio:** Principia Sound System (`third_party/PrincipiaSound`), com WAV, MP3, FLAC, Ogg Vorbis e o áudio de MKV/WebM.
 - **Narrative Controller + Narrative Code:** editor de grafos com 33 tipos de blocos, [30 fluxos prontos](docs/NARRATIVE_30_FLUXOS.md) e geração de código C++ em 6 fases.
 - **Console e MCP:** console com comandos, canal externo por pipe nomeado e ponte MCP (`ToolEditor.exe --mcp`) com acesso confinado aos arquivos do projeto.
-- **Testes:** `tests/` (núcleo), `apps/editor/tests/` (editor), `apps/gpu_test`, `ToolEditor --selftest` e fuzzers em `tests/fuzz/`. No build Release de 27/12/2026: **198 de 199** testes executados no `ctest` (1 pulado: `window_api_switch`; 1 ajuste pendente de 3 linhas em `Editor.HierarchyModel` para idempotência JSON), incluindo 18 de GPU, 188 de física (`tool_physics_tests`), `Pss.spatial`/`Pss.mixer`, `Editor.SettingsPanel`, `Laws.Check`/`Laws.SelfTest` (Leis 15, 32, 36 e 136 zeradas) e **1.647 verificações do `editor_selftest` sem nenhuma falha**. `--selftest-suite` roda uma parte só. O AddressSanitizer passou no núcleo em 23/12 (preset `asan-msvc`) e não foi repetido.
+- **Testes:** `tests/` (núcleo), `apps/editor/tests/` (editor), `apps/gpu_test`, `ToolEditor --selftest` e fuzzers em `tests/fuzz/`. No build C++23 Release de 29/12/2026: **205 de 205** testes executados no `ctest` (incluindo 18 de GPU, **10/10 `occlusion_test` Vulkan**, **37/37 `SpriteUI.Upstream099`**, 188 de física `tool_physics_tests`, `Pss.spatial`/`Pss.mixer`, `Editor.SettingsPanel`, `Laws.Check`/`Laws.SelfTest` com Leis 15, 32, 36 e 136 zeradas e **`editor_selftest` sem falhas**). `--selftest-suite` roda uma parte só. O AddressSanitizer passou no núcleo em 23/12 (preset `asan-msvc`) e não foi repetido.
 
 ## Pontos fracos
 
 - **Celular e toque:** o jogo aceita até 10 dedos, botões na tela, e os scripts leem ações (teclado, controle e toque) com `self.input`. Falta testar com tela de toque e controle de verdade, falta o analógico na tela, e não há exportação para Android. A lista está no [plano 23](docs/planos/23_PLANO_MOBILE_E_TOUCH.md).
-- **Bugs conhecidos:** 355 registrados, **322 corrigidos (90,7%)** e **12 abertos**; os demais estão corrigidos em parte ou a reconferir. A lista completa está no [BUGCOUT](docs/referencia/BUGCOUT.md).
+- **Bugs conhecidos:** 393 registrados, **384 corrigidos (97,7%)**, **0 parciais** e **5 abertos**; a lista completa está no [BUGCOUT](docs/referencia/BUGCOUT.md).
 - **NTBC desativado:** a compressão própria perdia em qualidade para um BC1 simples. O código que lê `.ntbc` antigo continua, mas o editor não gera mais esses arquivos.
 - **Memória no Vulkan:** o editor quase vazio usa 359 MB de RAM, contra 251 MB no Direct3D 12. Antes eram 874 MB: o FSR 4 era preparado na abertura, mesmo desligado.
 - **OpenGL é um modo de compatibilidade:** sem ray tracing, sem Entity Manager na GPU e sem tempo de GPU, e mais lento que Vulkan e D3D12.
@@ -91,7 +91,7 @@ O ganho vem do importador de FBX, que agora une vértices iguais: o mesmo modelo
 
 ## O que falta
 
-A ordem de trabalho atual está no [plano 14](docs/planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md); o histórico das 10 etapas de arquitetura foi arquivado em [plano 12](docs/finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md); o índice de todos os planos (incluindo os novos planos [24](docs/planos/24_PLANO_PARTICULAS_IMAGEM_SHADER_MESH.md), [25](docs/planos/25_PLANO_UI_INPUT_BOTAO_E_JOYSTICK.md) e [26](docs/planos/26_PLANO_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md)), no [plano 00](docs/planos/00_MASTER_INDICE_E_ROADMAP.md). O histórico de entregas está no [`CHANGELOG.md`](docs/referencia/CHANGELOG.md).
+A ordem de trabalho atual está no [plano 14](docs/planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md); o histórico das 10 etapas de arquitetura foi arquivado em [plano 12](docs/finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md); o índice de todos os planos (incluindo os planos [24](docs/planos/24_PLANO_PARTICULAS_IMAGEM_SHADER_MESH.md), [25](docs/planos/25_PLANO_UI_INPUT_BOTAO_E_JOYSTICK.md) e o concluído [26](docs/finalizados/26_PLANO_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md) / `SpriteUI` [099](docs/finalizados/099_SPRITEUI_UPSTREAM_CORRECOES_EDITOR.md)), no [plano 00](docs/planos/00_MASTER_INDICE_E_ROADMAP.md). O histórico de entregas está no [`CHANGELOG.md`](docs/referencia/CHANGELOG.md).
 
 ## Como abrir
 1. Instale: VS Code, CMake >= 3.25, um compilador C++20/C++23 (no Windows, Visual Studio com "Desenvolvimento para desktop com C++"; `-DTOOL_CXX23=ON` ativa `/std:c++23preview` nos alvos próprios da engine).

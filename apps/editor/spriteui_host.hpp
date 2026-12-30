@@ -76,6 +76,10 @@ class SpriteUiSdlRenderer {
   }
   void detachGpu() { gpu_ = nullptr; invalidateCache(); }
   [[nodiscard]] UiGpuSink* gpu() const { return gpu_; }
+  // Alvo de extracao ideal para o backend atual: evita montar instances legadas no caminho Uber-SDF.
+  [[nodiscard]] SR::ExtractionTarget extractionTarget() const noexcept {
+    return (gpu_ && gpu_->usingUber()) ? SR::ExtractionTarget::UberPrimitives : SR::ExtractionTarget::LegacyInstances;
+  }
 
   // Sobe o atlas de glifos como textura RGBA (cor branca, alfa = cobertura).
   bool uploadAtlas(SDL_Renderer* renderer, const ST::TruetypeAtlas& atlas) {

@@ -38,3 +38,14 @@ jobs:
         run: cmake --build --preset dev --config Release --parallel 4
       - name: Run CTest
         run: ctest --test-dir build/dev -C Release --output-on-failure --parallel 4
+
+  build-editor-cpu:
+    name: Build Editor (CPU-only)
+    runs-on: windows-latest
+    needs: checks
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure Editor CPU preset
+        run: cmake --preset editor -DTOOL_WITH_EDITOR=ON -DTOOL_WITH_DILIGENT=OFF -DTOOL_CXX23=ON
+      - name: Build tool_editor
+        run: cmake --build --preset editor --config Release --target tool_editor --parallel 4

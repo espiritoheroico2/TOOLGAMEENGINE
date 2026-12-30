@@ -183,18 +183,56 @@ bool GpuRenderer::initGiAndAoPipelines(rhi::IDevice& dev, const std::string& sha
   }
   bloom_.init(dev, bloomSrc, pipes_.fsVs, colorFmt_, mk);
 
-  std::string ssrSrc;
-  if (loadHlsl(hlslDir, "ssr.hlsl", ssrSrc)) ssrPass_.init(dev, ssrSrc, pipes_.fsVs, colorFmt_, mk);
-  if (!ssrPass_.ready()) debug().report("TOOL-W150", Severity::Warning, "SSR indisponivel (ssr.hlsl nao carregou ou o pipeline falhou); reflexo desligado");
+  // Lazy-init: adia compilacao de ssr.hlsl para o 1o quadro com SSR ativo (BUG-386/050).
+  ssrPending_ = std::filesystem::exists(hlslDir + "/ssr.hlsl");
+  ssrAttempted_ = false;
 
   sssProfilesCpu_.fill(SssProfileGPU{});
   pipes_.sssProfilesBuf = dev.createBuffer({64u * sizeof(SssProfileGPU), rhi::BufferUsage::Storage, true, static_cast<u32>(sizeof(SssProfileGPU))}, nullptr);
   if (!pipes_.sssProfilesBuf.isNull()) dev.updateBuffer(pipes_.sssProfilesBuf, sssProfilesCpu_.data(), sssProfilesCpu_.size() * sizeof(SssProfileGPU));
-  if (!gl) {
-    std::string sssSrc;
-    if (loadHlsl(hlslDir, "sss_separable.hlsl", sssSrc)) sssPass_.init(dev, sssSrc, colorFmt_, reversedZ_, mk);
-  }
+  // Lazy-init: adia compilacao de sss_separable.hlsl para o 1o quadro com SSS ativo (BUG-386/050).
+  sssPending_ = !gl && std::filesystem::exists(hlslDir + "/sss_separable.hlsl");
+  sssAttempted_ = false;
   return true;
+}
+
+void GpuRenderer::ensureSssPass() {
+  if (sssAttempted_ || !dev_ || !sssPending_) return;
+  sssAttempted_ = true;
+  sssPending_ = false;
+  std::string sssSrc;
+  auto mk = [&](rhi::ShaderDesc d) { return makeRendererShader(*dev_, {}, false, std::move(d)); };
+  if (loadHlsl(hlslDir_, "sss_separable.hlsl", sssSrc)) sssPass_.init(*dev_, sssSrc, colorFmt_, reversedZ_, mk);
+}
+
+void GpuRenderer::ensureSsrPass() {
+  if (ssrAttempted_ || !dev_ || !ssrPending_) return;
+  ssrAttempted_ = true;
+  ssrPending_ = false;
+  const bool gl = dev_->backend() == rhi::Backend::GLES;
+  std::string ssrSrc;
+  auto mk = [&](rhi::ShaderDesc d) { return makeRendererShader(*dev_, shaderDir_, gl, std::move(d)); };
+  if (loadHlsl(hlslDir_, "ssr.hlsl", ssrSrc)) ssrPass_.init(*dev_, ssrSrc, pipes_.fsVs, colorFmt_, mk);
+  if (!ssrPass_.ready()) debug().report("TOOL-W150", Severity::Warning, "SSR indisponivel (ssr.hlsl nao carregou ou o pipeline falhou); reflexo desligado");
+}
+
+void GpuRenderer::ensureVolumetricPass() {
+  if (volAttempted_ || !dev_ || !volPending_) return;
+  volAttempted_ = true;
+  volPending_ = false;
+  const bool gl = dev_->backend() == rhi::Backend::GLES;
+  std::string vSrc;
+  auto mk = [&](rhi::ShaderDesc d) { return makeRendererShader(*dev_, shaderDir_, gl, std::move(d)); };
+  if (loadHlsl(hlslDir_, "volumetric.hlsl", vSrc)) volumetric_.init(*dev_, vSrc, pipes_.fsVs, colorFmt_, mk);
+  if (!volumetric_.ready()) debug().report("TOOL-W154", Severity::Warning, "Luz volumetrica indisponivel (volumetric.hlsl nao carregou ou o pipeline falhou); feixes desligados");
+}
+
+void GpuRenderer::ensureFsrPass() {
+  if (fsrAttempted_ || !dev_ || !fsrPending_) return;
+  fsrAttempted_ = true;
+  fsrPending_ = false;
+  fsrOk_ = fsr_.init(*dev_, hlslDir_, colorFmt_);
+  if (!fsrOk_) fsrWhy_ = fsr_.whyNot();
 }
 
 void GpuRenderer::initMotionAndMirrorPipelines(rhi::IDevice& dev, const std::string& shaderDir, const std::string& hlslDir, bool gl) {
@@ -230,9 +268,9 @@ void GpuRenderer::initMotionAndMirrorPipelines(rhi::IDevice& dev, const std::str
     }
   }
 
-  std::string vSrc;
-  if (loadHlsl(hlslDir, "volumetric.hlsl", vSrc)) volumetric_.init(dev, vSrc, pipes_.fsVs, colorFmt_, mk);
-  if (!volumetric_.ready()) debug().report("TOOL-W154", Severity::Warning, "Luz volumetrica indisponivel (volumetric.hlsl nao carregou ou o pipeline falhou); feixes desligados");
+  // Lazy-init: adia compilacao de volumetric.hlsl para o 1o quadro com feixes ativos (BUG-386/050).
+  volPending_ = std::filesystem::exists(hlslDir + "/volumetric.hlsl");
+  volAttempted_ = false;
 
   mirrorReady_ = false;
   if (!pipes_.pipeDs.isNull()) {
@@ -315,9 +353,11 @@ void GpuRenderer::initGpuCullPipelines(rhi::IDevice& dev, const std::string& hls
     initOcclusionGpu(dev, hlslDir);
   }
   fsrOk_ = false; fsrWarned_ = false; fsrWhy_.clear();
+  fsrPending_ = false; fsrAttempted_ = false;
   if (!gl) {
-    fsrOk_ = fsr_.init(dev, hlslDir, colorFmt_);
-    if (!fsrOk_) fsrWhy_ = fsr_.whyNot();
+    fsrPending_ = std::filesystem::exists(hlslDir + "/fsr1.hlsl");
+    fsrOk_ = fsrPending_;
+    if (!fsrPending_) fsrWhy_ = "nao achei fsr1.hlsl em " + hlslDir;
   } else {
     fsrWhy_ = "OpenGL nao tem o FSR 1";
   }
@@ -421,6 +461,7 @@ bool GpuRenderer::init(rhi::IDevice& dev, std::unique_ptr<LightPrism::IGraphicsD
   release();
   if (!lp) { debug().report("TOOL-E142", Severity::Error, "dispositivo Light Prism indisponivel (backend sem Diligent)"); return false; }
   dev_ = &dev; lp_ = std::move(lp);
+  shaderDir_ = shaderDir;
   hlslDir_ = shaderDir + "/hlsl";
   LightPrism::ClusterSystemDesc cd; cd.shaderDirectory = shaderDir + "/lightprism"; cd.adaptiveIndexBudget = false;
   clusters_ = std::make_unique<LightPrism::ClusterSystem>(cd);
@@ -725,6 +766,8 @@ void GpuRenderer::release() {
   pointW_ = 0; pointOn_ = false; pointCount_ = 0; pointFaceCache_ = {};
   instCap_ = transInstCap_ = shadowInstCap_ = prepassInstCap_ = identityInstCap_ = 0;
   sssCallerCount_ = 0; sssCallerAnyPhysical_ = false; sssCallerSet_ = false; sssProfilesDirty_ = false; anyPhysicalSss_ = false;
+  sssPending_ = sssAttempted_ = ssrPending_ = ssrAttempted_ = volPending_ = volAttempted_ = fsrPending_ = fsrAttempted_ = false;
+  shaderDir_.clear();
   sssMaskDraws_.clear(); drawSssSlots_.clear(); tdrawSssSlots_.clear();
   instCpu_.clear(); emiCpu_.clear(); transCpu_.clear(); clusters_.reset(); lp_.reset();
   releaseSunAccel(); accelInst_.clear(); rtSun_ = false;

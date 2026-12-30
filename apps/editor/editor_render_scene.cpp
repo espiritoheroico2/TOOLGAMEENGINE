@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <vector>
@@ -595,7 +596,8 @@ struct RenderSceneCtx {
   static bool tryRenderGpuReadback(RenderSceneCtx& ctx, std::size_t errBefore, int ow, int oh, const tool::u8*& outPixels) {
   Editor& ed = ctx.ed;
   ed.lastGpuViewTex = {};
-  if (ed.canZeroCopyView(ctx.vi) && !ed.gpu.outputTexture().isNull()) {
+  const bool forceDump384 = (ctx.vi == 0 && std::getenv("TOOL_DUMP_BUG384") != nullptr);
+  if (!forceDump384 && ed.canZeroCopyView(ctx.vi) && !ed.gpu.outputTexture().isNull()) {
     updateGpuBadFrames(ed, errBefore);
     if (ed.apiActive != 0) {
       ed.prof.counters.tris += ctx.tris; ed.prof.counters.draws += ctx.draws; ed.prof.counters.shadowCasters += ctx.casters;
@@ -603,7 +605,7 @@ struct RenderSceneCtx {
       outPixels = nullptr; return true;
     }
   }
-  if (ed.skipGpuReadback && ed.apiActive != 0 && !ed.renderViewHasCpuPost_ && !ed.softScaling() && (!ed.skyActive() || ed.skyOnGpu_[ctx.vi]) && !ed.gpu.outputTexture().isNull()) {
+  if (!forceDump384 && ed.skipGpuReadback && ed.apiActive != 0 && !ed.renderViewHasCpuPost_ && !ed.softScaling() && (!ed.skyActive() || ed.skyOnGpu_[ctx.vi]) && !ed.gpu.outputTexture().isNull()) {
     updateGpuBadFrames(ed, errBefore);
     if (ed.apiActive != 0) {
       ed.prof.counters.tris += ctx.tris; ed.prof.counters.draws += ctx.draws; ed.prof.counters.shadowCasters += ctx.casters;

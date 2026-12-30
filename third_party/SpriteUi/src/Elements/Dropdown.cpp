@@ -109,6 +109,10 @@ DropdownEvents Dropdown::CloseOutside() noexcept {
     return events;
 }
 
+bool Dropdown::PointInPopup(Vec2 point) const noexcept {
+    return control.open && IsFinite(point) && popup_.Contains(point);
+}
+
 DropdownEvents Dropdown::KeyPressed(DropdownKey key, Rect window) noexcept {
     DropdownEvents events;
     if (states.disabled || !states.focused) return events;

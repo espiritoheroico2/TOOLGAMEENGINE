@@ -6,14 +6,14 @@
 
 ---
 
-## 1. Situação atual da fila de processos (27/12/2026)
+## 1. Situação atual da fila de processos (29/12/2026)
 
 Antes de puxar itens do Presente de Natal, este é o retrato exato da fila ativa na [`LISTA_DO_JUIZ.md`](../processos/LISTA_DO_JUIZ.md):
 
-### Processos entregues e validados em build C++23 Release (`205/205 ctest`, 29/12)
-- **Monólitos eliminados da Lei 13 (100% em produção):** `013` (`main.cpp` 189L), `017`/`054`/`058` (`editor_state.hpp` 1.193L), `018`/`052`/`059` (`gpu_renderer.hpp` 1.133L), `019` (`diligent_device.cpp` 257L / `soft_renderer.hpp` 1.119L), `053` (`console_commands.hpp` 1.100L / `coding_panel.hpp` 1.070L), `055` (`sprite_editor_panel.hpp` 756L / `shader_graph_panel.hpp` 975L), `scenes_spriteui.hpp` (1.169L).
-- **Entregas funcionais e bugs validados (29/12, C++23 Release, 205/205 ctest):** `031`, `033`, `034`, `036`–`044`, `046`, `048`, `056`–`062`, `065`, `067`–`069`, `071`–`085`, `090`, `091` (incluindo `PN-03`, `PN-04`, `PN-07`–`PN-11`, `PN-13`, `PN-15`, `PN-16`–`PN-20` Etapa 1, além de `BUG-012..015`, `019`, `035`, `038`, `039`, `047`, `052`, `053`, `388..393`).
-- **Build Release 29/12:** **VERDE** (`Projeto Final\ToolEditor.exe` C++23 Release + **205/205 `ctest`**).
+### Processos entregues, validados e arquivados (`205/205 ctest`, `384/393 BUGCOUT = 97,7%`, `0` parciais, `5` abertos)
+- **Monólitos eliminados da Lei 13 (100% em produção):** `013` (`main.cpp` 189L), `017`/`054`/`058` (`editor_state.hpp` 1.193L), `018`/`052`/`059` (`gpu_renderer.hpp` 1.133L), `019` (`diligent_device.cpp` 257L / `soft_renderer.hpp` 1.119L), `051` (Plano 29), `053` (`console_commands.hpp` 1.100L / `coding_panel.hpp` 1.070L), `055` (`sprite_editor_panel.hpp` 756L / `shader_graph_panel.hpp` 975L), `scenes_spriteui.hpp` (1.169L).
+- **Entregas funcionais e bugs validados e arquivados em `docs/finalizados/` (29/12, C++23 Release):** `031`, `033`, `034`, `036`–`044`, `046`, `048`, `056`–`062`, `065`, `067`–`069`, `071`–`085`, `090`, `091`, `099` (`37/37` `SpriteUI.Upstream099`) e Plano `32` (`C++23`), incluindo `PN-03`, `PN-04`, `PN-07`–`PN-11`, `PN-13`, `PN-15`, `PN-16`–`PN-20` Etapa 1, além de `BUG-012..015`, `019`, `035`, `038`, `039`, `047`, `052`, `053`, `388..393`.
+- **Build Release 29/12:** **VERDE** (`Projeto Final\ToolEditor.exe` C++23 Release + **205/205 `ctest`** + **10/10 `occlusion_test vulkan`**).
 
 ### Processos abertos / em espera de decisão ou base
 | Processo | Tema | Estado atual |

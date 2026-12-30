@@ -109,8 +109,7 @@ class View {
 
     const SU::Rect content = frame_.content();
     content_ = content;
-    rows_ = model_.sceneOrder.empty() ? SM::Rows(model_.scenes, model_.current)
-                                      : SM::Rows(model_.scenes, model_.sceneOrder, model_.current);
+    syncRows();
     scroll_ = std::clamp(scroll_, 0.f, std::max(0.f, naturalH_ - content.size.y));
     listScroll_ = ui_scrollbar::clampScroll(listScroll_, listContentH(), listViewH());
     if (enterPending_) {   // Enter no campo de nome: mesmas regras do botao Confirmar
@@ -1139,6 +1138,18 @@ class View {
   SU::UIHandle assetRow_[Theme::kMaxAssets]{}, assetName_[Theme::kMaxAssets]{}, assetRemove_[Theme::kMaxAssets]{};
   SU::UIHandle hovered_{};
   std::vector<SM::Row> rows_;
+  bool rowsValid_ = false;
+  std::vector<std::string> cachedScenes_, cachedOrder_;
+  std::string cachedCurrent_;
+  void syncRows() {
+    if (rowsValid_ && cachedScenes_ == model_.scenes && cachedOrder_ == model_.sceneOrder && cachedCurrent_ == model_.current) return;
+    cachedScenes_ = model_.scenes;
+    cachedOrder_ = model_.sceneOrder;
+    cachedCurrent_ = model_.current;
+    rows_ = cachedOrder_.empty() ? SM::Rows(cachedScenes_, cachedCurrent_)
+                                 : SM::Rows(cachedScenes_, cachedOrder_, cachedCurrent_);
+    rowsValid_ = true;
+  }
   SceneDragState drag_;
   std::vector<std::pair<SU::UIHandle, bool>> enabled_;
   std::size_t removed_ = kNone;

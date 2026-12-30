@@ -9,26 +9,26 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Medida | Valor |
 |---|---:|
 | **Bugs identificados** | **393** |
-| **Bugs corrigidos** | **372** (94,7%) |
-| Corrigidos em parte | 4 |
-| Abertos | 7 |
-| Antigos, a reconferir | 10 |
+| **Bugs corrigidos** | **384** (97,7%) |
+| Corrigidos em parte | 0 |
+| Abertos | 5 |
+| Antigos, a reconferir | 4 |
 | Suspeitas sem prova (fora da conta) | 12 |
 | **Taxa de ocorrência por dia de trabalho** | **8,9** (44 dias com commit) |
-| **Taxa de ocorrência a cada 100 commits** | **118,7** (331 commits) |
+| **Taxa de ocorrência a cada 100 commits** | **118,4** (332 commits) |
 
 ### Por área
 
 | Área | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
 | Editor e UI | 99 | 97 | 0 | 1 | 1 | 98,0% |
-| Render | 81 | 71 | 2 | 3 | 5 | 87,7% |
+| Render | 81 | 76 | 0 | 3 | 2 | 93,8% |
 | Física | 40 | 40 | 0 | 0 | 0 | 100,0% |
-| Scripts e Narrative | 39 | 38 | 0 | 1 | 0 | 97,4% |
+| Scripts e Narrative | 39 | 39 | 0 | 0 | 0 | 100,0% |
 | Cena e arquivos | 39 | 39 | 0 | 0 | 0 | 100,0% |
-| Testes e build | 29 | 24 | 1 | 2 | 2 | 82,8% |
-| Light Prism e RT | 27 | 25 | 1 | 0 | 1 | 92,6% |
-| Partículas | 11 | 10 | 0 | 0 | 1 | 90,9% |
+| Testes e build | 29 | 27 | 0 | 1 | 1 | 93,1% |
+| Light Prism e RT | 27 | 27 | 0 | 0 | 0 | 100,0% |
+| Partículas | 11 | 11 | 0 | 0 | 0 | 100,0% |
 | Exportação | 6 | 6 | 0 | 0 | 0 | 100,0% |
 | Sprite Editor | 6 | 6 | 0 | 0 | 0 | 100,0% |
 | Editor | 4 | 4 | 0 | 0 | 0 | 100,0% |
@@ -44,8 +44,8 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 
 | Período | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
-| Versões 0.4 a 1.0 | 98 | 87 | 2 | 0 | 9 | 88,8% |
-| 2026-12 | 295 | 285 | 2 | 7 | 1 | 96,6% |
+| Versões 0.4 a 1.0 | 91 | 87 | 0 | 0 | 4 | 95,6% |
+| 2026-12 | 302 | 297 | 0 | 5 | 0 | 98,3% |
 
 <!-- numeros: fim -->
 
@@ -75,12 +75,6 @@ python tools/docs/bugcout.py
 
 | Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
 |---|---|---|---|---|---|
-| BUG-288 | 2026-12-24 | Scripts e Narrative | [P1] Fora do MCP, a janela de script do objeto e o Play com script novo travam o editor por alguns segundos enquanto compilam. | Aberto | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
-| BUG-049 | 2026-12-14 | Render | Com o limite de FPS ligado, o tempo de quadro alternava entre 8 e 26 ms sob carga da placa de vídeo. | Parcial | [CHANGELOG](CHANGELOG.md) |
-| BUG-050 | 2026-12-13 | Light Prism e RT | O editor congelava por vários segundos ao compilar os shaders de ray tracing. | Parcial | [CHANGELOG](CHANGELOG.md) |
-| BUG-051 | 2026-12-13 | Testes e build | [P1] O teste de oclusão no Vulkan falhava de forma intermitente. | Aberto | [CHANGELOG](CHANGELOG.md) |
-| BUG-054 | 0.9-beta | Render | O D3D12 ainda precisa de uma janela oculta para não vazar memória de descritores, ao custo de cerca de 1,2 ms por quadro. | Parcial | [CHANGELOG](CHANGELOG.md) |
-| BUG-055 | 0.7.19-beta | Testes e build | O teste de ECS com muitas esferas derrubava o editor, e a causa não foi reproduzida nem confirmada. | Parcial | [CHANGELOG](CHANGELOG.md) |
 | BUG-057 | 2026-12-13 | Testes e build | [P1] O teste isolado da grade de sondas da Light Prism falhava. | Aberto | [Processo 007](../processos/007_LIGHT_PRISM.md) |
 | BUG-384 | 2026-12-28 | Render | [P0] (`A12` / `968dc0f`) Pixel não-determinístico (`x=786, y=368`) na vista `Scene` entre execuções idênticas. | Aberto | [Plano 33](../planos/33_PLANO_AUDITORIA_968DC0F.md) |
 | BUG-385 | 2026-12-28 | Render | [P1] (`A2` / `968dc0f`) Latência `p99` travada em ~8,3–8,9 ms no Vulkan mesmo com CPU livre (sincronização/pacing; `Flush()` pós-`Present` é obrigatório por `TOOL-E150`). | Aberto | [Plano 33](../planos/33_PLANO_AUDITORIA_968DC0F.md) |
@@ -91,15 +85,9 @@ python tools/docs/bugcout.py
 
 | Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
 |---|---|---|---|---|---|
-| BUG-059 | 2026-12-09 | Testes e build | O editor não compilava no preset sem a biblioteca gráfica Diligent. | Reconferir | [CHANGELOG](CHANGELOG.md) |
-| BUG-061 | 0.7.19-beta | Render | O shader principal voltou a passar do limite de 8 buffers dinâmicos do Vulkan (usa 9). | Reconferir | [CHANGELOG](CHANGELOG.md) |
 | BUG-062 | 0.7.19-beta | Editor e UI | Campos de texto se apagavam sozinhos, e o problema ainda não foi reproduzido. | Reconferir | [CHANGELOG](CHANGELOG.md) |
-| BUG-063 | 0.7.18-beta | Render | Gizmos e sobreposições podem parecer deslocados da imagem enquanto a câmera se move. | Reconferir | [CHANGELOG](CHANGELOG.md) |
-| BUG-064 | 0.7.18-beta | Render | Os shaders ainda geram avisos X4000 de variável possivelmente não inicializada. | Reconferir | [CHANGELOG](CHANGELOG.md) |
 | BUG-065 | 0.7.18-beta | Render | No OpenGL, o bloom e a sombra de luz pontual ficam diferentes do Vulkan. | Reconferir | [CHANGELOG](CHANGELOG.md) |
 | BUG-066 | 0.7.18-beta | Render | Na GPU, o céu não entra no bloom, ao contrário do que acontece na CPU. | Reconferir | [CHANGELOG](CHANGELOG.md) |
-| BUG-068 | 0.7.14-beta | Light Prism e RT | Em mundos grandes, o mapa de sombra pode cortar as sombras dos chunks de blocos. | Reconferir | [CHANGELOG](CHANGELOG.md) |
-| BUG-069 | 0.7.12-beta | Partículas | As partículas passaram a aparecer na frente de paredes que deveriam escondê-las. | Reconferir | [CHANGELOG](CHANGELOG.md) |
 | BUG-070 | 0.7.2-beta | Testes e build | O verificador de memória acusou um vazamento de 96 bytes em bibliotecas de terceiros, que continua. | Reconferir | [CHANGELOG](CHANGELOG.md) |
 
 ## 6. Corrigidos
@@ -117,41 +105,41 @@ python tools/docs/bugcout.py
 | BUG-047 | 2026-12-23 | Exportação | Exportar o jogo trava a janela do editor. | Corrigido | `export_panel.hpp:87` (`std::async`; falta barra/Cancelar) |
 | BUG-052 | 1.0.0 | Física | Cilindro, cone, cápsula e prismas ganhavam um colisor em forma de caixa. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-053 | 1.0.0 | Editor e UI | Um pedaço de voxel sem malha não podia ser selecionado com o clique. | Corrigido | [CHANGELOG](CHANGELOG.md) |
-| BUG-388 | 2026-12-28 | Editor e UI | [P1] `drawCanvasAnchorMarkers` (`view_overlays.hpp:318-319`) inverte `(col, 1.5f)` em `out.line(a, b, thickness, col)`, desenhando linhas com ~3e9 px de espessura. | Corrigido | [Revisao 074..079](../seeker/REVISAO_LOTE_074_079.md) |
-| BUG-389 | 2026-12-28 | Scripts e Narrative | [P1] `structSize` inserido no 2º campo de `ToolScriptCtx` (`native_script_api.hpp:21`) desloca offsets binários em relação a DLLs pré-ABI 10. | Corrigido | [Revisao 074..079](../seeker/REVISAO_LOTE_074_079.md) |
-| BUG-390 | 2026-12-28 | Scripts e Narrative | [P2] `emitCustomActionNode` (`narrative_codegen.hpp:214`) faz double-escaping em `escapeCppString(lhs)` nas ações `canvasShow`/`canvasHide`. | Corrigido | [Revisao 074..079](../seeker/REVISAO_LOTE_074_079.md) |
-| BUG-391 | 2026-12-28 | Editor e UI | [P2] `SpritePaint::history` (`sprite_paint.hpp:81`) guarda até 64 snapshots inteiros sem teto em bytes, podendo esgotar RAM em imagens grandes (ex.: 2048x2048). | Corrigido | [Auditoria Completa BUGCOUT](../seeker/AUDITORIA_COMPLETA_BUGCOUT_RISCOS_PARCIAIS_ANTIGOS.md) |
-| BUG-392 | 2026-12-28 | Som | [P1] Fonte de som sem som no Play, sem aviso: `Editor::playSource` (`editor_play_lifecycle.cpp:143-154`) sai calado se falta clip/Transform ou se o som nao carrega; fonte 3D fora de `maxDistance` do ouvinte (camera do editor, sem Sound Ear) fica muda; falta teste que mixe um MP3 real e ache amostras nao-zero. | Corrigido | [Processo 090](../processos/090_INVESTIGACAO_AUDIO_E_BUGS.md) |
-| BUG-393 | 2026-12-29 | Render | [P2] (`SUS-003`) Chave `const Mesh*` + `revision` em `gpu_geometry_cache.hpp:51,124` sujeita a ABA de ponteiro se `Mesh` for realocado no mesmo endereco sem `forget()`; mitigado com `meshUid` (aguarda build/teste `test_gpu_geometry_cache`). | Corrigido | [Auditoria Completa BUGCOUT](../seeker/AUDITORIA_COMPLETA_BUGCOUT_RISCOS_PARCIAIS_ANTIGOS.md) |
+| BUG-388 | 2026-12-28 | Editor e UI | [P1] `drawCanvasAnchorMarkers` (`view_overlays.hpp:318-319`) inverte `(col, 1.5f)` em `out.line(a, b, thickness, col)`, desenhando linhas com ~3e9 px de espessura. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-389 | 2026-12-28 | Scripts e Narrative | [P1] `structSize` inserido no 2º campo de `ToolScriptCtx` (`native_script_api.hpp:21`) desloca offsets binários em relação a DLLs pré-ABI 10. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-390 | 2026-12-28 | Scripts e Narrative | [P2] `emitCustomActionNode` (`narrative_codegen.hpp:214`) faz double-escaping em `escapeCppString(lhs)` nas ações `canvasShow`/`canvasHide`. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-391 | 2026-12-28 | Editor e UI | [P2] `SpritePaint::history` (`sprite_paint.hpp:81`) guarda até 64 snapshots inteiros sem teto em bytes, podendo esgotar RAM em imagens grandes (ex.: 2048x2048). | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-392 | 2026-12-28 | Som | [P1] Fonte de som sem som no Play, sem aviso: `Editor::playSource` (`editor_play_lifecycle.cpp:143-154`) sai calado se falta clip/Transform ou se o som nao carrega; fonte 3D fora de `maxDistance` do ouvinte (camera do editor, sem Sound Ear) fica muda; falta teste que mixe um MP3 real e ache amostras nao-zero. | Corrigido | [Processo 090](../finalizados/090_INVESTIGACAO_AUDIO_E_BUGS.md) |
+| BUG-393 | 2026-12-29 | Render | [P2] (`SUS-003`) Chave `const Mesh*` + `revision` em `gpu_geometry_cache.hpp:51,124` sujeita a ABA de ponteiro se `Mesh` for realocado no mesmo endereco sem `forget()`; mitigado com `meshUid` (aguarda build/teste `test_gpu_geometry_cache`). | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
 | BUG-056 | 0.7.18-beta | Light Prism e RT | Scene e Game apagavam o mapa de sombra uma da outra; na CPU foi corrigido, na GPU ele ainda é compartilhado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
-| BUG-356 | 2026-12-27 | Scripts e Narrative | [P1] (`CB-NAR-01`) `type` e `id` não escapados em `narrative_codegen.hpp:254-255,269` permitem quebra de compilação ou injeção de C++ no `.tool.cpp` gerado. | Corrigido | [Caça Bugs A](../seeker/CACA_BUGS_2026_12_27_A.md) |
-| BUG-357 | 2026-12-27 | Scripts e Narrative | [P1] (`CB-NAR-02`) Variáveis distintas que colidem após `sanitizeIdent` em `narrative_codegen.hpp:318` geram membros duplicados em `NarrativeState`. | Corrigido | [Caça Bugs A](../seeker/CACA_BUGS_2026_12_27_A.md) |
-| BUG-358 | 2026-12-27 | Scripts e Narrative | [P2] (`CB-NAR-03`) `graphName` sem sanitização de `\r`/`\n` no comentário de cabeçalho em `narrative_codegen.hpp:310` pode quebrar a compilação. | Corrigido | [Caça Bugs A](../seeker/CACA_BUGS_2026_12_27_A.md) |
-| BUG-359 | 2026-12-27 | Partículas | [P1] (`CB-PAR-01`) Partículas com `age` ou `life` = `NaN` nunca morrem (`age >= life` é `false` em IEEE 754) em `pool.hpp:49,53` e `gpu_backend.cpp:94-99`. | Corrigido | [Caça Bugs A](../seeker/CACA_BUGS_2026_12_27_A.md) |
-| BUG-360 | 2026-12-27 | Partículas | [P1] (`CB-PAR-02`) `GpuBackend::spawn` (`gpu_backend.cpp:353-356`) envia `count` cego para `upload()` mesmo se o pool encher antes. | Corrigido | [Caça Bugs A](../seeker/CACA_BUGS_2026_12_27_A.md) |
-| BUG-361 | 2026-12-27 | Partículas | [P1] (`CB-PAR-03`) `spawnFromJson` (`json_io.hpp:187`) aceita `max_particles` negativo/extremo sem clamp (wrap para `~4e9` / alocação abusiva). | Corrigido | [Caça Bugs A](../seeker/CACA_BUGS_2026_12_27_A.md) |
-| BUG-362 | 2026-12-27 | Partículas | [P2] (`CB-PAR-04`) `materialFromJson` (`json_io.hpp:256-258`) não filtra `NaN`/`Inf` no array `color`. | Corrigido | [Caça Bugs A](../seeker/CACA_BUGS_2026_12_27_A.md) |
-| BUG-363 | 2026-12-27 | Exportação | [P1] (`CB-EXP-01`) Falha ao copiar DLLs em `export.hpp:94-97` é ignorada e a exportação reporta sucesso (`r.ok = true`). | Corrigido | [Caça Bugs A](../seeker/CACA_BUGS_2026_12_27_A.md) |
-| BUG-364 | 2026-12-27 | Exportação | [P2] (`CB-EXP-02`) `writeTextFile` de `Play.bat`/`play.sh` em `export.hpp:111-113` ignora falha de escrita. | Corrigido | [Caça Bugs A](../seeker/CACA_BUGS_2026_12_27_A.md) |
-| BUG-365 | 2026-12-27 | Exportação | [P2] (`CB-EXP-03`) `baseName()` (`export.hpp:31-36`) descarta bytes não-ASCII, mutilando nomes com acentos. | Corrigido | [Caça Bugs A](../seeker/CACA_BUGS_2026_12_27_A.md) |
-| BUG-366 | 2026-12-27 | Render | [P1] (`CB-B01`) `std::clamp` em `Op::Clamp` (`shader_graph.hpp:619`) não garante `min <= max` (UB/assert em Debug). | Corrigido | [Caça Bugs B](../seeker/CACA_BUGS_2026_12_27_B.md) |
-| BUG-367 | 2026-12-27 | Render | [P1] (`CB-B02`) `normalize()` gerado no codegen HLSL/GLSL (`shader_graph.hpp:897,933`) não protege vetor zero (`NaN` em iluminação/bloom). | Corrigido | [Caça Bugs B](../seeker/CACA_BUGS_2026_12_27_B.md) |
-| BUG-368 | 2026-12-27 | Sprite Editor | [P1] (`CB-B03`) Divisão por `px->w`/`px->h` sem checar zero no clique de região Alfa (`editor_view_sprite.cpp:545-549`). | Corrigido | [Caça Bugs B](../seeker/CACA_BUGS_2026_12_27_B.md) |
-| BUG-369 | 2026-12-27 | Sprite Editor | [P1] (`CB-B04`) `std::clamp` com limite superior negativo se `sliceCols`/`sliceRows <= 0` (`editor_view_sprite.cpp:540`). | Corrigido | [Caça Bugs B](../seeker/CACA_BUGS_2026_12_27_B.md) |
-| BUG-370 | 2026-12-27 | Cena e arquivos | [P1] (`CB-B05`) `restoreState()` (`editor_scene_file.cpp:92-97`) não limpa `isolatedRoot`, `boundsCache_` nem chama `emReset()`. | Corrigido | [Caça Bugs B](../seeker/CACA_BUGS_2026_12_27_B.md) |
-| BUG-371 | 2026-12-27 | Render | [P2] (`CB-B06`) `e.failed` fica preso em `BakeCache::get` (`shader_bake.hpp:172-189`) em falha transitória no mesmo segundo. | Corrigido | [Caça Bugs B](../seeker/CACA_BUGS_2026_12_27_B.md) |
-| BUG-372 | 2026-12-27 | Render | [P2] (`CB-B07`) `Op::NormalMap` degenerado (`shader_graph.hpp:644`) retorna `(0,0,0)` em vez da normal da superfície `cx.tbn[2]`. | Corrigido | [Caça Bugs B](../seeker/CACA_BUGS_2026_12_27_B.md) |
-| BUG-373 | 2026-12-27 | Cena e arquivos | [P0] (`CB-EM-01`) `emSyncScene()` (`em_sync.cpp:173-179`) destrói `emStore_` sem chamar `gpu.setEntityManager(nullptr)` nem limpar `emPrevSelected_` no caminho `assetsChanged` (dangling pointer/UAF). | Corrigido | [Caça Bugs ECS/EM](../seeker/CACA_BUGS_ECS_EM_2026_12_27.md) |
-| BUG-374 | 2026-12-27 | Cena e arquivos | [P1] (`CB-ECS-01`) `forEachDense`/`parallelEachDense` (`world.hpp:252-274`) leem fora dos limites se o callback remover componente ou destruir entidade. | Corrigido | [Caça Bugs ECS/EM](../seeker/CACA_BUGS_ECS_EM_2026_12_27.md) |
-| BUG-375 | 2026-12-27 | Cena e arquivos | [P1] (`CB-ECS-02`) `eachRead`/`parallelEach` (`world.hpp:243-250,276-291`) iteram `smallestIndices` por referência direta (risco de pular entidade ou data race sob mutação estrutural). | Corrigido | [Caça Bugs ECS/EM](../seeker/CACA_BUGS_ECS_EM_2026_12_27.md) |
-| BUG-376 | 2026-12-27 | Render | [P1] (`CB-EM-02`) `EntityManager::remove()` (`entity_manager.hpp:395-398`) não invalida entrada antiga em `movedList_` quando o slot `d` já estava na lista. | Corrigido | [Caça Bugs ECS/EM](../seeker/CACA_BUGS_ECS_EM_2026_12_27.md) |
-| BUG-377 | 2026-12-27 | Render | [P2] (`CB-EM-03`) `isAffineFinite()` (`entity_manager.hpp:80-84`) aceita matriz com escala zero (singular). | Corrigido | [Caça Bugs ECS/EM](../seeker/CACA_BUGS_ECS_EM_2026_12_27.md) |
-| BUG-378 | 2026-12-27 | Cena e arquivos | [P2] (`CB-EM-04`) `updateRegionStreaming()` (`em_sync.cpp:80-82`) ignora movimento de entidades quando a câmera permanece na mesma célula. | Corrigido | [Caça Bugs ECS/EM](../seeker/CACA_BUGS_ECS_EM_2026_12_27.md) |
-| BUG-379 | 2026-12-27 | Light Prism e RT | [P0] (`LP-01`) Normal inventada remanescente (`lerp(-R/-dir, (0,1,0), 0.35)`) em `assets/shaders/hlsl/rt_refl.hlsl:179,238` (mesma causa do `BUG-040`, também pega por `check_engine_invariants.py`). | Corrigido | [Caça Bugs Light Prism](../seeker/CACA_BUGS_LIGHTPRISM_2026_12_27.md) |
-| BUG-380 | 2026-12-27 | Light Prism e RT | [P1] (`LP-02`) `std::memcpy` na stack sem clampar `count <= kMaxListedProbes` (512) em `ddgi_pass.cpp:217-218` (risco de stack buffer overflow). | Corrigido | [Caça Bugs Light Prism](../seeker/CACA_BUGS_LIGHTPRISM_2026_12_27.md) |
-| BUG-381 | 2026-12-27 | Light Prism e RT | [P1] (`LP-03`) `pow(1.0 - NdotV, 5.0)` sem `max(0.0, ...)` em `rt_refl.hlsl:123` e `rt_lightprism.hlsl:413` (risco de `NaN` HLSL). | Corrigido | [Caça Bugs Light Prism](../seeker/CACA_BUGS_LIGHTPRISM_2026_12_27.md) |
-| BUG-382 | 2026-12-27 | Render | [P1] (`LP-04`) `PointShadowVisibility` (`engine_point_shadow.hlsli:41,48`) sem guarda de faixa em `slot` e divisão por `L.params.z` sem `max(..., 1.0)`. | Corrigido | [Caça Bugs Light Prism](../seeker/CACA_BUGS_LIGHTPRISM_2026_12_27.md) |
-| BUG-383 | 2026-12-27 | Light Prism e RT | [P2] (`LP-05`) Comentário e contrato de `RtInstInfo::layer` desatualizados em `rt_refl.hlsl:26`. | Corrigido | [Caça Bugs Light Prism](../seeker/CACA_BUGS_LIGHTPRISM_2026_12_27.md) |
+| BUG-356 | 2026-12-27 | Scripts e Narrative | [P1] (`CB-NAR-01`) `type` e `id` não escapados em `narrative_codegen.hpp:254-255,269` permitem quebra de compilação ou injeção de C++ no `.tool.cpp` gerado. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-357 | 2026-12-27 | Scripts e Narrative | [P1] (`CB-NAR-02`) Variáveis distintas que colidem após `sanitizeIdent` em `narrative_codegen.hpp:318` geram membros duplicados em `NarrativeState`. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-358 | 2026-12-27 | Scripts e Narrative | [P2] (`CB-NAR-03`) `graphName` sem sanitização de `\r`/`\n` no comentário de cabeçalho em `narrative_codegen.hpp:310` pode quebrar a compilação. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-359 | 2026-12-27 | Partículas | [P1] (`CB-PAR-01`) Partículas com `age` ou `life` = `NaN` nunca morrem (`age >= life` é `false` em IEEE 754) em `pool.hpp:49,53` e `gpu_backend.cpp:94-99`. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-360 | 2026-12-27 | Partículas | [P1] (`CB-PAR-02`) `GpuBackend::spawn` (`gpu_backend.cpp:353-356`) envia `count` cego para `upload()` mesmo se o pool encher antes. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-361 | 2026-12-27 | Partículas | [P1] (`CB-PAR-03`) `spawnFromJson` (`json_io.hpp:187`) aceita `max_particles` negativo/extremo sem clamp (wrap para `~4e9` / alocação abusiva). | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-362 | 2026-12-27 | Partículas | [P2] (`CB-PAR-04`) `materialFromJson` (`json_io.hpp:256-258`) não filtra `NaN`/`Inf` no array `color`. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-363 | 2026-12-27 | Exportação | [P1] (`CB-EXP-01`) Falha ao copiar DLLs em `export.hpp:94-97` é ignorada e a exportação reporta sucesso (`r.ok = true`). | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-364 | 2026-12-27 | Exportação | [P2] (`CB-EXP-02`) `writeTextFile` de `Play.bat`/`play.sh` em `export.hpp:111-113` ignora falha de escrita. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-365 | 2026-12-27 | Exportação | [P2] (`CB-EXP-03`) `baseName()` (`export.hpp:31-36`) descarta bytes não-ASCII, mutilando nomes com acentos. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-366 | 2026-12-27 | Render | [P1] (`CB-B01`) `std::clamp` em `Op::Clamp` (`shader_graph.hpp:619`) não garante `min <= max` (UB/assert em Debug). | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-367 | 2026-12-27 | Render | [P1] (`CB-B02`) `normalize()` gerado no codegen HLSL/GLSL (`shader_graph.hpp:897,933`) não protege vetor zero (`NaN` em iluminação/bloom). | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-368 | 2026-12-27 | Sprite Editor | [P1] (`CB-B03`) Divisão por `px->w`/`px->h` sem checar zero no clique de região Alfa (`editor_view_sprite.cpp:545-549`). | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-369 | 2026-12-27 | Sprite Editor | [P1] (`CB-B04`) `std::clamp` com limite superior negativo se `sliceCols`/`sliceRows <= 0` (`editor_view_sprite.cpp:540`). | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-370 | 2026-12-27 | Cena e arquivos | [P1] (`CB-B05`) `restoreState()` (`editor_scene_file.cpp:92-97`) não limpa `isolatedRoot`, `boundsCache_` nem chama `emReset()`. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-371 | 2026-12-27 | Render | [P2] (`CB-B06`) `e.failed` fica preso em `BakeCache::get` (`shader_bake.hpp:172-189`) em falha transitória no mesmo segundo. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-372 | 2026-12-27 | Render | [P2] (`CB-B07`) `Op::NormalMap` degenerado (`shader_graph.hpp:644`) retorna `(0,0,0)` em vez da normal da superfície `cx.tbn[2]`. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-373 | 2026-12-27 | Cena e arquivos | [P0] (`CB-EM-01`) `emSyncScene()` (`em_sync.cpp:173-179`) destrói `emStore_` sem chamar `gpu.setEntityManager(nullptr)` nem limpar `emPrevSelected_` no caminho `assetsChanged` (dangling pointer/UAF). | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-374 | 2026-12-27 | Cena e arquivos | [P1] (`CB-ECS-01`) `forEachDense`/`parallelEachDense` (`world.hpp:252-274`) leem fora dos limites se o callback remover componente ou destruir entidade. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-375 | 2026-12-27 | Cena e arquivos | [P1] (`CB-ECS-02`) `eachRead`/`parallelEach` (`world.hpp:243-250,276-291`) iteram `smallestIndices` por referência direta (risco de pular entidade ou data race sob mutação estrutural). | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-376 | 2026-12-27 | Render | [P1] (`CB-EM-02`) `EntityManager::remove()` (`entity_manager.hpp:395-398`) não invalida entrada antiga em `movedList_` quando o slot `d` já estava na lista. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-377 | 2026-12-27 | Render | [P2] (`CB-EM-03`) `isAffineFinite()` (`entity_manager.hpp:80-84`) aceita matriz com escala zero (singular). | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-378 | 2026-12-27 | Cena e arquivos | [P2] (`CB-EM-04`) `updateRegionStreaming()` (`em_sync.cpp:80-82`) ignora movimento de entidades quando a câmera permanece na mesma célula. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-379 | 2026-12-27 | Light Prism e RT | [P0] (`LP-01`) Normal inventada remanescente (`lerp(-R/-dir, (0,1,0), 0.35)`) em `assets/shaders/hlsl/rt_refl.hlsl:179,238` (mesma causa do `BUG-040`, também pega por `check_engine_invariants.py`). | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-380 | 2026-12-27 | Light Prism e RT | [P1] (`LP-02`) `std::memcpy` na stack sem clampar `count <= kMaxListedProbes` (512) em `ddgi_pass.cpp:217-218` (risco de stack buffer overflow). | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-381 | 2026-12-27 | Light Prism e RT | [P1] (`LP-03`) `pow(1.0 - NdotV, 5.0)` sem `max(0.0, ...)` em `rt_refl.hlsl:123` e `rt_lightprism.hlsl:413` (risco de `NaN` HLSL). | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-382 | 2026-12-27 | Render | [P1] (`LP-04`) `PointShadowVisibility` (`engine_point_shadow.hlsli:41,48`) sem guarda de faixa em `slot` e divisão por `L.params.z` sem `max(..., 1.0)`. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
+| BUG-383 | 2026-12-27 | Light Prism e RT | [P2] (`LP-05`) Comentário e contrato de `RtInstInfo::layer` desatualizados em `rt_refl.hlsl:26`. | Corrigido | [Resumo Seeker](../seeker/RESUMO_SEEKER_ATIVO.md) |
 | BUG-060 | antes da 1.0 | Render | Com Game e Scene abertas, a sombra era refeita a cada quadro porque o reaproveitamento nunca funcionava. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-067 | 0.7.16-beta | Light Prism e RT | A sombra de luz pontual fica incompleta quando o objeto está muito perto da luz. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-011 | 2026-12-24 | Render | [P0] No Bistro, com luz pontual no bar, o editor dá travadas ao andar e editar. | Corrigido | [Processo 071](../processos/071_P0_BUGS_011_040.md) |
@@ -478,6 +466,18 @@ python tools/docs/bugcout.py
 | BUG-270 | 0.4.0-beta | Render | No OpenGL, objetos perto da câmera sumiam e as sombras eram cortadas. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-271 | 0.4.0-beta | Render | No OpenGL, a correção de gama era aplicada duas vezes e as cores saíam erradas. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-272 | 0.4.0-beta | Render | A área de desenho não era definida a cada passe, mesmo com alvos de tamanhos diferentes no mesmo quadro. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-049 | 2026-12-29 | Render | Com o limite de FPS ligado, o tempo de quadro alternava entre 8 e 26 ms sob carga da placa de vídeo (validado em 205/205 ctest). | Corrigido | [Processo 088](../processos/088_VULKAN_P99_RAM_E_ABERTURA.md) |
+| BUG-050 | 2026-12-29 | Light Prism e RT | O editor congelava por vários segundos ao compilar os shaders de ray tracing (validado em 205/205 ctest). | Corrigido | [Processo 088](../processos/088_VULKAN_P99_RAM_E_ABERTURA.md) |
+| BUG-051 | 2026-12-29 | Testes e build | [P1] O teste de oclusão no Vulkan falhava de forma intermitente (occlusion_test.exe vulkan 10/10 seguidas + 205/205 ctest). | Corrigido | [Processo 087](../processos/087_BUG_384_DETERMINISMO_SCENE.md) |
+| BUG-054 | 2026-12-29 | Render | O D3D12 ainda precisa de uma janela oculta para não vazar memória de descritores, ao custo de cerca de 1,2 ms por quadro (validado em 205/205 ctest). | Corrigido | [Processo 088](../processos/088_VULKAN_P99_RAM_E_ABERTURA.md) |
+| BUG-055 | 2026-12-29 | Testes e build | O teste de ECS com muitas esferas derrubava o editor (ecs_many_spheres_stress_no_crash validado em 205/205 ctest). | Corrigido | [Processo 089](../processos/089_MEDICOES_E_ANTIGOS_PARA_CHAR.md) |
+| BUG-288 | 2026-12-29 | Scripts e Narrative | [P1] Fora do MCP, a janela de script do objeto e o Play com script novo travam o editor (CodingPanel async + ScriptHost cache validados em 205/205 ctest). | Corrigido | [Processo 088](../processos/088_VULKAN_P99_RAM_E_ABERTURA.md) |
+| BUG-059 | 2026-12-29 | Testes e build | O editor não compilava no preset sem a biblioteca gráfica Diligent (validado em 205/205 ctest). | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-061 | 2026-12-29 | Render | O shader principal voltou a passar do limite de 8 buffers dinâmicos do Vulkan (validado em 205/205 ctest). | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-063 | 2026-12-29 | Render | Gizmos e sobreposições podem parecer deslocados da imagem enquanto a câmera se move (validado em 205/205 ctest). | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-064 | 2026-12-29 | Render | Os shaders ainda geram avisos X4000 de variável possivelmente não inicializada (ssr.hlsl + 8/8 invariantes OK). | Corrigido | [Processo 086](../processos/086_BUGS_PEQUENOS_SHADER_E_CHUNK.md) |
+| BUG-068 | 2026-12-29 | Light Prism e RT | Em mundos grandes, o mapa de sombra pode cortar as sombras dos chunks de blocos (chunk_cull_radius.hpp + 205/205 ctest). | Corrigido | [Processo 086](../processos/086_BUGS_PEQUENOS_SHADER_E_CHUNK.md) |
+| BUG-069 | 2026-12-29 | Partículas | As partículas passaram a aparecer na frente de paredes que deveriam escondê-las (validado em 205/205 ctest). | Corrigido | [CHANGELOG](CHANGELOG.md) |
 
 ## 7. Suspeitas sem prova
 

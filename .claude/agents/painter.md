@@ -105,6 +105,17 @@ Melhoria que serve a qualquer projeto entra no código-fonte da biblioteca (`thi
 
 Remendo no editor para um defeito da biblioteca é gambiarra: corrija na origem.
 
+## Biblioteca Obrigatória de UI e UX (Trilogia SpriteUI + 18 Pranchas)
+
+**OBRIGATÓRIO em toda tarefa do Painter:** absorver, consultar e aplicar rigorosamente os conceitos dos 3 livros e 18 pranchas ilustradas em `docs/LIVROS UI E UX com imagens/`:
+
+1. **Livro 1 — Arquitetura de UI, HUDs e Displays** (`docs/LIVROS UI E UX com imagens/Livro 1_ Arquitetura de UI, HUDs e Displays — Guia Definitivo para SpriteUI.md`): zonas de percepção visual de HUD, proporção áurea / Fibonacci / Grid 8pt, pilha Z-Order e NineSlice vs. SDF, anatomia tipográfica / algarismos tabulares / MSDF, 4 dimensões de UI em jogos e safe zones, física de animação por molas e timing budget (`L1_Prancha_01` a `L1_Prancha_06`).
+2. **Livro 2 — UX, Acessibilidade e Usabilidade** (`docs/LIVROS UI E UX com imagens/Livro 2_ UX, Acessibilidade e Usabilidade — Guia Definitivo para SpriteUI.md`): ciclo de ação de Norman e Dois Golfos, leis de Fitts, Hick-Hyman e Doherty, arquitetura de informação / formulários / Undo, daltonismo / redundância semântica / WCAG, navegação espacial / focus trap / multimodal, 10 heurísticas de Nielsen / 5 usuários / SUS (`L2_Prancha_01` a `L2_Prancha_06`).
+3. **Livro 3 — Teorias Visuais, Pintura, Desenho Vetorial e Sistemas de Design** (`docs/LIVROS UI E UX com imagens/Livro 3_ Teorias Visuais, Pintura, Desenho Vetorial e Sistemas de Design — Guia Definitivo para SpriteUI.md`): teoria de cor OKLCH e rampa tonal 50–950, anatomia da luz 2D e 4 materiais de UI, pipeline de pintura de ícone e moldura NineSlice, curvas Bézier / Squircle G2 / booleanas, engenharia de ícones (keylines 24dp e pixel grid), design tokens em 3 camadas e Atomic Design (`L3_Prancha_01` a `L3_Prancha_06`).
+4. **Índice das 18 pranchas:** `docs/LIVROS UI E UX com imagens/pranchas/LEIA-ME_INDICE_DAS_PRANCHAS.txt`.
+
+Sempre cite qual princípio/prancha da trilogia fundamenta cada decisão visual ou de usabilidade no plano e na revisão artística da UI.
+
 ## Memória do Painter
 
 - `docs/painter/MAPA_DA_UI.md`: diagramas de onde está cada base (temas, medidas, fontes, escala, componentes, janelas) e quem usa quem. É por ele que você começa, para não reler tudo.
@@ -144,3 +155,9 @@ ENTREGA: commit-base, arquivos e linhas, decisões, riscos, como reverter
 ```
 
 O registro dos trabalhos fica em `docs/painter/LIVRO_DO_PAINTER.md`, mantido por quem coordena.
+
+## Bot obrigatorio (`tools/bot/mge_bot.py`)
+Antes de propor ou aprovar ajustes de UI:
+- `python tools/bot/mge_bot.py ui-contrast` — validar contraste WCAG 2.2 das paletas e temas;
+- `python tools/bot/mge_bot.py ui-lint [--limit 30]` — detectar cores soltas, alvos `< 24px` e medidas fora do grid 4/8;
+- `python tools/bot/mge_bot.py ui-i18n` — auditar chaves `T(...)` faltantes e traducoes `> 40%` mais longas.

@@ -104,59 +104,46 @@ bool IsFramePacketValid(const FramePacket& packet) noexcept {
             !IsFinite(instance.uvRect[1] + instance.uvRect[3])) return false;
     }
 
+    const std::size_t itemCount = packet.instances.empty() && !packet.uberPrimitives.empty()
+                                      ? packet.uberPrimitives.size()
+                                      : packet.instances.size();
     std::uint64_t expectedFirst = 0;
     for (const DrawBatch& batch : packet.batches) {
         if (batch.instanceCount == 0 || batch.firstInstance != expectedFirst) return false;
         expectedFirst += batch.instanceCount;
-        if (expectedFirst > packet.instances.size()) return false;
+        if (expectedFirst > itemCount) return false;
 
-        for (std::uint64_t i = batch.firstInstance; i < expectedFirst; ++i) {
-            const SpriteInstanceGPU& instance = packet.instances[static_cast<std::size_t>(i)];
-            if (instance.resourceIds[0] != batch.textureSlice ||
-                instance.resourceIds[1] != batch.materialIndex ||
-                instance.resourceIds[2] != batch.clipIndex ||
-                instance.resourceIds[3] != batch.flags) {
-                return false;
+        if (!packet.instances.empty()) {
+            for (std::uint64_t i = batch.firstInstance; i < expectedFirst; ++i) {
+                const SpriteInstanceGPU& instance = packet.instances[static_cast<std::size_t>(i)];
+                if (instance.resourceIds[0] != batch.textureSlice ||
+                    instance.resourceIds[1] != batch.materialIndex ||
+                    instance.resourceIds[2] != batch.clipIndex ||
+                    instance.resourceIds[3] != batch.flags) {
+                    return false;
+                }
+                const std::uint32_t clipIndex = instance.resourceIds[2];
+                if (clipIndex != NoClipIndex && clipIndex >= packet.clipRects.size()) return false;
             }
-            const std::uint32_t clipIndex = instance.resourceIds[2];
-            if (clipIndex != NoClipIndex && clipIndex >= packet.clipRects.size()) return false;
+        } else if (batch.clipIndex != NoClipIndex && batch.clipIndex >= packet.clipRects.size()) {
+            return false;
         }
     }
     // Pacote montado a mao pode nao ter a parte do uber-shader; se tiver, todo indice de recorte tem de existir na tabela.
     if (!packet.uberPrimitives.empty()) {
-        if (packet.uberPrimitives.size() != packet.instances.size() ||
+        if ((!packet.instances.empty() && packet.uberPrimitives.size() != packet.instances.size()) ||
             packet.clipVolumes.size() != packet.clipRects.size() + 1u) return false;
         for (const UIPrimitiveGPU& prim : packet.uberPrimitives) {
             if (prim.meta[1] >= packet.clipVolumes.size()) return false;
         }
     }
-    return expectedFirst == packet.instances.size();
+    return expectedFirst == itemCount;
 }
 
-void RenderExtractor::BuildInto(
-    FramePacket& packet,
-    std::uint64_t frameId,
-    const std::vector<UIRenderItem>& items,
-    ExtractionStats* outStats,
-    std::span<const ClipRectGPU> clipRects,
-    RenderExtractionScratch* scratch) const
-{
-    BuildInto(packet, frameId, std::span<const UIRenderItem>(items.data(), items.size()), outStats, clipRects, scratch);
-}
+namespace {
 
-void RenderExtractor::BuildInto(
-    FramePacket& packet,
-    std::uint64_t frameId,
-    std::span<const UIRenderItem> items,
-    ExtractionStats* outStats,
-    std::span<const ClipRectGPU> clipRects,
-    RenderExtractionScratch* scratch) const
-{
-    packet.frameId = frameId;
-    packet.instances.clear();
-    packet.batches.clear();
+void FillClipVolumes(FramePacket& packet, std::span<const ClipRectGPU> clipRects) {
     packet.clipRects.assign(clipRects.begin(), clipRects.end());
-    packet.uberPrimitives.clear();
     packet.clipVolumes.clear();
     packet.clipVolumes.reserve(clipRects.size() + 1u);
     packet.clipVolumes.push_back(NeutralClipVolume());
@@ -168,27 +155,29 @@ void RenderExtractor::BuildInto(
         cv.rect[3] = cr.maxY;
         packet.clipVolumes.push_back(cv);
     }
+}
 
-    ExtractionStats localStats{};
-    RenderExtractionScratch localScratch;
-    RenderExtractionScratch& storage = scratch ? *scratch : localScratch;
+void CollectAndSortItems(
+    std::span<const UIRenderItem> items,
+    std::span<const ClipRectGPU> clipRects,
+    RenderExtractionScratch& storage,
+    ExtractionStats& stats)
+{
     storage.ordered.clear();
     storage.ordered.reserve(items.size());
-
     for (const UIRenderItem& item : items) {
         if (!item.visible || !item.layout.visible) {
-            ++localStats.skippedInvisible;
+            ++stats.skippedInvisible;
             continue;
         }
         if (!ValidItem(item) ||
             (item.clipIndex != NoClipIndex &&
              (item.clipIndex >= clipRects.size() || !ValidClip(clipRects[item.clipIndex])))) {
-            ++localStats.skippedInvalid;
+            ++stats.skippedInvalid;
             continue;
         }
         storage.ordered.push_back(&item);
     }
-
     const auto paintOrderLess = [](const UIRenderItem* a, const UIRenderItem* b) noexcept {
         if (a->layer != b->layer) return a->layer < b->layer;
         if (a->zOrder != b->zOrder) return a->zOrder < b->zOrder;
@@ -200,82 +189,122 @@ void RenderExtractor::BuildInto(
     if (!std::is_sorted(storage.ordered.begin(), storage.ordered.end(), paintOrderLess)) {
         std::stable_sort(storage.ordered.begin(), storage.ordered.end(), paintOrderLess);
     }
+}
 
-    packet.instances.reserve(storage.ordered.size());
-    packet.uberPrimitives.reserve(storage.ordered.size());
-    packet.batches.reserve(storage.ordered.size());
+bool AppendRenderItem(
+    FramePacket& packet,
+    const UIRenderItem& item,
+    std::uint32_t itemIndex,
+    ExtractionTarget target)
+{
+    const auto affine = BuildUnitQuadTransform(item.layout, item.transform);
+    const float packedDepth = item.transform.depth + item.zOrder;
+    if (!affine || !IsFinite(packedDepth)) return false;
 
-    for (const UIRenderItem* item : storage.ordered) {
-        const auto affine = BuildUnitQuadTransform(item->layout, item->transform);
-        if (!affine) {
-            ++localStats.skippedInvalid;
-            continue;
-        }
+    SpriteInstanceGPU instance{};
+    instance.transformRow0[0] = affine->m00;
+    instance.transformRow0[1] = affine->m01;
+    instance.transformRow0[2] = affine->tx;
+    instance.transformRow0[3] = packedDepth;
+    instance.transformRow1[0] = affine->m10;
+    instance.transformRow1[1] = affine->m11;
+    instance.transformRow1[2] = affine->ty;
+    instance.transformRow1[3] = std::max(0.0f, item.cornerRadius);
+    std::copy(std::begin(item.uvRect), std::end(item.uvRect), std::begin(instance.uvRect));
 
-        const float packedDepth = item->transform.depth + item->zOrder;
-        if (!IsFinite(packedDepth)) {
-            ++localStats.skippedInvalid;
-            continue;
-        }
+    const float alphaOp = Clamp01(item.opacity);
+    const Vec4 tint = item.tintPremultipliedLinear * alphaOp;
+    instance.tint[0] = tint.x;
+    instance.tint[1] = tint.y;
+    instance.tint[2] = tint.z;
+    instance.tint[3] = tint.w;
+    const std::uint32_t effFlags = EffectiveItemFlags(item);
+    instance.resourceIds[0] = item.textureSlice;
+    instance.resourceIds[1] = item.materialIndex;
+    instance.resourceIds[2] = item.clipIndex;
+    instance.resourceIds[3] = effFlags;
 
-        SpriteInstanceGPU instance{};
-        instance.transformRow0[0] = affine->m00;
-        instance.transformRow0[1] = affine->m01;
-        instance.transformRow0[2] = affine->tx;
-        instance.transformRow0[3] = packedDepth;
-        instance.transformRow1[0] = affine->m10;
-        instance.transformRow1[1] = affine->m11;
-        instance.transformRow1[2] = affine->ty;
-        instance.transformRow1[3] = std::max(0.0f, item->cornerRadius);
-        std::copy(std::begin(item->uvRect), std::end(item->uvRect), std::begin(instance.uvRect));
-
-        const Vec4 tint = item->tintPremultipliedLinear * Clamp01(item->opacity);
-        instance.tint[0] = tint.x;
-        instance.tint[1] = tint.y;
-        instance.tint[2] = tint.z;
-        instance.tint[3] = tint.w;
-        const std::uint32_t effFlags = EffectiveItemFlags(*item);
-        instance.resourceIds[0] = item->textureSlice;
-        instance.resourceIds[1] = item->materialIndex;
-        instance.resourceIds[2] = item->clipIndex;
-        instance.resourceIds[3] = effFlags;
-
-        if (packet.instances.size() >= std::numeric_limits<std::uint32_t>::max()) {
-            ++localStats.skippedInvalid;
-            continue;
-        }
-        const std::uint32_t instanceIndex = static_cast<std::uint32_t>(packet.instances.size());
+    if (target != ExtractionTarget::UberPrimitives) {
         packet.instances.push_back(instance);
-
-        const float alphaOp = Clamp01(item->opacity);
+    }
+    if (target != ExtractionTarget::LegacyInstances) {
         const float borderCol[4] = {
-            item->borderColor.x * alphaOp, item->borderColor.y * alphaOp,
-            item->borderColor.z * alphaOp, item->borderColor.w * alphaOp};
+            item.borderColor.x * alphaOp, item.borderColor.y * alphaOp,
+            item.borderColor.z * alphaOp, item.borderColor.w * alphaOp};
         const float fillCol1[4] = {
-            item->fillColor1.x * alphaOp, item->fillColor1.y * alphaOp,
-            item->fillColor1.z * alphaOp, item->fillColor1.w * alphaOp};
+            item.fillColor1.x * alphaOp, item.fillColor1.y * alphaOp,
+            item.fillColor1.z * alphaOp, item.fillColor1.w * alphaOp};
         const bool hasFill1 = (effFlags & (FlagGradient | FlagDropShadow)) != 0u;
         const bool hasCustomRadii =
-            item->cornerRadii[0] > 0.0f || item->cornerRadii[1] > 0.0f ||
-            item->cornerRadii[2] > 0.0f || item->cornerRadii[3] > 0.0f;
+            item.cornerRadii[0] > 0.0f || item.cornerRadii[1] > 0.0f ||
+            item.cornerRadii[2] > 0.0f || item.cornerRadii[3] > 0.0f;
         packet.uberPrimitives.push_back(MakeUIPrimitiveFromInstance(
             instance,
-            hasCustomRadii ? item->cornerRadii : nullptr,
-            item->borderWidth,
+            hasCustomRadii ? item.cornerRadii : nullptr,
+            item.borderWidth,
             borderCol,
             hasFill1 ? fillCol1 : nullptr));
-
-        if (packet.batches.empty() || !SameBatch(packet.batches.back(), *item)) {
-            packet.batches.push_back(DrawBatch{
-                instanceIndex, 1u, item->textureSlice, item->materialIndex,
-                item->clipIndex, effFlags
-            });
-        } else {
-            ++packet.batches.back().instanceCount;
-        }
     }
 
-    localStats.submittedItems = static_cast<std::uint32_t>(packet.instances.size());
+    if (packet.batches.empty() || !SameBatch(packet.batches.back(), item)) {
+        packet.batches.push_back(DrawBatch{
+            itemIndex, 1u, item.textureSlice, item.materialIndex, item.clipIndex, effFlags
+        });
+    } else {
+        ++packet.batches.back().instanceCount;
+    }
+    return true;
+}
+
+} // namespace
+
+void RenderExtractor::BuildInto(
+    FramePacket& packet,
+    std::uint64_t frameId,
+    const std::vector<UIRenderItem>& items,
+    ExtractionStats* outStats,
+    std::span<const ClipRectGPU> clipRects,
+    RenderExtractionScratch* scratch,
+    ExtractionTarget target) const
+{
+    BuildInto(packet, frameId, std::span<const UIRenderItem>(items.data(), items.size()), outStats, clipRects, scratch, target);
+}
+
+void RenderExtractor::BuildInto(
+    FramePacket& packet,
+    std::uint64_t frameId,
+    std::span<const UIRenderItem> items,
+    ExtractionStats* outStats,
+    std::span<const ClipRectGPU> clipRects,
+    RenderExtractionScratch* scratch,
+    ExtractionTarget target) const
+{
+    packet.frameId = frameId;
+    packet.instances.clear();
+    packet.batches.clear();
+    packet.uberPrimitives.clear();
+    FillClipVolumes(packet, clipRects);
+
+    ExtractionStats localStats{};
+    RenderExtractionScratch localScratch;
+    RenderExtractionScratch& storage = scratch ? *scratch : localScratch;
+    CollectAndSortItems(items, clipRects, storage, localStats);
+
+    if (target != ExtractionTarget::UberPrimitives) packet.instances.reserve(storage.ordered.size());
+    if (target != ExtractionTarget::LegacyInstances) packet.uberPrimitives.reserve(storage.ordered.size());
+    packet.batches.reserve(storage.ordered.size());
+
+    std::uint32_t itemCount = 0;
+    for (const UIRenderItem* item : storage.ordered) {
+        if (itemCount == std::numeric_limits<std::uint32_t>::max() ||
+            !AppendRenderItem(packet, *item, itemCount, target)) {
+            ++localStats.skippedInvalid;
+            continue;
+        }
+        ++itemCount;
+    }
+
+    localStats.submittedItems = itemCount;
     localStats.batchCount = static_cast<std::uint32_t>(packet.batches.size());
     if (outStats) *outStats = localStats;
 }
@@ -284,10 +313,11 @@ FramePacket RenderExtractor::Build(
     std::uint64_t frameId,
     const std::vector<UIRenderItem>& items,
     ExtractionStats* outStats,
-    std::span<const ClipRectGPU> clipRects) const
+    std::span<const ClipRectGPU> clipRects,
+    ExtractionTarget target) const
 {
     FramePacket packet;
-    BuildInto(packet, frameId, items, outStats, clipRects);
+    BuildInto(packet, frameId, items, outStats, clipRects, nullptr, target);
     return packet;
 }
 

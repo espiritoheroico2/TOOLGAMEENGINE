@@ -42,6 +42,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <map>
 #include <set>
 #include <sstream>
@@ -84,6 +85,10 @@ class Panel {
   static constexpr float kSliderW = 130.f;
   static constexpr float kThumb = 14.f;
   static constexpr std::size_t kMaxFiles = 5000;
+
+  ~Panel() {
+    if (cppCheckFut_.valid()) cppCheckFut_.wait();
+  }
 
   Panel(const sui::TextAtlasSet& text, sui::SpriteUiSdlRenderer& sdl) : text_{text}, sdl_{sdl}, chrome_{text, sdl} {
     chrome_.setBodyFill(false);   // o corpo e desenhado aqui: a moldura nao pinta por cima
@@ -925,7 +930,7 @@ class Panel {
   void edited() {
     dirty_ = true;
     syntaxDirty_ = true;
-    if (isToolScript()) {
+    if (isToolScript() || isCppScript()) {
       issuesPending_ = true;
       issuesChangedAt_ = SDL_GetTicks() / 1000.0;
     }
@@ -941,10 +946,49 @@ class Panel {
     return path.size() >= suffixLength && path.compare(path.size() - suffixLength, suffixLength, suffix) == 0;
   }
 
+  bool isCppScript() const {
+    if (current_ < 0 || static_cast<std::size_t>(current_) >= files_.size()) return false;
+    const std::string& path = files_[static_cast<std::size_t>(current_)].rel;
+    return path.size() >= 4 && path.compare(path.size() - 4, 4, ".cpp") == 0;
+  }
+
+  void pollAsyncCppCheck() {
+    if (!cppCheckBusy_ || !cppCheckFut_.valid()) return;
+    if (cppCheckFut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    cppCheckBusy_ = false;
+    auto res = cppCheckFut_.get();
+    if (current_ >= 0 && static_cast<std::size_t>(current_) < files_.size() &&
+        files_[static_cast<std::size_t>(current_)].rel == cppCheckRel_) {
+      issues_ = std::move(res);
+    }
+    if (cppCheckQueued_) {
+      cppCheckQueued_ = false;
+      requestAsyncCppCheck(std::move(cppQueuedSource_), std::move(cppQueuedRel_));
+    }
+  }
+
+  void requestAsyncCppCheck(std::string source, std::string rel) {
+    if (!ScriptHost::compiledIn()) return;
+    if (cppCheckBusy_) {
+      cppCheckQueued_ = true;
+      cppQueuedSource_ = std::move(source);
+      cppQueuedRel_ = std::move(rel);
+      return;
+    }
+    cppCheckBusy_ = true;
+    cppCheckRel_ = rel;
+    cppCheckFut_ = std::async(std::launch::async, [src = std::move(source), r = std::move(rel)]() {
+      return checkScriptSource(src, r);
+    });
+  }
+
   // Roda a checagem do script depois de 0,4 s sem digitar (nao a cada tecla).
   void refreshScriptIssues(double now) {
+    pollAsyncCppCheck();
     if (!issuesPending_ || current_ < 0 || static_cast<std::size_t>(current_) >= files_.size() || now - issuesChangedAt_ < 0.4) return;
-    issues_ = checkScriptSource(field_->Edit().Text(), files_[static_cast<std::size_t>(current_)].rel);
+    const std::string& rel = files_[static_cast<std::size_t>(current_)].rel;
+    if (isCppScript()) requestAsyncCppCheck(field_->Edit().Text(), rel);
+    else issues_ = checkScriptSource(field_->Edit().Text(), rel);
     issuesPending_ = false;
   }
 
@@ -979,6 +1023,7 @@ class Panel {
     issues_.clear();
     issuesPending_ = false;
     if (isToolScript()) issues_ = checkScriptSource(text, files_[index].rel);
+    else if (isCppScript()) requestAsyncCppCheck(text, files_[index].rel);
   }
 
   // Recarrega o arquivo aberto do disco mantendo caret e scroll quando solicitado.
@@ -991,6 +1036,7 @@ class Panel {
     issues_.clear();
     issuesPending_ = false;
     if (isToolScript()) issues_ = checkScriptSource(text, files_[static_cast<std::size_t>(current_)].rel);
+    else if (isCppScript()) requestAsyncCppCheck(text, files_[static_cast<std::size_t>(current_)].rel);
     if (preserveView) {
       field_->KeepCaretVisible(fieldLayout(), contentSize(), style_);
       if (prevScroll > 0.f) (void)field_->Wheel(prevScroll - field_->ScrollY());
@@ -1015,7 +1061,11 @@ class Panel {
       const fs::path& saved = files_[static_cast<std::size_t>(current_)].abs;
       const std::string ext = saved.extension().string();
       if (onShaderSaved && (ext == ".hlsl" || ext == ".glsl")) onShaderSaved(saved);
-      else if (onCppScriptSaved && ext == ".cpp") onCppScriptSaved(saved, field_->Edit().Text());
+      else if (ext == ".cpp") {
+        issuesPending_ = false;
+        requestAsyncCppCheck(field_->Edit().Text(), files_[static_cast<std::size_t>(current_)].rel);
+        if (onCppScriptSaved) onCppScriptSaved(saved, field_->Edit().Text());
+      }
     }
   }
 
@@ -1053,6 +1103,9 @@ class Panel {
   bool issuesPending_ = false;
   double issuesChangedAt_ = -10.0;
   std::vector<ScriptIssue> issues_;
+  bool cppCheckBusy_ = false, cppCheckQueued_ = false;
+  std::string cppCheckRel_, cppQueuedSource_, cppQueuedRel_;
+  std::future<std::vector<ScriptIssue>> cppCheckFut_;
   bool focused_ = false, dragging_ = false, listShown_ = true;
   bool folderView_ = true;                      // true = visualizacao em pastas colapsaveis; false = lista plana
   std::set<std::string> collapsedFolders_;      // pastas fechadas no modo arvore

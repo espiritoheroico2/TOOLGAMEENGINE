@@ -1,0 +1,267 @@
+{
+ "errors": [],
+ "snapshot": {
+  "frames": 60,
+  "fps": 178.19,
+  "avgMs": 5.612,
+  "p99Ms": 9.898,
+  "cpuWorkMs": 0.777,
+  "gpuMs": 2.597,
+  "gpuFrameMs": 2.66,
+  "gpuCoverage": 0.976,
+  "presentFlushMs": 0.162,
+  "presentSwapMs": 0.0,
+  "presentFenceMs": 0.001,
+  "presentFinishMs": 0.383,
+  "presentZoneMs": 4.835,
+  "gpuIdleMs": 2.624,
+  "drawCalls": 64.0,
+  "objectsDrawn": 19.0,
+  "culledCpu": 0.0,
+  "culledFrustum": 0.0,
+  "culledOcclusion": 0.0,
+  "rtBvhTris": 0,
+  "blasBuilds": 0,
+  "tlasBuilds": 0,
+  "tlasRefits": 0,
+  "bvhBuilds": 0,
+  "bvhRefits": 0,
+  "rtInst": 0,
+  "tlasBuildSah": 0,
+  "tlasBuildStruct": 0,
+  "rtStructCollects": 0,
+  "rtStructReason": 255,
+  "rt2Valid": false,
+  "rtTwoLevel": false,
+  "rtFlat": false,
+  "csmRendered": 0.0,
+  "csmReused": 4.0,
+  "csmDeferred": 0.0,
+  "physSteps": null,
+  "physStretch": null,
+  "physSimRatio": null,
+  "physLimit": null,
+  "vramMB": 806.5,
+  "cpuTop": [
+   {
+    "name": "Game view render",
+    "avgMs": 0.697
+   },
+   {
+    "name": "GPU render/submit",
+    "avgMs": 0.65
+   },
+   {
+    "name": "Scene preparation (culling, shadows)",
+    "avgMs": 0.046
+   },
+   {
+    "name": "Scene prep > lights, shadow signature",
+    "avgMs": 0.024
+   },
+   {
+    "name": "Update (audio, pool)",
+    "avgMs": 0.023
+   },
+   {
+    "name": "Render > culling + draw list",
+    "avgMs": 0.012
+   },
+   {
+    "name": "Panels (hierarchy, inspector...)",
+    "avgMs": 0.011
+   },
+   {
+    "name": "UI draw",
+    "avgMs": 0.01
+   }
+  ],
+  "gpuTop": [
+   {
+    "name": "probe_gi",
+    "avgMs": 0.728
+   },
+   {
+    "name": "opaque",
+    "avgMs": 0.673
+   },
+   {
+    "name": "gtao",
+    "avgMs": 0.323
+   },
+   {
+    "name": "prepass",
+    "avgMs": 0.247
+   },
+   {
+    "name": "sss",
+    "avgMs": 0.199
+   },
+   {
+    "name": "ssr",
+    "avgMs": 0.15
+   },
+   {
+    "name": "bloom",
+    "avgMs": 0.128
+   },
+   {
+    "name": "volumetric",
+    "avgMs": 0.118
+   },
+   {
+    "name": "cull",
+    "avgMs": 0.026
+   },
+   {
+    "name": "upload",
+    "avgMs": 0.004
+   },
+   {
+    "name": "mirror",
+    "avgMs": 0.0
+   },
+   {
+    "name": "em_scatter",
+    "avgMs": 0.0
+   }
+  ]
+ },
+ "cull": {
+  "views": 1,
+  "sceneObjects": 25,
+  "cpuDrawn": 19,
+  "cpuCulled": 0,
+  "cpuCulledFrustum": 0,
+  "cpuCulledOcclusion": 0,
+  "occlusionMode": "off",
+  "occlusionOffReason": "too_few_objects",
+  "gpuCull": true,
+  "gpuOcclusion": false,
+  "frustumVisible": 6,
+  "gpuVisible": 6,
+  "emUsed": true,
+  "emProxies": 18,
+  "emVisibleInstances": 17,
+  "gpuCulled": 1,
+  "emIndirectDraws": 12,
+  "cpuListSize": 7,
+  "drawCalls": 64,
+  "triangles": 1280300
+ },
+ "sweep": {
+  "frames": 60,
+  "warmup": 30,
+  "steps": [
+   {
+    "feature": "baseline",
+    "avgMs": 3.962,
+    "deltaMs": 0.0,
+    "p99Ms": 6.294,
+    "fps": 252.37,
+    "gpuMs": 1.12
+   },
+   {
+    "feature": "rt.gi",
+    "avgMs": 4.693,
+    "deltaMs": 0.731,
+    "p99Ms": 8.254,
+    "fps": 213.07,
+    "gpuMs": 2.189
+   },
+   {
+    "feature": "rt.ao",
+    "avgMs": 5.1,
+    "deltaMs": 1.138,
+    "p99Ms": 8.449,
+    "fps": 196.07,
+    "gpuMs": 2.321
+   },
+   {
+    "feature": "rt.reflections",
+    "avgMs": 4.753,
+    "deltaMs": 0.791,
+    "p99Ms": 7.818,
+    "fps": 210.39,
+    "gpuMs": 1.864
+   },
+   {
+    "feature": "rt.shadows",
+    "avgMs": 4.146,
+    "deltaMs": 0.184,
+    "p99Ms": 8.362,
+    "fps": 241.17,
+    "gpuMs": 1.407
+   },
+   {
+    "feature": "gi.probes",
+    "avgMs": 4.597,
+    "deltaMs": 0.635,
+    "p99Ms": 8.268,
+    "fps": 217.52,
+    "gpuMs": 1.943
+   },
+   {
+    "feature": "gtao",
+    "avgMs": 4.266,
+    "deltaMs": 0.303,
+    "p99Ms": 6.886,
+    "fps": 234.42,
+    "gpuMs": 1.406
+   },
+   {
+    "feature": "volumetric",
+    "avgMs": 4.062,
+    "deltaMs": 0.1,
+    "p99Ms": 6.507,
+    "fps": 246.16,
+    "gpuMs": 1.228
+   },
+   {
+    "feature": "shadows",
+    "avgMs": 4.004,
+    "deltaMs": 0.042,
+    "p99Ms": 6.673,
+    "fps": 249.75,
+    "gpuMs": 1.184
+   },
+   {
+    "feature": "bloom",
+    "avgMs": 4.137,
+    "deltaMs": 0.175,
+    "p99Ms": 6.662,
+    "fps": 241.72,
+    "gpuMs": 1.211
+   }
+  ]
+ },
+ "soak": {
+  "seconds": 30.0,
+  "frames": 5591,
+  "avgMs": 5.366,
+  "over25": 0,
+  "over167": 0,
+  "over25PerMin": 0.0,
+  "over167PerMin": 0.0,
+  "worstMs": 12.871,
+  "worstFrame": 1165,
+  "worstAtSec": 0.9,
+  "worstZone": "Game view render",
+  "worstZoneMs": 0.455,
+  "ramStartMB": 502.9,
+  "ramEndMB": 502.9,
+  "ramPeakMB": 502.9,
+  "vramStartMB": 806.5,
+  "vramEndMB": 806.5,
+  "perMinute": [
+   {
+    "over25": 0,
+    "over167": 0
+   }
+  ]
+ },
+ "api": "vulkan",
+ "scene": "Main",
+ "time": "20261229_102026",
+ "exitCode": 0
+}

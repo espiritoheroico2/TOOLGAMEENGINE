@@ -25,12 +25,11 @@ if(TOOL_WITH_SPRITEUI)
   target_sources(tool_editor_state PRIVATE
     settings_panel.cpp settings_panel_form.cpp settings_panel_input.cpp
     inspector_panel.cpp inspector_panel_rows.cpp inspector_panel_object.cpp inspector_panel_components.cpp
-    inspector_panel_physics.cpp inspector_panel_vehicle.cpp)
+    inspector_panel_components_extra.cpp inspector_panel_physics.cpp inspector_panel_vehicle.cpp)
 endif()
 
-# editor_state.hpp custa cerca de 25 s de leitura por .cpp; pre-compilado, uma vez por alvo. Cada .cpp continua incluindo o que
-# usa: conferir com -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON.
-target_precompile_headers(tool_editor_state PRIVATE editor_state.hpp)
+# Cabecalhos estaveis e pesados pre-compilados uma vez por alvo. Cada .cpp continua incluindo o que usa: conferir com -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON.
+target_precompile_headers(tool_editor_state PRIVATE editor_pch.hpp)
 set_source_files_properties(image_io.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)   # implementacao do stb, nao usa o editor
 
 # Autoteste (--selftest): um arquivo por tema, para mexer num teste sem recompilar o main.cpp (plano 14, lote E2).
@@ -48,7 +47,7 @@ target_sources(tool_editor PRIVATE hierarchy_panel.cpp hierarchy_panel_search.cp
   editor_settings_controller.cpp editor_settings_rows.cpp editor_settings_requests.cpp
   editor_workspace_panels.cpp editor_workspace_hierarchy.cpp editor_workspace_assets.cpp asset_refs.cpp editor_workspace_inspector.cpp
   editor_view_panels.cpp editor_view_scene.cpp editor_view_mesh.cpp editor_view_sprite.cpp)
-target_precompile_headers(tool_editor PRIVATE editor_state.hpp)
+target_precompile_headers(tool_editor PRIVATE editor_pch.hpp)
 if(MSVC)
   target_compile_options(tool_editor PRIVATE /bigobj)
   # Pilha de 8 MB na thread principal: o compilador de shader do driver Vulkan da AMD (amdvlk64) recursa fundo e estourava
@@ -382,6 +381,11 @@ if(TOOL_WITH_SPRITEUI)
   target_compile_definitions(editor_ui_retained_cache_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
   target_link_libraries(editor_ui_retained_cache_tests PRIVATE SpriteUi::SpriteUI SpriteUi::TextStb tool_debug)
   add_test(NAME Editor.UiRetainedCache COMMAND editor_ui_retained_cache_tests)
+
+  add_executable(editor_ui_retained_uber_tests tests/test_ui_retained_uber.cpp)
+  target_include_directories(editor_ui_retained_uber_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_ui_retained_uber_tests PRIVATE SpriteUi::SpriteUI tool_debug)
+  add_test(NAME Editor.UiRetainedUber COMMAND editor_ui_retained_uber_tests)
 
   # Cores da janela Scenes: paleta (Dark blue e Light), sem branco fixo.
   add_executable(editor_scenes_colors_tests tests/test_scenes_colors.cpp)
@@ -733,10 +737,16 @@ target_link_libraries(editor_script_vars_tests PRIVATE SpriteUi::SpriteUI tool_e
 add_test(NAME Editor.ScriptVars COMMAND editor_script_vars_tests)
 
 # Script x fisica (play_body_sync.cpp): mover, girar e empurrar corpos dinamicos 3D e 2D. Sem janela.
-add_executable(editor_play_body_sync_tests tests/test_play_body_sync.cpp play_body_sync.cpp)
+add_executable(editor_play_body_sync_tests tests/test_play_body_sync.cpp)
 target_include_directories(editor_play_body_sync_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(editor_play_body_sync_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
+target_link_libraries(editor_play_body_sync_tests PRIVATE SpriteUi::SpriteUI tool_editor_state)
 add_test(NAME Editor.PlayBodySync COMMAND editor_play_body_sync_tests)
+
+# Snapshot binario de Play/Stop (play_snapshot.hpp): round-trip identico ao JSON e benchmark de 1.000 entidades. Sem janela.
+add_executable(editor_play_snapshot_tests tests/test_play_snapshot.cpp)
+target_include_directories(editor_play_snapshot_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(editor_play_snapshot_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
+add_test(NAME Editor.PlaySnapshot COMMAND editor_play_snapshot_tests)
 
 # ToolScript_Cleanup (script_host.hpp): compila DLLs com o MSVC e conta as chamadas. Sem janela; so Windows.
 if(WIN32)

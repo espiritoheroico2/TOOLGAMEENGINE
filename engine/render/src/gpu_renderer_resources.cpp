@@ -1,6 +1,8 @@
 // ToolEngine - Gerenciamento de recursos, texturas, alvos, EM e hot-reload do GpuRenderer.
 #include "tool/render/gpu_renderer.hpp"
 
+#include <cstdlib>
+
 namespace tool {
 
 void GpuRenderer::resize(u32 w, u32 h) {
@@ -408,6 +410,25 @@ void GpuRenderer::prepareSssFrame(const render::Frustum& cameraFrustum) {
   }
 }
 
+bool GpuRenderer::transientAliasEnabled() {
+  static const bool enabled = []() {
+    const char* v = std::getenv("TOOL_RT_ALIAS");
+    return !v || v[0] != '0' || v[1] != '\0';
+  }();
+  return enabled;
+}
+
+rhi::TextureId GpuRenderer::acquireAliasSlot(u64 key, u32 localIdx, u32 w, u32 h, rhi::Format fmt) {
+  if (!dev_ || w == 0 || h == 0) return kNullHandle;
+  auto& pool = aliasPools_[key];
+  for (const AliasSlot& s : pool) {
+    if (s.w == w && s.h == h && s.fmt == fmt && s.localIdx == localIdx) return s.tex;
+  }
+  const rhi::TextureId tex = dev_->createTexture({w, h, 1, fmt, true}, nullptr);
+  if (!tex.isNull()) pool.push_back({w, h, fmt, localIdx, tex});
+  return tex;
+}
+
 void GpuRenderer::acquireEffectTargets(const render::ScreenPlan& plan) {
   auto it = targets_.find((static_cast<u64>(w_) << 32) | h_);
   if (!dev_ || it == targets_.end()) return;
@@ -415,14 +436,21 @@ void GpuRenderer::acquireEffectTargets(const render::ScreenPlan& plan) {
   const u32 hw = std::max(1u, w_ / 2), hh = std::max(1u, h_ / 2);
   aoRaw_ = t.aoRaw.acquire(*dev_, ssaoOn_ && !gtaoActive(), {w_, h_, 1, rhi::Format::R8, true}, frame_);
   ao_ = t.ao.acquire(*dev_, ssaoOn_, {w_, h_, 1, rhi::Format::R8, true}, frame_);
-  bloomA_ = t.bloomA.acquire(*dev_, bloomOn_, {hw, hh, 1, rhi::Format::RGBA16F, true}, frame_);
-  bloomB_ = t.bloomB.acquire(*dev_, bloomOn_, {hw, hh, 1, rhi::Format::RGBA16F, true}, frame_);
   glow_ = t.glow.acquire(*dev_, bloomOn_, {w_, h_, 1, rhi::Format::R11G11B10F, true}, frame_);
-  ssr_ = t.ssr.acquire(*dev_, plan.uses(render::ScreenImage::Ssr), {w_, h_, 1, colorFmt_, true}, frame_);   // cena + reflexo
-  const bool sss = sssFrame();
-  sssMask_ = t.sssMask.acquire(*dev_, sss, {w_, h_, 1, rhi::Format::RGBA16F, true}, frame_);
-  sssTmp_ = t.sssTmp.acquire(*dev_, sss, {w_, h_, 1, rhi::Format::RGBA16F, true}, frame_);
-  outFull_ = t.out.acquire(*dev_, bloomOn_ || plan.uses(render::ScreenImage::Full), {w_, h_, 1, colorFmt_, true}, frame_);
+  if (!transientAliasEnabled()) {
+    bloomA_ = t.bloomA.acquire(*dev_, bloomOn_, {hw, hh, 1, rhi::Format::RGBA16F, true}, frame_);
+    bloomB_ = t.bloomB.acquire(*dev_, bloomOn_, {hw, hh, 1, rhi::Format::RGBA16F, true}, frame_);
+    ssr_ = t.ssr.acquire(*dev_, plan.uses(render::ScreenImage::Ssr), {w_, h_, 1, colorFmt_, true}, frame_);   // cena + reflexo
+    const bool sss = sssFrame();
+    sssMask_ = t.sssMask.acquire(*dev_, sss, {w_, h_, 1, rhi::Format::RGBA16F, true}, frame_);
+    sssTmp_ = t.sssTmp.acquire(*dev_, sss, {w_, h_, 1, rhi::Format::RGBA16F, true}, frame_);
+    outFull_ = t.out.acquire(*dev_, bloomOn_ || plan.uses(render::ScreenImage::Full), {w_, h_, 1, colorFmt_, true}, frame_);
+    return;
+  }
+  const u64 key = (static_cast<u64>(w_) << 32) | h_;
+  bloomA_ = bloomB_ = sssMask_ = sssTmp_ = kNullHandle;
+  ssr_ = plan.uses(render::ScreenImage::Ssr) ? acquireAliasSlot(key, 0u, w_, h_, colorFmt_) : kNullHandle;
+  outFull_ = (bloomOn_ || plan.uses(render::ScreenImage::Full)) ? acquireAliasSlot(key, 1u, w_, h_, colorFmt_) : kNullHandle;
 }
 
 void GpuRenderer::runSssSeparable(const Mat4& view, const Mat4& proj) {
@@ -627,6 +655,24 @@ bool GpuRenderer::ensureDeferredTargets() {
   return !defGbuf0_.isNull() && !defGbuf1_.isNull() && !defGbuf2_.isNull() && !defDepth_.isNull();
 }
 
-void GpuRenderer::destroyTarget(Target& t) { for (auto* l : {&t.aoRaw, &t.ao, &t.bloomA, &t.bloomB, &t.out, &t.glow, &t.ssr, &t.sssMask, &t.sssTmp}) l->release(*dev_); dev_->destroy(t.color); dev_->destroy(t.depth); dev_->destroy(t.gbuf); if (!t.motion.isNull()) dev_->destroy(t.motion); if (!t.fsrDepth.isNull()) dev_->destroy(t.fsrDepth); if (!t.defGbuf0.isNull()) dev_->destroy(t.defGbuf0); if (!t.defGbuf1.isNull()) dev_->destroy(t.defGbuf1); if (!t.defGbuf2.isNull()) dev_->destroy(t.defGbuf2); if (!t.defDepth.isNull()) dev_->destroy(t.defDepth); }
+void GpuRenderer::destroyTarget(Target& t) {
+  for (const auto& [k, val] : targets_) {
+    if (&val != &t) continue;
+    if (auto it = aliasPools_.find(k); it != aliasPools_.end()) {
+      // Cada TextureId fisico do pool e destruido exatamente uma vez.
+      for (const AliasSlot& s : it->second) if (!s.tex.isNull()) dev_->destroy(s.tex);
+      aliasPools_.erase(it);
+    }
+    break;
+  }
+  for (auto* l : {&t.aoRaw, &t.ao, &t.bloomA, &t.bloomB, &t.out, &t.glow, &t.ssr, &t.sssMask, &t.sssTmp}) l->release(*dev_);
+  dev_->destroy(t.color); dev_->destroy(t.depth); dev_->destroy(t.gbuf);
+  if (!t.motion.isNull()) dev_->destroy(t.motion);
+  if (!t.fsrDepth.isNull()) dev_->destroy(t.fsrDepth);
+  if (!t.defGbuf0.isNull()) dev_->destroy(t.defGbuf0);
+  if (!t.defGbuf1.isNull()) dev_->destroy(t.defGbuf1);
+  if (!t.defGbuf2.isNull()) dev_->destroy(t.defGbuf2);
+  if (!t.defDepth.isNull()) dev_->destroy(t.defDepth);
+}
 
 } // namespace tool

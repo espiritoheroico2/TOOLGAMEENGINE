@@ -64,6 +64,7 @@ bool DiligentDevice::isLost() {
 
 void DiligentDevice::beginFrame() {
   using Clock = std::chrono::steady_clock;
+  presentTimes_ = {};
   const auto tWait = Clock::now();
   if (!isLost() && frameFence_ && frameFenceValue_ > kMaxFramesInFlight) frameFence_->Wait(frameFenceValue_ - kMaxFramesInFlight);
   presentTimes_.gpuWait = std::chrono::duration<double, std::milli>(Clock::now() - tWait).count();
@@ -74,21 +75,26 @@ void DiligentDevice::beginFrame() {
 }
 
 void DiligentDevice::present() {
-  if (isLost()) { gpuFrameIdx_ = kNoZone; last_ = stats_; stats_ = {}; return; }
+  if (isLost()) { gpuFrameIdx_ = kNoZone; presentTimes_ = {}; last_ = stats_; stats_ = {}; return; }
   using Clock = std::chrono::steady_clock;
   const auto msSince = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
   auto t = Clock::now();
+  const bool doPresent = swapchain && presentToWindow_;
 #if TOOL_HAS_OPENGL
-  if (kind == Backend::GLES && presentToWindow_ && swapchain && !glWindow_.present(device, ctx, swapchain)) err("OpenGL: a copia do quadro para a janela falhou");
+  if (kind == Backend::GLES && doPresent && !glWindow_.present(device, ctx, swapchain)) err("OpenGL: a copia do quadro para a janela falhou");
 #endif
   if (gpuFrameIdx_ != kNoZone && gpuOn_) { GpuSlot& gs = gpuCurrentSlot(); if (gpuFrameIdx_ < gs.used) { ctx->EndQuery(gs.samples[gpuFrameIdx_].q1); gs.samples[gpuFrameIdx_].ended = true; } }
   gpuFrameIdx_ = kNoZone;
   if (!frameFence_) { dl::FenceDesc fd; fd.Name = "tool frame fence"; device->CreateFence(fd, &frameFence_); }
   if (frameFence_) ctx->EnqueueSignal(frameFence_, ++frameFenceValue_);
-  if (!(swapchain && kind == Backend::D3D12)) { ctx->Flush(); ++stats_.flushCount; }
-  presentTimes_.flush = msSince(t); t = Clock::now();
+  if (!(doPresent && kind == Backend::D3D12)) {
+    ctx->Flush(); ++stats_.flushCount;
+    presentTimes_.flush = msSince(t); t = Clock::now();
+  } else {
+    presentTimes_.flush = 0.0;
+  }
   presentTimes_.postFlush = 0.0;
-  if (swapchain && (kind != Backend::GLES || presentToWindow_)) {
+  if (doPresent) {
     swapchain->Present(vsync_ ? 1u : 0u);
     presentTimes_.swap = msSince(t); t = Clock::now();
     if (kind == Backend::Vulkan) {
@@ -99,7 +105,7 @@ void DiligentDevice::present() {
     presentTimes_.swap = 0.0;
   }
   ctx->FinishFrame();
-  if (!swapchain) device->ReleaseStaleResources();
+  if (!doPresent) device->ReleaseStaleResources();
   last_ = stats_; stats_ = {};
   gpuEndFrame();
   presentTimes_.finish = msSince(t);

@@ -542,6 +542,10 @@ if(SPRITEUI_BUILD_TESTS)
     target_link_libraries(spriteui_anim_registry_tests PRIVATE SpriteUi::SpriteUI)
     add_test(NAME SpriteUI.AnimRegistry COMMAND spriteui_anim_registry_tests)
 
+    add_executable(spriteui_upstream_099_tests tests/test_upstream_099.cpp)
+    target_link_libraries(spriteui_upstream_099_tests PRIVATE SpriteUi::SpriteUI)
+    add_test(NAME SpriteUI.Upstream099 COMMAND spriteui_upstream_099_tests)
+
     # Demonstracao visual dos componentes novos (tests/Visual/ComponentsShowcase.cpp): cinco cenas em PNG com
     # checagem de pixels, pelo renderizador de software do harness.
     add_executable(spriteui_components_showcase tests/Visual/ComponentsShowcase.cpp)

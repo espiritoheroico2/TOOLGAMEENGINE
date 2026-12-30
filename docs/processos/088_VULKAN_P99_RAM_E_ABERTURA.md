@@ -60,3 +60,11 @@
 
 ## 6. Parecer do Juiz preservado (28/12/2026)
 - **Liberado já:** `088-M` (medição CMake 24 vs 64) e cache `rows_` (`scenes_spriteui.hpp:112` com teste CPU). **Não liberado:** macro, lazy dos 4 passes e `kMaxFramesInFlight` (devem voltar em processos individuais após medição).
+
+---
+
+## 7. Medição `088-M` (2026-12-29)
+
+- **Ambiente:** `Meu Jogo2 / Main`, RX 6500 XT, `docs/diag/perf_roteiro/*/run_20261229_102026.json`, pós lazy-init de `sssPass_`/`ssrPass_`/`volumetric_`/`fsr_` e cache `rows_`.
+- **D3D12:** `194,1–268,8 FPS`, `p99 5,96–8,88 ms`, `cpuWork 0,81 ms`, `gpuFrame 2,60 ms`, `ramEnd 411,3 MB`, `vramEnd 636,7 MB`, `0 erros`. (Janela aberta com DDGI+GTAO+SSS+SSR+Volumetric: `159,9 FPS`, `gpuFrame 5,01 ms`.)
+- **Vulkan:** `178,2–252,4 FPS`, `p99 6,29–9,90 ms` (soak `6,51–6,67 ms`), `cpuWork 0,78 ms`, `gpuFrame 2,66 ms`, `ram 502,9→502,9 MB` (`0 MB` leak, delta vs D3D12 `+91,6 MB`), `vram 806,5→806,5 MB`, `0 erros`. (Janela aberta com DDGI+GTAO+SSS+SSR+Volumetric: `168,3 FPS`, `p99 8,07 ms`, `gpuFrame 5,37 ms`.)

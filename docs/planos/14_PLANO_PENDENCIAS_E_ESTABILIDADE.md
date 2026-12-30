@@ -66,7 +66,7 @@ A ordem é proposta de quem coordena; o João pode trocar.
 | E | Sombra de luz pontual por ray tracing | [03](03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md), etapa 10 | M | Já há uma opção, mas é uma aproximação com defeitos |
 | F | Scripts: `tool::Object` e estado por objeto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md), etapas 1 a 5 | G | Etapa 1 pronta em 24/12; faltam as etapas 2 a 5 |
 | G | **H7. Interromper script preso** sem fechar o editor | 14, ficha abaixo | M | Hoje a única saída é fechar |
-| H | Fatiar `gpu_renderer.hpp` (2.001L, antes 5.020L) e `editor_state.hpp` (1.995L, antes 3.540L) | [19](19_PLANO_DIVISAO_E_LEIS.md), [29](29_PLANO_EMERGENCIAL_MONOLITOS_GPU_E_EDITOR.md), [017](../processos/017_EDITOR_STATE.md) e [018](../processos/018_GPU_RENDERER.md) | G | **8 de 10 monólitos eliminados em 26–27/12** (`013`, `019`, `053`, `055`, `scenes_spriteui.hpp`). Faltam apenas `renderScene()` (`017`) e `end()` (`018`) após imagens de referência (`NVIDIA FLIP`) |
+| H | Fatiar `gpu_renderer.hpp` e `editor_state.hpp` | [19](../finalizados/19_PLANO_DIVISAO_E_LEIS.md), [29](../finalizados/29_PLANO_EMERGENCIAL_MONOLITOS_GPU_E_EDITOR.md), [017](../finalizados/017_EDITOR_STATE.md) e [018](../finalizados/018_GPU_RENDERER.md) | G | **CONCLUÍDO E ARQUIVADO em 29/12** (`0` monólitos de produção `> 1.200L`) |
 | I | Ossos e animações do glTF | H6 e [10](10_PLANO_ANIMACAO.md), A1 a A5 | G | O importador ignora os dois |
 
 As ideias da Efx Area (antes "projection") e da sombra por SDF para luzes pequenas estão só anotadas, no [20](20_IDEIAS_PROJECAO_E_SOMBRAS.md).
@@ -90,7 +90,7 @@ Um item por vez, de cima para baixo. P, M e G são tamanhos, não prazos.
 | 10a | **Física por pancada, corpo cinemático, ragdoll e veículos: feito em 24/12** (motor, controle, versões realistas e helicóptero). Falta o vento da cena e chamar `MoveKinematic` no editor | [04](04_PLANO_ECS_FISICA_E_ESCALA.md) e [10](10_PLANO_ANIMACAO.md) | G | Carro, boneco e corpo animado no jogo |
 | 11 | Exportar sem travar e jogo que roda sem compilador (etapas 7 e 8) | [05](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) | M | Entregar o jogo a outra pessoa |
 | 12 | Escala, malha estática, MCP, resto do Sprite Editor, prefabs | 04, 05, 09 e 11 | G | Recursos novos |
-| 13 | ~~Dividir os outros arquivos acima de 1.200 linhas~~ | [005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md), [004](../processos/004_SPRITEUI.md) e [29](29_PLANO_EMERGENCIAL_MONOLITOS_GPU_E_EDITOR.md) | — | **CONCLUÍDO em 27/12 para 8/10 monólitos** (`check_laws.py`: `13: 5` — só `gpu_renderer.hpp` 2.001L e `editor_state.hpp` 1.995L em produção + 3 arquivos de teste). Não refazer `main.cpp`, `diligent_device.cpp`, `console_commands.hpp`, `coding_panel.hpp`, `sprite_editor_panel.hpp`, `shader_graph_panel.hpp`, `scenes_spriteui.hpp` nem `soft_renderer.hpp` |
+| 13 | ~~Dividir os outros arquivos acima de 1.200 linhas~~ | [005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md) e [29](../finalizados/29_PLANO_EMERGENCIAL_MONOLITOS_GPU_E_EDITOR.md) | — | **CONCLUÍDO em 29/12** (`0` monólitos de produção `> 1.200L`, `check_laws.py`: `13: 2` apenas em testes) |
 
 **Fora da fila:** a animação avançada do 10 (parada pela lei 5; ler o glTF é a H6), 13 (física na GPU), 16 (SDF; a colisão de partículas já tem decisão de 24/12, ainda sem etapa aqui) e 17 (cabelos), até o usuário decidir.
 

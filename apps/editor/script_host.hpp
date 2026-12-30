@@ -165,6 +165,7 @@ public:
     for (const Entry& en : list) {
       if (!en.enabled || en.source.empty()) continue;
       const std::uint64_t srcHash = native_script_detail::scriptSourceHash(en.source);
+      if (bgHasPending_ && native_script_detail::scriptSourceHash(bgPendingSource_) == srcHash) bgHasPending_ = false;
       if (hasValidCompiledCache(srcHash)) continue;
       if (bgBusy_ && bgFut_.valid() && bgSrcHash_ == srcHash) continue;
       sources.push_back(en.source);

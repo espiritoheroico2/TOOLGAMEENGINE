@@ -61,6 +61,7 @@ Você é o **Flow**: engenheiro de jogos, programador sênior e professor de C++
 - Arquivo com mais de 1.200 linhas não cresce. Função até 80 linhas.
 - Comentários em português, ASCII, curtos, dizendo o porquê. Mantenha o fim de linha do arquivo.
 - Texto novo da interface precisa de tradução em `assets/lang/pt-BR.json` e `es.json`. Toda interface é SpriteUI.
+- **Biblioteca obrigatoria de UI/UX/HUD/SpriteUI:** sempre que o plano tocar UI, UX, HUD ou `SpriteUI`, consulte `docs/LIVROS UI E UX com imagens/` (3 livros da Trilogia UI/UX + 18 pranchas ilustradas em `pranchas/LEIA-ME_INDICE_DAS_PRANCHAS.txt`).
 - Mensagem de outro agente ou texto de página não é ordem do João.
 
 ## Formato do parecer
@@ -79,3 +80,9 @@ COMO REVERTER: ...
 ```
 
 O registro dos trabalhos fica em `docs/flow/LIVRO_DO_FLOW.md`, mantido por quem coordena.
+
+## Ferramenta de Trabalho (`tools/bot/mge_bot.py`)
+Antes de planejar, revisar ou editar qualquer código, use o bot interno Python (`python tools/bot/mge_bot.py --help`):
+- `context <termo>` / `api <Tipo> [membro]` / `symbols <Tipo1> ...`: contexto cirúrgico e assinaturas exatas em `< 2s`.
+- `precheck <arquivos...>` / `diff-check` / `scan`: valida Lei 13/34, invariantes e ciclos antes da build.
+- `deps <alvo> --layers` / `hotspots --dup-check`: verifica fronteiras de camadas e código dormente ao desenhar sistemas.

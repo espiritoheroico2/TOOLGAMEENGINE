@@ -1,0 +1,70 @@
+[INFO] Editor started. t=192 ms
+[INFO] Graphics API: switching to Direct3D 12...
+[INFO] TOOL-I203 D3D12 sem validacao: erros do driver podem passar sem aviso
+[INFO] Startup: dispositivo grafico criado em 404 ms
+[INFO] Startup: renderizador (shaders/pipelines) pronto em 581 ms (acumulado)
+[INFO] Startup: UI e cache de shaders em 581 ms (acumulado)
+[INFO] Graphics API ready: d3d12 - AMD Radeon RX 6500 XT
+[INFO] Startup: FSR4 e estado final em 581 ms (acumulado)
+[INFO] Graphics API: d3d12 - AMD Radeon RX 6500 XT
+[INFO] GPU ray tracing: available t=786 ms
+[INFO] Startup: project settings (previous step took 0 ms, t=795 ms)
+[INFO] Startup: scene and models (previous step took 9 ms, t=804 ms)
+[INFO] Startup: loading Assets/cemetery_angel_-_furey/scene.gltf (previous step took 6 ms, t=810 ms)
+[INFO] modelo do cache: C:\Users\espir\Desktop\Meu Jogo2\Assets\cemetery_angel_-_furey\scene.gltf [glTF] 3 parte(s), 213284 triangulos (cache lido em 38 ms)
+[INFO] Startup: loading Assets/Bistro_v5_2/BistroExterior.fbx (previous step took 137 ms, t=948 ms)
+[INFO] modelo do cache: C:\Users\espir\Desktop\Meu Jogo2\Assets\Bistro_v5_2\BistroExterior.fbx [FBX] 1296 parte(s), 2832120 triangulos (cache lido em 640 ms)
+[INFO] Startup: loading Assets/Coffee_at_the_Curb.mp3 (previous step took 807 ms, t=1756 ms)
+[INFO] Startup: assets da cena 963 ms, resto da abertura da cena 6 ms
+[INFO] Scene opened: Main
+[INFO] Startup: abertura pronta t=1780 ms
+[INFO] modelo do cache: C:\Users\espir\Desktop\Meu Jogo2\Meshes\edit\e1g13_14.obj [OBJ] 1 parte(s), 576 triangulos (cache lido em 1 ms)
+[INFO] modelo do cache: C:\Users\espir\Desktop\Meu Jogo2\Meshes\edit\e6g14_4.obj [OBJ] 1 parte(s), 12 triangulos (cache lido em 0 ms)
+[INFO] modelo do cache: C:\Users\espir\Desktop\Meu Jogo2\Meshes\edit\e32g21_2.obj [OBJ] 1 parte(s), 44 triangulos (cache lido em 0 ms)
+[INFO] modelo do cache: C:\Users\espir\Desktop\Meu Jogo2\Meshes\edit\e46g0_0.obj [OBJ] 1 parte(s), 576 triangulos (cache lido em 0 ms)
+[INFO] C++ script compiled OK: EntityManagerScript.tool.cpp (ready for hot-reload)
+> wait 30
+wait: 30 quadros
+#json {"quadros":30}
+[INFO] Startup: ms dos primeiros 60 quadros: 700 16 11 5 4 1 9 1 8 1 8 1 8 1 5 1 6 1 9 1 8 1 8 1 8 3 3 8 3 3 5 8 4 4 7 4 3 6 2 7 2 5 1 7 7 4 4 5 2 5 4 4 4 4 4 3 7 2 8 2 (desde o laco: 309 ms)
+> perf.snapshot 60
+snapshot: 60 quadros, 194.1 fps, avg 5.15 ms, p99 8.87 ms, cpu work 0.81 ms, gpu 2.39 ms
+draw calls 64, objetos desenhados 19, culled CPU 0 (frustum 0, oclusao 0), RT BVH tris 0, VRAM 624 MB
+gpu quadro inteiro 2.60 ms, soma das zonas 2.39 ms, cobertura 91.9%
+present: flush 0.13 ms, swap 0.00 ms, espera de fence 0.01 ms, fim de quadro 0.52 ms, resto da zona Present (fora do RHI) 3.69 ms, GPU ociosa entre quadros 2.68 ms
+cpu top: Game view render=0.72 GPU render/submit=0.67 Scene preparation (culling, shadows)=0.04 Update (audio, pool)=0.02 Scene prep > lights, shadow signature=0.02 Loop gap (poll, perf warnings, pacing)=0.02 Render > culling + draw list=0.01 Panels (hierarchy, inspector...)=0.01
+gpu top: opaque=0.58 probe_gi=0.53 gtao=0.40 prepass=0.25 sss=0.22 ssr=0.15 volumetric=0.12 bloom=0.11 cull=0.01 upload=0.01 mirror=0.00 em_scatter=0.00
+RT 2 niveis (GPU plano): inst 0, BLAS +0, TLAS +0 build/+0 refit, BVH plana +0 build/+0 refit; CSM/quadro: 0.00 render, 4.00 reuso, 0.00 adiado
+#json {"frames":60,"fps":194.08,"avgMs":5.153,"p99Ms":8.870,"cpuWorkMs":0.808,"gpuMs":2.389,"gpuFrameMs":2.600,"gpuCoverage":0.919,"presentFlushMs":0.128,"presentSwapMs":0.000,"presentFenceMs":0.010,"presentFinishMs":0.516,"presentZoneMs":4.344,"gpuIdleMs":2.684,"drawCalls":64.0,"objectsDrawn":19.0,"culledCpu":0.0,"culledFrustum":0.0,"culledOcclusion":0.0,"rtBvhTris":0,"blasBuilds":0,"tlasBuilds":0,"tlasRefits":0,"bvhBuilds":0,"bvhRefits":0,"rtInst":0,"tlasBuildSah":0,"tlasBuildStruct":0,"rtStructCollects":0,"rtStructReason":255,"rt2Valid":false,"rtTwoLevel":false,"rtFlat":false,"csmRendered":0.00,"csmReused":4.00,"csmDeferred":0.00,"physSteps":null,"physStretch":null,"physSimRatio":null,"physLimit":null,"vramMB":624.4,"cpuTop":[{"name":"Game view render","avgMs":0.717},{"name":"GPU render/submit","avgMs":0.674},{"name":"Scene preparation (culling, shadows)","avgMs":0.042},{"name":"Update (audio, pool)","avgMs":0.024},{"name":"Scene prep > lights, shadow signature","avgMs":0.024},{"name":"Loop gap (poll, perf warnings, pacing)","avgMs":0.016},{"name":"Render > culling + draw list","avgMs":0.013},{"name":"Panels (hierarchy, inspector...)","avgMs":0.011}],"gpuTop":[{"name":"opaque","avgMs":0.576},{"name":"probe_gi","avgMs":0.530},{"name":"gtao","avgMs":0.402},{"name":"prepass","avgMs":0.248},{"name":"sss","avgMs":0.222},{"name":"ssr","avgMs":0.149},{"name":"volumetric","avgMs":0.122},{"name":"bloom","avgMs":0.111},{"name":"cull","avgMs":0.014},{"name":"upload","avgMs":0.013},{"name":"mirror","avgMs":0.001},{"name":"em_scatter","avgMs":0.001}]}
+> cull.stats
+cull.stats (ultimo quadro, 1 vista(s))
+objetos ativos na cena (MeshRenderer): 25
+CPU: desenhados 19, culled 0 (frustum 0, oclusao em software 0); modo de oclusao efetivo: off (motivo: too_few_objects)
+GPU cull: ativo; visiveis so pelo frustum (ref. CPU) 6; visiveis depois de frustum+oclusao 6; oclusao GPU inativa
+Entity Manager: em uso, proxies 18, instancias visiveis 17, gpuCulled 1, draws indiretos 12; lista desenhada pela CPU: 7
+backend: 64 draw calls, 1280300 triangulos (com draw indireto os draw calls ficam fixos; o que cai e o numero de instancias)
+#json {"views":1,"sceneObjects":25,"cpuDrawn":19,"cpuCulled":0,"cpuCulledFrustum":0,"cpuCulledOcclusion":0,"occlusionMode":"off","occlusionOffReason":"too_few_objects","gpuCull":true,"gpuOcclusion":false,"frustumVisible":6,"gpuVisible":6,"emUsed":true,"emProxies":18,"emVisibleInstances":17,"gpuCulled":1,"emIndirectDraws":12,"cpuListSize":7,"drawCalls":64,"triangles":1280300}
+[INFO] TOOL-I308 CPU: 20 nucleos logicos, 20 threads de trabalho
+> perf.sweep 60
+perf.sweep: 60 quadros por passo, aquecimento 30
+feature             avg ms  delta ms   p99 ms   gpu ms
+baseline(minimal)      3.72      0.00     5.97     0.92
++rt.gi                 4.57      0.85     7.92     1.85
++rt.ao                 4.70      0.98     8.88     2.13
++rt.reflections        4.39      0.67     8.03     1.76
++rt.shadows            3.84      0.12     6.53     1.10
++gi.probes             4.38      0.66     7.47     1.49
++gtao                  4.11      0.39     7.03     1.21
++volumetric            3.77      0.05     6.37     1.01
++shadows               3.88      0.16     5.96     1.00
++bloom                 3.90      0.18     6.70     1.00
+#json {"frames":60,"warmup":30,"steps":[{"feature":"baseline","avgMs":3.720,"deltaMs":0.000,"p99Ms":5.970,"fps":268.84,"gpuMs":0.916},{"feature":"rt.gi","avgMs":4.567,"deltaMs":0.847,"p99Ms":7.924,"fps":218.97,"gpuMs":1.852},{"feature":"rt.ao","avgMs":4.701,"deltaMs":0.981,"p99Ms":8.879,"fps":212.72,"gpuMs":2.131},{"feature":"rt.reflections","avgMs":4.385,"deltaMs":0.665,"p99Ms":8.031,"fps":228.04,"gpuMs":1.761},{"feature":"rt.shadows","avgMs":3.840,"deltaMs":0.120,"p99Ms":6.532,"fps":260.44,"gpuMs":1.105},{"feature":"gi.probes","avgMs":4.376,"deltaMs":0.656,"p99Ms":7.467,"fps":228.53,"gpuMs":1.487},{"feature":"gtao","avgMs":4.106,"deltaMs":0.386,"p99Ms":7.027,"fps":243.55,"gpuMs":1.213},{"feature":"volumetric","avgMs":3.774,"deltaMs":0.054,"p99Ms":6.368,"fps":264.97,"gpuMs":1.011},{"feature":"shadows","avgMs":3.877,"deltaMs":0.157,"p99Ms":5.962,"fps":257.96,"gpuMs":1.001},{"feature":"bloom","avgMs":3.897,"deltaMs":0.178,"p99Ms":6.696,"fps":256.58,"gpuMs":1.004}]}
+> perf.soak 30
+perf.soak: 30 s, 5905 quadros, avg 5.08 ms (196.8 fps)
+quedas por minuto: >25 ms 0.00/min (0 no total), >16.7 ms 2.00/min (1 no total)
+pior quadro: 22.75 ms (quadro 999, em t=0.0 s), zona mais cara dele: Game view render 0.50 ms
+memoria: RAM 448 -> 411 MB (-37, pico 448), VRAM 631 -> 637 MB (6)
+#json {"seconds":30.0,"frames":5905,"avgMs":5.081,"over25":0,"over167":1,"over25PerMin":0.000,"over167PerMin":2.000,"worstMs":22.746,"worstFrame":999,"worstAtSec":0.0,"worstZone":"Game view render","worstZoneMs":0.500,"ramStartMB":447.9,"ramEndMB":411.3,"ramPeakMB":447.9,"vramStartMB":630.9,"vramEndMB":636.7,"perMinute":[{"over25":0,"over167":1}]}
+[INFO] Startup: laco terminou t=36790 ms
+editor exited after 6902 frames (t=36958 ms)
+SpriteUI: 0 SDL_RenderGeometry no total, 0.0 por quadro
