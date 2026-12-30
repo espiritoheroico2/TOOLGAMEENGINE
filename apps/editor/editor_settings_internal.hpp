@@ -64,7 +64,7 @@ enum FormId : int {
   kLitFrustum = 700, kLitOcclusion, kLitDrawDistance,
   kLitAerialFog, kLitAerialDensity, kLitAerialStart, kLitAerialHeight, kLitAerialFalloff, kLitAerialMax,
   kLitSunR, kLitSunG, kLitSunB, kLitSunIntensity, kLitSunAzimuth, kLitSunElevation,
-  kLitAmbR, kLitAmbG, kLitAmbB, kLitSunShadow, kLitSunA,
+  kLitAmbR, kLitAmbG, kLitAmbB, kLitSunShadow,
   kLitTier = 720, kLitCustom, kLitCascades, kLitShadowRes, kLitPcf, kLitMaxLightsCluster, kLitIndicesCluster, kLitAutoRadius,
   kLitMaxPoint = 730, kLitMaxSpot,
   kLitShadows = 740, kLitShadowDistance, kLitSplitLambda, kLitBlend, kLitCasterExt, kLitDepthBias, kLitNormalBias, kLitSnap,

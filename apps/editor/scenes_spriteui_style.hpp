@@ -39,7 +39,7 @@ struct Theme {
   static constexpr float kTitleSize = editor::ui_type::kTitle;   // titulo da moldura: mesmo tamanho das outras janelas
   static constexpr float kFieldInset = 8.f;
   static constexpr float kGripWidth = 14.f;   // mesmo valor de UIWindowComponent::gripWidth
-  static constexpr float kHelpSize = 18.f;    // diametro do "?"
+  static constexpr float kHelpSize = 22.f;    // diametro do "?" (padrao unico do editor)
   static constexpr float kHelpGap = 4.f;      // entre grip, "?" e titulo
   static constexpr float kGearSize = 18.f;    // lado do icone de engrenagem ao lado do nome da cena
   static constexpr float kPopupWidth = 380.f; // largura da janelinha de config da cena

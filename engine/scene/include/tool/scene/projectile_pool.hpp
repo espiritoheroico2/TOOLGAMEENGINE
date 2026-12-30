@@ -52,6 +52,8 @@ class ProjectilePool {
   }
 
   void clear() {
+    // Slot novo nasce acima de tudo que ja saiu: handle de antes do clear nunca volta a valer.
+    for (const Slot& s : slots_) firstGeneration_ = std::max(firstGeneration_, s.generation + 1u);
     slots_.clear();
     freeList_.clear();
     activeCount_ = 0;
@@ -68,10 +70,14 @@ class ProjectilePool {
     } else if (slots_.size() < maxCapacity_) {
       idx = static_cast<std::uint32_t>(slots_.size());
       slots_.emplace_back();
+      slots_.back().generation = firstGeneration_;
     } else if (recycleOldest_ && !slots_.empty()) {
       idx = oldestCursor_ % static_cast<std::uint32_t>(slots_.size());
       oldestCursor_ = (idx + 1u) % static_cast<std::uint32_t>(slots_.size());
-      if (slots_[idx].active && activeCount_ > 0) --activeCount_;
+      if (slots_[idx].active) {
+        ++slots_[idx].generation;   // o projetil antigo morreu: o handle dele nao pode apontar para o novo
+        if (activeCount_ > 0) --activeCount_;
+      }
       ++reusedCount_;
     } else {
       return {};
@@ -125,6 +131,7 @@ class ProjectilePool {
   std::uint32_t maxCapacity_ = 256;
   bool recycleOldest_ = false;
   std::uint32_t oldestCursor_ = 0;
+  std::uint32_t firstGeneration_ = 1;
   std::size_t activeCount_ = 0;
   std::size_t reusedCount_ = 0;
   std::vector<Slot> slots_;

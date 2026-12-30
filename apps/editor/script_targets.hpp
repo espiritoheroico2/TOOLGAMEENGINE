@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace editor {
@@ -46,6 +47,21 @@ private:
   std::uint64_t names_ = 0, structure_ = 0;
 };
 
+inline bool parseEntityIndexRef(std::string_view s, std::uint32_t& outIdx) {
+  std::string_view num;
+  if (s.rfind("id:", 0) == 0) num = s.substr(3);
+  else if (!s.empty() && s[0] == '#') num = s.substr(1);
+  else return false;
+  if (num.empty()) return false;
+  const char* begin = num.data();
+  const char* end = begin + num.size();
+  std::uint32_t idx = 0;
+  const auto [ptr, ec] = std::from_chars(begin, end, idx);
+  if (ec != std::errc{} || ptr != end || idx == ~std::uint32_t(0)) return false;
+  outIdx = idx;
+  return true;
+}
+
 // Referencia: O(1), e objeto destruido ou apagado nao cai em outro. Nome: o que a checagem achou, se ainda vale;
 // senao o primeiro com esse nome, pelo indice. So leitura const: a versao do componente de nome nao sobe.
 template <class NameT, class Entity, class World>
@@ -57,6 +73,14 @@ Entity findScriptTarget(const World& world, const std::string& name, const Scrip
     r.index = ref.index;
     r.generation = ref.generation;
     return usable(r) ? r : Entity{};
+  }
+  std::uint32_t idx = 0;
+  if (parseEntityIndexRef(name, idx) && world.aliveIndex(idx)) {
+    // #N e id:N tem precedencia sobre nome; dormente e recusada.
+    Entity e{};
+    e.index = idx;
+    e.generation = world.generationAt(idx);
+    return usable(e) ? e : Entity{};
   }
   if (const auto it = found.find(name); it != found.end()) {
     Entity e{};

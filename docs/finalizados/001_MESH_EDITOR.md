@@ -111,7 +111,7 @@ Outras respostas: o `setFaceSlots` de Tris to Quads usa a mesma ordem de triâng
 - **Erro da coordenação:** `mesh_edit_session.hpp` criou um ciclo de include, pego por `Editor.IncludeCycles` e removido.
 - **Custo do arrasto modal:** a topologia da tela custa 6,8 ms por quadro com 9 mil triângulos (18,2 ms na primeira versão), além dos 6,4 ms que já existiam. Com 40 mil, cerca de 26 ms mais 30 ms: arrasto lento em malha densa, ainda aberto.
 
-## 12. Para o [processo 002](002_MESH_EDITOR_FLUXO.md) (Parte D)
+## 12. Para o [processo 002](../processos/002_MESH_EDITOR_FLUXO.md) (Parte D)
 
 Hide, Unhide e Isolate não existem, embora o plano 05 os prometa. Select None não tem botão nem atalho. Modificadores só agem em Apply, sem prévia. Desfazer Apply Transform não restaura o Transform. O arrasto em malha densa é lento. Falta conferir tudo na tela.
 
@@ -169,4 +169,4 @@ Autoteste, `ctest`, prova de `meshSelNone` e código do `meshTrisToQuads`: aprov
 
 ## 17. Quinta sentença do Juiz (23/12): APROVADO
 
-O teste da malha salva foi aceito com a prova de falha, e o Juiz retirou o que disse sobre o commit `a0d1326`. **Limite da sentença:** ele leu código e registros; não rodou nada, e o Mesh Editor não foi olhado na tela. Isso fica para o [processo 002](002_MESH_EDITOR_FLUXO.md).
+O teste da malha salva foi aceito com a prova de falha, e o Juiz retirou o que disse sobre o commit `a0d1326`. **Limite da sentença:** ele leu código e registros; não rodou nada, e o Mesh Editor não foi olhado na tela. Isso fica para o [processo 002](../processos/002_MESH_EDITOR_FLUXO.md).

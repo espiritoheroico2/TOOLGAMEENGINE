@@ -19,6 +19,20 @@ editor::sui::ViewImage updateMeshTexture(Editor& ed, SDL_Renderer* sdl, const to
     // Isolamento como na janela Node: o isolatedRoot volta ao valor anterior ao sair (mesmo com retorno antecipado).
     struct IsoRestore { tool::Entity& root; tool::Entity prev; ~IsoRestore() { root = prev; } } iso{ed.isolatedRoot, ed.isolatedRoot};
     ed.isolatedRoot = ed.selected;
+    // Processo 106: prepara a malha filtrada antes de ligar meshStudioView, para incluir previa de arrasto/polyLive.
+    struct VisRestore { const void*& ptr; ~VisRestore() { ptr = nullptr; } } visGuard{ed.meshVis.shownFor};
+    if (editor::mesh_vis::anyHidden(ed.meshVis)) {
+      const auto* mr = ed.scene.world().alive(ed.selected) ? ed.scene.world().get<ed_::MeshRenderer>(ed.selected) : nullptr;
+      if (const tool::Mesh* src = mr ? ed.meshOf(*mr) : nullptr) {
+        if (ed.meshVis.lastSrc != src || ed.meshVis.lastSrcRev != src->revision || ed.meshVis.lastRev != ed.meshVis.rev) {
+          editor::mesh_vis::buildShown(*src, ed.meshVis.hiddenTri, ed.meshVis.shown);
+          ed.meshVis.lastSrc = src;
+          ed.meshVis.lastSrcRev = src->revision;
+          ed.meshVis.lastRev = ed.meshVis.rev;
+        }
+        ed.meshVis.shownFor = mr;
+      }
+    }
     // Q-217: rig de estudio (sem luzes, ceu, sondas nem GI da cena) so durante esta vista.
     struct StudioRestore { bool& f; ~StudioRestore() { f = false; } } studio{ed.meshStudioView};
     ed.meshStudioView = true;
@@ -38,6 +52,51 @@ editor::sui::ViewImage updateMeshTexture(Editor& ed, SDL_Renderer* sdl, const to
 // modo. Elementos acima de kMeshOverlayMax desligam o overlay (o desenho de muitos marcadores pesa na UI).
 constexpr std::size_t kMeshOverlayMax = 20000;
 
+// Projeta marcadores e contorno das faces visiveis no modo Face (<= 80L, Lei 34).
+template <class ToWin>
+void buildMeshOverlayFaces(Editor& ed, const tool::Mesh& mesh, const editor::mesh_poly::ShownTopology& topo,
+                           const tool::Mat4& m, const editor::sui::Box& body, float ox, float oy, float s,
+                           bool hasHidden, const std::vector<std::uint8_t>& flags,
+                           editor::mesh_editor_panel::Values& v, ToWin&& toWin) {
+  using Pixel = editor::scene_view_model::Pixel;
+  const std::size_t tris = mesh.idx.size() / 3;
+  v.faces.x0 = ox; v.faces.y0 = oy; v.faces.width = v.texW * s; v.faces.height = v.texH * s;
+  v.faces.idx = mesh.idx;
+  if (hasHidden) v.faces.hidden = ed.meshVis.hiddenTri;
+  v.faces.verts.reserve(mesh.pos.size());
+  for (const tool::Vec3& p : mesh.pos) {
+    const tool::Vec4 c = m.mul({p.x, p.y, p.z, 1.f});
+    v.faces.verts.push_back({c.x, c.y, c.w});
+  }
+  if (&mesh == &ed.meshDrag.preview && tris > 40000) return;
+  std::vector<std::uint8_t> shownFace(topo.poly.f.size(), 0);   // um marcador por face, no meio dela (e nao um por triangulo)
+  Pixel a{}, b{};
+  for (std::size_t t = 0; t < tris && t < topo.triFace.size(); ++t) {
+    if (hasHidden && t < ed.meshVis.hiddenTri.size() && ed.meshVis.hiddenTri[t]) continue;
+    if (topo.triFace[t] < 0) continue;
+    const auto fi = static_cast<std::size_t>(topo.triFace[t]);
+    if (shownFace[fi]) continue;
+    shownFace[fi] = 1;
+    tool::Vec3 c{0.f, 0.f, 0.f};
+    const auto& loops = topo.poly.f[fi].loops;
+    if (&mesh == &ed.meshDrag.preview) c = (mesh.pos[mesh.idx[t * 3]] + mesh.pos[mesh.idx[t * 3 + 1]] + mesh.pos[mesh.idx[t * 3 + 2]]) * (1.f / 3.f);
+    else { for (const auto& l : loops) c = c + topo.poly.v[l.v]; c = c * (1.f / static_cast<float>(loops.size())); }
+    if (toWin(c, a)) { v.px.push_back(a); v.ids.push_back(static_cast<std::uint32_t>(t)); }
+  }
+  auto toWinNoOcc = [&](tool::Vec3 p, Pixel& out) {
+    const tool::Vec4 c = m.mul({p.x, p.y, p.z, 1.f});
+    if (c.w <= 0.f) return false;
+    out = {ox + (c.x / c.w * 0.5f + 0.5f) * v.texW * s, oy + (1.f - (c.y / c.w * 0.5f + 0.5f)) * v.texH * s};
+    return out.x >= body.x && out.x <= body.x + body.w && out.y >= body.y && out.y <= body.y + body.h;
+  };
+  for (const auto& [ia, ib] : editor::mesh_edit::selectionBoundaryEdges(mesh, flags)) {
+    if (toWinNoOcc(mesh.pos[ia], a) && toWinNoOcc(mesh.pos[ib], b)) {
+      v.contourA.push_back(a);
+      v.contourB.push_back(b);
+    }
+  }
+}
+
 // Preenche v.px/pxB/ids/sel do modo atual. Os pontos sao mapeados pelo ajuste Conter da imagem dentro do corpo (body).
 void buildMeshOverlay(Editor& ed, tool::Entity sel, const tool::Camera& cam, int w, int h, const editor::sui::Box& body, editor::mesh_editor_panel::Values& v) {
   using Pixel = editor::scene_view_model::Pixel;
@@ -45,10 +104,13 @@ void buildMeshOverlay(Editor& ed, tool::Entity sel, const tool::Camera& cam, int
     ed.meshSelOwner = sel;
     for (auto& f : ed.meshSel) f.clear();
   }
+  ed.meshVis.syncOwner(sel.index, sel.generation);
   const ed_::MeshRenderer* mr = ed.scene.world().get<ed_::MeshRenderer>(sel);
   const tool::Mesh* mesh = mr ? ed.meshOf(*mr) : nullptr;
   if (!mesh) return;
   const std::size_t verts = mesh->pos.size(), tris = mesh->idx.size() / 3;
+  if (!ed.meshVis.hiddenTri.empty() && ed.meshVis.hiddenTri.size() != tris) ed.meshVis.clear();   // contagem mudou fora de meshKeepSel
+  const bool hasHidden = editor::mesh_vis::anyHidden(ed.meshVis);
   if (verts > kMeshOverlayMax || tris > kMeshOverlayMax) { v.note = T("Overlay off: mesh has more than 20000 elements"); return; }
   const int mode = std::clamp(v.mode, 0, 2);
   const auto& topo = editor::meshTopology(ed, *mesh);
@@ -71,7 +133,17 @@ void buildMeshOverlay(Editor& ed, tool::Entity sel, const tool::Camera& cam, int
       const tool::Vec4 c = m.mul({mesh->pos[i].x, mesh->pos[i].y, mesh->pos[i].z, 1.f});
       clip[i] = {c.x, c.y, c.z, c.w};
     }
-    depth.build(std::max(2, static_cast<int>(v.texW) / 2), std::max(2, static_cast<int>(v.texH) / 2), clip, mesh->idx);
+    if (hasHidden) {
+      std::vector<std::uint32_t> visIdx;
+      visIdx.reserve(mesh->idx.size());
+      for (std::size_t t = 0; t < tris; ++t) {
+        if (t < ed.meshVis.hiddenTri.size() && ed.meshVis.hiddenTri[t]) continue;
+        visIdx.insert(visIdx.end(), {mesh->idx[t * 3], mesh->idx[t * 3 + 1], mesh->idx[t * 3 + 2]});
+      }
+      depth.build(std::max(2, static_cast<int>(v.texW) / 2), std::max(2, static_cast<int>(v.texH) / 2), clip, visIdx);
+    } else {
+      depth.build(std::max(2, static_cast<int>(v.texW) / 2), std::max(2, static_cast<int>(v.texH) / 2), clip, mesh->idx);
+    }
   }
   auto toWin = [&](tool::Vec3 p, Pixel& out) {
     const tool::Vec4 c = m.mul({p.x, p.y, p.z, 1.f});
@@ -85,50 +157,22 @@ void buildMeshOverlay(Editor& ed, tool::Entity sel, const tool::Camera& cam, int
   if (flags.size() != total) flags.resize(total, 0);
   Pixel a{}, b{};
   if (mode == 0) {
-    for (std::size_t i = 0; i < verts; ++i)
+    const auto visV = hasHidden ? editor::mesh_vis::visibleVertexMask(verts, mesh->idx, ed.meshVis.hiddenTri, topo.owner)
+                                : std::vector<std::uint8_t>{};
+    for (std::size_t i = 0; i < verts; ++i) {
+      if (hasHidden && !visV[i]) continue;
       if (topo.firstCopy[i] && toWin(mesh->pos[i], a)) { v.px.push_back(a); v.ids.push_back(static_cast<std::uint32_t>(i)); }
+    }
   } else if (mode == 1) {
+    const auto visE = hasHidden ? editor::mesh_vis::visibleEdgeMask(*edges, mesh->idx, ed.meshVis.hiddenTri, topo.owner)
+                                : std::vector<std::uint8_t>{};
     for (std::size_t k = 0; k < edges->size(); ++k) {
+      if (hasHidden && !visE[k]) continue;
       const auto [ia, ib] = (*edges)[k];
       if (toWin(mesh->pos[ia], a) && toWin(mesh->pos[ib], b)) { v.px.push_back(a); v.pxB.push_back(b); v.ids.push_back(static_cast<std::uint32_t>(k)); }
     }
   } else {
-    v.faces.x0 = ox; v.faces.y0 = oy; v.faces.width = v.texW * s; v.faces.height = v.texH * s;
-    v.faces.idx = mesh->idx;
-    v.faces.verts.reserve(verts);
-    for (const tool::Vec3& p : mesh->pos) {
-      const tool::Vec4 c = m.mul({p.x, p.y, p.z, 1.f});
-      v.faces.verts.push_back({c.x, c.y, c.w});
-    }
-    const bool fastDrag = (mesh == &ed.meshDrag.preview && tris > 40000);
-    if (!fastDrag) {
-      std::vector<std::uint8_t> shownFace(topo.poly.f.size(), 0);   // um marcador por face, no meio dela (e nao um por triangulo)
-      for (std::size_t t = 0; t < tris && t < topo.triFace.size(); ++t) {
-        if (topo.triFace[t] < 0) continue;
-        const auto fi = static_cast<std::size_t>(topo.triFace[t]);
-        if (shownFace[fi]) continue;
-        shownFace[fi] = 1;
-        tool::Vec3 c{0.f, 0.f, 0.f};
-        const auto& loops = topo.poly.f[fi].loops;
-        if (mesh == &ed.meshDrag.preview) c = (mesh->pos[mesh->idx[t * 3]] + mesh->pos[mesh->idx[t * 3 + 1]] + mesh->pos[mesh->idx[t * 3 + 2]]) * (1.f / 3.f);   // no arrasto so a previa tem a posicao nova
-        else { for (const auto& l : loops) c = c + topo.poly.v[l.v]; c = c * (1.f / static_cast<float>(loops.size())); }
-        if (toWin(c, a)) { v.px.push_back(a); v.ids.push_back(static_cast<std::uint32_t>(t)); }
-      }
-      // Contorno da area selecionada: projeta as arestas de borda dos triangulos selecionados.
-      auto toWinNoOcc = [&](tool::Vec3 p, Pixel& out) {
-        const tool::Vec4 c = m.mul({p.x, p.y, p.z, 1.f});
-        if (c.w <= 0.f) return false;
-        out = {ox + (c.x / c.w * 0.5f + 0.5f) * v.texW * s, oy + (1.f - (c.y / c.w * 0.5f + 0.5f)) * v.texH * s};
-        return out.x >= body.x && out.x <= body.x + body.w && out.y >= body.y && out.y <= body.y + body.h;
-      };
-      const auto boundary = editor::mesh_edit::selectionBoundaryEdges(*mesh, flags);
-      for (const auto& [ia, ib] : boundary) {
-        if (toWinNoOcc(mesh->pos[ia], a) && toWinNoOcc(mesh->pos[ib], b)) {
-          v.contourA.push_back(a);
-          v.contourB.push_back(b);
-        }
-      }
-    }
+    buildMeshOverlayFaces(ed, *mesh, topo, m, body, ox, oy, s, hasHidden, flags, v, toWin);
   }
   v.sel.resize(v.ids.size());
   for (std::size_t i = 0; i < v.ids.size(); ++i) v.sel[i] = flags[v.ids[i]];
@@ -279,6 +323,9 @@ void drawMeshSui(Editor& ed, SDL_Renderer* sdl) {
       if (const tool::Mesh* mesh = ed.meshOf(*mr)) {
         const auto& topo = editor::meshTopology(ed, *mesh);
         const auto& edges = topo.edges;
+        const auto& curSel = ed.meshSel[std::clamp(ed.meshMode, 0, 2)];
+        v.hasSelection = std::any_of(curSel.begin(), curSel.end(), [](std::uint8_t f) { return f != 0; });
+        v.hiddenFaces = editor::mesh_vis::hiddenCount(ed.meshVis, topo.triFace);
         v.stats = editor::mesh_edit::computeStats(*mesh, edges, ed.meshSel[0], ed.meshSel[1], ed.meshSel[2]);
         v.stats.vertices = topo.poly.v.size();   // conta os elementos da malha, nao as copias da tela
         v.stats.faces = topo.poly.f.size();
@@ -427,16 +474,52 @@ editor::mesh_editor_panel::Requests lockedMeshRequests(Editor& ed, editor::mesh_
 
 // Pedidos do Mesh Editor: troca de modo, orbita, zoom, o X da moldura (fecha a janela e a flag) e a selecao por clique.
 // Clique sem Ctrl/Shift substitui a selecao; no vazio limpa; Ctrl/Shift alterna o elemento.
+// Ponto unico: o que esta oculto nunca fica selecionado, em nenhum modo (mover depois de trocar de modo o arrastaria).
+void dropHiddenFromSel(Editor& ed, tool::Entity sel) {
+  namespace mv = editor::mesh_vis;
+  if (!mv::anyHidden(ed.meshVis)) return;
+  const auto* mr = ed.scene.world().alive(sel) ? ed.scene.world().get<ed_::MeshRenderer>(sel) : nullptr;
+  const tool::Mesh* mesh = mr ? ed.meshOf(*mr) : nullptr;
+  if (!mesh) return;
+  const auto& topo = editor::meshTopology(ed, *mesh);
+  const auto keep = [](std::vector<std::uint8_t>& s, const std::vector<std::uint8_t>& shown) {
+    for (std::size_t i = 0; i < s.size() && i < shown.size(); ++i) if (!shown[i]) s[i] = 0;
+  };
+  keep(ed.meshSel[0], mv::visibleVertexMask(mesh->pos.size(), mesh->idx, ed.meshVis.hiddenTri, topo.owner));
+  keep(ed.meshSel[1], mv::visibleEdgeMask(topo.edges, mesh->idx, ed.meshVis.hiddenTri, topo.owner));
+  for (std::size_t t = 0; t < ed.meshSel[2].size() && t < ed.meshVis.hiddenTri.size(); ++t) if (ed.meshVis.hiddenTri[t]) ed.meshSel[2][t] = 0;
+}
+
 bool applyMeshSelAction(Editor& ed, const tool::Mesh* curMesh, int mode, int action) {
   namespace mp = editor::mesh_editor_panel;
   namespace me = editor::mesh_edit;
   namespace mpoly = editor::mesh_poly;
-  if (!curMesh) return action >= mp::kActSelectAll && action <= mp::kActSelectLess;
-  const std::size_t total = mode == 0 ? curMesh->pos.size() : mode == 1 ? editor::meshTopology(ed, *curMesh).edges.size() : curMesh->idx.size() / 3;
+  namespace mv = editor::mesh_vis;
+  if (!curMesh) return action >= mp::kActSelectAll && action <= mp::kActIsolateSel;
+  const auto& topo = editor::meshTopology(ed, *curMesh);
+  const std::size_t total = mode == 0 ? curMesh->pos.size() : mode == 1 ? topo.edges.size() : curMesh->idx.size() / 3;
   switch (action) {
     case mp::kActSelectAll: me::selectAll(ed.meshSel[mode], total); return true;
     case mp::kActSelectNone: me::selectNone(ed.meshSel[mode], total); return true;
     case mp::kActSelectInvert: me::selectInvert(ed.meshSel[mode], total); return true;
+    case mp::kActHideSel: {
+      const auto triMask = mv::trisFromSelection(mode, ed.meshSel[mode], curMesh->idx, topo.edges, topo.triFace, topo.owner);
+      mv::hide(ed.meshVis, triMask);
+      editor::meshSelNone(ed, topo);
+      ed.requestViews();
+      return true;
+    }
+    case mp::kActUnhideAll:
+      mv::unhideAll(ed.meshVis);
+      ed.requestViews();
+      return true;
+    case mp::kActIsolateSel: {
+      const auto triMask = mv::trisFromSelection(mode, ed.meshSel[mode], curMesh->idx, topo.edges, topo.triFace, topo.owner);
+      if (std::find(triMask.begin(), triMask.end(), std::uint8_t{1}) == triMask.end()) return true;   // sem selecao, isolar esconderia tudo
+      mv::isolate(ed.meshVis, triMask);
+      ed.requestViews();
+      return true;
+    }
     case mp::kActSelectLinked: case mp::kActSelectMore: case mp::kActSelectLess: {
       const auto& topo = editor::meshTopology(ed, *curMesh);
       const auto cur = mpoly::captureSel(topo, ed.meshSel);
@@ -644,6 +727,7 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& as
     ed.meshActiveMatSlot = r.selectMatSlot;
 
   const tool::Entity sel = ed.selected;
+  ed.meshVis.syncOwner(sel.index, sel.generation);
   loadMeshSlots(ed, sel);
   const auto* mr = ed.scene.world().alive(sel) ? ed.scene.world().get<ed_::MeshRenderer>(sel) : nullptr;
   const tool::Mesh* curMesh = mr ? ed.meshOf(*mr) : nullptr;
@@ -655,6 +739,7 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& as
       !applyMeshPolyAction(ed, mode, r.action)) {
     applyMeshViewMatAction(ed, sel, curMesh, mode, edgesShown, r.action);
   }
+  if (r.action >= 0) dropHiddenFromSel(ed, sel);
   ed.meshYaw -= r.orbitX * 0.01f;
   ed.meshPitch = std::clamp(ed.meshPitch + r.orbitY * 0.01f, -1.5f, 1.5f);
   ed.meshDist = std::clamp(ed.meshDist * std::pow(0.9f, r.zoom), 0.3f, 200.f);

@@ -400,7 +400,7 @@ void Editor::setHiddenTree(tool::Entity e, bool hide) {
   auto& w = scene.world();
   if (!w.alive(e)) return;
   std::vector<tool::Entity> sub;
-  w.eachEntity([&](tool::Entity c) { if (isDescendant(c, e)) sub.push_back(c); });   // inclui o proprio e
+  w.eachAlive([&](tool::Entity c) { if (isDescendant(c, e)) sub.push_back(c); });   // inclui o proprio e e os dormentes
   for (const tool::Entity c : sub) {
     const bool has = w.has<Inactive>(c);
     if (hide && !has) w.add<Inactive>(c, Inactive{});

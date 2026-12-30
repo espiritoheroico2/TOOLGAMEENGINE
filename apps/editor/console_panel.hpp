@@ -758,8 +758,9 @@ class ConsolePanel {
     const SU::Rect help = frame_.helpRect();
     auto helpItems = window_help_icon::BuildCircleItems(panel_, help, window_help_icon::Bubble(help), -1.9f, paint_);
     items_.insert(items_.end(), helpItems.begin(), helpItems.end());
-    addText(help.position.x + help.size.x * 0.5f, help.position.y + help.size.y * 0.5f, "?", Theme::kFont, colors_.text, help.size.x, 0.96f,
-            frameClip, HAlign::Center);
+    const ST::TextLayoutResult qLay = layoutOf("?", Theme::kFont);
+    const SU::Vec2 qo = window_help_icon::GlyphOrigin(help, qLay);
+    addText(qo.x, qo.y + qLay.lineHeight * 0.5f, "?", Theme::kFont, colors_.text, help.size.x, 0.96f, frameClip);
     const float titleX = frame_.titleTextX();
     const float titleW = title.position.x + title.size.x - titleX;
     addText(titleX, title.position.y + title.size.y * 0.5f, T("Console"), editor::ui_type::kTitle, colors_.text, titleW, 0.95f, frameClip);

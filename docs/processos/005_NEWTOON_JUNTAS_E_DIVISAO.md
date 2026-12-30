@@ -1,6 +1,6 @@
 # Processo 005 — Newtoon: divisão feita, juntas, ragdoll e veículo prontos
 
-Aberto em 23/12/2026, depois do [003](003_NEWTOON.md) (réu e plano reprovados). Commit-base `a0d1326`; as mudanças estão na pasta, sem commit.
+Aberto em 23/12/2026, depois do 003 (em `C:\Notused`) (réu e plano reprovados). Commit-base `a0d1326`; as mudanças estão na pasta, sem commit.
 
 ## 1. Pedido do João
 

@@ -324,7 +324,7 @@ void GpuRenderer::renderPrepassAndAo(EndFrameCtx& ctx) {
   ctx.sssWanted = sssFrame();
   if (ssaoOn_ || softWanted || ssrOn_ || sunVisWanted || ctx.rtScreenWanted || volOn_ || mvOn_ || ddgi2On_ || ctx.sssWanted) {
     planQueuedBatches(renderQueues_.prepass, prepassItemsScratch_, prepassPlan_, [&](u32 index) {
-      return BatchItem{reinterpret_cast<u64>(draws_[index].mesh), 0u};
+      return BatchItem{meshSortKey(draws_[index].mesh), 0u};
     }, 4096);
     prepassCpu_.resize(prepassPlan_.order.size());
     if (!prepassCpu_.empty()) {
@@ -427,7 +427,7 @@ bool GpuRenderer::planDeferredAndOpaqueQueues(EndFrameCtx& ctx) {
   }
   planQueuedBatches(renderQueues_.opaque, opaqueItemsScratch_, opaquePlan_, [&](u32 index) {
     const Draw& d = draws_[index];
-    return BatchItem{reinterpret_cast<u64>(d.mesh), textureKey(d)};
+    return BatchItem{meshSortKey(d.mesh), textureKey(d)};
   }, 4096);
   ctx.opaqueCount = opaquePlan_.order.size();
   instCpu_.resize(ctx.opaqueCount);
@@ -452,7 +452,7 @@ bool GpuRenderer::uploadDeferredExtras(const EndFrameCtx& ctx) {
   if (!defFwdQueue_.empty()) {
     planQueuedBatches(defFwdQueue_, defFwdItemsScratch_, defFwdPlan_, [&](u32 index) {
       const Draw& d = draws_[index];
-      return BatchItem{reinterpret_cast<u64>(d.mesh), textureKey(d)};
+      return BatchItem{meshSortKey(d.mesh), textureKey(d)};
     }, 4096);
     defFwdInstCpu_.resize(defFwdPlan_.order.size());
     for (size_t i = 0; i < defFwdPlan_.order.size(); ++i) {

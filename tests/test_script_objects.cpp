@@ -32,6 +32,7 @@ ToolScriptCtx fakeCtx(Log& log) {
   c.destroyObject = [](void* h, const char* t, float s) { logOf(h).push_back(line("destroy", t, s)); };
   c.setPosition = [](void* h, const char* t, float x, float y, float z) { logOf(h).push_back(line("pos", t, x, y, z)); };
   c.setRotation = [](void* h, const char* t, float x, float y, float z) { logOf(h).push_back(line("rot", t, x, y, z)); };
+  c.setScale = [](void* h, const char* t, float x, float y, float z) { logOf(h).push_back(line("scale", t, x, y, z)); };
   c.setColor = [](void* h, const char* t, float r, float g, float b) { logOf(h).push_back(line("color", t, r, g, b)); };
   c.setVelocity = [](void* h, const char* t, float x, float y, float z) { logOf(h).push_back(line("vel", t, x, y, z)); };
   c.addImpulse = [](void* h, const char* t, float x, float y, float z) { logOf(h).push_back(line("imp", t, x, y, z)); };
@@ -404,3 +405,30 @@ TEST(script_self_commands_hit_itself_among_equal_names) {
   CHECK(!w.alive(target(w, host.cmds[0].a)));   // destruido: nao cai no outro "Enemy"
 }
 #endif
+
+TEST(script_targets_hash_and_id_prefix) {
+  tool::World w;
+  const tool::Entity zero = named(w, "Zero");
+  const tool::Entity boss = named(w, "#boss");
+  const std::string refHash = "#" + std::to_string(zero.index);
+  const std::string refId = "id:" + std::to_string(zero.index);
+  CHECK(target(w, refHash) == zero);
+  CHECK(target(w, refId) == zero);
+  CHECK(target(w, "#boss") == boss);
+  CHECK(!w.alive(target(w, "#9999")));
+  w.setDormant(zero, true);
+  CHECK(!w.alive(target(w, refHash)));
+  CHECK(!w.alive(target(w, refId)));
+}
+
+TEST(script_object_scale_calls_abi_v11) {
+  Log log;
+  ToolScriptCtx ctx = fakeCtx(log);
+  tool::Object self(&ctx);
+  self.scale(2.f, 3.f, 4.f);
+  CHECK(log == Log{line("scale", "Eu", 2.f, 3.f, 4.f)});
+  log.clear();
+  ctx.apiVersion = 10u;
+  self.scale(5.f, 6.f, 7.f);
+  CHECK(log.empty());
+}

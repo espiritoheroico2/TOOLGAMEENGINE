@@ -1,7 +1,7 @@
 # Processo 086 — [P1] `ProbeGrid` (`BUG-057`)
 
 - **Prioridade:** **P1** (Light Prism)
-- **Status:** **`086-A` (`BUG-064` + `BUG-068`) VALIDADO E FECHADO (29/12, 205/205 ctest, 8/8 invariantes)**; **`086-B` (`BUG-057`) BLOQUEADO** aguardando decisão **A3 do João** (Processo `007`).
+- **Status:** `CONCLUÍDO` (2026-12-30 — arquivado em `docs/finalizados/`). `086-A` (`BUG-064` + `BUG-068`) validado em 29/12; `086-B` (`BUG-057`) fechado por decisão A3 do João (`ProbeGrid` legado aposentado, 3 arquivos movidos para `C:\Notused\probe_grid_legado_29_12\`, `Ddgi2` intacto, `ctest` **207/207**).
 
 ## 1. Delta Pendente — `086-B` (`BUG-057`)
 - **Problema:** `lp_probe_grid_tests` (`third_party/LightPrism/tests/test_probe_grid.cpp:257-306`, `"canto com caixa"`) falhava isolado; `CMakeLists.txt:76` força `LP_BUILD_TESTS OFF`.

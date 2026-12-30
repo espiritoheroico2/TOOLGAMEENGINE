@@ -9,7 +9,7 @@ namespace {
 
 void testCodegenArity(int& run, int& failed) {
   auto chk = [&](bool ok) { ++run; if (!ok) ++failed; };
-  // Transpilador C++ (057 BUG-030/031): sendEvent(3), destroyObject(3), setPosition(5) e spawnCopy.
+  // Transpilador C++ (057 BUG-030/031): sendEvent(3), destroyObject(3), moveBy(5) e spawnCopy.
   const std::string gText = R"({"variables":{},"nodes":[
     {"id":"st","type":"start"},
     {"id":"sp","type":"spawn","object":"Crate"},
@@ -25,7 +25,9 @@ void testCodegenArity(int& run, int& failed) {
   const auto tr = editor::narrative_code::transpile(*gJson, "TestCodegen");
   chk(tr.ok);
   chk(tr.cppSource.find("ctx->spawnCopy(ctx->host,") != std::string::npos);
-  chk(tr.cppSource.find("ctx->setPosition(ctx->host,") != std::string::npos);
+  // BUG-411: o bloco move soma na posicao; antes virava setPosition absoluto.
+  chk(tr.cppSource.find("ctx->moveBy(ctx->host, \"Crate\", 1.000f, 2.000f, 3.000f)") != std::string::npos);
+  chk(tr.cppSource.find("ctx->setPosition(ctx->host,") == std::string::npos);
   chk(tr.cppSource.find("ctx->sendEvent(ctx->host,") != std::string::npos);
   chk(tr.cppSource.find("ctx->destroyObject(ctx->host,") != std::string::npos);
 

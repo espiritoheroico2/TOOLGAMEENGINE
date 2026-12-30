@@ -217,7 +217,10 @@ void InspectorPanel::effectBoxSection() {
         slider(T("Saturation"), &b.saturation, {0.f, 3.f});
     }
     checkField(T("Override Fog"), &b.overrideFog);
-    if (b.overrideFog) slider(T("Fog density"), &b.fogDensity, {0.f, 1.f});
+    if (b.overrideFog) {
+        swatch(T("Fog color"), b.fogColor);
+        slider(T("Fog density"), &b.fogDensity, {0.f, 1.f});
+    }
     checkField(T("Override Reverb"), &b.overrideReverb);
     if (b.overrideReverb) {
         slider(T("Reverb wet"), &b.reverbWet, {0.f, 1.f});

@@ -1,8 +1,5 @@
 {
  "13": {
-  "apps/editor/editor_state.hpp": 1995,
-  "engine/render/include/tool/render/gpu_renderer.hpp": 2001,
-  "tests/test_render.cpp": 1410,
   "third_party/SpriteUi/tests/Visual/ElementCaptures.cpp": 1504,
   "third_party/SpriteUi/tests/test_main.cpp": 1637
  },

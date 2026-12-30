@@ -1,6 +1,6 @@
 # 19 — Fatiar os arquivos gigantes e cumprir as leis
 
-> **Status:** `CONCLUÍDO` (2026-12-30 — arquivado em `docs/finalizados/`). Todos os monólitos de produção (`> 1.200L`) foram fatiados (`013`, `017`, `018`, `019`, `051`–`055`, `058`, `059`, Plano `29`) e `check_laws.py` está ativo com `0` pioras. Segue o [modelo](MODELO_DE_PLANO.md). As fichas técnicas continuam nos donos: renderizador no [03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) e editor no [01](../planos/01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md).
+> **Status:** `CONCLUÍDO` (2026-12-30 — arquivado em `docs/finalizados/`). Todos os monólitos de produção (`> 1.200L`) foram fatiados (`013`, `017`, `018`, `019`, `051`–`055`, `058`, `059`, Plano `29`) e `check_laws.py` está ativo com `0` pioras. Segue o [modelo](../planos/MODELO_DE_PLANO.md). As fichas técnicas continuam nos donos: renderizador no [03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) e editor no [01](../planos/01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md).
 
 ## 1. Objetivo
 
@@ -78,7 +78,7 @@ Quatro lotes. Cada lei termina em **cumpre**, **parcial** ou **não cumpre**, co
 | Lote | Leis | Como |
 |---|---|---|
 | L1. O verificador mede sozinho | 31, 34, 35, 40, 41, 44, 54, 60 | Regras novas em `check_laws.py` (a 54, rodando o `ctest` em ordem sorteada), com linha de base: a dívida antiga fica anotada e só pode cair |
-| L2. O editor aberto mede | 7, 25, 63, 64, 65, 70, 71, 119 | Etapa H4 do [14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) |
+| L2. O editor aberto mede | 7, 25, 63, 64, 65, 70, 71, 119 | Etapa H4 do [14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) |
 | L3. Leitura por sistema, com contrato escrito | 12, 19, 20, 22, 28, 30, 33, 37, 38, 42, 43, 45, 62, 67, 68, 79, 80, 82, 84, 97; e, da faixa 101 a 140, as 14 não medidas, fora a 119 | Etapa H5 do 14. Um sistema por vez, com subagente que lê e Juiz que confere |
 | L4. O que já se sabe que falha | 13, 14, 23 (ondas acima); 48 (onda 0); 29, 51, 58 (H3); 66, 17 (ficha própria); 76, 77 (H6) | Cada uma com dono |
 

@@ -18,6 +18,9 @@ jobs:
         run: |
           python3 tools/leis/check_laws.py
           python3 tools/leis/check_laws.py --self-test
+          python3 tools/leis/lawandorder.py --check
+          python3 tools/leis/lawandorder.py --self-test
+          python3 tools/bot/test_bot_truth.py
           python3 tools/tests/check_engine_invariants.py
           python3 tools/tests/check_engine_invariants.py --self-test
           python3 tools/shaders/check_bindings.py

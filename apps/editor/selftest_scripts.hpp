@@ -3,6 +3,7 @@
 #include "editor_scripts.hpp"
 #include "editor_state.hpp"
 #include "frame_input.hpp"
+#include "narrative_codegen.hpp"
 
 #include <cmath>
 #include <string>
@@ -226,12 +227,45 @@ inline void runPlayRestoreChecks(Editor& ed, Check&& check) {
   ed.startPlay();
   ed.tick(1.0 / 60.0);
   check(std::fabs(x() - 1.f) < 1e-4f, "play restore: the script moves its object during Play");
-  const auto rescue = tool::Json::parse(sceneFileText(ed.sceneInfo, ed.play.snapshot));
+  const auto rescue = tool::Json::parse(sceneFileText(ed.sceneInfo, ed.play.snapshotJson()));
   check(rescue && (*rescue)["entities"].isArray() && (*rescue)["name"].asString() == ed.sceneInfo.name, "play restore: the recovery text is a complete scene file");
   ed.stopPlay();
   check(std::fabs(x()) < 1e-4f, "play restore: Stop undoes what a script changed in a scene without physics");
   ed.restoreState(before);
   runCanvasAndNarrativeEventChecks(ed, check);
+  runNarrativeCodegenParityCheck(ed, check);
+}
+
+// Paridade Narrative codegen x Play: transpile -> compile -> ScriptHost, incluindo setScale fisico e moveBy.
+template <class Check>
+inline void runNarrativeCodegenParityCheck(Editor& ed, Check&& check) {
+  const UndoState before = ed.captureState();
+  clearScene(ed.scene, true);
+  const tool::Entity box = ed.makeMesh("Box", 0, 1.f, 2.f, 0.f);
+  ed.scene.world().add<PhysicsComp>(box, PhysicsComp{});
+  const tool::Entity runner = ed.makeMesh("Runner", 0, 0, 0, 0);
+  ed.attachScript(runner);
+  const auto g = tool::Json::parse(
+      R"({"version":1,"variables":{},"nodes":[
+        {"id":"s","type":"start"},
+        {"id":"a1","type":"action","name":"setScale","arg":"Box|2,3,4"},
+        {"id":"a2","type":"action","name":"move","arg":"Box|1,0,-1"},
+        {"id":"a3","type":"action","name":"getParam","arg":"Box|pos.x|bx"}
+      ],"links":[{"from":"s","to":"a1"},{"from":"a1","to":"a2"},{"from":"a2","to":"a3"}]})");
+  const auto tr = g ? editor::narrative_code::transpile(*g, "parity") : editor::narrative_code::TranspileResult{};
+  check(tr.ok, "narrative parity: transpile succeeds");
+  writeScript(ed.project, ed.scene.world().get<ScriptComp>(runner)->path, tr.cppSource);
+  ed.startPlay();
+  ed.tick(1.0 / 60.0);
+  const Transform* bt = ed.scene.world().get<Transform>(ed.findByName("Box"));
+  check(bt && std::fabs(bt->scale[0] - 2.f) < 1e-4f && std::fabs(bt->scale[1] - 3.f) < 1e-4f && std::fabs(bt->scale[2] - 4.f) < 1e-4f,
+        "narrative parity: setScale updates Box scale and physics body");
+  check(bt && std::fabs(bt->pos[0] - 2.f) < 1e-4f && std::fabs(bt->pos[2] + 1.f) < 1e-4f,
+        "narrative parity: moveBy applies relative offset");
+  check(ed.vars.count("bx") && std::fabs(ed.vars["bx"] - 1.f) < 1e-4f,
+        "narrative parity: getParam reads Box initial pos.x from start of frame");
+  ed.stopPlay();
+  ed.restoreState(before);
 }
 
 }  // namespace editor

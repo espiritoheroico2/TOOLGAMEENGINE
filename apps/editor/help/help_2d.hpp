@@ -318,7 +318,10 @@ A mesh is the shape of a 3D object, made of points (vertices), lines (edges) and
 6. Press E, move the mouse and click. A new block grows out of the face.
 7. Press "Save scene": the scene is saved with the new shape.
 # Moving things
-G moves, R rotates, S scales: drag the colored handles. A selects all, Ctrl+I inverts. Drag on empty space to select with a box (Shift adds, Ctrl removes).
+G moves, R rotates, S scales: drag the colored handles. A selects all, Ctrl+I inverts. Drag on empty space to select with a box (Shift adds, Ctrl removes). Alt+A selects nothing.
+# Hiding parts
+- H hides the selected faces, Shift+H hides everything else and Alt+H shows all again.
+- Hidden parts are only out of sight: nothing is deleted or saved.
 # Tools
 - E extrude and I inset: select faces first.
 - Ctrl+B bevel: rounds the selected edges.
@@ -343,7 +346,10 @@ Uma malha é a forma de um objeto 3D, feita de pontos (vértices), linhas (arest
 6. Aperte E, mova o mouse e clique. Um bloco novo cresce da face.
 7. Aperte "Save scene": a cena é salva com a forma nova.
 # Mexer
-G move, R gira, S escala: arraste as alças coloridas. A seleciona tudo, Ctrl+I inverte. Arraste no vazio para selecionar com uma caixa (Shift soma, Ctrl tira).
+G move, R gira, S escala: arraste as alças coloridas. A seleciona tudo, Ctrl+I inverte. Arraste no vazio para selecionar com uma caixa (Shift soma, Ctrl tira). Alt+A tira toda a seleção.
+# Esconder partes
+- H esconde as faces selecionadas, Shift+H esconde todo o resto e Alt+H mostra tudo de novo.
+- O que está escondido só some da vista: nada é apagado nem salvo.
 # Ferramentas
 - E (extrude) e I (inset): selecione faces antes.
 - Ctrl+B (bevel): arredonda as arestas selecionadas.

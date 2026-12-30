@@ -722,17 +722,26 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
   return e;
 }
 
+// Percurso unico do que entra na cena salva (texto, undo e indice da selecao). Inclui as dormentes
+// (streaming por regiao): eachEntity as pularia. Antes, flushPool: o pool guarda o que o jogo ja apagou.
+template <class F> void eachSavedEntity(tool::Scene& sc, F&& fn) {
+  sc.flushPool();
+  sc.world().eachAlive([&](tool::Entity e) { if (!sc.world().has<WbTransient>(e)) fn(e); });   // cidade WB nunca e salva (R73)
+}
+
 // Todos os objetos -> array JSON; "parent" guarda a posicao do pai nesse array.
 inline tool::Json saveAllEntities(tool::Scene& sc) {
-  tool::World& w = sc.world(); std::unordered_map<uint32_t, int> idx; int i = 0;
-  w.eachEntity([&](tool::Entity e) { if (!w.has<WbTransient>(e)) idx[e.index] = i++; });   // cidade WB nunca e salva (R73)
+  tool::World& w = sc.world();
+  std::vector<tool::Entity> list;
+  eachSavedEntity(sc, [&](tool::Entity e) { list.push_back(e); });
+  std::unordered_map<uint32_t, int> idx;
+  for (size_t i = 0; i < list.size(); ++i) idx[list[i].index] = static_cast<int>(i);
   tool::Json arr = tool::Json::array();
-  w.eachEntity([&](tool::Entity e) {
-    if (w.has<WbTransient>(e)) return;
+  for (const tool::Entity e : list) {
     tool::Json j = saveEntity(sc, e);
     if (auto* p = w.get<Parent>(e)) { auto it = idx.find(p->e.index); if (w.alive(p->e) && it != idx.end()) j.set("parent", it->second); }
     arr.push(j);
-  });
+  }
   return arr;
 }
 

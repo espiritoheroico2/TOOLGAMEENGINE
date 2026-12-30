@@ -31,8 +31,8 @@ class TooltipControl {
 public:
     explicit TooltipControl(TooltipConfig config = {}) noexcept : config_{config} {}
 
-    // Ponteiro sobre o alvo. Um alvo novo reinicia o atraso e fixa a ancora no ponteiro. Continuar sobre o
-    // mesmo alvo nao muda nada.
+    // Ponteiro sobre o alvo. Um alvo novo reinicia o atraso e fixa a ancora no ponteiro. No mesmo
+    // alvo, andar mais que moveSlop antes de a dica aparecer reinicia a espera; depois disso nada muda.
     void Enter(std::uint64_t target, Vec2 pointer, float now) noexcept;
 
     // Ponteiro saiu do alvo, clicou ou pressionou tecla: esconde na hora.

@@ -39,7 +39,11 @@ enum class Icon : unsigned char {
   Save,        // disquete classico com moldura, aba metalica e etiqueta
   Select,      // ponteiro de seta limpo
   SelectAll,   // moldura com cantos marcados e centro destacado
+  SelectNone,  // moldura tracejada com centro vazio (desmarcar)
   Invert,      // circulo/quadrado dividido meio cheio, meio vazio
+  Hide,        // olho cortado por diagonal (ocultar)
+  Unhide,      // olho aberto com pupila (mostrar tudo)
+  Isolate,     // centro destacado dentro de moldura apagada (isolar)
   Rotate,      // arco circular com ponta de seta
   Scale,       // caixa base + seta diagonal para canto expandido
   Grid,        // grade 3x3 regular
@@ -243,9 +247,36 @@ inline void drawIcon(view::ShapeList& out, Icon kind, const sui::Box& box, view:
       strokeRect(out, P(-0.9f, -0.9f), P(0.9f, 0.9f), th, soft);
       out.rectFilled(P(-0.48f, -0.48f), P(0.48f, 0.48f), col, 1.5f);
       break;
+    case Icon::SelectNone:
+      strokeRect(out, P(-0.9f, -0.9f), P(0.9f, 0.9f), th, soft);
+      strokeRect(out, P(-0.45f, -0.45f), P(0.45f, 0.45f), th, soft);
+      break;
     case Icon::Invert:
       strokeRect(out, P(-0.85f, -0.85f), P(0.85f, 0.85f), th, col);
       out.rectFilled(P(-0.85f, -0.85f), P(0.f, 0.85f), col);
+      break;
+    case Icon::Hide:
+      out.line(P(-0.9f, 0.f), P(-0.35f, -0.48f), th * 1.1f, soft);
+      out.line(P(-0.35f, -0.48f), P(0.35f, -0.48f), th * 1.1f, soft);
+      out.line(P(0.35f, -0.48f), P(0.9f, 0.f), th * 1.1f, soft);
+      out.line(P(-0.9f, 0.f), P(-0.35f, 0.48f), th * 1.1f, soft);
+      out.line(P(-0.35f, 0.48f), P(0.35f, 0.48f), th * 1.1f, soft);
+      out.line(P(0.35f, 0.48f), P(0.9f, 0.f), th * 1.1f, soft);
+      out.circle(P(0.f, 0.f), s * 0.28f, soft, th);
+      out.line(P(-0.82f, 0.72f), P(0.82f, -0.72f), th * 1.25f, col);
+      break;
+    case Icon::Unhide:
+      out.line(P(-0.9f, 0.f), P(-0.35f, -0.48f), th * 1.1f, col);
+      out.line(P(-0.35f, -0.48f), P(0.35f, -0.48f), th * 1.1f, col);
+      out.line(P(0.35f, -0.48f), P(0.9f, 0.f), th * 1.1f, col);
+      out.line(P(-0.9f, 0.f), P(-0.35f, 0.48f), th * 1.1f, col);
+      out.line(P(-0.35f, 0.48f), P(0.35f, 0.48f), th * 1.1f, col);
+      out.line(P(0.35f, 0.48f), P(0.9f, 0.f), th * 1.1f, col);
+      out.circleFilled(P(0.f, 0.f), s * 0.28f, col);
+      break;
+    case Icon::Isolate:
+      strokeRect(out, P(-0.9f, -0.9f), P(0.9f, 0.9f), th, soft);
+      out.circleFilled(P(0.f, 0.f), s * 0.42f, col);
       break;
     case Icon::Rotate:
       out.circle(P(0, 0), s * 0.78f, col, th * 1.1f);

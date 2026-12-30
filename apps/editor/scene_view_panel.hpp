@@ -219,10 +219,30 @@ struct Requests {
 // Retangulo da imagem (sem a barra) em coordenadas da janela.
 inline sui::Box imageArea(sui::Box rect) { return {rect.x, rect.y + kToolbarH, rect.w, std::max(0.f, rect.h - kToolbarH)}; }
 
+// Posicao e quebra em 2 linhas da barra flutuante da Scene quando nao cabe em uma linha so.
+struct FloatingBarLayout {
+  bool twoLines = false;
+  float x0 = 0.f, y = 0.f, w = 0.f, h = 0.f;
+  float row2X = 0.f, row2Y = 0.f;   // onde a segunda metade comeca (na mesma linha ou na de baixo)
+};
+
+inline FloatingBarLayout ComputeFloatingBarLayout(float row1W, float row2W, const sui::Box& img,
+                                                  float offsetX, float offsetY) noexcept {
+  const float singleW = row1W + row2W + 4.f;
+  const bool two = 26.f + singleW > img.w - 8.f;   // 26 = alca de arraste
+  const float w = two ? std::max(26.f + row1W, 26.f + row2W) + 4.f : 26.f + singleW;
+  const float h = two ? 2.f * kFloatH : kFloatH;
+  const float x0 = std::clamp(img.x + kFloatMargin + offsetX, img.x + 4.f,
+                              std::max(img.x + 4.f, img.x + img.w - w - 4.f));
+  const float y = std::clamp(img.y + img.h - kFloatMargin - h + offsetY, img.y + 4.f,
+                             std::max(img.y + 4.f, img.y + img.h - h - 4.f));
+  return {two, x0, y, w, h, x0 + 26.f + (two ? 0.f : row1W), two ? (y + kFloatH) : y};
+}
+
 // Janela Scene: moldura SpriteUI com barra (Play/Pause/Step, grade, gizmos, modos, snap), imagem da cena 3D, gizmo de mover/girar/escalar, menu de contexto e edicao de canvas. Eventos entram numa fila e sao processados no draw.
 class ScenePanel {
 public:
-  ScenePanel(const sui::TextAtlasSet& text, sui::SpriteUiSdlRenderer& sdl) : painter_{text}, sdl_{sdl} {
+  ScenePanel(const sui::TextAtlasSet& text, sui::SpriteUiSdlRenderer& sdl) : text_{text}, painter_{text}, sdl_{sdl} {
     // Mesmas cores da moldura do Console (window_frame.hpp, janelas SpriteUI).
   }
   ScenePanel(const ScenePanel&) = delete;
@@ -464,6 +484,7 @@ private:
   sui::Box floatRect_{};   // fundo da barra flutuante (o clique nele nao vai para a cena)
   sui::Box floatDragHandle_{};
 
+  const sui::TextAtlasSet& text_;
   view::ShapePainter painter_;
   sui::SpriteUiSdlRenderer& sdl_;
   window_frame::Frame frame_;

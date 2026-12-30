@@ -7,6 +7,8 @@
 #include <numeric>
 #include <vector>
 
+#include "tool/core/handle.hpp"
+
 namespace tool::render {
 
 // Aplica NO LUGAR a permutacao `order` (novo[k] = antigo[order[k]]) ao vetor `v`, seguindo ciclos: so um elemento temporario
@@ -25,6 +27,22 @@ template <class T> void applyPermutationInPlace(std::vector<T>& v, std::vector<s
       j = k;
     }
   }
+}
+
+// Ordena `v` de forma estavel por `less` e aplica a mesma permutacao a `side` (mesmo tamanho). `order` e rascunho.
+template <class T, class U, class Less>
+void stableSortWithSide(std::vector<T>& v, std::vector<U>& side, std::vector<std::uint32_t>& order, Less less) {
+  order.resize(v.size());
+  std::iota(order.begin(), order.end(), std::uint32_t{0});
+  std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return less(v[a], v[b]); });
+  std::vector<std::uint32_t> sideOrder = order;   // applyPermutationInPlace consome a ordem
+  applyPermutationInPlace(v, order);
+  applyPermutationInPlace(side, sideOrder);
+}
+
+// Chave de ordenacao de malha: so geracao e indice do handle. Endereco (heap/ASLR) mudaria a ordem entre execucoes.
+inline std::uint64_t meshBatchKey(const tool::Handle& vertex) {
+  return (static_cast<std::uint64_t>(vertex.generation) << 32) | static_cast<std::uint64_t>(vertex.index);
 }
 
 struct InstanceGPU {

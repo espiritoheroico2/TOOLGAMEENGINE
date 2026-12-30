@@ -164,6 +164,8 @@ int main() {
   bool range = true;
   for (std::size_t i = 0; i < editor::palette::kCount; ++i) {
     const tc::Colors c = tc::From(editor::palette::kPresets[i]);
+    const float ratio = tc::Contrast(c.helpBubble, c.headerActive);
+    Check(ratio >= 3.0f, std::string("helpBubble contraste >= 3:1 sobre cabecalho em ") + editor::palette::kPresets[i].name);
     for (const Named& n : kTokens) {
       const Rgb& v = c.*(n.member);
       if (v.r < 0.f || v.r > 1.f || v.g < 0.f || v.g > 1.f || v.b < 0.f || v.b > 1.f || v.a < 0.f || v.a > 1.f) range = false;

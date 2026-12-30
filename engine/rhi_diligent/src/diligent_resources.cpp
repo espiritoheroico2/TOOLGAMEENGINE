@@ -41,34 +41,86 @@ BufferId DiligentDevice::createBuffer(const BufferDesc& d, const void* data) {
   return h;
 }
 
-TextureId DiligentDevice::createTexture(const TextureDesc& d, const void* data) {
-  if (d.width == 0 || d.height == 0) { debug().report("TOOL-E131", Severity::Error, "textura com dimensao 0"); return kNullHandle; }
+static dl::TextureDesc makeDlTextureDesc(const TextureDesc& d, dl::TEXTURE_FORMAT fmt, bool isDepth) {
   dl::TextureDesc td;
   td.Name = d.isCube ? "tool cubemap" : "tool texture";
   td.Type = d.isCube ? dl::RESOURCE_DIM_TEX_CUBE : dl::RESOURCE_DIM_TEX_2D;
   td.Width = d.width; td.Height = d.height; td.MipLevels = d.mips;
   if (d.isCube) td.ArraySize = 6;
-  td.Format = toDl(d.format);
-  const bool isDepth = d.format == Format::D32F || d.format == Format::D24S8;
-  if (td.Format == dl::TEX_FORMAT_UNKNOWN && !isDepth) {
-    debug().report("TOOL-W200", Severity::Warning, "formato de textura desconhecido; usando RGBA8_UNORM");
-    td.Format = dl::TEX_FORMAT_RGBA8_UNORM;
-  }
+  td.Format = fmt;
   td.BindFlags = isDepth ? dl::BIND_DEPTH_STENCIL : (d.renderTarget ? (dl::BIND_RENDER_TARGET | dl::BIND_SHADER_RESOURCE) : dl::BIND_SHADER_RESOURCE);
   if (d.storage && !isDepth) td.BindFlags |= dl::BIND_UNORDERED_ACCESS;
   td.Usage = dl::USAGE_DEFAULT;
   if (d.renderTarget || isDepth) { td.ClearValue.Format = td.Format; if (isDepth) { td.ClearValue.DepthStencil.Depth = 1.f; } }
+  return td;
+}
+
+static bool sameTextureDesc(const TextureDesc& a, const TextureDesc& b) {
+  return a.width == b.width && a.height == b.height && a.mips == b.mips &&
+         a.format == b.format && a.renderTarget == b.renderTarget &&
+         a.storage == b.storage && a.isCube == b.isCube;
+}
+
+bool DiligentDevice::precreateTexture(const TextureDesc& d) {
+  if (!device || (kind != Backend::Vulkan && kind != Backend::D3D12)) return false;
+  if (d.width == 0 || d.height == 0) return false;
+  const bool isDepth = d.format == Format::D32F || d.format == Format::D24S8;
+  const dl::TEXTURE_FORMAT fmt = toDl(d.format);
+  if (fmt == dl::TEX_FORMAT_UNKNOWN) return false;
+  const dl::TextureDesc td = makeDlTextureDesc(d, fmt, isDepth);
+  dl::RefCntAutoPtr<dl::ITexture> t;
+  // Cria fora da trava para nao bloquear a thread principal.
+  device->CreateTexture(td, nullptr, &t);
+  if (!t) return false;
+  {
+    std::lock_guard<std::mutex> g(warmMu_);
+    warmTexs_.push_back({d, std::move(t)});
+    warmTexCount_.store(warmTexs_.size(), std::memory_order_release);
+  }
+  return true;
+}
+
+void DiligentDevice::dropPrecreatedTextures() {
+  if (warmTexCount_.load(std::memory_order_acquire) == 0) return;
+  std::lock_guard<std::mutex> g(warmMu_);
+  warmTexs_.clear();
+  warmTexCount_.store(0, std::memory_order_release);
+}
+
+TextureId DiligentDevice::createTexture(const TextureDesc& d, const void* data) {
+  if (d.width == 0 || d.height == 0) { debug().report("TOOL-E131", Severity::Error, "textura com dimensao 0"); return kNullHandle; }
+  const bool isDepth = d.format == Format::D32F || d.format == Format::D24S8;
+  dl::TEXTURE_FORMAT fmt = toDl(d.format);
+  if (fmt == dl::TEX_FORMAT_UNKNOWN && !isDepth) {
+    debug().report("TOOL-W200", Severity::Warning, "formato de textura desconhecido; usando RGBA8_UNORM");
+    fmt = dl::TEX_FORMAT_RGBA8_UNORM;
+  }
+  const dl::TextureDesc td = makeDlTextureDesc(d, fmt, isDepth);
   const u32 bcBytes = bcBlockBytes(d.format);
   const bool isBc = bcBytes > 0u;
   dl::RefCntAutoPtr<dl::ITexture> t;
-  if (data && isBc) {
-    dl::TextureSubResData sub;
-    sub.pData = data;
-    sub.Stride = static_cast<dl::Uint64>((d.width + 3u) / 4u) * bcBytes;
-    dl::TextureData initData{&sub, 1};
-    device->CreateTexture(td, &initData, &t);
-  } else {
-    device->CreateTexture(td, nullptr, &t);
+  // Caminho rapido: evita mutex na maioria das chamadas quando nao ha texturas pre-criadas.
+  if (!data && warmTexCount_.load(std::memory_order_acquire) > 0) {
+    std::lock_guard<std::mutex> g(warmMu_);
+    for (auto it = warmTexs_.begin(); it != warmTexs_.end(); ++it) {
+      if (sameTextureDesc(it->desc, d)) {
+        t = std::move(it->tex);
+        warmTexs_.erase(it);
+        warmTexCount_.store(warmTexs_.size(), std::memory_order_release);
+        break;
+      }
+    }
+  }
+  if (!t) {
+    if (data && isBc) {
+      dl::TextureSubResData sub;
+      sub.pData = data;
+      sub.Stride = static_cast<dl::Uint64>((d.width + 3u) / 4u) * bcBytes;
+      dl::TextureData initData{&sub, 1};
+      device->CreateTexture(td, &initData, &t);
+    } else {
+      device->CreateTexture(td, nullptr, &t);
+    }
   }
   if (!t) { debug().report("TOOL-E151", Severity::Error, "falha ao criar textura na GPU"); return kNullHandle; }
   if (data && !isDepth && !isBc && d.format == Format::RGBA8) {

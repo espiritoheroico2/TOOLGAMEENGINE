@@ -1,7 +1,9 @@
 // Testes do overlay do Mesh Editor (mesh_editor_panel.hpp, plano 43 escopo 3 fatia 2): arestas unicas dos triangulos,
 // distancia ao segmento e escolha do elemento mais proximo do clique. Sem janela: so as funcoes puras do painel.
 #include "test_summary.hpp"
+#include "mesh_edit_visibility.hpp"
 #include "mesh_editor_panel.hpp"
+#include "mesh_poly_select.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -73,6 +75,67 @@ int main() {
     Check(mp::pickId(v, {60.f, 118.f}) == 0, "face que passa atras da camera continua clicavel");
     v.faces.verts = {{-1.f, -1.f, -1.f}, {1.f, -1.f, -1.f}, {0.f, 1.f, -1.f}};
     Check(mp::pickId(v, {60.f, 70.f}) == -1, "face inteira atras da camera nao e escolhida");
+  }
+
+  // Processo 106: triangleAt pula triangulo oculto e acerta a face de tras; mesh_vis pure.
+  {
+    mp::Values v;
+    v.mode = 2;
+    v.faces.x0 = 10.f; v.faces.y0 = 20.f; v.faces.width = 100.f; v.faces.height = 100.f;
+    const auto quad = [&](float half, float w) {
+      const auto base = static_cast<std::uint32_t>(v.faces.verts.size());
+      for (const auto& [x, y] : {std::pair{-half, -half}, {half, -half}, {half, half}, {-half, half}}) v.faces.verts.push_back({x * w, y * w, w});
+      for (std::uint32_t k : {0u, 1u, 2u, 0u, 2u, 3u}) v.faces.idx.push_back(base + k);
+    };
+    quad(0.8f, 9.f);   // triangulos 0 e 1: tras
+    quad(0.8f, 3.f);   // triangulos 2 e 3: frente
+    v.faces.hidden = {0, 0, 1, 1};   // face da frente oculta
+    const int hit = editor::mesh_face_pick::triangleAt(v.faces, 60.f, 70.f);
+    Check(hit == 0 || hit == 1, "triangleAt pula triangulo oculto da frente e acerta a face de tras");
+
+    const tool::Mesh cube = tool::Mesh::cube(0.5f);
+    auto poly = editor::mesh_poly::fromMesh(cube);
+    std::vector<int> triFace;
+    poly = editor::mesh_poly::fromMesh(cube, &triFace);
+    const auto owner = editor::mesh_poly::weldedOwners(poly, cube);
+    const auto topo = editor::mesh_poly::makeTopology(poly, cube.idx, owner, triFace);
+
+    std::vector<std::uint8_t> vsel(cube.pos.size(), 0);
+    vsel[0] = 1;   // um vertice de canto: toca 3 faces do cubo
+    const auto triMask = editor::mesh_vis::trisFromSelection(0, vsel, cube.idx, topo.edges, topo.triFace, topo.owner);
+    editor::mesh_vis::State vis;
+    editor::mesh_vis::hide(vis, triMask);
+    Check(editor::mesh_vis::hiddenCount(vis, topo.triFace) == 3, "hide por vertice esconde as 3 faces inteiras do canto");
+    Check(editor::mesh_vis::vertexShown(0, cube.idx, vis.hiddenTri, topo.owner) == false, "vertice com todas as faces ocultas some");
+    // Vertice oposto ao canto 0 pertence a faces ainda visiveis; vertice compartilhado entre face oculta e visivel continua.
+    std::uint32_t sharedV = 0;
+    for (std::size_t t = 0; t < vis.hiddenTri.size(); ++t) {
+      if (!vis.hiddenTri[t]) {
+        for (int k = 0; k < 3; ++k) {
+          const auto vi = cube.idx[t * 3 + k];
+          for (std::size_t ht = 0; ht < vis.hiddenTri.size(); ++ht) {
+            if (!vis.hiddenTri[ht]) continue;
+            for (int hk = 0; hk < 3; ++hk)
+              if (topo.owner[cube.idx[ht * 3 + hk]] == topo.owner[vi]) sharedV = vi;
+          }
+        }
+      }
+    }
+    Check(editor::mesh_vis::vertexShown(sharedV, cube.idx, vis.hiddenTri, topo.owner), "vertice compartilhado com face visivel continua");
+
+    std::vector<std::uint8_t> esel(topo.edges.size(), 0);
+    esel[0] = 1;
+    editor::mesh_vis::State edgeVis;
+    editor::mesh_vis::hide(edgeVis, editor::mesh_vis::trisFromSelection(1, esel, cube.idx, topo.edges, topo.triFace, topo.owner));
+    Check(editor::mesh_vis::hiddenCount(edgeVis, topo.triFace) == 2, "hide por aresta esconde so as 2 faces que a usam");
+
+    editor::mesh_vis::isolate(vis, triMask);
+    Check(editor::mesh_vis::hiddenCount(vis, topo.triFace) == 3, "isolate esconde as outras 3 faces");
+
+    tool::Mesh shown;
+    editor::mesh_vis::buildShown(cube, vis.hiddenTri, shown);
+    Check(shown.idx.size() == cube.idx.size() / 2 && shown.revision != cube.revision, "buildShown filtra idx e gera revision propria");
+    Check(cube.idx.size() == 36, "buildShown nao altera a malha fonte");
   }
 
   // Escolha do elemento: vertices (ponto) e arestas (segmento), com o limite de kPickRadius.

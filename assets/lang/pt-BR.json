@@ -160,6 +160,10 @@
     "Replace the global effect": "Substituir o efeito global",
     "Mode": "Modo",
     "Exposure (EV)": "Exposição (EV)",
+    "Accessibility": "Acessibilidade",
+    "Effects": "Efeitos",
+    "Max voices": "Máximo de vozes",
+    "Bloom": "Bloom",
     "Contrast": "Contraste",
     "Saturation": "Saturação",
     "Tint color": "Cor do tom",
@@ -2642,6 +2646,10 @@
     "Particle rate scale": "Escala de taxa de partículas",
     "Narrative Manager": "Gerenciador de Narrativa",
     "Narrative graph": "Grafo de narrativa",
-    "Persist globals": "Persistir globais"
+    "Persist globals": "Persistir globais",
+    "Select None": "Desmarcar",
+    "Hide Selected": "Ocultar seleção",
+    "Unhide All": "Mostrar tudo",
+    "Isolate": "Isolar"
   }
 }

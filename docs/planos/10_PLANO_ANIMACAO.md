@@ -47,7 +47,7 @@ A1 a A5 são a etapa H6 do plano 14 (ordem 9 da fila). A0 não depende de nada.
 
 | Ordem | Etapa | Situação | Tam. | Libera |
 |---:|---|---|---|---|
-| 1 | A0. Pivô do recorte no Play | Feito em 24/12, pela opção "Usar pivô do quadro" do objeto ([plano 21](21_EXECUCAO.md)) | P | Sprite sem tremor |
+| 1 | A0. Pivô do recorte no Play | Feito em 24/12, pela opção "Usar pivô do quadro" do objeto (plano 21 (em `C:\Notused`)) | P | Sprite sem tremor |
 | 2 | A1. Ler esqueleto e pesos do glTF | Não feito | M | A2 |
 | 3 | A2. Ler animações e usar quaternion | Não feito | M | A3 |
 | 4 | A3. Clipe mexe osso | Não feito | M | A4 |

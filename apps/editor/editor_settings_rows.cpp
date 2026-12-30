@@ -251,7 +251,6 @@ void addLightRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Slide(kLitSunR, channel("Light color", "R"), g->color[0], 0.f, 1.f));
     rows.push_back(Slide(kLitSunG, channel("Light color", "G"), g->color[1], 0.f, 1.f));
     rows.push_back(Slide(kLitSunB, channel("Light color", "B"), g->color[2], 0.f, 1.f));
-    rows.push_back(Slide(kLitSunA, channel("Light color", "A"), g->color[3], 0.f, 1.f));
     rows.push_back(Slide(kLitSunIntensity, T("Intensity"), g->intensity, 0.f, 20.f));
     rows.push_back(Slide(kLitSunAzimuth, T("Direction (azimuth)"), g->azimuth, 0.f, 360.f, false, F("%.0f deg", g->azimuth)));
     rows.push_back(Slide(kLitSunElevation, T("Height (elevation)"), g->elevation, -10.f, 90.f, false, F("%.0f deg", g->elevation)));
@@ -634,7 +633,7 @@ void addTagsRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
     const std::string name(ed.scene.tags().name(i));
     const bool builtin = editor::isBuiltinTag(name);
     std::size_t users = 0;
-    ed.scene.world().eachEntity([&](tool::Entity e) { if (ed.scene.world().tagMask(e).test(i)) ++users; });
+    ed.scene.world().eachAlive([&](tool::Entity e) { if (ed.scene.world().tagMask(e).test(i)) ++users; });
     Row line = Note(name + (builtin ? "  [built-in]" : ""));
     line.note = std::to_string(users) + (users == 1 ? " object" : " objects");
     rows.push_back(line);

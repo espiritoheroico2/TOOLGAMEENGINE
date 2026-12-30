@@ -123,7 +123,7 @@ inline bool rename(tool::World& w, std::uint32_t id, const std::string& raw, std
 inline bool remove(tool::World& w, std::uint32_t id, std::string& err) {
   if (!find(w, id)) { refuse(err, id == 0 ? "Default cannot be deleted" : "no such layer"); return false; }
   std::vector<tool::Entity> in;
-  w.eachRead<SceneLayerComp>([&](tool::Entity e, const SceneLayerComp& c) { if (c.id == id) in.push_back(e); });
+  w.eachAlive([&](tool::Entity e) { if (layerOf(w, e) == id) in.push_back(e); });   // inclui os dormentes
   for (const tool::Entity e : in) w.remove<SceneLayerComp>(e);
   SceneLayers& t = *w.get<SceneLayers>(holder(w));
   std::erase_if(t.items, [&](const SceneLayer& l) { return l.id == id; });
@@ -198,7 +198,10 @@ inline void load(tool::World& w, tool::Entity e, const tool::Json& j) {
 // Depois de carregar: objeto numa camada que nao existe volta para Default, com aviso.
 inline void sanitize(tool::World& w) {
   std::vector<tool::Entity> lost;
-  w.eachRead<SceneLayerComp>([&](tool::Entity e, const SceneLayerComp& c) { if (!find(w, c.id)) lost.push_back(e); });
+  w.eachAlive([&](tool::Entity e) {
+    const SceneLayerComp* c = std::as_const(w).get<SceneLayerComp>(e);
+    if (c && !find(w, c->id)) lost.push_back(e);
+  });
   for (const tool::Entity e : lost) w.remove<SceneLayerComp>(e);
   if (!lost.empty()) tool::debug().report("TOOL-W172", tool::Severity::Warning, "Scene layers: " + std::to_string(lost.size()) + " object(s) pointed to a layer that does not exist and went to Default");
 }

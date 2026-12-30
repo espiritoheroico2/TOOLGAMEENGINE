@@ -83,6 +83,9 @@ void checkStepPhysics2DEpoch() {
   const tool::u64 eSleep = w.epochOf<Transform>();
   for (int i = 0; i < 10; ++i) stepPhysics2D(w, p2, 1.f / 60.f);
   check(w.epochOf<Transform>() == eSleep, "2D: sleeping body does not increment Transform epoch");
+  w.get<Transform>(dyn)->pos[0] = 50.f;   // so o Transform: o corpo continua dormindo
+  stepPhysics2D(w, p2, 1.f / 60.f);
+  check(w.get<Transform>(dyn)->pos[0] == 50.f, "2D: physics leaves the Transform of a settled sleeping body alone");
 }
 
 }  // namespace

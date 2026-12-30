@@ -6,6 +6,9 @@
 #include <cstdio>
 #include <optional>
 
+namespace SW = ToolEngine::SpriteUi::Widgets;
+namespace wf = editor::window_frame;
+
 namespace {
 
 int gFailures = 0;
@@ -25,9 +28,16 @@ ToolEngine::SpriteUi::Vec2 Center(ToolEngine::SpriteUi::Rect r) {
 
 }  // namespace
 
+// O "?" desenhado, o clicavel e o titulo usam o mesmo recuo.
+void testHelpMetrics(const wf::Frame& f) {
+  Check(!f.dragging(), "clique no ? nao arrasta");
+  Check(f.metrics().helpLeftInset == 18.f && !f.metrics().paintHelpBubble && f.metrics().helpButtonSize == 22.f,
+        "editor usa inset 18, tamanho 22 e nao pinta disco duplicado na biblioteca");
+  Check(SW::WindowFramePartAt(f.rect(), f.metrics(), false, Center(f.helpRect())) == SW::WindowFramePart::Help,
+        "WindowFramePartAt no centro do disco (inset 18) devolve Help");
+}
+
 int main() {
-  namespace wf = editor::window_frame;
-  namespace SW = ToolEngine::SpriteUi::Widgets;
   using SU_Vec2 = ToolEngine::SpriteUi::Vec2;
 
   // 1. Primeira posicao: centralizada na horizontal, na parte de baixo, inteira dentro da janela.
@@ -143,7 +153,7 @@ int main() {
           "? cabe na altura do cabecalho");
     Check(f.titleTextX() >= help.position.x + help.size.x, "titulo comeca depois do ?");
     Check(f.pointerDown(Center(help)) == wf::Event::Help, "clique no ? pede a Help");
-    Check(!f.dragging(), "clique no ? nao arrasta");
+    testHelpMetrics(f);
   }
 
   // 9. Minimizar: o botao da moldura recolhe a janela ao cabecalho; de novo volta a altura cheia.

@@ -1,8 +1,8 @@
 // Corpos de scene_logic.hpp (codigo da cena e Narrative no Play).
 #include "scene_logic.hpp"
+#include "narrative_codegen.hpp"
 #include "script.hpp"
 
-#include <cstring>
 #include <unordered_map>
 
 namespace editor {
@@ -10,6 +10,71 @@ namespace editor {
 namespace {
 // Fila de eventos emitidos pelo bloco "emit" do Narrative (separada de uiEvents para nao re-disparar tickNarrative).
 std::unordered_map<const Editor*, std::vector<std::string>> gNarrEmitted;
+
+tool::Entity resolveNarrativeTarget(Editor& ed, const std::string& target) {
+  return ed.findByName(target);
+}
+
+bool applyNarrativeTransformOrParam(Editor& ed, const std::string& name, const std::string& arg) {
+  const bool isVec = (name == "setPos" || name == "setRot" || name == "setScale");
+  if (name != "select" && !isVec && name != "getParam") return false;
+  auto& w = ed.scene.world();
+  const size_t bar = arg.find('|');
+  const std::string targetName = arg.substr(0, bar);
+  const tool::Entity t = resolveNarrativeTarget(ed, targetName);
+  if (name == "select") {
+    if (w.alive(t)) ed.selected = t;
+    else tool::logWarn("[narrative] select: object '" + targetName + "' not found");
+    return true;
+  }
+  if (bar == std::string::npos) {
+    tool::logWarn("[narrative] " + name + ": invalid argument '" + arg + "' (missing '|')");
+    return true;
+  }
+  if (!w.alive(t)) {
+    tool::logWarn("[narrative] " + name + ": object '" + targetName + "' not found");
+    return true;
+  }
+  const std::string rest = arg.substr(bar + 1);
+  if (isVec) {
+    float v[3] = {};
+    if (!narrative_code::detail::parseNarrativeVec3(rest, v)) {
+      tool::logWarn("[narrative] " + name + ": invalid vector '" + rest + "' (expected x,y,z, with a dot for decimals)");
+      return true;
+    }
+    if (auto* tr = w.get<Transform>(t)) {
+      float* dst = (name == "setPos") ? tr->pos : (name == "setRot") ? tr->rot : tr->scale;
+      dst[0] = v[0]; dst[1] = v[1]; dst[2] = v[2];
+    } else {
+      tool::logWarn("[narrative] " + name + ": object '" + targetName + "' has no Transform");
+    }
+    return true;
+  }
+  const size_t bar2 = rest.find('|');
+  if (bar2 == std::string::npos) {
+    tool::logWarn("[narrative] getParam: invalid argument '" + arg + "' (expected Object|param|var)");
+    return true;
+  }
+  const std::string param = rest.substr(0, bar2), varName = rest.substr(bar2 + 1);
+  if (varName.empty()) {
+    tool::logWarn("[narrative] getParam: empty variable name in '" + arg + "'");
+    return true;
+  }
+  float val = 0.f;
+  if (param == "active") val = w.has<Inactive>(t) ? 0.f : 1.f;
+  else if (const auto* tr = std::as_const(w).get<Transform>(t)) {
+    if (param == "pos.x") val = tr->pos[0]; else if (param == "pos.y") val = tr->pos[1]; else if (param == "pos.z") val = tr->pos[2];
+    else if (param == "rot.x") val = tr->rot[0]; else if (param == "rot.y") val = tr->rot[1]; else if (param == "rot.z") val = tr->rot[2];
+    else if (param == "scale.x") val = tr->scale[0]; else if (param == "scale.y") val = tr->scale[1]; else if (param == "scale.z") val = tr->scale[2];
+    else { tool::logWarn("[narrative] getParam: unknown param '" + param + "'"); return true; }
+  } else {
+    tool::logWarn("[narrative] getParam: object '" + targetName + "' has no Transform");
+    return true;
+  }
+  ed.vars[varName] = val;
+  if (ed.narrRun && ed.narrRun->rt) ed.narrRun->rt->setVar(varName, static_cast<double>(val));
+  return true;
+}
 } // namespace
 
 // Garante grafo + codigo da cena (cria se faltar). Retorna true se algo foi criado.
@@ -60,7 +125,16 @@ void Editor::startNarrative() {
   if (g.empty()) return;
   tool::Json graph;
   if (narrative.path() == g.string()) graph = narrative.graph();   // o que esta na tela (inclusive sem salvar)
-  else { std::string text; if (!readTextFile(g, text)) return; auto j = tool::Json::parse(text); if (!j) return; graph = *j; }
+  else {
+    std::string text;
+    const bool read = readTextFile(g, text);
+    const auto j = read ? tool::Json::parse(text) : std::nullopt;
+    if (!j) {
+      tool::debug().report("TOOL-W209", tool::Severity::Warning, (read ? "Narrative: invalid graph file: " : "Narrative: could not read the graph file: ") + sceneInfo.narrative);
+      return;
+    }
+    graph = *j;
+  }
   auto run = std::make_unique<NarrRun>(); std::string err;
   if (!tool::narr::Compiler().compile(graph, run->prog, err)) { statusLine = "Narrative: " + err; tool::logError(statusLine); return; }
   run->rt = std::make_unique<tool::narr::Runtime>(run->prog);
@@ -120,31 +194,38 @@ void Editor::narrativeAction(const std::string& name, const std::string& arg) {
   auto& w = scene.world();
   if (name == "log") tool::logInfo("[narrative] " + arg);
   else if (name == "spawn") spawnCopy(arg);
-  else if (name == "destroy") { const tool::Entity t = findByName(arg); if (w.alive(t)) destroy(t); }
+  else if (name == "destroy") { const tool::Entity t = resolveNarrativeTarget(*this, arg); if (w.alive(t)) destroy(t); }
   else if (name == "send") { const size_t bar = arg.find('|'); sendEvent(arg.substr(0, bar), bar == std::string::npos ? std::string() : arg.substr(bar + 1)); }
-  else if (name == "setActive") { const size_t bar = arg.find('|'); const std::string v = bar == std::string::npos ? "" : arg.substr(bar + 1); setActiveByName(arg.substr(0, bar), v == "1" || v == "true"); }
-  else if (name == "playSprite") {   // "Heroi|correndo"
+  else if (name == "setActive") {
+    const size_t bar = arg.find('|'); const std::string v = bar == std::string::npos ? "" : arg.substr(bar + 1);
+    const tool::Entity t = resolveNarrativeTarget(*this, arg.substr(0, bar));
+    const bool on = (v == "1" || v == "true");
+    if (w.alive(t)) { if (on && w.has<Inactive>(t)) w.remove<Inactive>(t); else if (!on && !w.has<Inactive>(t)) w.add<Inactive>(t, Inactive{}); }
+  } else if (name == "playSprite") {   // "Heroi|correndo" ou "#0|correndo"
     const size_t bar = arg.find('|');
-    const tool::Entity t = findByName(arg.substr(0, bar));
+    const tool::Entity t = resolveNarrativeTarget(*this, arg.substr(0, bar));
     if (w.alive(t)) playSprite(t, bar == std::string::npos ? std::string() : arg.substr(bar + 1), false);
     else tool::logWarn("[narrative] playSprite: object '" + arg.substr(0, bar) + "' not found (use Object|animation)");
   }
-  else if (name == "ui_show" || name == "ui_hide") { const tool::Entity t = findByName(arg); if (auto* u = w.alive(t) ? w.get<CanvasComp>(t) : nullptr) u->visible = name == "ui_show"; }
-  else if (name == "particles_on" || name == "particles_off") { const tool::Entity t = findByName(arg); if (auto* p = w.alive(t) ? w.get<ParticleFxComp>(t) : nullptr) p->playing = name == "particles_on"; }
+  else if (name == "ui_show" || name == "ui_hide") { const tool::Entity t = resolveNarrativeTarget(*this, arg); if (auto* u = w.alive(t) ? w.get<CanvasComp>(t) : nullptr) u->visible = name == "ui_show"; }
+  else if (name == "particles_on" || name == "particles_off") { const tool::Entity t = resolveNarrativeTarget(*this, arg); if (auto* p = w.alive(t) ? w.get<ParticleFxComp>(t) : nullptr) p->playing = name == "particles_on"; }
   else if (name == "move") {
     const size_t bar = arg.find('|');
-    const tool::Entity t = findByName(arg.substr(0, bar));
-    if (auto* tr = w.alive(t) ? w.get<Transform>(t) : nullptr; tr && bar != std::string::npos) {
-      float dx = 0.f, dy = 0.f, dz = 0.f;
-      if (std::sscanf(arg.substr(bar + 1).c_str(), "%f,%f,%f", &dx, &dy, &dz) == 3) { tr->pos[0] += dx; tr->pos[1] += dy; tr->pos[2] += dz; }
-    }
+    const tool::Entity t = resolveNarrativeTarget(*this, arg.substr(0, bar));
+    float d[3] = {};
+    auto* tr = w.alive(t) ? w.get<Transform>(t) : nullptr;
+    if (!tr) tool::logWarn("[narrative] move: object '" + arg.substr(0, bar) + "' not found or without Transform");
+    else if (bar == std::string::npos || !narrative_code::detail::parseNarrativeVec3(arg.substr(bar + 1), d))
+      tool::logWarn("[narrative] move: invalid argument '" + arg + "' (expected Object|x,y,z, with a dot for decimals)");
+    else for (int i = 0; i < 3; ++i) tr->pos[i] += d[i];
+  } else if (applyNarrativeTransformOrParam(*this, name, arg)) {
   } else if (name == "ui") {
     const size_t bar = arg.find('|');
-    const tool::Entity t = findByName(arg.substr(0, bar));
+    const tool::Entity t = resolveNarrativeTarget(*this, arg.substr(0, bar));
     if (auto* u = w.alive(t) ? w.get<CanvasComp>(t) : nullptr) u->visible = true;
     tool::logInfo("[narrative:ui] " + arg);
   } else if (name == "particle") {
-    const tool::Entity t = findByName(arg);
+    const tool::Entity t = resolveNarrativeTarget(*this, arg);
     if (auto* p = w.alive(t) ? w.get<ParticleFxComp>(t) : nullptr) p->playing = true;
     tool::logInfo("[narrative:particle] " + arg);
   } else if (name == "audio" || name == "material" || name == "camera" || name == "dialogue" || name == "quest" || name == "damage") {

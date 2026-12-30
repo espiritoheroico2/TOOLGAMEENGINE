@@ -4,6 +4,7 @@
 #include "components.hpp"
 #include "physics_links.hpp"
 #include "play_snapshot.hpp"
+#include "project.hpp"
 #include "tool/core/parallel.hpp"
 #include "tool/ecs/world.hpp"
 #include "tool/physics/newtoon.hpp"
@@ -91,7 +92,47 @@ struct Physics2DRuntime {
   std::vector<tool::Entity> ents;
   std::unordered_map<uint32_t, uint32_t> indexOf;   // entity.index -> indice do corpo
   BodyShift shift;                                  // aqui d[2] e o giro em radianos
+  std::vector<char> settled;                        // corpo dormindo cuja pose final ja foi para o Transform
   bool built = false;
+};
+
+struct ConfigCanvasSnapshot {
+  float renderScale = 1.f;
+  bool shadows = true;
+  float masterVolume = 1.f;
+  int maxVoices = 256;
+  float uiScale = 1.25f;
+  float contrast = 1.f;
+  bool bloom = false;
+  float exposure = 0.f;
+  bool postEnabled = false;
+};
+
+struct ConfigCanvasState {
+  // Campos que o Canvas mexeu neste Play e o ultimo valor que ele deixou em cada um.
+  struct FieldMask {
+    bool renderScale = false;
+    bool shadows = false;
+    bool masterVolume = false;
+    bool maxVoices = false;
+    bool uiScale = false;
+    bool contrast = false;
+    bool bloom = false;
+    bool exposure = false;
+    bool postEnabled = false;
+  };
+  struct PlayTrack {
+    FieldMask dirty{};
+    ConfigCanvasSnapshot lastCanvas{};
+  };
+
+  PlayTrack track{};
+  int activeTab = 0;   // 0=Graphics, 1=Audio, 2=Accessibility, 3=Effects
+  bool hasSnapshot = false;
+  ConfigCanvasSnapshot saved{};
+  bool hasPrePlay = false;
+  ConfigCanvasSnapshot prePlayProj{};
+  bool profileSaved = false;
 };
 
 struct PlayRuntime {
@@ -125,6 +166,9 @@ struct PlayRuntime {
   std::size_t snapshotObjects = 0;                 // quantos objetos ha em `snapshot`
   bool hasSnapshot = false;
   bool built = false;
+  ConfigCanvasState configCanvas;                  // retrato pre-Play e estado da UI do Configuration Canvas (morre no Stop)
+
+  std::string snapshotJson() const { return !snapshot.empty() ? snapshot : serializePlaySnapshotJson(binSnapshot); }
 
   void clear() { *this = PlayRuntime{}; }
 

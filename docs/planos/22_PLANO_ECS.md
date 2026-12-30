@@ -126,12 +126,12 @@ Dividir entre núcleos não ganhou em nenhum tamanho com trabalho pequeno por ob
 | Varredura total acima de 4.096 mudanças; escala; colisões | [Plano 04](04_PLANO_ECS_FISICA_E_ESCALA.md), etapas 2 e 3 |
 | Script por nome, cópia sem corpo físico (BUG-019 a 027, 042) | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) e plano 04 |
 | Sistema com complemento por entidade | Plano 04, seção 8 |
-| Dividir `editor_state.hpp` | [Processo 017](../processos/017_EDITOR_STATE.md) |
+| Dividir `editor_state.hpp` | [Processo 017](../finalizados/017_EDITOR_STATE.md) |
 | Mundo das partículas | Processo 021 |
 
 ## 5. Depende de
 
-O lote 3 do [plano 21](21_EXECUCAO.md) fechar antes: as camadas mexem em `components.hpp`, `project.hpp` e na mesma lista de cópia.
+O lote 3 do plano 21 (em `C:\Notused`) fechar antes: as camadas mexem em `components.hpp`, `project.hpp` e na mesma lista de cópia.
 
 ## 6. Etapas
 

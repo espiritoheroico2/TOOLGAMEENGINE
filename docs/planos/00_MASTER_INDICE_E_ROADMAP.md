@@ -16,7 +16,7 @@ Render estável em várias APIs, editor utilizável e escala comprovada. O que n
 | [04 — ECS e física](04_PLANO_ECS_FISICA_E_ESCALA.md) | Escala, colisões e junções | Na fila |
 | [05 — Ferramentas](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) | Mesh Editor, prefabs, exportação | Na fila |
 | [08 — GI](08_PLANO_GI_LIGHTPRISM_V2.md) | Iluminação global | GI antigo da CPU removido em 23/12, falta ver na tela; resto na fila |
-| [09 — Sprite](09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) | Pintura e vista do Sprite Editor | Recortes e animações passaram para o 21; a barra, as abas e o contraste foram refeitos em 25/12 pelo [Painter](../painter/001_SPRITE_EDITOR.md), falta ver na tela |
+| [09 — Sprite](09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) | Pintura e vista do Sprite Editor | Recortes e animações passaram para o 21; a barra, as abas e o contraste foram refeitos em 25/12 pelo [Painter](../finalizados/painter/001_SPRITE_EDITOR.md), falta ver na tela |
 | [10 — Animação](10_PLANO_ANIMACAO.md) | Linha do tempo, esqueleto e API de script | Pivô do sprite e leitura do glTF (14, H6) liberados; o resto parado pela lei 5 |
 | [11 — MCP](11_PLANO_MCP_FERRAMENTAS.md) | Comandos para agentes externos | 39 dos 131 comandos do catálogo; resto na fila |
 | [13 — Física na GPU](13_PLANO_NEWTOON_GPU.md) | Experimento, desligado por padrão | Depois do 14 |

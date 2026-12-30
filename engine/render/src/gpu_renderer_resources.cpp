@@ -33,7 +33,7 @@ bool GpuRenderer::setPersistentScene(const std::vector<PersistentItem>& items) {
   clearPersistentScene();
   if (!persistentSupported() || items.empty()) return false;
   if (pipes_.white.isNull()) pipes_.white = makeWhite();
-  struct Key { const Mesh* mesh; u64 tex; u32 idx; };
+  struct Key { const Mesh* mesh; u64 meshKey, tex; u32 idx; };
   std::vector<Key> keys;
   keys.reserve(items.size());
   for (size_t i = 0; i < items.size(); ++i) {
@@ -41,11 +41,11 @@ bool GpuRenderer::setPersistentScene(const std::vector<PersistentItem>& items) {
     if (!it.mesh || it.mesh->idx.empty()) continue;
     GpuMesh& g = upload(*it.mesh);
     if (g.index.isNull()) continue;
-    keys.push_back({it.mesh, textureKey(makeDraw(&g, it.world, it.mat)), static_cast<u32>(i)});
+    keys.push_back({it.mesh, meshSortKey(&g), textureKey(makeDraw(&g, it.world, it.mat)), static_cast<u32>(i)});
   }
   if (keys.empty()) return false;
   // Agrupa por (malha, textura) como o planejador de lotes; ordem estavel preserva a ordem da cena dentro do lote.
-  std::stable_sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) { return a.mesh != b.mesh ? std::less<const Mesh*>()(a.mesh, b.mesh) : a.tex < b.tex; });
+  std::stable_sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) { return a.meshKey != b.meshKey ? a.meshKey < b.meshKey : a.tex < b.tex; });
   const size_t n = keys.size();
   std::vector<InstanceGPU> inst(n);
   std::vector<f32> motion(n * 4);
@@ -466,7 +466,7 @@ void GpuRenderer::planEmission() {
   emiCpu_.clear(); emiBatches_.clear();
   if (!emission_.ready()) return;
   planQueuedBatches(renderQueues_.emissive, emissionItemsScratch_, emissionPlan_, [&](u32 index) {
-    return BatchItem{reinterpret_cast<u64>(draws_[index].mesh), 0};
+    return BatchItem{meshSortKey(draws_[index].mesh), 0};
   }, 4096);
   for (const u32 item : emissionPlan_.order) {
     const Draw& d = draws_[renderQueues_.emissive[item]];
@@ -481,12 +481,39 @@ void GpuRenderer::planEmission() {
   }
 }
 
+static std::array<rhi::TextureDesc, LightPrism::kMaxCsmCascades + 1> shadowTargetDescs(u32 res) {
+  std::array<rhi::TextureDesc, LightPrism::kMaxCsmCascades + 1> descs{};
+  for (u32 k = 0; k < LightPrism::kMaxCsmCascades; ++k)
+    descs[k] = {res, res, 1, rhi::Format::R32F, true};
+  descs[LightPrism::kMaxCsmCascades] = {res, res, 1, rhi::Format::D32F, true};
+  return descs;
+}
+
+void GpuRenderer::prewarmShadowTargets(u32 res) {
+  if (!dev_ || res == shW_) return;
+  if (shWarmFut_.valid()) {
+    if (shWarmRes_ == res) return;
+    shWarmFut_.wait();
+    dev_->dropPrecreatedTextures();
+    shWarmRes_ = 0;
+  }
+  shWarmRes_ = res;
+  rhi::IDevice* dev = dev_;
+  shWarmFut_ = std::async(std::launch::async, [dev, descs = shadowTargetDescs(res)]() {
+    for (const rhi::TextureDesc& td : descs) dev->precreateTexture(td);
+  });
+}
+
 void GpuRenderer::ensureShadowTargets(u32 res) {
   if (shW_ == res && !shColor_[0].isNull()) return;
+  if (shWarmFut_.valid()) { shWarmFut_.wait(); shWarmRes_ = 0; }
   for (auto& t : shColor_) if (!t.isNull()) dev_->destroy(t);
   if (!shDepth_.isNull()) dev_->destroy(shDepth_);
-  for (u32 k = 0; k < LightPrism::kMaxCsmCascades; ++k) shColor_[k] = dev_->createTexture({res, res, 1, rhi::Format::R32F, true}, nullptr);
-  shDepth_ = dev_->createTexture({res, res, 1, rhi::Format::D32F, true}, nullptr);
+  const auto descs = shadowTargetDescs(res);
+  for (u32 k = 0; k < LightPrism::kMaxCsmCascades; ++k) shColor_[k] = dev_->createTexture(descs[k], nullptr);
+  shDepth_ = dev_->createTexture(descs[LightPrism::kMaxCsmCascades], nullptr);
+  // Descarta sobras caso o pedido tenha mudado ou nao tenha sido consumido.
+  dev_->dropPrecreatedTextures();
   shW_ = res; shRes_ = static_cast<int>(res); shadowValid_ = false;
   csmCache_.Invalidate(); csmKeyValid_ = false;
 }

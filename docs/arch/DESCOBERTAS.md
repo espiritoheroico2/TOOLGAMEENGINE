@@ -11,10 +11,10 @@ Documento **vivo** mantido pelo agente **Architech (`arch`)** para registrar ime
 
 | Processo | Foco | Status (2026-12-30) | Ganho Alvo |
 |---|---|---|---|
-| [`100_ARCH_SPRITEUI_ZERO_TRABALHO_EM_DOBRO_E_RETENCAO_UBER.md`](../processos/100_ARCH_SPRITEUI_ZERO_TRABALHO_EM_DOBRO_E_RETENCAO_UBER.md) | Extração seletiva `FramePacket` (`SpriteUI`) + retenção por painel no `UiGpuBackend` (Uber-SDF) | **Em build / validação** | `-40%` a `-55%` escritas CPU na UI + redução de `Zone::Ui` (rumo a `<= 1 ms`) |
-| [`101_ARCH_RENDERGRAPH_ALIASING_RTS_TRANSIENTES.md`](../processos/101_ARCH_RENDERGRAPH_ALIASING_RTS_TRANSIENTES.md) | Aliasing de Render Targets transientes via `RenderGraph::Plan::first/last` | **Concluído** | `-30%` a `-50%` de VRAM em RTs transientes de efeitos (Scene + Game) |
-| [`102_ARCH_PLAY_STOP_SNAPSHOT_BINARIO_E_EMSYNC_FATIADO.md`](../processos/102_ARCH_PLAY_STOP_SNAPSHOT_BINARIO_E_EMSYNC_FATIADO.md) | Snapshot binário no Play/Stop + fatiamento de `Editor::emSyncScene()` (`644L → <= 80L`) | **Em build / validação** | `5×` a `20×` menos latência no Play/Stop (Doherty `< 400 ms`) + fim da maior violação Lei 34 |
-| [`103_ARCH_PCH_ESTAVEL_CI_EDITOR_E_FRONTEIRA_RUNTIME.md`](../processos/103_ARCH_PCH_ESTAVEL_CI_EDITOR_E_FRONTEIRA_RUNTIME.md) | PCH estável no Editor + CI cobrindo `tool_editor` + guarda `isSleeping` em `stepPhysics2D()` | **Concluído** | `-40%` a `-70%` build incremental, CI protegendo `tool_editor` e `0` `epochOf<Transform>()` espúrios em 2D |
+| [`100_ARCH_SPRITEUI_ZERO_TRABALHO_EM_DOBRO_E_RETENCAO_UBER.md`](../finalizados/100_ARCH_SPRITEUI_ZERO_TRABALHO_EM_DOBRO_E_RETENCAO_UBER.md) | Extração seletiva `FramePacket` (`SpriteUI`) + retenção por painel no `UiGpuBackend` (Uber-SDF) | **CONCLUÍDO (207/207 ctest, `Editor.UiRetainedUber` 0.03s)** | `-40%` a `-55%` escritas CPU na UI + redução de `Zone::Ui` (rumo a `<= 1 ms`) |
+| [`101_ARCH_RENDERGRAPH_ALIASING_RTS_TRANSIENTES.md`](../finalizados/101_ARCH_RENDERGRAPH_ALIASING_RTS_TRANSIENTES.md) | Aliasing de Render Targets transientes via `RenderGraph::Plan::first/last` | **Concluído** | `-30%` a `-50%` de VRAM em RTs transientes de efeitos (Scene + Game) |
+| [`102_ARCH_PLAY_STOP_SNAPSHOT_BINARIO_E_EMSYNC_FATIADO.md`](../finalizados/102_ARCH_PLAY_STOP_SNAPSHOT_BINARIO_E_EMSYNC_FATIADO.md) | Snapshot binário no Play/Stop + fatiamento de `Editor::emSyncScene()` (`644L → <= 80L`) | **CONCLUÍDO (207/207 ctest, `Editor.PlaySnapshot` 0.55s)** | `5×` a `20×` menos latência no Play/Stop (Doherty `< 400 ms`) + fim da maior violação Lei 34 |
+| [`103_ARCH_PCH_ESTAVEL_CI_EDITOR_E_FRONTEIRA_RUNTIME.md`](../finalizados/103_ARCH_PCH_ESTAVEL_CI_EDITOR_E_FRONTEIRA_RUNTIME.md) | PCH estável no Editor + CI cobrindo `tool_editor` + guarda `isSleeping` em `stepPhysics2D()` | **Concluído** | `-40%` a `-70%` build incremental, CI protegendo `tool_editor` e `0` `epochOf<Transform>()` espúrios em 2D |
 
 ---
 

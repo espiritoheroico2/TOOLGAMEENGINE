@@ -26,6 +26,7 @@
 #include "sprite_document.hpp"    // clipes de animacao, pontos nomeados e JSON do asset do sprite (Q-213)
 #include "sprite_slicing.hpp" // recortes, pivo, colisor 2D, validacao e JSON do Sprite Editor (plano 53)
 #include "mesh_edit.hpp"      // operacoes 1.0 de malha, modificadores, UV, materiais e diagnostico (plano 53)
+#include "mesh_edit_visibility.hpp"
 #include "mesh_poly_select.hpp"
 #include "mesh_poly.hpp"      // PolyMesh (n-gons), undo em anel e operadores de modelagem (Q-223/Q-224)
 #include "mesh_studio_rig.hpp"  // luz de estudio fixa do Mesh Editor (Q-217)
@@ -237,6 +238,7 @@ struct Editor {
   // Selecao da malha (fatia 2): uma lista de flags por modo, indexada pelo id do elemento; dona = objeto selecionado.
   tool::Entity meshSelOwner{};
   std::vector<std::uint8_t> meshSel[3];
+  mesh_vis::State meshVis;
   // Historico do Mesh Editor por objeto (chave = indice da entidade): cada operacao grava um OBJ em Meshes/edit/ e
   // o historico guarda os caminhos. Desfazer/refazer apenas mudam `at` e o modelo do MeshRenderer.
   struct MeshHistory { std::vector<std::string> files; std::size_t at = 0; };

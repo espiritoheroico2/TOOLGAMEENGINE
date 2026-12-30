@@ -11,7 +11,7 @@ Um Mesh Editor em que todo botão faz o que diz. Exportar sem travar o editor, c
 
 Sim:
 
-- O usuário pediu "recursos bem estabelecidos e fluxo de trabalho decente" ([processo 001](../processos/001_MESH_EDITOR.md), seção 1) e um decal (lote de 18/12, versão antiga, §7).
+- O usuário pediu "recursos bem estabelecidos e fluxo de trabalho decente" ([processo 001](../finalizados/001_MESH_EDITOR.md), seção 1) e um decal (lote de 18/12, versão antiga, §7).
 - Há ações sem efeito no código (seção 3).
 - O CHANGELOG diz que a exportação trava a interface.
 - O jogo exportado compila os scripts na máquina do jogador.

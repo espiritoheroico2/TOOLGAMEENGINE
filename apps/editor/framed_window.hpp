@@ -36,7 +36,7 @@ inline float frameHeightFor(float contentH) { return contentH + kHeaderH + kBody
 
 class Chrome {
  public:
-  Chrome(const sui::TextAtlasSet& text, sui::SpriteUiSdlRenderer& sdl) : painter_{text}, sdl_{sdl} {
+  Chrome(const sui::TextAtlasSet& text, sui::SpriteUiSdlRenderer& sdl) : text_{text}, painter_{text}, sdl_{sdl} {
   }
   Chrome(const Chrome&) = delete;
   Chrome& operator=(const Chrome&) = delete;
@@ -146,7 +146,8 @@ class Chrome {
     const view::Pixel hc{help.position.x + help.size.x * 0.5f, help.position.y + help.size.y * 0.5f};
     const editor::palette::Rgb hb = editor::window_help_icon::BubbleRgb(help);
     out.circleFilled(hc, help.size.x * 0.5f, view::rgbaF(hb.r, hb.g, hb.b, 1.f));
-    out.textMiddle(hc, "?", editor::ui_style::uiFont(kFont), titleText_, true);
+    const SU::Vec2 qo = editor::window_help_icon::GlyphOrigin(help, *text_.line("?", editor::ui_style::uiFont(kFont)));
+    out.text({qo.x, qo.y}, "?", editor::ui_style::uiFont(kFont), titleText_);
     const float tx = frame_.titleTextX();
     const float ty = head.position.y + (head.size.y - editor::ui_style::uiFont(kTitleFont)) * 0.5f;
     out.text({tx, ty}, title, editor::ui_style::uiFont(kTitleFont), titleText_);
@@ -167,6 +168,7 @@ class Chrome {
   std::optional<SU::Rect> dock_;
   bool visible_ = false;
   bool closeRequested_ = false, helpRequested_ = false;
+  const sui::TextAtlasSet& text_;
   view::ShapePainter painter_;
   sui::SpriteUiSdlRenderer& sdl_;
   SR::RenderExtractor extractor_;

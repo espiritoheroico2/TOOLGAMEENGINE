@@ -30,8 +30,9 @@ inline std::string uniqueEntityName(const tool::World& w, std::string_view desir
   constexpr std::size_t kMaxLen = sizeof(Name::text) - 1;
   auto taken = [&](std::string_view candidate) {
     bool found = false;
-    w.eachRead<Name>([&](tool::Entity, const Name& n) {
-      if (!found && candidate == n.text) found = true;
+    w.eachAlive([&](tool::Entity e) {   // inclui os dormentes: eles tambem estao na cena
+      const Name* n = found ? nullptr : w.get<Name>(e);
+      if (n && candidate == n->text) found = true;
     });
     return found;
   };

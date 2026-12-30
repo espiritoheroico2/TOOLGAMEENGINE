@@ -132,7 +132,8 @@ public:
   dl::RefCntAutoPtr<dl::IFence> fence_;
   dl::Uint64 fenceNext_ = 1;
 
-  static constexpr dl::Uint64 kMaxFramesInFlight = 2;
+  static constexpr dl::Uint64 kMaxFramesInFlight = 3;
+  dl::Uint64 maxFramesInFlight_ = 2;   // default 2; override via TOOL_FRAMES_IN_FLIGHT in [2, 3]
   dl::RefCntAutoPtr<dl::IFence> frameFence_;
   dl::Uint64 frameFenceValue_ = 0;
 
@@ -157,6 +158,9 @@ public:
   std::vector<dl::RefCntAutoPtr<dl::IShader>> warm_;
   std::unordered_map<u64, dl::RefCntAutoPtr<dl::IShader>> warmShaderMap_;
   std::vector<dl::RefCntAutoPtr<dl::IPipelineState>> warmPsos_;
+  struct WarmTex { TextureDesc desc; dl::RefCntAutoPtr<dl::ITexture> tex; };
+  std::vector<WarmTex> warmTexs_;
+  std::atomic<size_t> warmTexCount_{0};
   std::string adapter;
   std::vector<std::string> tlasInstNames_;
   dl::RefCntAutoPtr<dl::IBuffer> tlasInstBuf_, tlasScratchBuf_, blasScratchBuf_;
@@ -176,6 +180,8 @@ public:
   // Recursos (diligent_resources.cpp)
   BufferId createBuffer(const BufferDesc& d, const void* data) override;
   TextureId createTexture(const TextureDesc& d, const void* data) override;
+  bool precreateTexture(const TextureDesc& d) override;
+  void dropPrecreatedTextures() override;
   SamplerId createSampler(const SamplerDesc& d) override;
   TextureId createTextureMips(const TextureDesc& d, const void* const* subData) override;
   void updateTexture(TextureId t, const void* rgba, u32 w, u32 h) override;

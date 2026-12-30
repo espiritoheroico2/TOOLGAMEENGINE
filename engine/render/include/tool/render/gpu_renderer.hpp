@@ -201,9 +201,14 @@ public:
       fsr4Idx_[vi] = (fsr4Idx_[vi] + 1) % phases;
       render::fsrJitterPixels(fsr4Idx_[vi], phases, fsr4JitPx_[0], fsr4JitPx_[1]);
       render::jitterPixelsToNdc(fsr4JitPx_[0], fsr4JitPx_[1], w_, h_, cam_.jitterX, cam_.jitterY);
-      const auto now = std::chrono::steady_clock::now();   // tempo desde o ultimo quadro DESTA vista (limitado: pausa/depurador nao pode virar passo gigante)
-      fsr4Dt_ = fsr4T_[vi].time_since_epoch().count() == 0 ? 16.6f : std::clamp(std::chrono::duration<f32, std::milli>(now - fsr4T_[vi]).count(), 0.1f, 100.f);
-      fsr4T_[vi] = now;
+      const f32 fixedDt = effectiveFixedDt();
+      if (fixedDt >= 0.f) {
+        fsr4Dt_ = std::clamp(fixedDt * 1000.f, 0.1f, 100.f);
+      } else {
+        const auto now = std::chrono::steady_clock::now();   // tempo desde o ultimo quadro DESTA vista (limitado: pausa/depurador nao pode virar passo gigante)
+        fsr4Dt_ = fsr4T_[vi].time_since_epoch().count() == 0 ? 16.6f : std::clamp(std::chrono::duration<f32, std::milli>(now - fsr4T_[vi]).count(), 0.1f, 100.f);
+        fsr4T_[vi] = now;
+      }
     }
     // Chave dos draws da CPU so com consumidor de velocidade (rtTemporalWanted vem do quadro anterior: setLighting roda depois de begin).
     mvKeyOn_ = (mvWanted_ || fsr4Use_ || rtTemporalWanted()) && mvReady_ && !cam.ortho;
@@ -475,6 +480,9 @@ public:
   void setMotionView(int vi) { mvView_ = std::clamp(vi, 0, kMvViews - 1); }
   // Esquece o quadro anterior de todas as vistas (troca de cena, corte de camera conhecido): o proximo quadro sai com velocidade zero.
   void resetMotionHistory() { for (auto& h : mvHist_) h.reset(); resetMotionObjects(); }
+  // Relogio fixo (s >= 0) em FSR 4, vetores de movimento e luz volumetrica; < 0 usa relogio real (ou TOOL_FIXED_DT/TOOL_DETERMINISTIC).
+  void setFixedDeltaSeconds(f32 dtSeconds) { fixedDtSec_ = dtSeconds; }
+  f32 fixedDeltaSeconds() const { return fixedDtSec_; }
   // Chave estavel do objeto para os draw()/drawMirror() seguintes (0 = sem rastreio). So conta com consumidor de velocidade; o editor
   // chama antes de cada entidade da lista da CPU. Pecas do mesmo objeto recebem a ordem de desenho como sufixo.
   void setMotionKey(u64 key) { mvKey_ = key; mvKeyOrd_ = 0; }
@@ -531,6 +539,7 @@ public:
     if (geomCache_.forget(*dev_, m)) emAccelValid_ = false;
   }
 
+  void prewarmShadowTargets(u32 res);   // cria os mapas de sombra em paralelo (abertura)
 private:
   void recordDraw(rhi::ICommandList& commands, render::RenderPassId pass, u32 indexCount, u32 instances, u32 firstInstance = 0) {
     commands.drawIndexed(indexCount, instances, firstInstance);
@@ -541,6 +550,12 @@ private:
   using Draw = GpuDraw;
   using Target = GpuTarget;
   using Imports = GpuImports;
+  // Chave deterministica de lote por malha (evita endereco de heap/ASLR na ordenacao de draws).
+  static u64 meshSortKey(const GpuMesh* m) {
+    if (!m) return 0ull;
+    return render::meshBatchKey(m->vertex);
+  }
+  f32 effectiveFixedDt() const;
   // Chave de lote de textura: nearest (1 bit) + albedo (31 bits) + normal map (31 bits) + dupla face (1 bit).
   // Instancias com chaves diferentes nunca entram no mesmo lote (textura/sampler/pipeline mudam por lote).
   static u64 textureKey(const Draw& d) {
@@ -926,6 +941,7 @@ private:
   int fsr4Idx_[2] = {-1, -1};                      // fase de jitter por vista (Scene e Game tem cameras independentes)
   f32 fsr4JitPx_[2] = {0.f, 0.f};                  // jitter deste quadro em pixels (o que o FFX recebe)
   f32 fsr4Dt_ = 16.6f; std::chrono::steady_clock::time_point fsr4T_[2]{};
+  f32 fixedDtSec_ = -1.f;                          // < 0 = relogio real; >= 0 = passo fixo deterministico (s)
   int fsr4LastView_ = -1; u32 fsr4LastOutW_ = 0, fsr4LastOutH_ = 0;
   rhi::TextureId fsr4Depth_, fsr4Raw_, fsr4Final_;  // profundidade R32F (res. de render), saida do FFX RGBA16F e a copia no formato de cor (res. de saida)
   // Q-006: alvos de pos-processo por tamanho (Scene e Game renderizam em tamanhos diferentes no mesmo quadro). Os membros
@@ -993,6 +1009,8 @@ private:
   rhi::TextureId makeWhite() { const u8 px[4] = {255, 255, 255, 255}; return dev_->createTexture({1, 1, 1, rhi::Format::RGBA8, false}, px); }
   Draw makeDraw(const GpuMesh* g, const Mat4& world, const Material& mat);
   rhi::TextureId shColor_[LightPrism::kMaxCsmCascades], shDepth_; u32 shW_ = 0; int shRes_ = 0;
+  std::future<void> shWarmFut_;
+  u32 shWarmRes_ = 0;
   u32 shadowCount_ = 0;
   bool shadowOn_ = false, open_ = false, shadowSkip_ = false, shadowValid_ = false;
   Mat4 cascadeVp_[LightPrism::kMaxCsmCascades];

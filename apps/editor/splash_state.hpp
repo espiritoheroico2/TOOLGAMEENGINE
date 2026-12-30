@@ -8,8 +8,10 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <future>
 #include <string>
 #include <vector>
 
@@ -88,17 +90,41 @@ namespace SR = ToolEngine::SpriteUi::Rendering;
 struct Overlay {
   bool initTried = false;
   bool hasLogo = false;
+  bool preloadStarted = false;
   std::uint64_t frameId = 0;
   SR::RenderExtractor extractor;
+  std::future<tool::Texture> preload;
+
+  static tool::Texture loadLogoTexture() {
+    tool::Texture tex;
+    std::string err;
+    // Roda em thread de preload; o Logger e seguro entre threads, entao o aviso sai daqui mesmo.
+    if (!loadImageFile("assets/branding/malus_logo_dark.png", tex, &err) &&
+        !loadImageFile("docs/imagens/malus logotipo inverted fundo preto.png", tex, &err)) {
+      tool::logWarn("logo do splash nao carregou: " + err);
+    }
+    return tex;
+  }
+
+  // Decodifica o PNG do logo em paralelo durante o boot para nao bloquear o 2o quadro (BUG-387).
+  void startPreload() {
+    if (initTried || preloadStarted) return;
+    preloadStarted = true;
+    preload = std::async(std::launch::async, &loadLogoTexture);
+  }
 
   void ensureLogo(SDL_Renderer* renderer, sui::SpriteUiSdlRenderer& sdl) {
     if (initTried) return;
-    initTried = true;
     tool::Texture tex;
-    std::string err;
-    if (!loadImageFile("assets/branding/malus_logo_dark.png", tex, &err)) {
-      if (!loadImageFile("docs/imagens/malus logotipo inverted fundo preto.png", tex, &err)) return;
+    if (preloadStarted) {
+      if (!preload.valid()) { initTried = true; return; }
+      // Nao bloqueia o 1o/2o quadro: sobe o logo assim que a decodificacao em paralelo terminar.
+      if (preload.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+      tex = preload.get();
+    } else {
+      tex = loadLogoTexture();
     }
+    initTried = true;
     if (tex.w > 0 && tex.h > 0 && !tex.rgba.empty()) {
       hasLogo = sdl.uploadSplash(renderer, static_cast<int>(tex.w), static_cast<int>(tex.h), tex.rgba.data());
     }

@@ -1,5 +1,6 @@
 // Autoteste do editor (selftest.hpp), parte: ray tracing preguicoso, reflexos, iluminacao e particulas com luz.
 #include "selftest_context.hpp"
+#include "selftest_rhi.hpp"
 #include "console_commands.hpp"
 #include "fluid_mechanics.hpp"
 #include <cmath>
@@ -23,10 +24,10 @@ void selfTestRt(SelfTestContext& t) {
     for (auto bk : {tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan}) {
       const char* tag = bk == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
       tool::rhi::DeviceInfo di; di.backend = bk; di.width = 64; di.height = 64;
-      auto dev = tool::rhi::createDiligentDevice(di);
+      auto dev = editor::createSelftestGpuDevice(di);
       if (!dev || !dev->supportsRayTracing()) { std::printf("  skip: lazy RT (%s sem suporte a ray tracing)\n", tag); continue; }
       tool::GpuRenderer gr; gr.setLazyRt(true);
-      const bool okInit = gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", 64, 64);
+      const bool okInit = gr.init(*dev, editor::createSelftestLightPrismDevice(*dev), "assets/shaders", 64, 64);
       check(okInit && !gr.rtPipelinesBuilt() && !gr.rtReflectionsReady() && !gr.rtLightPrismReady(), (std::string("lazy RT (") + tag + "): init com RT desligado nao cria pipelines de RT").c_str());
       gr.ensureRtPipelines(true);
       check(gr.rtPipelinesBuilt() && gr.rtReflectionsReady(), (std::string("lazy RT (") + tag + "): ensureRtPipelines cria os pipelines de RT").c_str());
@@ -36,13 +37,13 @@ void selfTestRt(SelfTestContext& t) {
     for (auto bk : {tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan}) {
       const char* tag = bk == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
       tool::rhi::DeviceInfo di; di.backend = bk; di.width = 64; di.height = 64;
-      auto dev = tool::rhi::createDiligentDevice(di);
+      auto dev = editor::createSelftestGpuDevice(di);
       if (!dev || !dev->supportsRayTracing()) {
         std::printf("  skip: GPU RT reflections (%s sem suporte a ray tracing)\n", tag);
         continue;
       }
       tool::GpuRenderer gr;
-      const bool okInit = gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", 64, 64);
+      const bool okInit = gr.init(*dev, editor::createSelftestLightPrismDevice(*dev), "assets/shaders", 64, 64);
       check(okInit && gr.rtReflectionsReady(), (std::string("GPU RT reflections (") + tag + "): rt_refl.hlsl + rt_refl_comp.hlsl compilam e criam pipeline").c_str());
       if (okInit && gr.rtReflectionsReady()) {
         // Sombra de luz de particula (ponto com castShadow): com posicao e alcance parados, o cache das faces segura a sombra

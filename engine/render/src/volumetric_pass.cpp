@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 #include "tool/render/lighting.hpp"
 
@@ -17,7 +18,57 @@ struct VolGPU {
 };
 static_assert(sizeof(VolGPU) == 800, "layout do cbuffer VolCB");
 
+thread_local double gVolFixedDt = -1.0;
+
+double readEnvFixedDtSeconds() {
+  if (const char* v = std::getenv("TOOL_FIXED_DT"); v && *v) {
+    char* end = nullptr;
+    const double s = std::strtod(v, &end);
+    if (end != v && std::isfinite(s) && s >= 0.0) return s;
+  }
+  if (const char* d = std::getenv("TOOL_DETERMINISTIC"); d && d[0] == '1' && d[1] == '\0') return 1.0 / 60.0;
+  return -1.0;
+}
+
+// Caminho quente: o ambiente e lido uma vez por processo.
+double envFixedDtSeconds() {
+  static const double dt = readEnvFixedDtSeconds();
+  return dt;
+}
+
 }  // namespace
+
+namespace detail {
+
+double stepVolumetricClock(std::chrono::steady_clock::time_point& last) {
+  const double fixedDt = gVolFixedDt >= 0.0 ? gVolFixedDt : envFixedDtSeconds();
+  if (fixedDt >= 0.0) {
+    // Modo deterministico: 1o quadro mantem fase 0 e os seguintes avancam passo fixo.
+    const double dt = last.time_since_epoch().count() != 0 ? std::clamp(fixedDt, 0.0, 0.25) : 0.0;
+    last = std::chrono::steady_clock::time_point{std::chrono::steady_clock::duration{1}};
+    return dt;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  // Limita dt para evitar salto se a luz volumetrica ficou desligada por muito tempo.
+  const double dt = last.time_since_epoch().count() != 0
+      ? std::clamp(std::chrono::duration<double>(now - last).count(), 0.0, 0.25)
+      : 0.0;
+  last = now;
+  return dt;
+}
+
+double volumetricFixedDtOverride(double dtSeconds) {
+  const double prev = gVolFixedDt;
+  gVolFixedDt = dtSeconds;
+  return prev;
+}
+
+double resolveFixedDtSeconds(double explicitDt) {
+  if (explicitDt >= 0.0) return explicitDt;
+  return envFixedDtSeconds();
+}
+
+}  // namespace detail
 
 void VolumetricPass::init(rhi::IDevice& dev, const std::string& hlsl, rhi::ShaderId fullscreenVs, rhi::Format colorFormat,
                           const MakeShader& makeShader) {
@@ -60,14 +111,9 @@ bool VolumetricPass::update(rhi::IDevice& dev, const Frame& f) {
   const Mat4& proj = f.proj;
   const Vec3 right{view.m[0][0], view.m[1][0], view.m[2][0]}, up{view.m[0][1], view.m[1][1], view.m[2][1]};
   const Vec3 fwd{-view.m[0][2], -view.m[1][2], -view.m[2][2]};   // a linha 2 da vista aponta para tras
-  const auto now = std::chrono::steady_clock::now();
-  if (last_.time_since_epoch().count() != 0) {
-    // Limita dt para evitar salto se a luz volumetrica ficou desligada por muito tempo.
-    const double dt = std::clamp(std::chrono::duration<double>(now - last_).count(), 0.0, 0.25);
-    phase_ += dt * static_cast<double>(fr.volDustSpeed);
-    motesPhase_ += dt * static_cast<double>(fr.volMotesSpeed);
-  }
-  last_ = now;
+  const double dt = detail::stepVolumetricClock(last_);
+  phase_ += dt * static_cast<double>(fr.volDustSpeed);
+  motesPhase_ += dt * static_cast<double>(fr.volMotesSpeed);
   set(g.cam, f.eye, static_cast<f32>(phase_));
   set(g.right, right * (1.f / proj.m[0][0]), static_cast<f32>(f.width));
   set(g.up, up * (1.f / proj.m[1][1]), static_cast<f32>(f.height));

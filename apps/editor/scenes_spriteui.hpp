@@ -908,8 +908,7 @@ class View {
     const auto circle = editor::window_help_icon::BuildCircleItems(panelHandle_, help, editor::window_help_icon::Bubble(help), -1.9f, paint);
     out.insert(out.end(), circle.begin(), circle.end());
     const Shaped q = shape("?", Theme::kLabelSize);
-    text(panelHandle_, q, {help.position.x + (help.size.x - q.layout.size.x) * 0.5f,
-                           help.position.y + (help.size.y - q.layout.lineHeight) * 0.5f}, colors_.text, 0.95f);
+    text(panelHandle_, q, editor::window_help_icon::GlyphOrigin(help, q.layout), colors_.text, 0.95f);
 
     // Titulo em negrito (duas passadas de 0,7 px, como o Profiler). Comeca depois do "?".
     const Shaped title = shape(T("Scenes"), Theme::kTitleSize);

@@ -149,9 +149,11 @@ void meshKeepSel(Editor& ed, tool::Entity e, Fn&& change) {
     const auto& t = meshTopology(ed, *after);
     if (mesh_poly::sameTopology(old, t.poly)) { mesh_poly::applySel(t, sel, ed.meshSel); return; }
     meshSelNone(ed, t);
+    ed.meshVis.clear();   // topologia mudou: indices antigos da mascara nao valem mais
     return;
   }
   for (auto& s : ed.meshSel) s.clear();
+  ed.meshVis.clear();
 }
 
 // Mostra `p` no lugar da malha em arquivo (sem OBJ, sem recarregar): o arquivo so e gravado em meshPolyFlush.
@@ -205,6 +207,7 @@ inline bool meshPolyFlush(Editor& ed) {
     const tool::Mesh* shown = mr ? ed.meshOf(*mr) : nullptr;
     if (shown) meshSelNone(ed, meshTopology(ed, *shown));
     else for (auto& s : ed.meshSel) s.clear();
+    ed.meshVis.clear();
   }
   return true;
 }

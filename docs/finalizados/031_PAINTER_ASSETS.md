@@ -1,6 +1,6 @@
 # Processo 031 — Painter: janela Assets
 
-> Aberto em 25/12/2026. Réu: o [parecer da seção 8 do plano 002](../painter/002_ASSETS.md). Pedido do João: "Manda o painter analisar a janela assets em seguida".
+> Aberto em 25/12/2026. Réu: o [parecer da seção 8 do plano 002](painter/002_ASSETS.md). Pedido do João: "Manda o painter analisar a janela assets em seguida".
 
 ## 1. O que se julga
 

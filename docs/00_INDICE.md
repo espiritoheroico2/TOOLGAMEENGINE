@@ -1,6 +1,6 @@
 # Índice da documentação
 
-Atualizado em 2026-12-29. O que já foi feito está no [`CHANGELOG`](referencia/CHANGELOG.md), no [`BOOK.md`](../BOOK.md) e no [`Engine_Book.docx`](livro/Engine_Book.docx). Documentos concluídos ou sem uso ficam fora do projeto, em `C:\Notused\docs\`.
+Atualizado em 2026-12-30. O que já foi feito está no [`CHANGELOG`](referencia/CHANGELOG.md), no [`BOOK.md`](../BOOK.md) e no [`Engine_Book.docx`](livro/Engine_Book.docx). Processos e planos concluídos ficam em [`finalizados/`](finalizados/README.md), com os pareceres do Flow e do Painter em subpastas. O que não tem mais uso fica fora do projeto, em `C:\Notused\`.
 
 ## Regras
 
@@ -26,18 +26,22 @@ Atualizado em 2026-12-29. O que já foi feito está no [`CHANGELOG`](referencia/
 | [`planos/09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md`](planos/09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) | Sprite e Sprite Editor |
 | [`planos/10_PLANO_ANIMACAO.md`](planos/10_PLANO_ANIMACAO.md) | Animação |
 | [`planos/11_PLANO_MCP_FERRAMENTAS.md`](planos/11_PLANO_MCP_FERRAMENTAS.md) | Ponte MCP e ferramentas |
-| [`planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md`](planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) | Melhoria de arquitetura em etapas |
 | [`planos/13_PLANO_NEWTOON_GPU.md`](planos/13_PLANO_NEWTOON_GPU.md) | Newtoon na GPU |
 | [`finalizados/15_PLANO_PASSES_DO_RENDERIZADOR.md`](finalizados/15_PLANO_PASSES_DO_RENDERIZADOR.md) | Arquivado: integrado; o que falta está no plano 03 |
 | [`planos/MODELO_DE_PLANO.md`](planos/MODELO_DE_PLANO.md) | Modelo que todo plano segue |
 | [`planos/16_ESTUDO_SDF.md`](planos/16_ESTUDO_SDF.md) | Estudo de SDF, espera decisões |
 | [`planos/17_PLANO_CABELOS.md`](planos/17_PLANO_CABELOS.md) | Estudo de cabelos, espera decisões |
 | [`planos/18_ESTUDO_DEFORMACAO_DE_MALHA.md`](planos/18_ESTUDO_DEFORMACAO_DE_MALHA.md) | Estudo de deformação de malha, espera decisões |
-| [`planos/19_PLANO_DIVISAO_E_LEIS.md`](planos/19_PLANO_DIVISAO_E_LEIS.md) | Divisão dos arquivos gigantes |
 | [`planos/20_IDEIAS_PROJECAO_E_SOMBRAS.md`](planos/20_IDEIAS_PROJECAO_E_SOMBRAS.md) | Ideias anotadas: Efx Area e sombra por SDF |
-| [`planos/21_PLANO_JOGOS_2D_CANVAS_E_CAMADAS.md`](planos/21_PLANO_JOGOS_2D_CANVAS_E_CAMADAS.md) | Jogos 2D, Canvas e camadas; passo a passo na [execução](planos/21_EXECUCAO.md) |
+| [`planos/21_PLANO_JOGOS_2D_CANVAS_E_CAMADAS.md`](planos/21_PLANO_JOGOS_2D_CANVAS_E_CAMADAS.md) | Jogos 2D, Canvas e camadas; passo a passo na execução (em `C:\Notused`) |
 | [`planos/22_PLANO_ECS.md`](planos/22_PLANO_ECS.md) | ECS: mapa das ligações e correções |
 | [`planos/23_PLANO_MOBILE_E_TOUCH.md`](planos/23_PLANO_MOBILE_E_TOUCH.md) | Celular: toque, controle nos scripts e exportação para Android (lista) |
+| [`planos/24_PLANO_PARTICULAS_IMAGEM_SHADER_MESH.md`](planos/24_PLANO_PARTICULAS_IMAGEM_SHADER_MESH.md) | Partículas com imagem, shader e malha; espera decisões |
+| [`planos/25_PLANO_UI_INPUT_BOTAO_E_JOYSTICK.md`](planos/25_PLANO_UI_INPUT_BOTAO_E_JOYSTICK.md) | Botão e joystick virtual; espera decisões |
+| [`planos/27_PLANO_TESTE_PESO_RECURSOS_GRAFICOS.md`](planos/27_PLANO_TESTE_PESO_RECURSOS_GRAFICOS.md) | Medir o custo de cada recurso gráfico |
+| [`planos/28_PLANO_PILARES_LEI4_FECHAMENTO.md`](planos/28_PLANO_PILARES_LEI4_FECHAMENTO.md) | Os seis pontos que sustentam a engine |
+| [`planos/30_PLANO_EXPORTACAO_ANDROID.md`](planos/30_PLANO_EXPORTACAO_ANDROID.md) | Exportação para Android; pausado |
+| [`processos/104_FECHAMENTO_DOS_BUGS_ABERTOS.md`](processos/104_FECHAMENTO_DOS_BUGS_ABERTOS.md) | Fila de correções e de recursos a finalizar |
 
 ## Revisores
 
@@ -58,6 +62,7 @@ Atualizado em 2026-12-29. O que já foi feito está no [`CHANGELOG`](referencia/
 | [`referencia/HOW_TO_BUILD_EN.txt`](referencia/HOW_TO_BUILD_EN.txt) | Compilar (inglês) |
 | [`referencia/CHANGELOG.md`](referencia/CHANGELOG.md) | Histórico de versões |
 | [`referencia/BUGCOUT.md`](referencia/BUGCOUT.md) | Todos os bugs registrados, em uma frase, com contagem e taxa de ocorrência |
+| [`referencia/LAWANDORDER.md`](referencia/LAWANDORDER.md) | Placar da dívida com as leis: funções e arquivos fora do limite, do mais grave ao mais leve, com evolução |
 | [`referencia/ECS.md`](referencia/ECS.md) | API do ECS |
 | [`referencia/ERROS_SCRIPT.md`](referencia/ERROS_SCRIPT.md) | Códigos de erro de script |
 | [`referencia/IDIOMAS_E_TEMAS.md`](referencia/IDIOMAS_E_TEMAS.md) | Idiomas e temas |

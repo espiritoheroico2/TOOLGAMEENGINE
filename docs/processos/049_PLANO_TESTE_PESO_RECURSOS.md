@@ -4,7 +4,7 @@
 - **Juiz:** Juiz-1 (`28ffb3ac-909c-4778-838b-8f4af13bd5b0`)
 - **Plano:** [docs/planos/27_PLANO_TESTE_PESO_RECURSOS_GRAFICOS.md](../planos/27_PLANO_TESTE_PESO_RECURSOS_GRAFICOS.md)
 - **Data:** 26/12/2026
-- **Situação:** Aguardando sentença do Juiz-1 (**ZERO edição de código C++/Python nesta rodada**).
+- **Situação:** Plano **aprovado** em 26/12; nada programado (recurso novo, fora da fila de correções).
 
 ---
 

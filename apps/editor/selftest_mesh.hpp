@@ -244,6 +244,40 @@ inline void runMeshEditorChecks(Editor& ed, Check&& check) {
     check(back && topo().poly.f.size() == more, "mesh editor: undo and redo work on the reloaded mesh");
   }
 
+  // Processo 106: ocultar, isolar, mostrar tudo, Select All com oculto e limpeza ao trocar de objeto.
+  {
+    fresh("MeVisCube");
+    const auto* mr = ed.scene.world().get<MeshRenderer>(ed.selected);
+    click(2, 0, false);
+    send(mp::kActHideSel);
+    check(mesh_vis::hiddenCount(ed.meshVis, topo().triFace) == 1 && selCount(2) == 0,
+          "mesh editor: Hide Selected hides 1 face and clears selection");
+    check(ed.meshOf(*mr)->idx.size() == 36, "mesh editor: meshOf outside studio view still has 12 triangles");
+    send(mp::kActSelectAll);
+    check(selCount(2) == 10, "mesh editor: Select All skips the hidden face");
+    send(mp::kActUnhideAll);
+    check(mesh_vis::hiddenCount(ed.meshVis, topo().triFace) == 0, "mesh editor: Unhide All restores all faces");
+    ed.meshMode = 2;
+    send(mp::kActSelectNone);
+    send(mp::kActIsolateSel);
+    check(!mesh_vis::anyHidden(ed.meshVis), "mesh editor: Isolate with nothing selected hides nothing");
+    ed.meshMode = 0;
+    send(mp::kActSelectAll);   // selecao de outro modo, que nao pode sobrar em vertice oculto
+    click(2, 0, false);
+    send(mp::kActIsolateSel);
+    check(mesh_vis::hiddenCount(ed.meshVis, topo().triFace) == 5 && selCount(0) < static_cast<long>(ed.meshSel[0].size()),
+          "mesh editor: Isolate leaves 1 face and drops hidden vertices from the vertex selection");
+    send(mp::kActSelectMore);
+    check(selCount(2) == 2, "mesh editor: Select More does not reach hidden faces");
+    send(mp::kActUnhideAll);
+    click(2, 0, false);
+    send(mp::kActHideSel);
+    check(mesh_vis::anyHidden(ed.meshVis), "mesh editor: hidden mask active before switching object");
+    fresh("MeVisCube2");
+    send(mp::kActSelectNone);   // dispara applyMeshRequests no objeto novo
+    check(!mesh_vis::anyHidden(ed.meshVis), "mesh editor: switching object clears hidden mask");
+  }
+
   meshPolyFlush(ed);
   ed.selected = before;
   ed.meshMode = modeBefore;

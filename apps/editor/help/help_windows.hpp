@@ -13,6 +13,18 @@ Visual scripting: you build logic with blocks (nodes) instead of code.
 2. Drag from the output pin of one node to the input pin of another. A line links them.
 3. Press Save. The graph is saved in a .json file and runs during Play.
 Triggers react to events, for example the click of a Canvas button.
+# Actions and targets
+Many actions use Target|value (with a dot for decimals, like 1.5).
+You can pick an object by name, or by its number with #N or id:N (for example #12). #N and id:N use the object number and win over an object with the same name.
+- setPos: moves to an exact place. Ex: Player|0, 2.5, 0
+- setRot: sets rotation in degrees. Ex: Door|0, 90, 0
+- setScale: sets size. Ex: Box|2, 2, 2
+- move: adds to the current position. Ex: Platform|0, 0.5, 0
+- getParam: reads active, pos.x/y/z, rot.x/y/z or scale.x/y/z into a variable. Ex: Player|pos.x|playerX
+  In generated code, getParam reads the value from the start of the frame, before changes requested in the same frame.
+- select: picks the object in the editor only (does nothing in the exported game). Ex: #12
+- ui_show / ui_hide: shows or hides a Canvas. Ex: HUD
+- particles_on / particles_off: starts or stops particles. Ex: Sparks
 # Advanced
 Right-click a cable to remove it. Variables on the left belong to the whole scene. "Quick test" fires an event by hand.)H",
 R"H(# O básico
@@ -21,6 +33,18 @@ Programação visual: você monta a lógica com blocos (nós) em vez de código.
 2. Arraste do pino de saída de um nó até o pino de entrada de outro. Uma linha liga os dois.
 3. Aperte Save. O grafo vai para um arquivo .json e roda durante o jogo.
 Os gatilhos reagem a eventos, por exemplo o clique num botão do Canvas.
+# Ações e alvos
+Várias ações usam Alvo|valor (com ponto no decimal, como 1.5).
+Você escolhe um objeto pelo nome, ou pelo número com #N ou id:N (por exemplo #12). #N e id:N usam o número do objeto e vencem um nome igual.
+- setPos: coloca em um lugar exato. Ex: Player|0, 2.5, 0
+- setRot: gira em graus. Ex: Door|0, 90, 0
+- setScale: muda o tamanho. Ex: Box|2, 2, 2
+- move: soma na posição atual. Ex: Platform|0, 0.5, 0
+- getParam: lê active, pos.x/y/z, rot.x/y/z ou scale.x/y/z para uma variável. Ex: Player|pos.x|playerX
+  No código gerado, getParam lê o valor do começo do quadro, antes das mudanças pedidas no mesmo quadro.
+- select: seleciona o objeto só no editor (não faz nada no jogo exportado). Ex: #12
+- ui_show / ui_hide: mostra ou esconde um Canvas. Ex: HUD
+- particles_on / particles_off: liga ou desliga partículas. Ex: Sparks
 # Avançado
 Botão direito num cabo o remove. As variáveis à esquerda valem para a cena inteira. "Quick test" dispara um evento à mão.)H"},
 

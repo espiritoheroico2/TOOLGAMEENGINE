@@ -10,7 +10,7 @@ Aberto em 24/12/2026. Commit-base `8fe18fb`; nenhum arquivo do réu tem mudança
 
 A biblioteca `third_party/SpriteUi`: `include/`, `src/`, `adapters/`, `tests/`, `CMakeLists.txt`, `README.md`. Fora do processo: `third_party/SpriteUi/third_party/stb` (código de terceiros) e os painéis do editor.
 
-O [004](004_SPRITEUI.md) reprovou o réu e o plano. Este processo traz o que faltava: os testes próprios foram rodados e o plano foi refeito.
+O 004 (em `C:\Notused`) reprovou o réu e o plano. Este processo traz o que faltava: os testes próprios foram rodados e o plano foi refeito.
 
 ## 3. Provas novas
 

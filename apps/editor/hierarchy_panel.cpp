@@ -817,9 +817,8 @@ void HierarchyPanel::appendFrame(std::vector<SR::UIRenderItem>& out, std::uint64
     const float titleW = title.position.x + title.size.x - titleX;
     const float ty = title.position.y + (title.size.y - chrome_.lineHeight(size)) * 0.5f;
     chrome_.clear();
-    chrome_.addText(help.position.x + help.size.x * 0.5f - 4.f,
-                    help.position.y + (help.size.y - chrome_.lineHeight(Metrics::kFont)) * 0.5f, std::string("?"), Metrics::kFont,
-                    theme_.text, help.size.x);
+    const SU::Vec2 qo = window_help_icon::GlyphOrigin(help, chrome_.layout("?", Metrics::kFont));
+    chrome_.addText(qo.x, qo.y, std::string("?"), Metrics::kFont, theme_.text, help.size.x);
     chrome_.addText(titleX, ty, std::string(T("Hierarchy")), size, theme_.text, titleW);
     chrome_.addText(titleX + 0.7f, ty, std::string(T("Hierarchy")), size, theme_.text, titleW);
     chrome_.appendItems(out, 0.f, 0.f, 0.f, -1e9f, 1e9f, owner, 2u, paint);

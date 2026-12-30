@@ -30,7 +30,17 @@ option(TOOL_BUILD_TESTS "Compilar os testes" OFF)
 option(TOOL_BUILD_SANDBOX "Compilar o programa de demonstracao (console)" OFF)
 option(TOOL_WARNINGS_AS_ERRORS "Tratar avisos como erros" OFF)
 set(TOOL_DEBUG_LEVEL 2 CACHE STRING "Nivel do DebugTool: 0=release 1=teste 2=desenvolvimento")
-set(TOOL_DYNAMIC_HEAP_MB 64 CACHE STRING "Dynamic heap do Diligent (MiB), usado pelo Vulkan")
+# Fonte unica do padrao (32 MiB) fica em rhi.hpp; migra cache antigo com o legado 64 sem apagar escolha proposital.
+if(NOT DEFINED TOOL_DYNAMIC_HEAP_MB_MIGRATED)
+  if(DEFINED CACHE{TOOL_DYNAMIC_HEAP_MB} AND TOOL_DYNAMIC_HEAP_MB STREQUAL "64")
+    get_property(_tool_dyn_heap_help CACHE TOOL_DYNAMIC_HEAP_MB PROPERTY HELPSTRING)
+    if(_tool_dyn_heap_help STREQUAL "Dynamic heap do Diligent (MiB), usado pelo Vulkan")
+      set(TOOL_DYNAMIC_HEAP_MB "" CACHE STRING "Sobrescreve o dynamic heap Vulkan (MiB); vazio usa o padrao em rhi.hpp" FORCE)
+    endif()
+  endif()
+  set(TOOL_DYNAMIC_HEAP_MB_MIGRATED ON CACHE INTERNAL "Migracao unica do padrao legado 64 em cache")
+endif()
+set(TOOL_DYNAMIC_HEAP_MB "" CACHE STRING "Sobrescreve o dynamic heap Vulkan (MiB); vazio usa o padrao em rhi.hpp")
 
 include(cmake/Warnings.cmake)
 
@@ -48,12 +58,19 @@ if(TOOL_PYTHON)
   # Leis que uma maquina confere (docs/140_LEIS_DE_ENGENHARIA.md); a divida antiga so pode diminuir.
   add_test(NAME Laws.Check COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/leis/check_laws.py)
   add_test(NAME Laws.SelfTest COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/leis/check_laws.py --self-test)
+  # Leis 34 e 35: tamanho e complexidade de funcao; placar em docs/referencia/LAWANDORDER.md.
+  add_test(NAME Laws.Functions COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/leis/lawandorder.py --check)
+  add_test(NAME Laws.FunctionsSelfTest COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/leis/lawandorder.py --self-test)
+  # O bot de varredura responde a verdade (sem rede).
+  add_test(NAME Tools.BotTruth COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/bot/test_bot_truth.py)
   # Invariantes rapidos em Python (sem build C++): camadas, shader RT/HLSL, CMake terceiros e links de governanca.
   add_test(NAME Engine.PythonInvariants COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/tests/check_engine_invariants.py)
   add_test(NAME Engine.PythonInvariantsSelfTest COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/tests/check_engine_invariants.py --self-test)
 endif()
 add_compile_definitions(TOOL_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-add_compile_definitions(TOOL_DYNAMIC_HEAP_MB=${TOOL_DYNAMIC_HEAP_MB})
+if(NOT TOOL_DYNAMIC_HEAP_MB STREQUAL "")
+  add_compile_definitions(TOOL_DYNAMIC_HEAP_MB=${TOOL_DYNAMIC_HEAP_MB})
+endif()
 if(WIN32)
   # windows.h defines min/max macros that break std::min/std::max; also keep it lean.
   add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)

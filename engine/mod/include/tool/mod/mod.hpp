@@ -204,14 +204,16 @@ public:
   }
 
   // Chama a funcao "name" pela cadeia de mods ligados, do maior para o menor priority. Devolve Json nulo se a funcao nao existir.
-  // Atenção: a cadeia guarda ponteiros para o vetor de mods; um modFunction chamado durante a execucao de um mod pode invalidar esses ponteiros.
+  // A cadeia e uma copia: um mod pode registrar ou descarregar mods durante a chamada. Elo novo so vale na proxima
+  // chamada; elo de mod descarregado ou desligado no meio do caminho e pulado.
   Json call(const std::string& name, const Args& args) {
     auto it = funcs_.find(name);
     if (it == funcs_.end()) { bad("funcao inexistente: " + name); return Json(); }
-    std::vector<const FnMod*> chain;
-    for (auto& m : it->second.mods) if (enabled(m.mod)) chain.push_back(&m);
-    std::sort(chain.begin(), chain.end(), [](auto* a, auto* b) { return a->priority != b->priority ? a->priority > b->priority : a->order > b->order; });
-    return invoke(it->second, chain, 0, args);
+    std::vector<FnMod> chain;
+    for (auto& m : it->second.mods) if (enabled(m.mod)) chain.push_back(m);
+    std::sort(chain.begin(), chain.end(), [](const FnMod& a, const FnMod& b) { return a.priority != b.priority ? a.priority > b.priority : a.order > b.order; });
+    const FunctionImpl base = it->second.base;
+    return invoke(base, chain, 0, args);
   }
 
 private:
@@ -228,13 +230,20 @@ private:
   bool bad(const std::string& m) { debug().report(code::kBadManifest, Severity::Error, m); return false; }
 
   // Executa o elo i da cadeia. Se o mod falhar, passa para o proximo elo (ou para a base).
-  Json invoke(Func& f, const std::vector<const FnMod*>& chain, size_t i, const Args& args) {
-    if (i >= chain.size()) return f.base ? f.base(args) : Json();
-    const FnMod* m = chain[i];
-    Json result; bool ok = true;
-    FunctionImpl next = [&, i](const Args& a) { return invoke(f, chain, i + 1, a); };
-    ok = guarded(m->mod, [&] { result = m->impl(args, next); });
-    return ok ? result : invoke(f, chain, i + 1, args); // mod falhou: pula para o proximo/original
+  Json invoke(const FunctionImpl& base, const std::vector<FnMod>& chain, size_t i, const Args& args) {
+    if (i >= chain.size()) return base ? base(args) : Json();
+    const FnMod& m = chain[i];
+    if (!live(m)) return invoke(base, chain, i + 1, args);
+    Json result;
+    FunctionImpl next = [&, i](const Args& a) { return invoke(base, chain, i + 1, a); };
+    const bool ok = guarded(m.mod, [&] { result = m.impl(args, next); });
+    return ok ? result : invoke(base, chain, i + 1, args); // mod falhou: pula para o proximo/original
+  }
+
+  // O elo ainda vale? A ordem de carga separa o mod de outro recarregado com o mesmo id.
+  bool live(const FnMod& m) const {
+    auto it = mods_.find(m.mod);
+    return it != mods_.end() && it->second.enabled && it->second.loadOrder == m.order;
   }
 
   // Executa codigo de mod com captura de excecao e medicao de tempo. 3 falhas => mod desligado.

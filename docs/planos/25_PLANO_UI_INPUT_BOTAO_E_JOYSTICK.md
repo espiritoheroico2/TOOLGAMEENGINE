@@ -37,7 +37,7 @@ Permitir que o criador de jogos monte controles completos na tela (botões de a�
 
 ### 5. Depende de
 
-- Etapas 1 e 2 do [plano 23](23_PLANO_MOBILE_E_TOUCH.md) (já concluídas no [processo 032](../processos/032_TOQUE_E_ACOES.md)).
+- Etapas 1 e 2 do [plano 23](23_PLANO_MOBILE_E_TOUCH.md) (já concluídas no [processo 032](../finalizados/032_TOQUE_E_ACOES.md)).
 - Aprovação do **Juiz-2** nos autos [047_FLOW_UI_INPUT_BOTAO_E_JOYSTICK.md](../processos/047_FLOW_UI_INPUT_BOTAO_E_JOYSTICK.md) antes de editar qualquer arquivo C++.
 
 ### 6. Etapas

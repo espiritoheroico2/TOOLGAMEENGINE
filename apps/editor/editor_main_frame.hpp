@@ -53,10 +53,13 @@ inline void prepareDockAndInspectorLayout(MainRuntime& rt, bool mouseHeld) {
     }
     if (!editor::helpState().pending.empty()) gDock->show(editor::dock_host::idOf(editor::dock_host::Kind::Help));
     editor::window_frame::setFloatArea({0.f, menuH, static_cast<float>(dockW), static_cast<float>(dockH) - menuH - statusH});
-    gDock->beginFrame({{0.f, menuH}, {static_cast<float>(dockW), static_cast<float>(dockH) - menuH - statusH}}, dockW, dockH);
-    gInspectorBody = framedBody(p.inspector ? &p.inspector->chrome() : nullptr, dockShown(editor::dock_host::Kind::Inspector, ed.showInspector), dockW, dockH, 340.f, 520.f);
-    gSettingsBody = framedBody(p.settings ? &p.settings->chrome() : nullptr, dockShown(editor::dock_host::Kind::Settings, ed.showSettings), dockW, dockH, 460.f, 480.f);
-    gCodingBody = framedBody(p.coding ? &p.coding->chrome() : nullptr, dockShown(editor::dock_host::Kind::Coding, ed.showCoding), dockW, dockH, 640.f, 420.f);
+    {
+      tool::CpuPassScope dockCpu(ed.gpuDev.get(), "ui:DockLayout");
+      gDock->beginFrame({{0.f, menuH}, {static_cast<float>(dockW), static_cast<float>(dockH) - menuH - statusH}}, dockW, dockH);
+      gInspectorBody = framedBody(p.inspector ? &p.inspector->chrome() : nullptr, dockShown(editor::dock_host::Kind::Inspector, ed.showInspector), dockW, dockH, 340.f, 520.f);
+      gSettingsBody = framedBody(p.settings ? &p.settings->chrome() : nullptr, dockShown(editor::dock_host::Kind::Settings, ed.showSettings), dockW, dockH, 460.f, 480.f);
+      gCodingBody = framedBody(p.coding ? &p.coding->chrome() : nullptr, dockShown(editor::dock_host::Kind::Coding, ed.showCoding), dockW, dockH, 640.f, 420.f);
+    }
     gInspectorOrigin = gInspectorBody;
     gInspectorVisible = gInspectorBody;
     gInspectorFrame = gInspectorBody.h > 0.f;
@@ -625,6 +628,7 @@ inline void presentMainFrame(MainRuntime& rt, editor::ZoneTimer& zone) {
       tool::passCpuLog().add("present:swap", pt.swap);
       if (pt.postFlush > 0.0) tool::passCpuLog().add("present:postFlush", pt.postFlush);
       tool::passCpuLog().add("present:gpu wait", pt.gpuWait);
+      tool::passCpuLog().add("present:finish", pt.finish);
       if (ed.gpuDev->gpuTimersEnabled()) {
         double sum = 0;
         for (const auto& z : ed.gpuDev->gpuZones()) { sum += z.second; tool::passCpuLog().addFrame("gpu:" + z.first, z.second); }
@@ -689,12 +693,6 @@ inline void stepFpsLimiterAndStartupLog(MainRuntime& rt, Uint64 frameStart) {
       }
     }
   } else { prevOverranCap = false; rt.fpsLimiter.reset(); }
-  ed.prof.add(editor::Zone::LoopGap, std::max(0.f, std::chrono::duration<float, std::milli>(editor::FrameProfiler::Clock::now() - gapEndT0).count() - (ed.prof.waitMs - gapEndW0)));
-  if (!rt.gamepadStarted) {
-    tool::CpuPassScope uiCpu(ed.gpuDev.get(), "cpu:initGamepad");
-    rt.gamepadStarted = true;
-    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) tool::logWarn(std::string("SDL gamepad: ") + SDL_GetError());
-  }
   {
     static std::string firstFrames;
     static const auto tOpen = std::chrono::steady_clock::now();
@@ -703,9 +701,11 @@ inline void stepFpsLimiterAndStartupLog(MainRuntime& rt, Uint64 frameStart) {
       tool::logInfo("Startup: ms dos primeiros " + std::to_string(rt.frame + 1) + " quadros: " + firstFrames +
                     " (desde o laco: " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tOpen).count())) + " ms)");
   }
+  ed.prof.add(editor::Zone::LoopGap, std::max(0.f, std::chrono::duration<float, std::milli>(editor::FrameProfiler::Clock::now() - gapEndT0).count() - (ed.prof.waitMs - gapEndW0)));
 }
 
 inline void stepMainBenchMetrics(MainRuntime& rt, Uint64 frameStart) {
+  editor::ZoneTimer benchZone(rt.ed.prof, editor::Zone::LoopGap);
   auto& ed = rt.ed;
   auto& b = rt.bench;
   const auto& bo = rt.cfg.bo;
@@ -822,7 +822,7 @@ inline void renderEditorFrame(MainRuntime& rt, Uint64 frameStart, editor::ZoneTi
     int pw = 0, ph = 0, lw = 0, lh = 0;
     SDL_GetWindowSizeInPixels(rt.window, &pw, &ph); SDL_GetWindowSize(rt.window, &lw, &lh);
     rt.presentWindow.fit();
-    rt.uiGpu->beginFrame(pw, ph, lw, lh);
+    { tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:beginFrame"); rt.uiGpu->beginFrame(pw, ph, lw, lh); }
   } else {
     const auto bg = editor::palette::active().panel;
     SDL_SetRenderDrawColor(rt.renderer, static_cast<Uint8>(bg.r * 255), static_cast<Uint8>(bg.g * 255), static_cast<Uint8>(bg.b * 255), 255);

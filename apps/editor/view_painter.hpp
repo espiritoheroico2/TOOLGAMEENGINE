@@ -8,7 +8,8 @@
 //
 // Exemplo: um anel de 24 lados em volta de uma luz vira 24 linhas em um lote. A seta do gizmo de mover e um triangulo
 // e vira um trecho; o menu de contexto, gravado depois, cobre a seta quando os dois se encostam. Textos saem depois
-// das formas do mesmo grupo, entao a legenda do botao aparece por cima do retangulo.
+// das formas do mesmo grupo, entao a legenda do botao aparece por cima do retangulo. Forma cheia gravada depois que
+// cai sobre um texto fecha o grupo antes: o fundo de um Canvas cobre o texto do anterior.
 
 #include "canvas_text.hpp"
 #include "sui_panel.hpp"
@@ -215,7 +216,7 @@ public:
   [[nodiscard]] float lineHeight(float size) const { return text_.lineHeight(size); }
 
   // Grava as formas de `list` em `out`, com o recorte `clip`. Os textos do grupo saem no fim do grupo, ou antes de
-  // um painel (assim o painel cobre o que veio antes dele).
+  // um painel ou forma cheia que os cubra (assim eles cobrem o que veio antes).
   void append(const ShapeList& list, std::uint32_t clip, PaintList& out) {
     std::vector<std::uint32_t> clipStack{clip};
     for (const Shape& s : list.shapes()) {
@@ -231,18 +232,24 @@ public:
           break;
         case ShapeKind::Text:
           if (s.wrap > 0.f) addWrapped(s);
-          else text_.addText(textX(s), textY(s), s.text, s.size, premultiplied(s.color), textWidth(s));
+          else addText(textX(s), textY(s), s.text, s, textWidth(s));
           break;
         case ShapeKind::Image:
           flushText(curClip, out);   // o que veio antes (texto) fica embaixo da imagem
           addImage(s, curClip, out);
           break;
-        case ShapeKind::Triangle: addTriangle(s, curClip, out); break;
+        case ShapeKind::Triangle:
+          if (coversText(s)) flushText(curClip, out);
+          addTriangle(s, curClip, out);
+          break;
         case ShapeKind::Panel:
           flushText(curClip, out);
           addPanel(s, curClip, out);
           break;
-        default: addPrimitive(s, curClip, out); break;
+        default:
+          if (coversText(s)) flushText(curClip, out);
+          addPrimitive(s, curClip, out);
+          break;
       }
     }
     flushText(clipStack.back(), out);
@@ -328,6 +335,35 @@ private:
     out.items.insert(out.items.end(), built.begin(), built.end());
   }
 
+  // Guarda a caixa de cada texto pendente: e ela que diz se uma forma posterior o cobre.
+  void addText(float x, float y, const std::string& line, const Shape& s, float maxWidth) {
+    const SU::Vec2 size = text_.layout(line, s.size).size;
+    pending_.push_back({{x, y}, {std::min(size.x, maxWidth), size.y}});
+    text_.addText(x, y, line, s.size, premultiplied(s.color), maxWidth);
+  }
+
+  // Forma cheia e visivel sobre um texto pendente. So a sobreposicao real fecha o grupo: linhas de uma lista nao
+  // encostam no texto da linha de cima e continuam num lote so. Linhas e aneis nao contam (sao tracos sobre o texto).
+  bool coversText(const Shape& s) const {
+    if (pending_.empty() || (s.color >> 24) == 0u) return false;
+    SU::Rect r;
+    switch (s.kind) {
+      case ShapeKind::RoundRect:
+      case ShapeKind::RoundRectTop: r = rectOf(s.a, s.b); break;
+      case ShapeKind::CircleFilled: r = {{s.a.x - s.r, s.a.y - s.r}, {2.f * s.r, 2.f * s.r}}; break;
+      case ShapeKind::Triangle: {
+        const float x = std::min({s.a.x, s.b.x, s.c.x}), y = std::min({s.a.y, s.b.y, s.c.y});
+        r = {{x, y}, {std::max({s.a.x, s.b.x, s.c.x}) - x, std::max({s.a.y, s.b.y, s.c.y}) - y}};
+        break;
+      }
+      default: return false;
+    }
+    return std::any_of(pending_.begin(), pending_.end(), [&](const SU::Rect& t) {
+      return r.position.x < t.position.x + t.size.x && t.position.x < r.position.x + r.size.x &&
+             r.position.y < t.position.y + t.size.y && t.position.y < r.position.y + r.size.y;
+    });
+  }
+
   // Texto com quebra: as linhas saem do wrapLines com a mesma medida do desenho; altura de linha da fonte.
   void addWrapped(const Shape& s) {
     const float lh = text_.lineHeight(s.size);
@@ -336,7 +372,7 @@ private:
     for (const std::string& line : lines) {
       if (!line.empty()) {
         const float x = s.a.x - measure(line, s.size) * alignXOf(s);
-        text_.addText(x, y, line, s.size, premultiplied(s.color), 1e6f);
+        addText(x, y, line, s, 1e6f);
       }
       y += lh;
     }
@@ -365,9 +401,11 @@ private:
   void flushText(std::uint32_t clip, PaintList& out) {
     text_.appendItems(out.items, 0.f, 0.f, 0.f, -1e9f, 1e9f, out.owner, clip, out.paint);
     text_.clear();
+    pending_.clear();
   }
 
   sui::Canvas text_;
+  std::vector<SU::Rect> pending_;   // caixas dos textos ainda nao gravados
 };
 
 // Desenha o quadro: lotes da SpriteUI entre os trechos de triangulos (SDL), cada trecho com o seu recorte.

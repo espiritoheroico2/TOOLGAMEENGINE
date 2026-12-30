@@ -5,6 +5,14 @@
 
 > Nas entradas antigas, nomes e caminhos de documentos são históricos: os concluídos foram arquivados em 22/12/2026 (ver [`../00_INDICE.md`](../00_INDICE.md)).
 
+## Não lançado — 2026-12-30 (fechamento dos bugs abertos, processo `104`)
+
+**Estado:** `ctest` 190 de 191 na CPU (o que falhou foi corrigido e passou sozinho) e 20 de 20 na GPU; autoteste com 1.677 checagens e 0 falhas; `BUGCOUT` em 415 de 419 (99,0%), 4 abertos (`385`, `386`, `387`, `408`). Detalhes e limites no [processo 104](../processos/104_FECHAMENTO_DOS_BUGS_ABERTOS.md).
+
+- **Perda de dados com streaming por região:** salvar, Play/Stop, apagar, camadas e scripts agora incluem os objetos dormentes.
+- **Render:** ordem de desenho sem depender de endereço de memória (`BUG-384`); Vulkan com menos RAM (357 para 315 MB).
+- **Documentos:** processos `087` e `105`, dez pareceres do Flow e oito planos do Painter arquivados em `docs/finalizados/`; links quebrados de arquivamentos antigos consertados.
+
 ## Não lançado — 2026-12-29 (Fechamento C++23 Release `205/205 ctest`, processos `074`–`085`, `090`, `091`, `099`, `BUGCOUT 97,7%`, Architech & Trilogia UI/UX)
 
 **Estado:** Build C++23 Release verde (`ToolEditor.exe`, `-DTOOL_CXX23=ON`); **205/205 `ctest`**, **`occlusion_test` Vulkan `10/10`**, **`SpriteUI.Upstream099` `37/37`**, **`BUGCOUT` em `384/393` corrigidos (`97,7%`, `0` parciais, `5` abertos)**, **`0` monólitos de produção `> 1.200L`** (`check_laws.py` = `13: 2, 15: 0, 32: 0, 36: 0, 136: 0 | pioras: 0`) e `check_engine_invariants.py` (`0` erros, `8` invariantes OK).
@@ -57,7 +65,7 @@
 - **Atenção:** a ABI 9 obriga a recompilar os scripts uma vez.
 - **Camadas na Hierarchy (opcional):** abas deitadas na lateral esquerda filtram a lista; objeto novo nasce na aba aberta; arrastar para a aba leva os filhos. Comandos `layer.*` e `obj.set_scene_layer`.
 - **Destaque na Scene:** botão "Layers" na barra flutuante apaga o que está fora da aba aberta. Só na Scene. Com ele ligado, a Scene não usa o Entity Manager da GPU; o custo no Bistro **não foi medido**.
-- **Corrigidos e testados no build 33** ([plano 22](../planos/22_PLANO_ECS.md) e [21](../planos/21_EXECUCAO.md)): duplicar leva tudo o que o arquivo grava (BUG-338 e 340); cena acima do limite de objetos é recusada com aviso ao abrir e ao salvar, sem perder a aberta (BUG-339, `TOOL-E016`); Desfazer e Stop em cena acima de 16 MB (BUG-341, `TOOL-E018` se o texto estiver estragado); `layer.create` pelo Console e MCP (BUG-342); quique ao pousar na física 2D (BUG-343); chão largo e plataforma móvel na biblioteca 2D (BUG-344).
+- **Corrigidos e testados no build 33** ([plano 22](../planos/22_PLANO_ECS.md) e 21 (em `C:\Notused`)): duplicar leva tudo o que o arquivo grava (BUG-338 e 340); cena acima do limite de objetos é recusada com aviso ao abrir e ao salvar, sem perder a aberta (BUG-339, `TOOL-E016`); Desfazer e Stop em cena acima de 16 MB (BUG-341, `TOOL-E018` se o texto estiver estragado); `layer.create` pelo Console e MCP (BUG-342); quique ao pousar na física 2D (BUG-343); chão largo e plataforma móvel na biblioteca 2D (BUG-344).
 - **Por dentro:** uma lista só de componentes de cena (`scene_components.hpp`); `saveEntity` e `loadEntity` divididas em funções de até 41 linhas, com o arquivo de cena igual byte a byte na cena de amostra.
 - **Sprite Editor (Painter):** a barra de cima encurta os botões em vez de sobrepor (BUG-337), contraste do texto corrigido nos temas, abas da direita em arquivo próprio, folha maior (230 para 300 px em 1280x720). A barra e o contraste entraram no SpriteUI. **Não medido:** tempo de desenho depois da mudança; não visto no editor aberto nem com escala de 125 a 200%. "Ajuste a píxel" (espanhol) pode encostar no zoom do Mesh Editor em janela estreita.
 - **Exemplo Plataforma2D** e **ajuda** refeitos com o jeito novo. O jogo refeito ainda não foi jogado.
@@ -110,7 +118,7 @@
 - **Abrir outro projeto** não grava mais a cena antiga dentro do novo (BUG-295).
 - **Cena que não abre** nunca é trocada pela cena padrão (BUG-296); se nenhuma abrir, o editor cria `Main_2`.
 - **Se salvar falhar**, trocar de cena ou de projeto para, com o erro `TOOL-E007` e o caminho (BUG-297). O mesmo vale agora ao fechar (BUG-298, lote seguinte).
-- **Juiz e Flow:** abrir e salvar ([008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md)) e o Play ([009](../processos/009_EDITOR_PLAY.md)) **reprovados**; parecer sobre assets ([Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md)); lista do que falta julgar em [LISTA_DO_JUIZ](../processos/LISTA_DO_JUIZ.md). 15 defeitos novos continuam abertos (BUG-298 a 312).
+- **Juiz e Flow:** abrir e salvar ([008](../finalizados/008_EDITOR_ABRIR_SALVAR_DESFAZER.md)) e o Play ([009](../finalizados/009_EDITOR_PLAY.md)) **reprovados**; parecer sobre assets ([Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md)); lista do que falta julgar em [LISTA_DO_JUIZ](../processos/LISTA_DO_JUIZ.md). 15 defeitos novos continuam abertos (BUG-298 a 312).
 
 ## Não lançado — 2026-12-24, terceiro lote (Hierarchy, Scene, scripts e MCP)
 
@@ -190,7 +198,7 @@ Limites conhecidos: a pancada só é avisada no início do contato; o raio de si
 - **Teclas nos scripts:** letras, números, F1 a F12, setas, pontuação, teclado numérico, modificadores e botões do mouse. Maiúscula ou minúscula tanto faz. Nome que não existe gera `TOOL-S004`, em vez de nunca responder.
 - **Script move corpo físico:** a física não desfaz mais o movimento. Novos `setVelocity` e `addImpulse`; em objeto sem corpo dinâmico sai `TOOL-S010`. A API de script passa para a versão 3, e os scripts são recompilados sozinhos. Detalhes e limites no [plano 04](../planos/04_PLANO_ECS_FISICA_E_ESCALA.md), etapa 1. Custo do trecho que move o corpo, medido fora do editor: cerca de 0,025 ms por quadro para 100 corpos.
 - **Traduções:** cerca de 750 frases novas em português e espanhol. O teste `Editor.Translations` falha se uma frase fixa do editor ficar sem tradução. Ele não vê frases que chegam por variável nem mensagens com um valor no meio; textos do console, do MCP e do log continuam em português.
-- **Juiz:** julgou a Newtoon ([003](../processos/003_NEWTOON.md)) e a SpriteUI ([004](../processos/004_SPRITEUI.md)). Reprovou as duas, por tamanho, funções longas e documentação; nenhum defeito de comportamento foi provado. Os READMEs foram corrigidos; a divisão do código não foi feita.
+- **Juiz:** julgou a Newtoon (003 (em `C:\Notused`)) e a SpriteUI (004 (em `C:\Notused`)). Reprovou as duas, por tamanho, funções longas e documentação; nenhum defeito de comportamento foi provado. Os READMEs foram corrigidos; a divisão do código não foi feita.
 
 **Aberto:** no painel Cenas, os botões "Apagar" e "Recarregar" aparecem cortados na largura padrão ("Guardar" também, em espanhol). **Não visto na tela:** corpo físico movido por script durante o Play e o campo da variável no Inspector; os dois só passaram em teste automático.
 
@@ -253,7 +261,7 @@ Com a cena parada, as cascatas já eram reaproveitadas, por isso desligá-las qu
 - **GI com ray tracing por hardware** não monta mais a BVH de software só por causa das sondas.
 - **Efeito que falha avisa uma vez** (`TOOL-W167`). Falha do FSR 4 tem código próprio (`TOOL-W166`).
 - **Mesh Editor:** o primeiro clique depois de salvar a cena voltou a valer.
-- **Mesh Editor, malha que quebrava:** corrigido na origem. Bevel, Subdivide, Merge, Fill Holes, Mirror, Delete e Loop Cut trabalhavam em triângulos soltos e abriam frestas ou perdiam a UV. Agora todas usam a malha de polígonos, e os materiais seguem a face. Bevel e Loop Cut agem na aresta selecionada e aceitam valor digitado ou arrasto. Delete no modo Edge apaga as faces da aresta. Link, More e Less valem nos três modos. Mover pontos e desfazer mantêm a seleção. Processo [001](../processos/001_MESH_EDITOR.md). Se a gravação da malha falhar, a edição continua em memória e sai `TOOL-E163`; antes ela se perdia. Faces de 5 lados ou mais, quads de objeto com vários materiais e a seleção ao trocar de objeto também são mantidos. **Ainda abertos:** arrasto lento em malhas acima de 40 mil triângulos, Hide, Unhide e Isolate não existem, Select None não tem botão, e modificadores só agem ao clicar em Apply.
+- **Mesh Editor, malha que quebrava:** corrigido na origem. Bevel, Subdivide, Merge, Fill Holes, Mirror, Delete e Loop Cut trabalhavam em triângulos soltos e abriam frestas ou perdiam a UV. Agora todas usam a malha de polígonos, e os materiais seguem a face. Bevel e Loop Cut agem na aresta selecionada e aceitam valor digitado ou arrasto. Delete no modo Edge apaga as faces da aresta. Link, More e Less valem nos três modos. Mover pontos e desfazer mantêm a seleção. Processo [001](../finalizados/001_MESH_EDITOR.md). Se a gravação da malha falhar, a edição continua em memória e sai `TOOL-E163`; antes ela se perdia. Faces de 5 lados ou mais, quads de objeto com vários materiais e a seleção ao trocar de objeto também são mantidos. **Ainda abertos:** arrasto lento em malhas acima de 40 mil triângulos, Hide, Unhide e Isolate não existem, Select None não tem botão, e modificadores só agem ao clicar em Apply.
 - **Render graph:** emissão, partículas, volumétrico, FXAA, pós, oclusão, SSS e SSR saíram do `gpu_renderer.hpp` para arquivos próprios, com imagens idênticas nas três APIs.
 - **Leis:** [`140_LEIS_DE_ENGENHARIA.md`](../140_LEIS_DE_ENGENHARIA.md) substitui as regras anteriores. Estado real em [`CONFORMIDADE_LEIS.md`](CONFORMIDADE_LEIS.md). Verificador em `tools/leis/check_laws.py` (testes `Laws.Check` e `Laws.SelfTest`).
 - **Som:** a Principia Sound System passa a ser o único sistema de som. Lê também FLAC, Ogg Vorbis e o áudio de MKV/WebM. Sons longos tocam por streaming; um que não abre agora avisa (`TOOL-W110`). O volume cai de outro jeito no fim da distância.

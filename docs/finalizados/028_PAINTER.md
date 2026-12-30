@@ -9,7 +9,7 @@ Criar o Painter, focado em visual, UI e UX, que "só recebe e executa os planos 
 ## 2. O que se julga
 
 - **A.** A ficha [`.claude/agents/painter.md`](../../.claude/agents/painter.md).
-- **B.** A fase 1 (só análise) do plano [001](../painter/001_SPRITE_EDITOR.md). A fase 2 terá julgamento próprio.
+- **B.** A fase 1 (só análise) do plano [001](painter/001_SPRITE_EDITOR.md). A fase 2 terá julgamento próprio.
 
 Provas, aceite, riscos e quem edita o quê estão nos dois documentos.
 
@@ -30,7 +30,7 @@ O Painter escreveu só em `docs/painter/` e na pasta temporária. O desenho em 1
 
 ## 5. O que se julga agora: fase 2 do plano 001
 
-Tabela "Plano pequeno" do [parecer](../painter/001_SPRITE_EDITOR.md), com as respostas da coordenação às três perguntas:
+Tabela "Plano pequeno" do [parecer](painter/001_SPRITE_EDITOR.md), com as respostas da coordenação às três perguntas:
 
 | Mudança | Pedido ao Juiz |
 |---|---|
@@ -48,7 +48,7 @@ Arquivos liberados, se aprovado: `sprite_editor_panel.hpp`, `sprite_editor_topba
 
 ## 6. Segundo julgamento da fase 2 (autos de 25/12)
 
-O complemento está na [seção 11 do plano 001](../painter/001_SPRITE_EDITOR.md): medida do antes, API da barra e do contraste, regra da faixa recolhida, traduções, tamanhos e ordem. João respondeu à mudança 3 em 24/12 ("Sigo a sua recomendação"): a faixa nasce recolhida.
+O complemento está na [seção 11 do plano 001](painter/001_SPRITE_EDITOR.md): medida do antes, API da barra e do contraste, regra da faixa recolhida, traduções, tamanhos e ordem. João respondeu à mudança 3 em 24/12 ("Sigo a sua recomendação"): a faixa nasce recolhida.
 
 Lista de arquivos liberados, corrigida: a da seção 5, menos `toolbar_row.hpp`, mais `third_party/SpriteUi/src/Widgets/Toolbar.cpp`, o `CMakeLists.txt` do SpriteUI, `tests/test_toolbar.cpp` e `tests/test_color_contrast.cpp` da biblioteca, `apps/editor/sprite_editor_warn_tab.hpp` (novo) e `apps/editor/tests/test_theme_colors.cpp`.
 
@@ -70,7 +70,7 @@ Conferido no código: as chaves "Undo", "Redo", "Fit", "Divs", "Light bg", "Dark
 
 ## 7. Quarto julgamento da fase 2: o que mudou
 
-As quatro lacunas foram fechadas na [seção 12 do plano 001](../painter/001_SPRITE_EDITOR.md): tabela das dez paletas, prova dentro do projeto, deslocamento registrado e uma função por aba. Julgar só as mudanças 2, 4 e 5 e o item 2 do SpriteUI. Arquivo novo na lista: `sprite_editor_right_tabs.hpp`, no lugar de `sprite_editor_warn_tab.hpp`.
+As quatro lacunas foram fechadas na [seção 12 do plano 001](painter/001_SPRITE_EDITOR.md): tabela das dez paletas, prova dentro do projeto, deslocamento registrado e uma função por aba. Julgar só as mudanças 2, 4 e 5 e o item 2 do SpriteUI. Arquivo novo na lista: `sprite_editor_right_tabs.hpp`, no lugar de `sprite_editor_warn_tab.hpp`.
 
 **Quarto julgamento da fase 2 (25/12/2026):**
 

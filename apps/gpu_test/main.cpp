@@ -483,7 +483,33 @@ int main(int argc, char** argv) {
   const bool spriteOk = gpu_checks::spriteKeepsTexture(topView) && gpu_checks::spriteEdgeStaysClean(topView);
   const bool emTexOk = gpu_checks::newEntityManagerKeepsItsTexture(topView);
   const bool brokenOk = gpu_checks::brokenTextureWarnsOnce(topView) && gpu_checks::objectMemoryIsExact(topView) && gpu_checks::nativeBlocksKeepColor(topView) && gpu_checks::mirrorKeepsAmbient(topView);
-  const bool ok = brokenOk && spriteOk && emTexOk && shadowOk && pointOk && aoOk && emOk && brightOk && trOk && gCount > 2000 && iou > 0.85 && texOk && filterNearOk && filterMipOk && filterSeamOk && manyDrawsOk && debug().count(Severity::Error) == 0;
+  // Pre-criacao de texturas e prewarm de sombra (Vulkan/D3D12) + release sem travar.
+  bool prewarmOk = true;
+  {
+    const rhi::TextureDesc dMatch{16, 16, 1, rhi::Format::R32F, true};
+    const rhi::TextureDesc dOther{32, 32, 1, rhi::Format::R32F, true};
+    const bool supportsPre = dev->backend() == rhi::Backend::Vulkan || dev->backend() == rhi::Backend::D3D12;
+    const bool p0 = dev->precreateTexture(dMatch);
+    prewarmOk = prewarmOk && (p0 == supportsPre);
+    const rhi::TextureId t1 = dev->createTexture(dMatch, nullptr);
+    const rhi::TextureId t2 = dev->createTexture(dMatch, nullptr);
+    prewarmOk = prewarmOk && !t1.isNull() && !t2.isNull() && !(t1 == t2);
+    dev->destroy(t1);
+    dev->destroy(t2);
+    if (supportsPre) {
+      prewarmOk = prewarmOk && dev->precreateTexture(dMatch);
+      const rhi::TextureId tOther = dev->createTexture(dOther, nullptr);
+      prewarmOk = prewarmOk && !tOther.isNull();
+      dev->destroy(tOther);
+      const rhi::TextureId tSame = dev->createTexture(dMatch, nullptr);
+      prewarmOk = prewarmOk && !tSame.isNull();
+      dev->destroy(tSame);
+      prewarmOk = prewarmOk && dev->precreateTexture(dMatch);
+      dev->dropPrecreatedTextures();
+    }
+    gpu.prewarmShadowTargets(512);
+  }
+  const bool ok = prewarmOk && brokenOk && spriteOk && emTexOk && shadowOk && pointOk && aoOk && emOk && brightOk && trOk && gCount > 2000 && iou > 0.85 && texOk && filterNearOk && filterMipOk && filterSeamOk && manyDrawsOk && debug().count(Severity::Error) == 0;
   std::printf(ok ? "OK\n" : "FALHA: imagem da GPU diverge do esperado\n");
   gpu.shutdown(); // libera recursos antes de destruir o dispositivo
   dev.reset();

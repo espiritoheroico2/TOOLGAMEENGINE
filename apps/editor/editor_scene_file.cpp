@@ -1,6 +1,7 @@
 // Salvar, abrir e criar cenas (metodos de Editor). Regra unica: nenhum caminho troca a cena aberta, nem grava por cima de
 // outra, sem ter salvo o trabalho atual.
 #include "editor_state.hpp"
+#include "config_canvas_runtime.hpp"
 #include "scenes_model.hpp"
 
 #include <chrono>
@@ -16,9 +17,11 @@ bool Editor::saveScene() {
   const bool meshOk = meshPolyFlush(*this);   // edicao de malha so em memoria vai para o arquivo antes de salvar a cena
   ensureSceneCode(); openSceneNarrative();
   if (!sceneInfo.narrative.empty() && narrative.path() == project.resolve(sceneInfo.narrative).string()) narrative.save();
+  if (narrRun && narrRun->rt) { narrRun->rt->fire("Save"); syncNarrativeVars(); }
   // No Play os objetos estao onde o jogo os deixou, e rodas e corpos estao soltos do pai: grava a cena de antes do Play.
-  const bool written = playing && play.hasSnapshot ? writeSceneEntities(project, sceneInfo, play.snapshot, play.snapshotObjects)
-                                                   : saveSceneFile(project, scene, sceneInfo);
+  const SceneFile saveInfo = config_canvas::sceneInfoForSave(*this);
+  const bool written = playing && play.hasSnapshot ? writeSceneEntities(project, saveInfo, play.snapshotJson(), play.snapshotObjects)
+                                                   : saveSceneFile(project, scene, saveInfo);
   const bool ok = written && meshOk;
   if (!written) {
     statusLine = "Failed to save scene: " + project.scenePath(sceneInfo.name).string();
@@ -57,6 +60,7 @@ bool Editor::openScene(const std::string& name, bool saveCurrent) {
   }
   motionTeleport();
   sceneInfo = info; selected = {}; clearProbeBakes();
+  config_canvas::clear(*this);
   scriptVarsStamp_.clear();
   ensureEntityManager();   // cena antiga (sem Entity Manager) ganha um ao abrir
   const auto tPre = std::chrono::steady_clock::now();
@@ -126,6 +130,7 @@ inline void createDefaultConfigCanvas(tool::Scene& sc) {
 
 void Editor::startNewScene(const std::string& name, bool twoD) {
   motionTeleport(); clearScene(scene); scriptVarsStamp_.clear(); sssOverflowWarned_ = false;
+  config_canvas::clear(*this);
   sceneInfo = SceneFile{}; sceneInfo.name = name; sceneInfo.twoD = twoD; clearProbeBakes();
   if (twoD) sceneInfo.background[0] = sceneInfo.background[1] = sceneInfo.background[2] = 1.f;   // cena 2D nova: fundo branco
   createDefaultContent();

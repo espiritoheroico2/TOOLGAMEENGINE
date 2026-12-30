@@ -13,6 +13,15 @@ namespace tool { struct LightFrame; }
 
 namespace tool::render {
 
+namespace detail {
+// Avanca o relogio da poeira (s). Com passo fixo nao le steady_clock; exposto para teste.
+double stepVolumetricClock(std::chrono::steady_clock::time_point& last);
+// Passo fixo (s) do relogio volumetrico nesta thread; < 0 desliga. Devolve o anterior.
+double volumetricFixedDtOverride(double dtSeconds);
+// explicitDt >= 0 vale; senao TOOL_FIXED_DT/TOOL_DETERMINISTIC (lidos uma vez por processo); senao -1.
+double resolveFixedDtSeconds(double explicitDt);
+}  // namespace detail
+
 class VolumetricPass {
 public:
   struct Frame { const LightFrame& light; const Mat4& view; const Mat4& proj; Vec3 eye, sunToward; u32 width, height, csmCount, pointCount; };

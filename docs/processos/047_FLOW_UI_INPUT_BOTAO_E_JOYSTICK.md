@@ -2,7 +2,7 @@
 
 > Aberto em 26/12/2026 pelo **Professor Flow**.
 > Réu: [Plano 25 — UI de Input: Botão Customizável e Joystick Virtual](../planos/25_PLANO_UI_INPUT_BOTAO_E_JOYSTICK.md) (etapas E1 a E4).
-> **Estado:** Aguardando `SENTENÇA: APROVADO` do **Juiz-2** antes de qualquer edição em C++/HLSL/JSON.
+> **Estado:** Plano **aprovado** em 26/12; nenhum código editado; espera as decisões D1 e D2 do João.
 
 ## 1. O que existe hoje (lido no código vivo)
 

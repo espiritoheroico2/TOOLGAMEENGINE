@@ -1,6 +1,6 @@
 # Plano 31 — Auditoria e Novos Testes Automatizados (Som + Recursos Novos)
 
-> Criado em 27/12/2026, a pedido do usuário (João). Segue [MODELO_DE_PLANO.md](MODELO_DE_PLANO.md).
+> Criado em 27/12/2026, a pedido do usuário (João). Segue [MODELO_DE_PLANO.md](../planos/MODELO_DE_PLANO.md).
 
 ## Capa
 

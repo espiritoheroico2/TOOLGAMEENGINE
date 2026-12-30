@@ -11,23 +11,10 @@ import re
 import subprocess
 import sys
 
+from bot_files import CPP_EXTS, HDR_EXTS, code_roots, debt, iter_files, type_pattern, untracked
+
 ROOT = Path(__file__).resolve().parents[2]
-HDR_EXTS = {".hpp", ".h"}
-SKIP_DIRS = {"build", "out", ".git", ".vs", ".vscode", "node_modules", "__pycache__"}
-CPP_EXTS = {".hpp", ".h", ".cpp", ".cc", ".cxx"}
 INC_RE = re.compile(r'^\s*#include\s+"([^"]+)"', re.M)
-
-
-def _iter_headers() -> list[Path]:
-    roots = [ROOT / "engine", ROOT / "apps", ROOT / "third_party" / "SpriteUi" / "include"]
-    out: list[Path] = []
-    for base in roots:
-        if not base.exists():
-            continue
-        for p in base.rglob("*"):
-            if p.is_file() and p.suffix in HDR_EXTS and not any(part in SKIP_DIRS for part in p.relative_to(ROOT).parts):
-                out.append(p)
-    return out
 
 
 def _extract_type_members(lines: list[str], start: int) -> list[str]:
@@ -35,7 +22,7 @@ def _extract_type_members(lines: list[str], start: int) -> list[str]:
     depth, started = 0, False
     is_class = lines[start].lstrip().startswith("class ")
     access = "private" if is_class else "public"
-    for i in range(start, min(len(lines), start + 220)):
+    for i in range(start, len(lines)):
         line = lines[i]
         stripped = line.split("//", 1)[0].strip()
         if stripped in ("public:", "private:", "protected:"):
@@ -53,7 +40,7 @@ def _extract_type_members(lines: list[str], start: int) -> list[str]:
 
 
 def _find_type(headers: list[Path], name: str) -> dict:
-    pat = re.compile(rf"^\s*(?:struct|class)\s+{re.escape(name)}\b(?:\s*[:{{])")
+    pat = type_pattern(name)
     for p in headers:
         try:
             lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -66,7 +53,7 @@ def _find_type(headers: list[Path], name: str) -> dict:
 
 
 def cmd_symbols(args: argparse.Namespace) -> int:
-    headers = _iter_headers()
+    headers = iter_files(code_roots("engine", "apps"), HDR_EXTS)
     results = [_find_type(headers, t) for t in args.types]
     if args.json:
         print(json.dumps(results, ensure_ascii=False, indent=2))
@@ -78,6 +65,8 @@ def cmd_symbols(args: argparse.Namespace) -> int:
             print(f"=== {r['type']} ({r['file']}:{r['line']}) ===")
             for m in r["members"][:45]:
                 print(f"  {m}")
+            if len(r["members"]) > 45:
+                print(f"  ... +{len(r['members']) - 45} ocultos (use: api {r['type']} <membro>, ou --json)")
     return 0 if all(r["file"] for r in results) else 1
 
 
@@ -94,11 +83,14 @@ def _has_transitive_include(base_dir: Path, hdr: str, target: str, seen: set[str
     return any(_has_transitive_include(base_dir, h, target, seen) for h in INC_RE.findall(txt))
 
 
-def _audit_test_links(cmake_txt: str, expected_lib: str) -> list[str]:
+def _audit_test_links(cmake_txt: str, expected_lib: str, base_dir: Path, header: str) -> list[str]:
+    """Teste que inclui o header mas nao liga a biblioteca dele."""
     warnings: list[str] = []
     exes = re.findall(r"add_executable\(([^\s\)]+)\s+([^)]*)\)", cmake_txt)
     for exe, srcs in exes:
-        if "tests/" not in srcs:
+        tests = [base_dir / s for s in srcs.split() if s.startswith("tests/") and (base_dir / s).is_file()]
+        if not any(_has_transitive_include(t.parent, h, header, set()) or _has_transitive_include(base_dir, h, header, set())
+                   for t in tests for h in INC_RE.findall(t.read_text(encoding="utf-8", errors="replace"))):
             continue
         m = re.search(rf"target_link_libraries\({re.escape(exe)}\s+([^)]+)\)", cmake_txt)
         libs = m.group(1) if m else ""
@@ -125,7 +117,7 @@ def cmd_pch_audit(args: argparse.Namespace) -> int:
         incs = INC_RE.findall(p.read_text(encoding="utf-8", errors="replace"))
         if not any(_has_transitive_include(base_dir, h, args.header, set()) for h in incs):
             missing.append(rel)
-    test_warns = _audit_test_links(txt, args.lib)
+    test_warns = _audit_test_links(txt, args.lib, base_dir, args.header)
     if args.json:
         print(json.dumps({"cmake": args.cmake_path, "header": args.header, "missing_transitive": missing, "test_warnings": test_warns}, ensure_ascii=False, indent=2))
     else:
@@ -139,9 +131,7 @@ def cmd_pch_audit(args: argparse.Namespace) -> int:
 def _changed_files(base: str) -> list[str]:
     p = subprocess.run(["git", "diff", "--name-only", base], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
     files = [line.strip() for line in p.stdout.splitlines() if line.strip()]
-    if not files:
-        p2 = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        files = [line[3:].strip() for line in p2.stdout.splitlines() if len(line) > 3]
+    files += untracked()
     return sorted(set(files))
 
 
@@ -158,11 +148,11 @@ def cmd_diff_check(args: argparse.Namespace) -> int:
         ["tools/tests/check_engine_invariants.py"],
         ["tools/editor/check_include_cycles.py"],
     ]
-    if cpp_changed:
-        tasks.append(["tools/leis/function_lines.py"] + cpp_changed)
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(_run_py, tasks))
-    over_1200 = [f for f in cpp_changed if (ROOT / f).read_text(encoding="utf-8", errors="replace").count("\n") + 1 > 1200]
+    worse, old = debt([ROOT / f for f in cpp_changed])
+    results.append({"cmd": "leis 34 e 35 nos arquivos mudados", "ok": not worse, "out": "; ".join(worse) or f"0 pioras; {len(old)} funcoes longas antigas"})
+    over_1200 = [f for f in cpp_changed if (ROOT / f).read_text(encoding="utf-8", errors="replace").count("\n") > 1200]
     ok = all(r["ok"] for r in results) and not over_1200
     if args.json:
         print(json.dumps({"ok": ok, "changed": changed, "over_1200": over_1200, "checks": results}, ensure_ascii=False, indent=2))

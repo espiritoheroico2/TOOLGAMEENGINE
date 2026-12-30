@@ -4,7 +4,7 @@
 **Juiz:** Juiz-2 (`f914a5ba-d4c3-47ff-99ef-870ee5b0720b`)  
 **Plano de referência:** `docs/planos/24_PLANO_PARTICULAS_IMAGEM_SHADER_MESH.md`  
 **Parecer de referência:** `docs/flow/014_PARTICULAS_IMAGEM_SHADER_MESH.md`  
-**Status:** EM JULGAMENTO — PLANO FORMALIZADO (nenhum código C++/HLSL editado)
+**Status:** plano **aprovado** em 26/12; nenhum código editado; espera decisões do João
 
 ---
 

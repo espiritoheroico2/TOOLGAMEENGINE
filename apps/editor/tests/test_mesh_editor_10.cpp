@@ -196,10 +196,33 @@ int main() {
           "toGltf exporta glTF 2.0 autocontido com buffer base64");
   }
 
-  // 6) Integridade do registro unico do Mesh Editor.
+  // 6) Integridade do registro unico do Mesh Editor, atalhos e estado habilitado/desabilitado (processo 106).
   {
     const auto& reg = mp::toolRegistry();
     Check(editor::tool_shell::validateRegistry(reg.data(), reg.size()), "registro do Mesh Editor e integro e sem ids repetidos");
+    const auto* selNone = editor::tool_shell::findTool(reg.data(), reg.size(), mp::kActSelectNone);
+    const auto* hideSel = editor::tool_shell::findTool(reg.data(), reg.size(), mp::kActHideSel);
+    const auto* unhideAll = editor::tool_shell::findTool(reg.data(), reg.size(), mp::kActUnhideAll);
+    const auto* isolateSel = editor::tool_shell::findTool(reg.data(), reg.size(), mp::kActIsolateSel);
+    Check(selNone && hideSel && unhideAll && isolateSel, "registro contem Select None, Hide Selected, Unhide All e Isolate");
+    Check(mp::MeshEditorPanel::actionForKey(SDLK_A, SDL_KMOD_NONE) == mp::kActSelectAll, "atalho A resolve para Select All");
+    Check(mp::MeshEditorPanel::actionForKey(SDLK_A, SDL_KMOD_ALT) == mp::kActSelectNone, "atalho Alt+A resolve para Select None");
+    Check(mp::MeshEditorPanel::actionForKey(SDLK_H, SDL_KMOD_NONE) == mp::kActHideSel, "atalho H resolve para Hide Selected");
+    Check(mp::MeshEditorPanel::actionForKey(SDLK_H, SDL_KMOD_ALT) == mp::kActUnhideAll, "atalho Alt+H resolve para Unhide All");
+    Check(mp::MeshEditorPanel::actionForKey(SDLK_H, SDL_KMOD_SHIFT) == mp::kActIsolateSel, "atalho Shift+H resolve para Isolate");
+
+    mp::Values v;
+    v.hasMesh = true;
+    v.hasSelection = false;
+    v.hiddenFaces = 0;
+    Check(!mp::MeshEditorPanel::actionEnabled(v, mp::kActSelectNone) && !mp::MeshEditorPanel::actionEnabled(v, mp::kActHideSel) &&
+          !mp::MeshEditorPanel::actionEnabled(v, mp::kActIsolateSel), "SelectNone/Hide/Isolate desabilitados sem selecao");
+    Check(!mp::MeshEditorPanel::actionEnabled(v, mp::kActUnhideAll), "Unhide All desabilitado sem faces ocultas");
+    v.hasSelection = true;
+    v.hiddenFaces = 2;
+    Check(mp::MeshEditorPanel::actionEnabled(v, mp::kActSelectNone) && mp::MeshEditorPanel::actionEnabled(v, mp::kActHideSel) &&
+          mp::MeshEditorPanel::actionEnabled(v, mp::kActIsolateSel) && mp::MeshEditorPanel::actionEnabled(v, mp::kActUnhideAll),
+          "SelectNone/Hide/Isolate/Unhide habilitados com selecao e ocultos");
   }
 
   return FinishMeshEditor10Tests();

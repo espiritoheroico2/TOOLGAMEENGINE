@@ -191,14 +191,15 @@ bool GpuRenderer::renderTransparentPass(const EndFrameCtx& ctx) {
   GpuZoneScope gpuZone(dev_, "transparent");
   const Vec3 eye = cam_.eye;
   auto dist2 = [&](const Draw& d) { const Vec3 p = d.world.transformPoint({0, 0, 0}); const Vec3 q = p - eye; return dot(q, q); };
-  std::sort(tdraws_.begin(), tdraws_.end(), [&](const Draw& a, const Draw& b) {
+  // Estavel: empate fica na ordem de entrada. O slot de SSS e paralelo a tdraws_ e precisa andar junto.
+  render::stableSortWithSide(tdraws_, tdrawSssSlots_, sortOrder_, [&](const Draw& a, const Draw& b) {
     if (a.mat.alphaBlend != b.mat.alphaBlend) return b.mat.alphaBlend;
     if (a.mat.alphaBlend && a.mat.sortOrder != b.mat.sortOrder) return a.mat.sortOrder < b.mat.sortOrder;
     return dist2(a) > dist2(b);
   });
   transparentItemsScratch_.clear();
   transparentItemsScratch_.reserve(tdraws_.size());
-  for (const Draw& d : tdraws_) transparentItemsScratch_.push_back({reinterpret_cast<u64>(d.mesh), textureKey(d)});
+  for (const Draw& d : tdraws_) transparentItemsScratch_.push_back({meshSortKey(d.mesh), textureKey(d)});
   planAdjacentInstanceBatches(transparentItemsScratch_, transparentPlan_, 4096);
   transCpu_.resize(transparentPlan_.order.size());
   for (size_t i = 0; i < transparentPlan_.order.size(); ++i) {

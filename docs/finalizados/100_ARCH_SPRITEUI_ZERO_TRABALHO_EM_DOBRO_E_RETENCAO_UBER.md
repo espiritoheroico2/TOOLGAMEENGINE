@@ -1,6 +1,7 @@
 # Processo 100 — Architech: Eliminar Trabalho em Dobro no `FramePacket` (`SpriteUI`) e Ativar Retenção no `UiGpuBackend` (Uber-SDF)
 
-- **Status:** `PRONTO PARA O JUIZ`
+- **Status:** `CONCLUÍDO` (2026-12-30 — arquivado em `docs/finalizados/`)
+- **Evidências de fechamento (C++23 Release):** `ctest` **207 / 207 (100%)** (`Editor.UiRetainedUber` `0.03s`, `editor_selftest` `1.651/1.651` em `67.54s`, `window_api_switch`, 18/18 GPU tests verdes).
 - **Prioridade:** `P1` (Performance UI — Lei 1 e Lei 2 do Architech + Timing Budget `<= 1 ms` da Trilogia UI/UX)
 - **Origem:** `docs/arch/ANALISE_ARQUITETURA_EDITOR_E_SPRITEUI.md` (Seções 3.2, 5.2, 7, 8 — Etapas E1 e E2)
 

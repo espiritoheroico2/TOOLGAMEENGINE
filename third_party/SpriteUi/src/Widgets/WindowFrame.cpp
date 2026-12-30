@@ -61,7 +61,7 @@ Rect WindowFrameTitleRect(Rect frame, const WindowFrameMetrics& metrics, bool do
     if (close.size.x > 0.0f) right = close.position.x - metrics.buttonGap;
     if (minimize.size.x > 0.0f) right = minimize.position.x - metrics.buttonGap;
     float left = header.position.x + textPadding;
-    const Rect help = WindowFrameHelpRect(frame, metrics, docked, textPadding);
+    const Rect help = WindowFrameHelpRect(frame, metrics, docked);
     if (help.size.x > 0.0f) {
         left = help.position.x + help.size.x + std::max(0.0f, metrics.helpGap);
     }
@@ -99,7 +99,8 @@ Rect WindowFrameHelpRect(Rect frame, const WindowFrameMetrics& metrics, bool doc
     const Rect header = WindowFrameHeader(frame, metrics, docked);
     const float size = std::max(0.0f, metrics.helpButtonSize);
     if (size <= 0.0f || header.size.y < size) return {};
-    const float x = header.position.x + std::max(0.0f, leftInset);
+    const float inset = leftInset >= 0.0f ? leftInset : metrics.helpLeftInset;
+    const float x = header.position.x + std::max(0.0f, inset);
     const float y = header.position.y + 0.5f * (header.size.y - size);
     const Rect close = WindowFrameButtonRect(frame, metrics, docked, WindowFrameButton::Close);
     const float limitX = (close.size.x > 0.0f) ? (close.position.x - metrics.buttonGap) : (header.position.x + header.size.x);

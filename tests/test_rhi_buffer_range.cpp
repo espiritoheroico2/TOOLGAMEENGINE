@@ -1,6 +1,8 @@
 // Testes de IDevice::updateBufferRange (escrita parcial) no NullDevice.
 #include "test.hpp"
+#include "tool/rhi/env_u32_policy.hpp"
 #include "tool/rhi/null_device.hpp"
+#include "tool/rhi/present_policy.hpp"
 
 #include <cstdint>
 
@@ -113,4 +115,43 @@ TEST(rhi_null_destroy_libera_conteudo_do_buffer) {
   const u8 v = 3;
   dev.updateBufferRange(b, 1, &v, 1);
   CHECK(dev.bufferContents(b)[1] == 3);
+}
+
+// BUG-385: decisao do present() (quem faz Flush/FinishFrame) em todas as combinacoes.
+TEST(rhi_present_policy_combinations) {
+  using tool::rhi::Backend;
+  using tool::rhi::presentPolicy;
+  // Vulkan/D3D12 com swapchain primaria: Present() ja faz Flush e FinishFrame.
+  for (Backend b : {Backend::Vulkan, Backend::D3D12}) {
+    const auto p = presentPolicy(b, true, true);
+    CHECK(p.doesFlush && p.didFinish);
+    // Swapchain nao primaria: Flush sim, FinishFrame fica com o present().
+    const auto q = presentPolicy(b, true, false);
+    CHECK(q.doesFlush && !q.didFinish);
+    // Sem apresentar na janela: nada e feito pelo Present().
+    const auto r = presentPolicy(b, false, true);
+    CHECK(!r.doesFlush && !r.didFinish);
+    const auto s = presentPolicy(b, false, false);
+    CHECK(!s.doesFlush && !s.didFinish);
+  }
+  // Outros backends nunca fazem Flush dentro do Present(), mesmo com swapchain primaria.
+  for (Backend b : {Backend::GLES, Backend::D3D11, Backend::Null}) {
+    const auto p = presentPolicy(b, true, true);
+    CHECK(!p.doesFlush && !p.didFinish);
+  }
+}
+
+// TOOL-W207: decisao de variavel de ambiente u32 (valor usado e tipo de aviso), sem ambiente real.
+TEST(rhi_env_u32_decision_cases) {
+  auto dec = [](const char* t, u32 def, u32 lo, u32 hi) { return decideEnvU32(t, def, lo, hi); };
+  CHECK(dec(nullptr, 7, 1, 9).kind == EnvU32Result::Default && dec(nullptr, 7, 1, 9).value == 7);
+  CHECK(dec("", 7, 1, 9).kind == EnvU32Result::Default && dec("", 7, 1, 9).value == 7);
+  CHECK(dec("abc", 7, 1, 9).kind == EnvU32Result::Invalid && dec("abc", 7, 1, 9).value == 7);
+  CHECK(dec("64abc", 7, 1, 99).kind == EnvU32Result::Invalid && dec("64abc", 7, 1, 99).value == 7);
+  CHECK(dec("0", 3, 0, 10).kind == EnvU32Result::Parsed && dec("0", 3, 0, 10).value == 0);   // lo == 0 aceita 0
+  CHECK(dec("0", 3, 1, 10).kind == EnvU32Result::Invalid && dec("0", 3, 1, 10).value == 3);  // lo > 0 rejeita 0
+  CHECK(dec("-4", 3, 0, 10).kind == EnvU32Result::Invalid && dec("-4", 3, 0, 10).value == 3);
+  CHECK(dec("-4", 3, 1, 10).kind == EnvU32Result::Invalid && dec("-4", 3, 1, 10).value == 3);
+  CHECK(dec("99", 3, 1, 10).kind == EnvU32Result::Clamped && dec("99", 3, 1, 10).value == 10);  // acima de hi
+  CHECK(dec("5", 3, 1, 10).kind == EnvU32Result::Parsed && dec("5", 3, 1, 10).value == 5);      // dentro da faixa
 }

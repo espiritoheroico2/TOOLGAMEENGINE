@@ -13,6 +13,9 @@
 
 namespace editor {
 
+// Opened: raiz nova (abertura ou troca de projeto). Changed: arquivo ou pasta criado, apagado ou renomeado.
+enum class WatchEvent { None, Opened, Changed };
+
 class ProjectWatch {
  public:
   ProjectWatch() = default;
@@ -20,8 +23,8 @@ class ProjectWatch {
   ProjectWatch& operator=(const ProjectWatch&) = delete;
   ~ProjectWatch() { close(); }
 
-  // Nao bloqueia. true = a pasta mudou desde a ultima chamada (ou o projeto trocou). Chamar uma vez por quadro.
-  bool poll(const std::filesystem::path& root) {
+  // Nao bloqueia. Chamar uma vez por quadro.
+  WatchEvent poll(const std::filesystem::path& root) {
     if (root != root_) {
       close();
       root_ = root;
@@ -31,14 +34,14 @@ class ProjectWatch {
       if (!root.empty() && std::filesystem::is_directory(root, ec))
         h_ = FindFirstChangeNotificationW(root.wstring().c_str(), TRUE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME);
 #endif
-      return true;
+      return WatchEvent::Opened;
     }
 #ifdef _WIN32
-    if (h_ == INVALID_HANDLE_VALUE || WaitForSingleObject(h_, 0) != WAIT_OBJECT_0) return false;
+    if (h_ == INVALID_HANDLE_VALUE || WaitForSingleObject(h_, 0) != WAIT_OBJECT_0) return WatchEvent::None;
     FindNextChangeNotification(h_);   // rearma; varias mudancas no mesmo quadro viram um aviso so
-    return true;
+    return WatchEvent::Changed;
 #else
-    return false;   // shortcut: fora do Windows so o foco da janela reconfere (main.cpp); inotify/FSEvents se portar
+    return WatchEvent::None;   // shortcut: fora do Windows so o foco da janela reconfere (main.cpp); inotify/FSEvents se portar
 #endif
   }
 

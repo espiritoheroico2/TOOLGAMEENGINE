@@ -86,6 +86,7 @@ const tool::Mesh* Editor::spriteMeshOf(int packedPivot) {
 }
 
 const tool::Mesh* Editor::meshOf(const MeshRenderer& mr, tool::Vec3* tint) {
+  if (meshStudioView && meshVis.shownFor == &mr) return &meshVis.shown;   // processo 106: oculta faces so na vista do Mesh Editor
   if (meshPreviewOn && &mr == meshPreviewFor) return &meshDrag.preview;   // P3a: durante o arrasto do gizmo, mostra a previa
   if (polyLiveOn && &mr == polyLiveFor) return &polyLive;                 // Q-223: malha do anel de undo (ainda nao gravada)
   if (!rigInsts_.empty()) if (const tool::Mesh* sk = skinnedMeshOf(mr)) return sk;   // Rig no Play (7b): malha deformada

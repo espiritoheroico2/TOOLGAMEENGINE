@@ -52,3 +52,18 @@ TEST(projectile_hit_recycles_immediately) {
   CHECK(pool.fire(origin, dir, 10.f, 5.f).valid());
   CHECK(pool.reusedCount() == 1);
 }
+
+TEST(projectile_old_handle_dies_on_recycle_and_clear) {
+  tool::scene::ProjectilePool pool(2, true);
+  const float origin[3]{0.f, 0.f, 0.f};
+  const float dir[3]{0.f, 0.f, 1.f};
+  const auto first = pool.spawn(origin, dir, 5.f, 2.f);
+  CHECK(pool.spawn(origin, dir, 5.f, 2.f).valid());
+  const auto recycled = pool.spawn(origin, dir, 5.f, 2.f);   // pool cheio: reaproveita um slot ativo
+  CHECK(recycled.index == first.index && recycled.generation != first.generation);
+  CHECK(pool.slots()[first.index].generation != first.generation);
+  pool.clear();
+  const auto after = pool.spawn(origin, dir, 5.f, 2.f);
+  CHECK(after.index == first.index);
+  CHECK(after.generation != first.generation && after.generation != recycled.generation);
+}

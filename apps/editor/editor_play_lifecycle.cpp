@@ -1,6 +1,7 @@
 // Corpos de ciclo de vida do Play, Undo/Redo, audio de previa, animators e rigs, extraidos de editor_state.hpp (Plano 29, E-E3).
 #include "audio_hint.hpp"
 #include "editor_state.hpp"
+#include "config_canvas_runtime.hpp"
 #include "tool/debug/debug.hpp"
 
 #include <cstdlib>
@@ -10,11 +11,10 @@ namespace editor {
 
 UndoState Editor::captureState() {
   int sel = -1, i = 0;
-  scene.world().eachEntity([&](tool::Entity e) {
-    if (scene.world().has<WbTransient>(e)) return;
+  eachSavedEntity(scene, [&](tool::Entity e) {   // mesmo percurso de saveAllEntities
     if (e == selected) sel = i;
     ++i;
-  });   // mesmo filtro de saveAllEntities
+  });
   return {saveAllEntities(scene).dump(), sel};
 }
 
@@ -40,6 +40,7 @@ void Editor::startPlay() {
   { tool::CpuPassScope cs(gpuDev.get(), "play:audio"); audio.openDevice(); }
   motionTeleport();   // o Play pode reposicionar tudo no primeiro quadro
   play.clear(); vars.clear(); uiEvents.clear(); screenInput.clear();
+  config_canvas::beginPlay(*this);
   {   // Sempre: script, Narrative, animacao, fisica e console mudam objetos no Play, e o Stop devolve a cena de antes.
     tool::CpuPassScope cs(gpuDev.get(), "play:snapshot");
     const char* envJson = std::getenv("TOOL_PLAY_JSON_SNAPSHOT");
@@ -47,7 +48,7 @@ void Editor::startPlay() {
     if (useJson) {
       const UndoState st = captureState();
       play.snapshot = st.data; play.snapshotSel = st.selected; play.hasSnapshot = true;
-      scene.world().eachEntity([&](tool::Entity e) { play.snapshotObjects += scene.world().has<WbTransient>(e) ? 0u : 1u; });
+      eachSavedEntity(scene, [&](tool::Entity) { ++play.snapshotObjects; });
     } else {
       play.binSnapshot = capturePlaySnapshot(scene, selected);
       play.hasSnapshot = true;
@@ -55,8 +56,8 @@ void Editor::startPlay() {
     }
   }
   if (scriptWatchdog) {
-    const std::string recJson = play.snapshot.empty() ? saveAllEntities(scene).dump() : play.snapshot;
-    scriptWatchdog->start(sceneFileText(sceneInfo, recJson), project.scenePath(sceneInfo.name + ".recovery"));
+    // A cena ainda e a do retrato: grava direto, sem remontar o retrato binario numa cena temporaria.
+    scriptWatchdog->start(sceneFileText(sceneInfo, play.snapshot.empty() ? saveAllEntities(scene).dump() : play.snapshot), project.scenePath(sceneInfo.name + ".recovery"));
   }
   scriptHost.watchdog = scriptWatchdog.get();
   collectPhysicsLinks(*this);   // solta do pai corpos e rodas (a fisica trabalha em espaco de mundo); Stop restaura
@@ -112,6 +113,7 @@ void Editor::stopPlay() {
     }
   }
   wbAi.restore(scene.world());   // depois do restoreState: agentes sao WbTransient e sobrevivem, entao so o estado deles volta
+  config_canvas::endPlay(*this);
   play.clear();
 }
 
@@ -232,6 +234,7 @@ void Editor::tickPlay(double dt) {
   scene.world().eachRead<GlobalLight>([&](tool::Entity, const GlobalLight& g) { if (hoursPerSec == 0.f && g.dynamic && g.secondsPerHour > 0.f) hoursPerSec = 1.f / g.secondsPerHour; });
   sunRuntime += hoursPerSec * static_cast<float>(dt);
   for (const std::string& ev : uiEvents) {
+    if (config_canvas::handleEvent(*this, ev)) continue;
     if (ev.rfind("add_", 0) == 0) vars[ev.substr(4)] += 1.f; else if (ev.rfind("sub_", 0) == 0) vars[ev.substr(4)] -= 1.f; else if (ev.rfind("reset_", 0) == 0) vars[ev.substr(6)] = 0.f;
   }
   std::vector<std::string> evs; evs.swap(uiEvents);

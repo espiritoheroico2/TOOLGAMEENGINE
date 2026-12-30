@@ -2,6 +2,7 @@
 #pragma once
 
 #include "console_commands.hpp"
+#include "selftest_dormant.hpp"
 #include "editor_state.hpp"
 #include "tool/core/json.hpp"
 
@@ -50,6 +51,41 @@ inline void runMcpPropChecks(Editor& ed, McpRun& run, Check&& check) {
   check(run("tag.add CmdBox moeda") && run.data["tags"].items().size() == 1 && run("tag.remove CmdBox moeda") && run.data["tags"].items().empty() && !run("tag.remove CmdBox zzz"), "MCP tag: add and remove");
 }
 
+// Objetos dormentes (streaming por regiao) valem para apagar, ocultar, camadas e arquivo de script.
+template <class Check>
+inline void runMcpDormantEditChecks(Editor& ed, McpRun& run, Check&& check) {
+  auto& w = ed.scene.world();
+  const tool::Entity dad = ed.make("DormPai"), kid = ed.make("DormFilho");
+  w.get<Transform>(dad)->pos[0] = 5.f;
+  ed.setParent(kid, dad, false);
+  w.setDormant(kid, true);
+  ed.setHiddenTree(dad, true);
+  check(w.has<Inactive>(kid), "dormant: hiding the parent hides the dormant child");
+  ed.setHiddenTree(dad, false);
+  check(run("obj.delete DormPai 0", console_cmd::Perm::Danger) && !w.alive(dad) && w.alive(kid), "dormant: deleting only the parent keeps the dormant child");
+  check(w.alive(kid) && !w.has<Parent>(kid) && w.get<Transform>(kid)->pos[0] == 5.f, "dormant: the kept child is loose and stays in place");
+
+  const tool::Entity a = ed.make("DormScript"), b = ed.make("DormScriptB");
+  ed.attachScript(a);
+  const std::string path = w.has<ScriptComp>(a) ? w.get<ScriptComp>(a)->path : "";
+  if (w.has<ScriptComp>(a)) w.add<ScriptComp>(b, ScriptComp(*w.get<ScriptComp>(a)));
+  w.setDormant(b, true);
+  ed.releaseScript(a);
+  check(!path.empty() && fs::exists(ed.project.resolve(path)), "dormant: a script used by a dormant object is not deleted");
+  w.destroy(b);
+  ed.releaseScript(a);   // agora sem outro usuario: o modelo intocado sai do disco
+  check(!path.empty() && !fs::exists(ed.project.resolve(path)), "dormant: without users the untouched script is deleted");
+  w.destroy(a);
+
+  std::string err;
+  w.setDormant(kid, false);   // acordado para poder guardar a lista de camadas
+  const std::uint32_t id = scene_layers::create(w, kid, "DormCamada", err);
+  const tool::Entity inLayer = ed.make("DormNaCamada");
+  scene_layers::put(w, inLayer, id);
+  w.setDormant(inLayer, true);
+  check(id != 0 && scene_layers::remove(w, id, err) && !w.has<SceneLayerComp>(inLayer), "dormant: deleting a layer frees the dormant object");
+}
+
 template <class Check>
 inline void runMcpCommandChecks(Editor& ed, Check&& check) {
   const UndoState before = ed.captureState();
@@ -60,6 +96,8 @@ inline void runMcpCommandChecks(Editor& ed, Check&& check) {
   McpRun run{host, {}, {}, {}};
   (void)ed.makeMesh("CmdBox", 0, 0, 0, 0);
   runMcpPropChecks(ed, run, check);
+  runMcpDormantEditChecks(ed, run, check);
+  runDormantSceneChecks(ed, check);
   const auto box = [&] { return ed.findByName("CmdBox"); };
 
   // Ligar, conferir e corrigir
@@ -97,6 +135,16 @@ inline void runMcpCommandChecks(Editor& ed, Check&& check) {
   check(!run("prop.set CmdBox mesh.metallic 1") && !run("script.detach CmdBox"), "MCP play: edits that Stop would lose are refused");
   check(run("play.pause") && ed.paused && run("play.pause 0") && !ed.paused, "MCP play: pause and continue");
   check(run("stop") && pos(0) == 0.f, "MCP play: Stop restores the object");
+  // scene.info no Play nao captura o mundo: o pool (apagado pelo jogo) fica como esta e a cena nao aparece suja.
+  ed.undoReset();
+  check(run("play"), "MCP scene: Play for the scene.info check");
+  tool::Blueprint poolBp;
+  poolBp.with<Name>(Name{"PoolNoPlay"});
+  ed.scene.deleteAndReuse(ed.scene.spawn(poolBp), 0.0);   // o jogo apagou um objeto: fica no pool
+  const std::size_t pooled = ed.scene.dormantCount();
+  check(run("scene.info", console_cmd::Perm::Read) && !run.data["dirty"].asBool() && ed.scene.dormantCount() == pooled && pooled >= 1,
+        "MCP scene: scene.info during Play keeps the pool and is not dirty");
+  check(run("stop") && !ed.playing, "MCP scene: Stop after the scene.info check");
   check(run("script.detach CmdBox") && !w.has<ScriptComp>(box()) && !w.has<ScriptVars>(box()) && fs::exists(ed.project.resolve(path)), "MCP script: detach keeps the file");
   std::error_code ec;
   fs::remove(ed.project.resolve(path), ec);

@@ -41,7 +41,7 @@ void applyToEntity(Editor& ed, tool::Entity e, const Change& c) {
 void applyToOpenScene(Editor& ed, const Change& c) {
   std::vector<tool::Entity> all;
   auto& w = ed.scene.world();
-  w.eachEntity([&](tool::Entity e) { if (!w.has<WbTransient>(e)) all.push_back(e); });   // a cidade gerada nao usa arquivos
+  w.eachAlive([&](tool::Entity e) { if (!w.has<WbTransient>(e)) all.push_back(e); });   // a cidade gerada nao usa arquivos; inclui dormentes
   for (const tool::Entity e : all) applyToEntity(ed, e, c);
   auto fix = [&](std::string& s) { renamePath(s, c.from, c.to); };
   for (auto& a : ed.sceneInfo.assets) fix(a);

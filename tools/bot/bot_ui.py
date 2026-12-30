@@ -153,7 +153,12 @@ def cmd_ui_i18n(_args: argparse.Namespace) -> int:
     pat = re.compile(r'\bT\("((?:[^"\\]|\\.)+)"\)')
     keys: set[str] = set()
     for p in _iter_editor_cpp():
-        keys.update(pat.findall(p.read_text(encoding="utf-8", errors="replace")))
+        if p.name.startswith("selftest") or p.name.endswith(("_test.cpp", "_tests.cpp")) or "tests" in p.relative_to(ROOT).parts:
+            continue
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            code = line.split("//", 1)[0]
+            for raw in pat.findall(code):
+                keys.add(raw.replace('\\"', '"').replace("\\\\", "\\"))
     langs = [ROOT / "assets/lang/pt-BR.json", ROOT / "assets/lang/es.json"]
     missing_total = 0
     print(f"=== UI I18N ({len(keys)} chaves T(...) em apps/editor) ===")

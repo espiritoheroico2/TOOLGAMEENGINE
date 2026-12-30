@@ -67,7 +67,7 @@ bool mentions(const Json& j, const std::string& text) {
 std::vector<tool::Entity> usersOf(Editor& ed, const std::string& rel) {
   std::vector<tool::Entity> out, all;
   auto& w = ed.scene.world();
-  w.eachEntity([&](tool::Entity e) { all.push_back(e); });
+  w.eachAlive([&](tool::Entity e) { all.push_back(e); });   // inclui dormentes: um arquivo em uso nao pode sumir da lista
   const bool mat = rel.rfind("Materials/", 0) == 0;
   const std::string name = mat ? fs::path(rel).stem().string() : std::string();
   for (const tool::Entity e : all) {

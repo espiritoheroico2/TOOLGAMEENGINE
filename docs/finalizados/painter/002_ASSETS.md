@@ -9,7 +9,7 @@ Aberto em 24/12/2026. Commit-base `a06e68c` mais as mudanças locais, sem commit
 ## 2. Réu
 
 - `apps/editor/assets_spriteui.cpp` (975 linhas) e `.hpp` (504), `assets_panel.hpp` (168), `assets_model.hpp` (285), `assets_sprite_panel.hpp` (139), `assets_tips.hpp` (57) e `editor_workspace_assets.cpp` (434).
-- De apoio, só leitura: `ui_tokens.hpp`, `theme.hpp`, `ui_style.hpp`, o SpriteUI e o [mapa da interface](MAPA_DA_UI.md).
+- De apoio, só leitura: `ui_tokens.hpp`, `theme.hpp`, `ui_style.hpp`, o SpriteUI e o [mapa da interface](../../painter/MAPA_DA_UI.md).
 
 Fora: o que acontece com os arquivos no disco (renomear, duplicar, apagar) e as outras janelas.
 
@@ -30,7 +30,7 @@ Aceite: o mesmo do [plano 001](001_SPRITE_EDITOR.md), seção 3, e o que o Juiz 
 
 ## 5. Já conhecido, não repetir
 
-- O [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) analisou o **fluxo** desta janela: BUG-300 a BUG-305 seguem abertos e a fase 2 dele espera o João. O Painter cuida de ver e usar; onde os dois se tocam, cita o Flow.
+- O [Flow 005](../../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) analisou o **fluxo** desta janela: BUG-300 a BUG-305 seguem abertos e a fase 2 dele espera o João. O Painter cuida de ver e usar; onde os dois se tocam, cita o Flow.
 - O plano 21 já acrescentou aqui o `.toolsprite`, com miniatura e duplo clique.
 
 ## 6. Leis em jogo

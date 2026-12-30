@@ -114,13 +114,13 @@ Linhas contadas em 24/12, só de C++ e shaders, sem testes nem autoteste no caso
 
 | # | Processo | Situacao |
 |---|---|---|
-| 1 | [087](087_BUG_384_DETERMINISMO_SCENE.md) | **`087-A` / `087-C` (`BUG-051`) VALIDADOS (29/12, C++23 Release, 205/205 ctest, 10/10 Vulkan)**: dossie consolidado de Determinismo (`BUG-384` P0) & Validacao GPU/Oclusao (`BUG-051` P1, absorve antigo `092`) |
+| 1 | [087](../finalizados/087_BUG_384_DETERMINISMO_SCENE.md) | **CONCLUÍDO em 30/12: `BUG-384` fechado com 60 execuções iguais (processo 104).** Antes: **`087-A` / `087-C` (`BUG-051`) VALIDADOS (29/12, C++23 Release, 205/205 ctest, 10/10 Vulkan)**: dossie consolidado de Determinismo (`BUG-384` P0) & Validacao GPU/Oclusao (`BUG-051` P1, absorve antigo `092`) |
 
 ### P1 — Render, Shaders, Sombras CSM, Light Prism e Performance Vulkan/D3D12
 
 | # | Processo | Situacao |
 |---|---|---|
-| 2 | [086](086_BUGS_PEQUENOS_SHADER_E_CHUNK.md) | **`086-A` (`BUG-064`/`068`) VALIDADO (29/12, C++23 Release, 205/205 ctest, 8/8 invariantes) / `086-B` AGUARDANDO JOAO**: dossie consolidado de Shaders (`BUG-064`), Sombras CSM (`BUG-068`) e `ProbeGrid` (`BUG-057` — decisao A3 do Joao, absorve antigo `097`) |
+| 2 | [086](../finalizados/086_BUGS_PEQUENOS_SHADER_E_CHUNK.md) | **CONCLUÍDO (30/12, C++23 Release, 207/207 ctest)**: `086-A` (`BUG-064`/`068`) + `086-B` (`BUG-057` — `ProbeGrid` legado aposentado por decisão A3 do João; arquivado em `docs/finalizados/`) |
 | 3 | [088](088_VULKAN_P99_RAM_E_ABERTURA.md) | **`088-M` + `rows_` LIBERADOS**: dossie consolidado de Performance Vulkan/D3D12, RAM (`BUG-386`), p99 (`BUG-385`), Abertura (`BUG-387`), Frame Pacer (`BUG-049`), RT Warm-up (`BUG-050`), D3D12 legado (`BUG-054`) e Build Background (`BUG-288`) — absorve antigos `095`, `098` e `BUG-054` de `096` |
 
 ### P2 — Fechamento Pos-Build, Mesh Editor, Estresse ECS e Triagem no `BUGCOUT.md`
@@ -133,10 +133,17 @@ Linhas contadas em 24/12, só de C++ e shaders, sem testes nem autoteste no caso
 
 | # | Processo | Prioridade | Situacao |
 |---|---|---|---|
-| 4A | [100](100_ARCH_SPRITEUI_ZERO_TRABALHO_EM_DOBRO_E_RETENCAO_UBER.md) | `P1` | **PRONTO PARA O JUIZ**: eliminar dupla emissão no `FramePacket` (`SpriteUI`) e ativar retenção por painel no `UiGpuBackend` (Uber-SDF) |
+| 4A | [100](../finalizados/100_ARCH_SPRITEUI_ZERO_TRABALHO_EM_DOBRO_E_RETENCAO_UBER.md) | `P1` | **CONCLUÍDO (30/12)**: extração `UberPrimitives` + retenção Uber-SDF validados (`ctest` 207/207, `Editor.UiRetainedUber` `0.03s`; arquivado em `docs/finalizados/`) |
 | 4B | [101](../finalizados/101_ARCH_RENDERGRAPH_ALIASING_RTS_TRANSIENTES.md) | `P1` | **CONCLUÍDO**: aliasing de RTs transientes validado (`ctest` 205/205, `pass_snapshot_test` 106/106 `max 0`, Bloom `-66,7%` VRAM; arquivado em `docs/finalizados/`) |
-| 4C | [102](102_ARCH_PLAY_STOP_SNAPSHOT_BINARIO_E_EMSYNC_FATIADO.md) | `P1` | **PRONTO PARA O JUIZ**: snapshot binário no Play/Stop (`5×–20×` mais rápido) + fatiamento de `Editor::emSyncScene()` (`644L → <= 80L`) |
+| 4C | [102](../finalizados/102_ARCH_PLAY_STOP_SNAPSHOT_BINARIO_E_EMSYNC_FATIADO.md) | `P1` | **CONCLUÍDO (30/12)**: `PlayWorldSnapshot` + `emSyncScene()` fatiado validados (`ctest` 207/207, `Editor.PlaySnapshot` `0.55s`; arquivado em `docs/finalizados/`) |
 | 4D | [103](../finalizados/103_ARCH_PCH_ESTAVEL_CI_EDITOR_E_FRONTEIRA_RUNTIME.md) | `P2` | **CONCLUÍDO**: PCH estável, CI `tool_editor` e guarda de sono em `stepPhysics2D()` validados (`ctest` 205/205; arquivado em `docs/finalizados/`) |
+| 4E | [104](104_FECHAMENTO_DOS_BUGS_ABERTOS.md) | `P0` | **REPROVADO** três vezes (30/12); consertos feitos e conferidos por quem coordena, sem nova sentença. Seguem abertos `385`, `386`, `387` e `408` |
+| 4F | [105](../finalizados/105_FLOW_NARRATIVE_CODIGO_IGUAL_AO_PLAY.md) | `P1` | **CONCLUÍDO E ARQUIVADO (30/12):** `BUG-411` fechado. Parecer do plano escrito pelo próprio autor (Gemini); sem julgamento independente |
+| 4G | [106](106_PAINTER_MESH_EDITOR_SELECAO_E_VISIBILIDADE.md) | `P2` | Código pronto e revisado; em build e teste (30/12). Falta o Juiz |
+| 4H | [107](107_ARCH_SEGUNDO_QUADRO_E_RAM.md) | `P1` | Lote A programado e revisado; em build e medição (30/12) |
+| 4I | [108](108_PAINTER_CABECALHO_DAS_JANELAS.md) | `P2` | Plano **REPROVADO** (30/12); solução revista nos autos, falta programar |
+| 4J | [109](109_PAINTER_SELECAO_MULTIPLA.md) | `P2` | Plano **REPROVADO** (30/12); condições nos autos, falta programar |
+| 4K | [110](110_DIVIDA_COM_AS_LEIS.md) | `P1` | Lote 1 definido; espera a build atual fechar (30/12) |
 
 ### P3 — Somente Features (Estritamente Por Ultimo)
 

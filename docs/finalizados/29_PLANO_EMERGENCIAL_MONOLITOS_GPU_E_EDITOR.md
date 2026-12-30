@@ -1,7 +1,7 @@
 # 29 — Plano Emergencial: Redução > 60% de `gpu_renderer.hpp` e `editor_state.hpp`
 
 > Criado em 26/12/2026 a pedido do João ("crie planos emergenciais para cuidar desses dois, não é possivel que não da pra reduzir ainda mais o tamanho deles de forma segura para mais da metade... pesquise na internet sobre como lidar com os monolitos").
-> **Base técnica:** Lei 4 (3 Pilares), Lei 13 (teto 1.200L), Lei 14 (coesão), Lei 34 (função `<= 80L`), Lei 74 (medir antes/depois). Complementa e acelera os processos [017](../processos/017_EDITOR_STATE.md) e [018](../processos/018_GPU_RENDERER.md).
+> **Base técnica:** Lei 4 (3 Pilares), Lei 13 (teto 1.200L), Lei 14 (coesão), Lei 34 (função `<= 80L`), Lei 74 (medir antes/depois). Complementa e acelera os processos [017](017_EDITOR_STATE.md) e [018](018_GPU_RENDERER.md).
 
 ## 1. Por que estes dois arquivos são o maior risco do projeto
 
@@ -16,7 +16,7 @@ Aplicamos **4 padrões consagrados em engines C++** sem reescrever do zero ("big
 1. **Strangler Fig Pattern (Extração Incremental Segura):** extrair um subsistema por vez atrás de uma fachada estável (`GpuRenderer` e `Editor` preservam assinaturas públicas durante toda a migração), validando cada corte com `check_laws.py` e `ctest`/`--selftest`.
 2. **Header-to-TU Split (Tirar Corpos de Headers):** manter apenas declarações e contratos enxutos no `.hpp`, movendo milhares de linhas de implementação inline para `.cpp` coesos compilados em paralelo — derruba o tamanho dos headers em **> 60%** imediatamente e reduz drasticamente o tempo de recompilação incremental.
 3. **Subsystems / Opaque State (`Pimpl` parcial & POD Headers):** mover structs POD de GPU (`FrameCB`, `ObjectCB`, `ShadowCB`, `RtReflCB`, `Draw`) e structs de estado de subsistemas (`EditorRtState`, `EditorWorldCache`, `EditorJobs`) para headers dedicados, quebrando dependências transitivas (`*_fwd.hpp` + forward declarations).
-4. **Render Graph / Passes Isolados (SRP):** quebrar `GpuRenderer::end()` (891L) e `Editor::renderScene()` (1.299L) em passes/etapas com entradas/saídas explícitas (`<= 80L` cada), preparando a engine para o Render Graph do [Plano 03](03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md).
+4. **Render Graph / Passes Isolados (SRP):** quebrar `GpuRenderer::end()` (891L) e `Editor::renderScene()` (1.299L) em passes/etapas com entradas/saídas explícitas (`<= 80L` cada), preparando a engine para o Render Graph do [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md).
 
 ---
 

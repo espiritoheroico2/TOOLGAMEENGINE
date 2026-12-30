@@ -1,6 +1,6 @@
 # Processo 002 — Mesh Editor: tela e fluxo de trabalho
 
-**Estado: autos em montagem; ainda não entregue ao Juiz.** Falta a conferência na tela (seção 5). Depende do [processo 001](001_MESH_EDITOR.md).
+**Estado: autos em montagem; ainda não entregue ao Juiz.** Falta a conferência na tela (seção 5). Depende do [processo 001](../finalizados/001_MESH_EDITOR.md).
 
 ## 1. Pedido do João
 

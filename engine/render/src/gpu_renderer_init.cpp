@@ -482,7 +482,7 @@ bool GpuRenderer::init(rhi::IDevice& dev, std::unique_ptr<LightPrism::IGraphicsD
 
   initRtAccumAndDeferred(dev, hlslDir_, gl);
   if (!initCommonBuffersAndBrdf(dev)) { release(); return false; }
-  ensureShadowTargets(1024);
+  ensureShadowTargets(64); // marcador ate a cena pedir a resolucao real
   ensurePointTargets(64);
   resize(w, h);
   return !color_.isNull();
@@ -507,19 +507,16 @@ void GpuRenderer::startRtWarm() {
   const rhi::RenderCapabilities caps = dev_->capabilities();
   const bool gl = dev_->backend() == rhi::Backend::GLES;
   if (!caps.supportsPersistentPsoCache && dev_->backend() != rhi::Backend::D3D12 && dev_->backend() != rhi::Backend::Vulkan) return;
-  struct WarmEntry { rhi::ShaderDesc sd; rhi::PipelineDesc pd; bool isCompute = false; };
+  struct WarmEntry { const char* file; rhi::ShaderDesc sd; rhi::PipelineDesc pd; bool isCompute = false; };
   std::vector<WarmEntry> v;
   auto addShader = [&](const char* file, rhi::ShaderStage st, const char* entry, const char* name, bool rq) {
-    std::string src;
-    if (!loadHlsl(hlslDir_, file, src)) return;
-    WarmEntry e; e.sd.stage = st; e.sd.entry = entry; e.sd.name = name; e.sd.source = std::move(src); e.sd.rayQuery = rq;
+    WarmEntry e{file, {}, {}, false};
+    e.sd.stage = st; e.sd.entry = entry; e.sd.name = name; e.sd.rayQuery = rq;
     v.push_back(std::move(e));
   };
   auto addCompute = [&](const char* file, const char* entry, const char* name, bool rq, rhi::PipelineDesc pd) {
-    std::string src;
-    if (!loadHlsl(hlslDir_, file, src)) return;
-    WarmEntry e; e.sd.stage = rhi::ShaderStage::Compute; e.sd.entry = entry; e.sd.name = name; e.sd.source = std::move(src); e.sd.rayQuery = rq;
-    e.pd = std::move(pd); e.isCompute = true;
+    WarmEntry e{file, {}, std::move(pd), true};
+    e.sd.stage = rhi::ShaderStage::Compute; e.sd.entry = entry; e.sd.name = name; e.sd.rayQuery = rq;
     v.push_back(std::move(e));
   };
   if ((dev_->backend() == rhi::Backend::D3D12 || dev_->backend() == rhi::Backend::Vulkan) && caps.supportsCompute && caps.supportsRayTracing) {
@@ -543,9 +540,11 @@ void GpuRenderer::startRtWarm() {
   if (v.empty()) return;
   rhi::IDevice* d = dev_;
   const bool saveDiskCache = caps.supportsPersistentPsoCache;
-  rtWarmFut_ = std::async(std::launch::async, [d, saveDiskCache, v = std::move(v)]() {
+  std::string hlslDir = hlslDir_;
+  rtWarmFut_ = std::async(std::launch::async, [d, saveDiskCache, hlslDir = std::move(hlslDir), v = std::move(v)]() mutable {
     bool any = false;
-    for (const WarmEntry& e : v) {
+    for (WarmEntry& e : v) {
+      if (!loadHlsl(hlslDir, e.file, e.sd.source)) continue;
       if (e.isCompute) any = d->precompileComputePipeline(e.sd, e.pd) || any;
       else any = d->precompileShader(e.sd) || any;
     }
@@ -720,6 +719,9 @@ void GpuRenderer::initOcclusionGpu(rhi::IDevice& dev, const std::string& hlslDir
 void GpuRenderer::release() {
   if (!dev_) return;
   if (rtWarmFut_.valid()) rtWarmFut_.wait();   // o std::async nao pode sobreviver ao dispositivo
+  if (shWarmFut_.valid()) shWarmFut_.wait();
+  shWarmRes_ = 0;
+  dev_->dropPrecreatedTextures();
   rtPipesBuilt_ = false; rtWarmStarted_ = false;
   fsr_.release(); fsrOk_ = false; fsrActive_ = false; fsrWant_ = false; fsr4_ = {}; fsr4Use_ = fsr4Wanted_ = fsr4Ran_ = false;
   releaseTargetCaches();

@@ -55,10 +55,15 @@ pss::Status decodeWav(const std::vector<u8>& w, std::shared_ptr<const pss::Sound
   return pss::loadSound(std::make_shared<std::vector<u8>>(w), s);
 }
 
+// Vazia se o sistema nao der pasta temporaria: o teste falha sem gravar na pasta atual.
 fs::path tempDir(const fs::path& name) {
-  const fs::path d = fs::temp_directory_path() / name;
-  fs::remove_all(d);
-  fs::create_directories(d);
+  std::error_code ec;
+  const fs::path base = fs::temp_directory_path(ec);
+  if (ec) return {};
+  const fs::path d = base / name;
+  fs::remove_all(d, ec);
+  fs::create_directories(d, ec);
+  if (ec) return {};
   return d;
 }
 void writeWav(const fs::path& p, const std::vector<f32>& mono, u32 rate) {
@@ -273,6 +278,8 @@ TEST(audio_stop_is_immediate) {
 
 TEST(audio_paths_with_accents) {
   const fs::path dir = tempDir(u8"tool_\u00e1udio_\u00e7\u00e3o");
+  CHECK(!dir.empty());
+  if (dir.empty()) return;
   const fs::path file = dir / u8"can\u00e7\u00e3o_\u00e9.wav";
   writeWav(file, std::vector<f32>(2205, 0.5f), 22050);
   std::string err;
@@ -280,20 +287,25 @@ TEST(audio_paths_with_accents) {
   CHECK(clip && clip->sound && clip->sound->frames() == 2205 && err.empty());
   CHECK(!loadAudioClip(dir / u8"n\u00e3o_h\u00e1.wav", &err) && err.find("file not found") == 0);
   CHECK(!loadAudioClip(dir, &err) && !err.empty()); // pasta
-  fs::remove_all(dir);
+  std::error_code ec;
+  fs::remove_all(dir, ec);
 }
 
 TEST(audio_file_limits_and_messages) {
   const fs::path dir = tempDir("tool_audio_limits");
+  CHECK(!dir.empty());
+  if (dir.empty()) return;
   std::string err;
+  std::error_code ec;
   { std::ofstream(dir / "grande.wav", std::ios::binary) << "RIFF"; }
-  fs::resize_file(dir / "grande.wav", kMaxAudioFileBytes + 1); // esparso: nao ocupa o disco
+  fs::resize_file(dir / "grande.wav", kMaxAudioFileBytes + 1, ec); // esparso: nao ocupa o disco
+  CHECK(!ec);
   CHECK(!loadAudioClip(dir / "grande.wav", &err) && err.find("256 MB") != err.npos);
   { std::ofstream(dir / "texto.mp3") << "isto nao e som"; }
   CHECK(!loadAudioClip(dir / "texto.mp3", &err) && err.find("unsupported or corrupt") == 0);
   { std::ofstream(dir / "vazio.ogg"); }
   CHECK(!loadAudioClip(dir / "vazio.ogg", &err) && !err.empty());
-  fs::remove_all(dir);
+  fs::remove_all(dir, ec);
 }
 
 // Mais de 60 s: nao decodifica tudo na memoria, e o som sai inteiro, sem buraco e com o fim certo.
@@ -309,8 +321,9 @@ TEST(audio_long_file_streams) {
   CHECK(huge && !huge->sound && huge->file);
   const auto clip = loadAudioClip(dir / "longo.wav", &err);
   CHECK(clip && !clip->sound && clip->file);
-  fs::remove_all(dir);
-  CHECK(!fs::exists(dir)); // o som nao segura o arquivo
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  CHECK(!ec && !fs::exists(dir, ec)); // o som nao segura o arquivo
   if (!clip) return;
 
   AudioSystem a;
@@ -464,7 +477,8 @@ TEST(audio_mp3_offline_mix_non_zero) {
       pssData / "mpeg25.mp3",
   };
   for (const fs::path& f : files) {
-    CHECK(fs::exists(f));
+    std::error_code fEc;
+    CHECK(fs::exists(f, fEc) && !fEc);
     std::string err;
     const AudioClipPtr clip = loadAudioClip(f, &err);
     CHECK(clip != nullptr);

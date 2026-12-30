@@ -1,7 +1,7 @@
 # 12 — Melhoria de arquitetura em 10 etapas (ToolEngine + Light Prism)
 
 > Criado em 2026-12-22. Planejado por Claude (Opus) e Gemini Neon, a partir de duas auditorias externas conferidas contra o código atual.
-> **Estado (23/12/2026):** Etapa 1 com build e testes feitos às 21:34 (selftest 1.161/0, ctest 140/141), faltando conferir os baselines S0 a S3; Etapa 2 feita; Etapa 3 quase completa (OpenGL e shaders unificados aprovados no build de 23/12; faltam os avisos X3571, X3577, X4000 e X4714 do compilador). Etapa 4 feita (lotes E1 a E4 do plano 14). Etapa 5 em andamento (E5, partes 1 e 2). Etapa 6 feita, menos o gate local único. Etapa 7 só com o inventário dos campos. Etapa 8 em andamento junto com o render graph da etapa 10, começando pelo bloom. Etapa 9 não iniciada. Etapa 10: passos 1 e 2 do render graph feitos (ver "Ordem de execução" no plano 03). Os baselines S0 a S3 da etapa 1 continuam sem conferência. As duas auditorias de 22/12 estão conferidas na seção 5 do [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
+> **Estado (23/12/2026):** Etapa 1 com build e testes feitos às 21:34 (selftest 1.161/0, ctest 140/141), faltando conferir os baselines S0 a S3; Etapa 2 feita; Etapa 3 quase completa (OpenGL e shaders unificados aprovados no build de 23/12; faltam os avisos X3571, X3577, X4000 e X4714 do compilador). Etapa 4 feita (lotes E1 a E4 do plano 14). Etapa 5 em andamento (E5, partes 1 e 2). Etapa 6 feita, menos o gate local único. Etapa 7 só com o inventário dos campos. Etapa 8 em andamento junto com o render graph da etapa 10, começando pelo bloom. Etapa 9 não iniciada. Etapa 10: passos 1 e 2 do render graph feitos (ver "Ordem de execução" no plano 03). Os baselines S0 a S3 da etapa 1 continuam sem conferência. As duas auditorias de 22/12 estão conferidas na seção 5 do [plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
 
 **Fontes**
 
@@ -156,7 +156,7 @@ O `Present` é o sintoma. A amostragem da pilha da thread principal mostrou que 
   - Vulkan aberto 7 vezes (cenas `teste`, `Main` e `teste world builder`): nenhuma queda e nenhum `TOOL-E155`;
   - recuperação testada com perda real só em D3D12 (`device_loss_d3d12`). Falta o equivalente em Vulkan.
 - **VSync no Vulkan, corrigido em 22/12:** o registro anterior de defeito estava errado. Em regime são 60,0 FPS e p99 de 17,1 ms, igual ao D3D12. O engasgo medido (p99 perto de 68 ms) é só dos quadros logo após mudar a opção, quando o Vulkan recria a swapchain.
-- **Ordem das pendências:** ver o [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
+- **Ordem das pendências:** ver o [plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
 - **Auditoria de gambiarras, 22/12.** Corrigidas:
   - objetos da GPU liberados pela fence do quadro, e não por uma contagem de 4 quadros;
   - `TOOL_RT_TLAS_EVERY_FRAME`, `TOOL_RT_DXR_BACKFACE` e a global de shader `gSunFromRt` removidas; as outras chaves `TOOL_*` do editor lidas só em `dev_flags.hpp`;
@@ -219,7 +219,7 @@ O `Present` é o sintoma. A amostragem da pilha da thread principal mostrou que 
 - **Trabalho:** trocar o cache de malhas por ponteiro (`const Mesh*`) por identificador com geração, para uma malha recriada no mesmo endereço não reaproveitar dados velhos; mover a implementação para `.cpp` em biblioteca estática; extrair primeiro pós-processo, AO, volumétrico/SSR e DDGI; depois RT, sombras/espelho e geometria.
 - **Aceite:** diferença máxima de 1/255 por canal antes e depois, em cada backend; tempos de CPU e GPU dentro do ruído; nenhuma mudança de comportamento no mesmo lote.
 - **Risco:** barreiras de recurso no Vulkan. Rodar com validação ligada.
-- **Junto com o render graph (decisão de 23/12):** cada passe extraído já declara leitura e escrita. A ordem dos passes está no [plano 03](03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md). O corte automático e o reaproveitamento de memória continuam na etapa 10.
+- **Junto com o render graph (decisão de 23/12):** cada passe extraído já declara leitura e escrita. A ordem dos passes está no [plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md). O corte automático e o reaproveitamento de memória continuam na etapa 10.
 
 ### Etapa 9 — GI e AO da Light Prism
 
@@ -249,6 +249,6 @@ O `Present` é o sintoma. A amostragem da pilha da thread principal mostrou que 
 
 ## 7. Depois deste plano
 
-- Física do Newtoon na GPU, experimental: ver o [plano 13](13_PLANO_NEWTOON_GPU.md) e `docs/estudos/NEWTOON_GPU.md`.
+- Física do Newtoon na GPU, experimental: ver o [plano 13](../planos/13_PLANO_NEWTOON_GPU.md) e `docs/estudos/NEWTOON_GPU.md`.
 - Escala de ECS e do Newtoon (repouso por ilha e `ChangeTracker`): continua no plano 04.
 - SSILVB, froxel, ReSTIR e atlas de sombras: reavaliar com os números da etapa 10.

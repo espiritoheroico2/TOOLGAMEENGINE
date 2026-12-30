@@ -360,6 +360,12 @@ public:
       if (ids_.aliveIndex(i) && !dormant_[i]) fn(Entity{i, ids_.generationOf(i)});
   }
 
+  // Como eachEntity, mas inclui as dormentes: quem guarda ou apaga a cena inteira (Play/Stop) nao pode perde-las.
+  template <class F> void eachAlive(F&& fn) const {
+    for (u32 i = 0; i < tags_.size(); ++i)
+      if (ids_.aliveIndex(i)) fn(Entity{i, ids_.generationOf(i)});
+  }
+
   // --- suporte ao DeleteAndReuse ----------------------------------------------------
   void setDormant(Entity e, bool v) {
     if (alive(e)) { dormant_[e.index] = v ? 1 : 0; touchStructure(); markEntity(e.index); }

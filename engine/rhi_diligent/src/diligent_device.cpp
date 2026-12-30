@@ -1,10 +1,11 @@
 #include "diligent_device_internal.hpp"
+#include "tool/rhi/present_policy.hpp"
 
 namespace tool::rhi {
 
 DiligentDevice::~DiligentDevice() {
   saveShaderCache();
-  { std::lock_guard<std::mutex> g(warmMu_); warm_.clear(); warmShaderMap_.clear(); warmPsos_.clear(); }
+  { std::lock_guard<std::mutex> g(warmMu_); warm_.clear(); warmShaderMap_.clear(); warmPsos_.clear(); warmTexs_.clear(); warmTexCount_.store(0, std::memory_order_release); }
 #if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
   stateCache_.Release();
 #endif
@@ -66,7 +67,7 @@ void DiligentDevice::beginFrame() {
   using Clock = std::chrono::steady_clock;
   presentTimes_ = {};
   const auto tWait = Clock::now();
-  if (!isLost() && frameFence_ && frameFenceValue_ > kMaxFramesInFlight) frameFence_->Wait(frameFenceValue_ - kMaxFramesInFlight);
+  if (!isLost() && frameFence_ && frameFenceValue_ > maxFramesInFlight_) frameFence_->Wait(frameFenceValue_ - maxFramesInFlight_);
   presentTimes_.gpuWait = std::chrono::duration<double, std::milli>(Clock::now() - tWait).count();
   stats_ = {}; frameActive_ = true; ++frameNo_;
   gpuFrameIdx_ = gpuOpen("frame_total");
@@ -87,7 +88,10 @@ void DiligentDevice::present() {
   gpuFrameIdx_ = kNoZone;
   if (!frameFence_) { dl::FenceDesc fd; fd.Name = "tool frame fence"; device->CreateFence(fd, &frameFence_); }
   if (frameFence_) ctx->EnqueueSignal(frameFence_, ++frameFenceValue_);
-  if (!(doPresent && kind == Backend::D3D12)) {
+  // SwapChain primary em Vulkan/D3D12 ja faz Flush(), FinishFrame() e ReleaseStaleResources() dentro de Present().
+  // doPresent garante swapchain nao nula, por isso GetDesc() so roda com ela.
+  const auto [presentDoesFlush, presentDidFinish] = presentPolicy(kind, doPresent, doPresent && swapchain->GetDesc().IsPrimary);
+  if (!presentDoesFlush) {
     ctx->Flush(); ++stats_.flushCount;
     presentTimes_.flush = msSince(t); t = Clock::now();
   } else {
@@ -104,8 +108,10 @@ void DiligentDevice::present() {
   } else {
     presentTimes_.swap = 0.0;
   }
-  ctx->FinishFrame();
-  if (!doPresent) device->ReleaseStaleResources();
+  if (!presentDidFinish) {
+    ctx->FinishFrame();
+    if (!doPresent) device->ReleaseStaleResources();
+  }
   last_ = stats_; stats_ = {};
   gpuEndFrame();
   presentTimes_.finish = msSince(t);

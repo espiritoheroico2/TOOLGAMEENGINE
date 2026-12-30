@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define TOOL_SCRIPT_API_VERSION 10u
+#define TOOL_SCRIPT_API_VERSION 11u
 
 #if defined(_WIN32)
   #define TOOL_SCRIPT_EXPORT __declspec(dllexport)
@@ -83,6 +83,12 @@ typedef struct ToolScriptCtx {
   // Toque numero index no jogo (dedo ou mouse), fora dos botoes do Canvas: posicao de 0 a 1 na imagem, a partir do canto de
   // cima a esquerda, e o dedo (0 a 9, o mesmo ate sair). False = acabaram os toques.
   bool (*touchState)(void* host, int index, float position[2], int* finger, bool* pressed, bool* released);
+  // ABI 11. Escala, movimento relativo, leitura de parametro (active/pos/rot/scale), Canvas e Particulas (paridade com Narrative).
+  void (*setScale)(void* host, const char* target, float x, float y, float z);
+  void (*moveBy)(void* host, const char* target, float dx, float dy, float dz);
+  bool (*getParam)(void* host, const char* target, const char* param, float* outVal);
+  void (*setCanvasVisible)(void* host, const char* target, bool visible);
+  void (*setParticlesPlaying)(void* host, const char* target, bool playing);
   uint32_t structSize;   // sempre por ultimo: preserva offsets dos campos anteriores
 } ToolScriptCtx;
 

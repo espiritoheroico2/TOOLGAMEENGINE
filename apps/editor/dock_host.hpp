@@ -142,7 +142,7 @@ struct Window {
 // Dono do docking: registra as janelas, monta/restaura o layout, trata arraste/redimensionamento/abas e desenha o overlay por cima de tudo.
 class Host {
  public:
-  Host(const sui::TextAtlasSet& text, sui::SpriteUiSdlRenderer& sdl) : painter_{text}, sdl_{sdl} {}
+  Host(const sui::TextAtlasSet& text, sui::SpriteUiSdlRenderer& sdl) : text_{text}, painter_{text}, sdl_{sdl} {}
   Host(const Host&) = delete;
   Host& operator=(const Host&) = delete;
 
@@ -307,7 +307,8 @@ class Host {
       const view::Pixel hc{hr.position.x + hr.size.x * 0.5f, hr.position.y + hr.size.y * 0.5f};
       const editor::palette::Rgb hb = editor::window_help_icon::BubbleRgb(hr);   // neutro; destaque so no hover
       shapes.circleFilled(hc, hr.size.x * 0.5f, view::rgbaF(hb.r, hb.g, hb.b, 1.f));
-      shapes.textMiddle(hc, "?", kStripFont, textC, true);
+      const SU::Vec2 qo = editor::window_help_icon::GlyphOrigin(hr, *text_.line("?", kStripFont));
+      shapes.text({qo.x, qo.y}, "?", kStripFont, textC);
       for (std::size_t i = 0; i < tabs.size(); ++i) {
         const float x = c->x(i);
         const float tw = c->w[i];
@@ -931,6 +932,7 @@ class Host {
   SU::Rect area_{};
   float winW_ = 0.f, winH_ = 0.f;
   std::vector<Window> windows_;
+  const sui::TextAtlasSet& text_;
   view::ShapePainter painter_;
   sui::SpriteUiSdlRenderer& sdl_;
   SR::RenderExtractor extractor_;

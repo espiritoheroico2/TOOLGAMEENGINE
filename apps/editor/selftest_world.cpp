@@ -1,5 +1,6 @@
 // Autoteste do editor (selftest.hpp), parte: chunks, configuracoes do projeto, ray tracing basico e Entity Manager.
 #include "selftest_context.hpp"
+#include "selftest_rhi.hpp"
 #include "dev_flags.hpp"
 #include "color_popup.hpp"
 #include "settings_model.hpp"
@@ -131,7 +132,7 @@ void selfTestWorld(SelfTestContext& t) {
       tool::rhi::DeviceInfo di;
       di.backend = tool::rhi::Backend::D3D12;
       di.width = 64; di.height = 64;
-      auto gpu = tool::rhi::createDiligentDevice(di);
+      auto gpu = editor::createSelftestGpuDevice(di);
       if (!gpu || !gpu->supportsRayTracing()) {
         std::printf("  skip: ray tracing BLAS/TLAS (dispositivo D3D12 com RT indisponivel)\n");
       } else {
@@ -212,7 +213,7 @@ void main() {
     tool::rhi::DeviceInfo di;
     di.backend = tool::rhi::Backend::D3D12;
     di.width = 64; di.height = 64;
-    auto gpu = tool::rhi::createDiligentDevice(di);
+    auto gpu = editor::createSelftestGpuDevice(di, "ray tracing (RTInst)");
     if (gpu && gpu->supportsRayTracing()) {
       const float corners[24] = {-.5f, -.5f, -.5f, .5f, -.5f, -.5f, .5f, .5f, -.5f, -.5f, .5f, -.5f,
                                  -.5f, -.5f, .5f,  .5f, -.5f, .5f,  .5f, .5f, .5f,  -.5f, .5f, .5f};
@@ -286,7 +287,7 @@ void main() {
   // Fonte unica por execucao (timestamp no comentario entra no hash) para nunca colidir com um .bin de uma run anterior.
   for (auto be : { tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan }) {
     tool::rhi::DeviceInfo di; di.backend = be; di.width = 64; di.height = 64;
-    auto gpu = tool::rhi::createDiligentDevice(di);
+    auto gpu = editor::createSelftestGpuDevice(di, "cache de bytecode RHI");
     if (!gpu) continue;
     const long long stamp = static_cast<long long>(std::chrono::system_clock::now().time_since_epoch().count());
     const std::string src = "// bytecache-test " + std::to_string(stamp) + "\n"
@@ -309,7 +310,7 @@ void main() {
     tool::rhi::DeviceInfo di;
     di.backend = tool::rhi::Backend::D3D12;
     di.width = 64; di.height = 64;
-    auto gpu = tool::rhi::createDiligentDevice(di);
+    auto gpu = editor::createSelftestGpuDevice(di, "ray tracing (refitting BLAS/TLAS)");
     if (gpu && gpu->supportsRayTracing()) {
       const float corners[24] = {-.5f, -.5f, -.5f, .5f, -.5f, -.5f, .5f, .5f, -.5f, -.5f, .5f, -.5f,
                                  -.5f, -.5f, .5f,  .5f, -.5f, .5f,  .5f, .5f, .5f,  -.5f, .5f, .5f};
@@ -392,7 +393,7 @@ void main() {
     tool::rhi::DeviceInfo di;
     di.backend = tool::rhi::Backend::D3D12;
     di.width = 64; di.height = 64;
-    auto gpu = tool::rhi::createDiligentDevice(di);
+    auto gpu = editor::createSelftestGpuDevice(di, "ray tracing (instancias/materiais)");
     if (gpu && gpu->supportsRayTracing()) {
       const float corners[24] = {-.5f, -.5f, -.5f, .5f, -.5f, -.5f, .5f, .5f, -.5f, -.5f, .5f, -.5f,
                                  -.5f, -.5f, .5f,  .5f, -.5f, .5f,  .5f, .5f, .5f,  -.5f, .5f, .5f};

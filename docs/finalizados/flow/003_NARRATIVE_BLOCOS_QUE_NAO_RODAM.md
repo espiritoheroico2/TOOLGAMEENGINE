@@ -34,7 +34,7 @@ O teste atual só procura textos no código gerado; por isso passava.
 
 ## 5. Ordem
 
-Depois das etapas 1 a 5 do [002](002_OBJETOS_E_COMPONENTES.md), porque os blocos vão usar as mesmas funções.
+Depois das etapas 1 a 5 do [002](../../flow/002_OBJETOS_E_COMPONENTES.md), porque os blocos vão usar as mesmas funções.
 
 ## 6. Parecer
 

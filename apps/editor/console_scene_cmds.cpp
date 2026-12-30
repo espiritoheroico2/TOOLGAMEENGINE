@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <utility>
 
 namespace editor::scene_cmds {
 
@@ -351,8 +352,9 @@ static void registerObjectCommands(console_cmd::Registry& reg, Editor& ed) {
       // Solta os filhos diretos mantendo a posicao mundial antes de destruir so o alvo.
       const tool::Entity grandParent = E->parentOf(e);
       std::vector<tool::Entity> directChildren;
-      w.eachRead<Parent>([&](tool::Entity ch, const Parent& par) {
-        if (par.e == e && w.alive(ch)) directChildren.push_back(ch);
+      w.eachAlive([&](tool::Entity ch) {   // inclui os dormentes: destroy() leva a subarvore inteira
+        const Parent* par = std::as_const(w).get<Parent>(ch);
+        if (par && par->e == e) directChildren.push_back(ch);
       });
       for (tool::Entity ch : directChildren) E->setParent(ch, grandParent, true);
       deletedIds.push_back(e.index);

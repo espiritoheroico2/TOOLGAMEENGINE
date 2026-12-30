@@ -23,8 +23,9 @@ class StatusBarPanel {
  public:
   StatusBarPanel(const sui::TextAtlasSet& text, sui::SpriteUiSdlRenderer& sdl) : canvas_{text}, sdl_{sdl} {}
 
-  // Desenha a faixa de `barHeight` px no pe de uma janela `windowW` x `windowH`. Retorna false so em falha do SDL.
-  bool draw(SDL_Renderer* renderer, const Info& info, Translate tr, double nowSec, float windowW, float windowH, float barHeight) {
+  // Monta os itens da faixa (sem SDL), usado por draw() e por testes de layout.
+  [[nodiscard]] std::vector<SR::UIRenderItem> buildItems(const Info& info, Translate tr, double nowSec, float windowW, float windowH,
+                                                         float barHeight) {
     theme_ = sui::Theme{};   // cores da paleta em uso (Configuracoes > Appearance)
     const unsigned long long sig = theme_colors::Signature();   // tema novo: refaz as cores do desenho em cache
     if (model_.refresh(nowSec, info, tr) || windowW != builtWidth_ || barHeight != builtHeight_ || sig != themeSig_) {
@@ -32,14 +33,19 @@ class StatusBarPanel {
       rebuild(windowW, barHeight);
     }
     const sui::Box bar{0.f, windowH - barHeight, windowW, barHeight};
-
     std::vector<SR::UIRenderItem> items;
-    const std::vector<SR::ClipRectGPU> clips{{bar.x, bar.y, bar.x + bar.w, bar.y + bar.h}};
     const sui::SU::UIHandle owner = sui::handleFor(0);
     std::uint64_t paint = 1;
     items.push_back(sui::Canvas::solidItem(bar.x, bar.y, bar.w, bar.h, theme_.panel, 0.f, owner, 0u, paint++));
     canvas_.appendItems(items, bar.x, bar.y, 0.f, bar.y, bar.y + bar.h, owner, 0u, paint);
+    return items;
+  }
 
+  // Desenha a faixa de `barHeight` px no pe de uma janela `windowW` x `windowH`. Retorna false so em falha do SDL.
+  bool draw(SDL_Renderer* renderer, const Info& info, Translate tr, double nowSec, float windowW, float windowH, float barHeight) {
+    const sui::Box bar{0.f, windowH - barHeight, windowW, barHeight};
+    std::vector<SR::UIRenderItem> items = buildItems(info, tr, nowSec, windowW, windowH, barHeight);
+    const std::vector<SR::ClipRectGPU> clips{{bar.x, bar.y, bar.x + bar.w, bar.y + bar.h}};
     packet_ = extractor_.Build(++frameId_, items, nullptr, clips);
     if (!SR::IsFramePacketValid(packet_)) return true;
     return sdl_.draw(renderer, packet_);
@@ -59,12 +65,13 @@ class StatusBarPanel {
     float x = kPad;
     // Idioma fica a direita (linha 88). Limita cada segmento ao espaco antes dele, senao um segmento longo o cobre.
     const float langW = canvas_.layout(model_.language(), fontSize).size.x;
-    const float rightLimit = windowW - kPad - langW - kSeparatorGap;
+    const float rightLimit = windowW - kPad - langW - kSeparatorPad;
     bool first = true;
     for (const Segment& segment : model_.segments()) {
       if (!first) {
+        x += kSeparatorPad;
         canvas_.addSolid(x, kSeparatorInset, 1.f, barHeight - 2.f * kSeparatorInset, hairline, 0.2f);
-        x += kSeparatorGap;
+        x += 1.f + kSeparatorPad;
       }
       first = false;
       if (segment.dot != Dot::None) {   // bolinha viva (FPS): cor do semaforo do tema
@@ -103,10 +110,10 @@ class StatusBarPanel {
   static constexpr float kFontSize = ui_type::kBody;
   static constexpr float kPad = 12.f;
   static constexpr float kDotSize = 8.f;   // bolinha de estado do FPS
-  static constexpr float kDotGap = 6.f;
+  static constexpr float kDotGap = 8.f;
   static constexpr float kBarW = 80.f;   // barra de progresso de shaders
   static constexpr float kBarH = 6.f;
-  static constexpr float kSeparatorGap = 12.f;
+  static constexpr float kSeparatorPad = 8.f;   // grid 8pt antes e depois do filete de 1 px
   static constexpr float kSeparatorInset = 4.f;
 
   sui::Canvas canvas_;

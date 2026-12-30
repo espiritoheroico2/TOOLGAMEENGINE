@@ -1,6 +1,7 @@
 # Processo 102 — Architech: Snapshot Binário em Play/Stop e Fatiamento de `Editor::emSyncScene()` (644L)
 
-- **Status:** `PRONTO PARA O JUIZ`
+- **Status:** `CONCLUÍDO` (2026-12-30 — arquivado em `docs/finalizados/`)
+- **Evidências de fechamento (C++23 Release):** `ctest` **207 / 207 (100%)** (`Editor.PlaySnapshot` `0.55s`, `editor_selftest` `1.651/1.651` em `67.54s`, `window_api_switch`, 18/18 GPU tests verdes).
 - **Prioridade:** `P1` (Latência de Play/Stop/Undo — Limiar de Doherty `< 400 ms` + Lei 34)
 - **Origem:** `docs/arch/ANALISE_ARQUITETURA_EDITOR_E_SPRITEUI.md` (Seções 3.3, 3.4, 4.2, 7, 8 — Etapas E3 e E5) e `docs/arch/ANALISE_ARQUITETURA_COMPLETA_ENGINE.md` (Seção 7)
 

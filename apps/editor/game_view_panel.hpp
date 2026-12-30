@@ -119,7 +119,7 @@ struct Requests {
 // Janela Game: moldura SpriteUI, barra Play/Pause/Step e uma celula por camera principal. Eventos de mouse entram numa fila e sao processados no draw, com os retangulos atuais.
 class GamePanel {
 public:
-  GamePanel(const sui::TextAtlasSet& text, sui::SpriteUiSdlRenderer& sdl) : painter_{text}, sdl_{sdl} {
+  GamePanel(const sui::TextAtlasSet& text, sui::SpriteUiSdlRenderer& sdl) : text_{text}, painter_{text}, sdl_{sdl} {
     // Mesmas cores da moldura do Console e da Scene (window_frame.hpp).
   }
   GamePanel(const GamePanel&) = delete;
@@ -368,7 +368,8 @@ private:
     const editor::scene_view_model::Pixel hc{help.position.x + help.size.x * 0.5f, help.position.y + help.size.y * 0.5f};
     const editor::palette::Rgb hb = editor::window_help_icon::BubbleRgb(help);
     out.circleFilled(hc, help.size.x * 0.5f, view::rgbaF(hb.r, hb.g, hb.b, 1.f));
-    out.textMiddle(hc, "?", kFont, kText, true);
+    const SU::Vec2 qo = editor::window_help_icon::GlyphOrigin(help, *text_.line("?", kFont));
+    out.text({qo.x, qo.y}, "?", kFont, kText);
     const float tx = frame_.titleTextX();
     const float ty = head.position.y + (head.size.y - kTitleFont) * 0.5f;
     out.text({tx, ty}, editor::T("Game"), kTitleFont, kText);
@@ -431,6 +432,7 @@ private:
   int hoverIndex_ = -1;
   std::vector<Button> buttons_;
 
+  const sui::TextAtlasSet& text_;
   view::ShapePainter painter_;
   sui::SpriteUiSdlRenderer& sdl_;
   SR::RenderExtractor extractor_;

@@ -139,7 +139,8 @@ TEST(narr_atomic_file_save) {
   Quiet q; Program p = build(kDoor); Runtime rt(p); rt.setVar("has_key", 1);
   const std::string path = "narr_test_save.json";
   CHECK(rt.saveToFile(path));
-  CHECK(!std::filesystem::exists(path + ".tmp"));
+  std::error_code tmpEc;
+  CHECK(!std::filesystem::exists(path + ".tmp", tmpEc) && !tmpEc);
   Runtime r2(p); CHECK(r2.loadFromFile(path) && r2.var("has_key") == 1);
   std::remove(path.c_str());
   CHECK(!r2.loadFromFile("nao_existe.json"));
@@ -196,7 +197,14 @@ TEST(narrative_start_update_create_and_savepoint) {
 
 namespace {
 std::filesystem::path findSamplesDir() {
-  for (const char* cand : {"assets/samples/narrative_flows", "../assets/samples/narrative_flows", "../../assets/samples/narrative_flows"}) {
+#ifdef TOOL_SAMPLES_DIR
+  {
+    const std::filesystem::path configured = std::filesystem::path(TOOL_SAMPLES_DIR) / "narrative_flows";
+    std::error_code ec;
+    if (std::filesystem::exists(configured, ec)) return configured;
+  }
+#endif
+  for (const char* cand : {"assets/samples/narrative_flows", "../assets/samples/narrative_flows", "../../assets/samples/narrative_flows", "../../../assets/samples/narrative_flows"}) {
     std::error_code ec;
     if (std::filesystem::exists(cand, ec)) return cand;
   }
@@ -215,12 +223,29 @@ bool loadSampleJson(const std::filesystem::path& p, Json& out) {
 }
 } // namespace
 
+TEST(narr_samples_dir_resolves) {
+  Quiet q;
+  const std::filesystem::path dir = findSamplesDir();
+  CHECK(!dir.empty());
+  if (dir.empty()) return;
+  std::error_code ec;
+  CHECK(std::filesystem::is_directory(dir, ec) && !ec);
+  CHECK(std::filesystem::exists(dir / "flow_01_porta_cartao.json", ec) && !ec);
+}
+
 TEST(narr_30_samples_compile_and_codegen) {
   Quiet q;
   const std::filesystem::path dir = findSamplesDir();
   CHECK(!dir.empty());
+  if (dir.empty()) return;
   int count = 0;
-  for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+  std::error_code ec;
+  std::filesystem::directory_iterator it(dir, ec);
+  CHECK(!ec);
+  if (ec) return;
+  // increment(ec) e nao ++it: o ++ de range-for lanca se a pasta falhar no meio.
+  for (const std::filesystem::directory_iterator end; it != end && !ec; it.increment(ec)) {
+    const auto& entry = *it;
     if (entry.path().extension() != ".json") continue;
     Json g;
     CHECK(loadSampleJson(entry.path(), g));
@@ -234,6 +259,7 @@ TEST(narr_30_samples_compile_and_codegen) {
           tr.cppSource.find("0.000f);") != std::string::npos);
     ++count;
   }
+  CHECK(!ec);  // erro de leitura da pasta no meio do laco
   CHECK(count == 30);
 }
 
@@ -241,6 +267,7 @@ TEST(narr_30_samples_runtime_effects) {
   Quiet q;
   const std::filesystem::path dir = findSamplesDir();
   CHECK(!dir.empty());
+  if (dir.empty()) return;
   {
     Json g; CHECK(loadSampleJson(dir / "flow_01_porta_cartao.json", g));
     Program p; std::string err; CHECK(Compiler().compile(g, p, err));
@@ -249,7 +276,7 @@ TEST(narr_30_samples_runtime_effects) {
     CHECK(!log.v.empty() && log.v.back().find("Precisa do cartao!") != std::string::npos);
     rt.setVar("hasKeycard", 1);
     CHECK(rt.fire("Input:E") == 1);
-    CHECK(log.v.back().find("Porta aberta!") != std::string::npos);
+    CHECK(!log.v.empty() && log.v.back().find("Porta aberta!") != std::string::npos);
   }
   {
     Json g; CHECK(loadSampleJson(dir / "flow_02_vida_dano_respawn.json", g));
@@ -339,4 +366,57 @@ TEST(narr_globals_persist_and_clear) {
   CHECK(r2.getGlobal("quest_stage", 0.0) == 3.0);
   NarrativeGlobals::clearGlobals();
   CHECK(r2.getGlobal("quest_stage", -1.0) == -1.0);
+}
+
+TEST(narr_codegen_transform_and_param_actions) {
+  const char* graph = R"({"variables":{},"nodes":[
+    {"id":"st","type":"start"},
+    {"id":"a1","type":"action","name":"setPos","arg":"Hero|1.5,2,3"},
+    {"id":"a2","type":"action","name":"setRot","arg":"Hero|0,90,0"},
+    {"id":"a3","type":"action","name":"setScale","arg":"Hero|2,2,2"},
+    {"id":"a4","type":"action","name":"move","arg":"Hero|0.5,0,-1"},
+    {"id":"a5","type":"action","name":"getParam","arg":"Hero|pos.x|hx"},
+    {"id":"a6","type":"action","name":"ui_show","arg":"Hud"},
+    {"id":"a7","type":"action","name":"ui_hide","arg":"Menu"},
+    {"id":"a8","type":"action","name":"particles_on","arg":"Spark"},
+    {"id":"a9","type":"action","name":"particles_off","arg":"Smoke"},
+    {"id":"a10","type":"action","name":"spawn","arg":"Enemy"},
+    {"id":"a11","type":"action","name":"select","arg":"Hero"},
+    {"id":"mv","type":"move","object":"Hero","dx":1,"dy":0,"dz":0}
+  ],"links":[
+    {"from":"st","to":"a1"},{"from":"a1","to":"a2"},{"from":"a2","to":"a3"},{"from":"a3","to":"a4"},
+    {"from":"a4","to":"a5"},{"from":"a5","to":"a6"},{"from":"a6","to":"a7"},{"from":"a7","to":"a8"},
+    {"from":"a8","to":"a9"},{"from":"a9","to":"a10"},{"from":"a10","to":"a11"},{"from":"a11","to":"mv"}
+  ]})";
+  const auto g = tool::Json::parse(graph);
+  CHECK(g.has_value());
+  const auto tr = editor::narrative_code::transpile(*g, "parity");
+  CHECK(tr.ok);
+  CHECK(tr.cppSource.find("float v_hx = 0.000f;") != std::string::npos);
+  CHECK(tr.cppSource.find("ctx->setPosition(ctx->host, \"Hero\", 1.500f, 2.000f, 3.000f)") != std::string::npos);
+  CHECK(tr.cppSource.find("ctx->setRotation(ctx->host, \"Hero\", 0.000f, 90.000f, 0.000f)") != std::string::npos);
+  CHECK(tr.cppSource.find("ctx->setScale(ctx->host, \"Hero\", 2.000f, 2.000f, 2.000f)") != std::string::npos);
+  CHECK(tr.cppSource.find("ctx->moveBy(ctx->host, \"Hero\", 0.500f, 0.000f, -1.000f)") != std::string::npos);
+  CHECK(tr.cppSource.find("ctx->getParam(ctx->host, \"Hero\", \"pos.x\", &gState.v_hx)") != std::string::npos);
+  CHECK(tr.cppSource.find("ctx->varSet(ctx->host, \"hx\", gState.v_hx)") != std::string::npos);
+  CHECK(tr.cppSource.find("ctx->setCanvasVisible(ctx->host, \"Hud\", true)") != std::string::npos);
+  CHECK(tr.cppSource.find("ctx->setCanvasVisible(ctx->host, \"Menu\", false)") != std::string::npos);
+  CHECK(tr.cppSource.find("ctx->setParticlesPlaying(ctx->host, \"Spark\", true)") != std::string::npos);
+  CHECK(tr.cppSource.find("ctx->setParticlesPlaying(ctx->host, \"Smoke\", false)") != std::string::npos);
+  CHECK(tr.cppSource.find("ctx->spawnCopy(ctx->host, \"Enemy\", nullptr, nullptr)") != std::string::npos);
+  CHECK(tr.cppSource.find("select (editor-only)") != std::string::npos);
+  CHECK(tr.cppSource.find("ctx->moveBy(ctx->host, \"Hero\", 1.000f, 0.000f, 0.000f)") != std::string::npos);
+}
+
+TEST(narr_codegen_invalid_vec3_warns) {
+  const char* graph = R"({"variables":{},"nodes":[
+    {"id":"st","type":"start"},
+    {"id":"a1","type":"action","name":"setPos","arg":"Hero|1,2"}
+  ],"links":[{"from":"st","to":"a1"}]})";
+  const auto g = tool::Json::parse(graph);
+  CHECK(g.has_value());
+  const auto tr = editor::narrative_code::transpile(*g, "bad_vec3");
+  CHECK(tr.ok);
+  CHECK(!tr.warnings.empty());
+  CHECK(tr.cppSource.find("ctx->setPosition(") == std::string::npos);
 }

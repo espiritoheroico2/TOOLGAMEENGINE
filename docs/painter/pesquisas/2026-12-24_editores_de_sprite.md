@@ -1,6 +1,6 @@
 # Editores de sprite: Aseprite, GameMaker, Construct 3
 
-Data: 24/12/2026. Serve ao [plano 001](../001_SPRITE_EDITOR.md). Resumo com palavras do Painter. Nenhum programa foi aberto: so paginas.
+Data: 24/12/2026. Serve ao [plano 001](../../finalizados/painter/001_SPRITE_EDITOR.md). Resumo com palavras do Painter. Nenhum programa foi aberto: so paginas.
 
 | Programa | O que faz | Fonte e como foi lida |
 |---|---|---|

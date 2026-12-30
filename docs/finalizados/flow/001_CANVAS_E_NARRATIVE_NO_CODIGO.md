@@ -6,7 +6,7 @@ Aberto em 24/12/2026. Commit-base `a0d1326` mais as mudanças sem commit.
 
 "como faço um codigo para acessar o canvas e alterar um campo de texto com a quantidade de munição do jogador na mochila... são fluxos importantes, como os fluxos criados com o narrative controler. Inclusive, quero que o codigo possa conversar com o narrative. receber eventos e disparar eventos para os blocos. quero um codigo inteligente, bem documentado, intuitivo..."
 
-A munição é um exemplo fictício: outros cenários comuns de jogos valem igual. Este plano vem depois do [002](002_OBJETOS_E_COMPONENTES.md).
+A munição é um exemplo fictício: outros cenários comuns de jogos valem igual. Este plano vem depois do [002](../../flow/002_OBJETOS_E_COMPONENTES.md).
 
 ## 2. O que analisar
 
@@ -39,7 +39,7 @@ Só depois de quem coordena conferir a fase 1 e liberar os arquivos aqui.
 
 ## 6. Parecer
 
-**Parecer parcial (Flow, 24/12/2026). Interrompido por ordem do João para fazer o [002](002_OBJETOS_E_COMPONENTES.md) antes.** Nada foi editado fora deste arquivo. Caminhos relativos à raiz.
+**Parecer parcial (Flow, 24/12/2026). Interrompido por ordem do João para fazer o [002](../../flow/002_OBJETOS_E_COMPONENTES.md) antes.** Nada foi editado fora deste arquivo. Caminhos relativos à raiz.
 
 ### Confirmado: defeitos
 

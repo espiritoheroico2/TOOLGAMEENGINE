@@ -2,7 +2,7 @@
 
 > Pedido do João em 25/12/2026: "faça uma lista de recursos necessarios para conseguir exportar os jogos da toolengine para mobile [...] pra primeiro o suporte a touch seria essencial".
 >
-> **É uma lista de recursos, não um plano pronto para executar.** As etapas 0, 1 e 2 e a parte simples da 3 foram escritas ([processo 032](../processos/032_TOQUE_E_ACOES.md)). Cada etapa restante ainda precisa de ficha e do Juiz antes de entrar em produção.
+> **É uma lista de recursos, não um plano pronto para executar.** As etapas 0, 1 e 2 e a parte simples da 3 foram escritas ([processo 032](../finalizados/032_TOQUE_E_ACOES.md)). Cada etapa restante ainda precisa de ficha e do Juiz antes de entrar em produção.
 
 ## 1. Objetivo
 

@@ -266,12 +266,12 @@ void TestWindowClipAndContentRect() {
     const Rect content = win.ContentRect();
     CHECK(content.position.y >= win.border.position.y);
     CHECK(content.size.x <= win.border.size.x && content.size.y <= win.border.size.y);
-    const auto items = BuildWindowItems(win, style, 0.0f, 0, 7u);
+    const auto items = BuildWindowItems(win, style, 0.0f, 0, 0, 7u); // camada 0, recorte 7
     CHECK(!items.empty());
     for (const auto& item : items) CHECK(item.clipIndex == 7u);
 
     ElementTree tree;
-    const UIHandle root = tree.CreateRoot<Panel>();
+    const UIHandle root = tree.Create<Panel>(InvalidUIHandle);
     tree.Get(root)->border = {{0, 0}, {400, 400}};
     const UIHandle wh = tree.Create<Window>(root);
     tree.GetAs<Window>(wh)->border = {{50, 50}, {200, 120}};

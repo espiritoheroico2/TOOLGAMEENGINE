@@ -11,7 +11,7 @@ Aberto em 24/12/2026. Commit-base `39955c9`; o réu não tem mudança local.
 - **A biblioteca** `third_party/LightPrism`: `include/`, `src/`, `shaders/`, `tests/`, `CMakeLists.txt`, `README.md`, `CHANGELOG.md`, `docs/`.
 - **O shader da engine que usa a biblioteca:** `assets/shaders/hlsl/rt_lightprism.hlsl`.
 
-Fora do processo: `engine/render/` (divisão no [plano 19](../planos/19_PLANO_DIVISAO_DE_ARQUIVOS_E_REVISAO_DAS_LEIS.md)), as telas do editor e as decisões que o João já deixou em espera (SDF, ReSTIR, froxels, atlas de sombra). Defeito visto ali vira denúncia.
+Fora do processo: `engine/render/` (divisão no [plano 19](../finalizados/19_PLANO_DIVISAO_E_LEIS.md)), as telas do editor e as decisões que o João já deixou em espera (SDF, ReSTIR, froxels, atlas de sombra). Defeito visto ali vira denúncia.
 
 ## 3. Provas
 

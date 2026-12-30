@@ -262,6 +262,7 @@ inline void routeDockAndPopupAreas(MainRuntime& rt, int screenW, int screenH) {
 }
 
 inline void routePanelAreasBeginFrame(MainRuntime& rt) {
+  editor::ZoneTimer routeZone(rt.ed.prof, editor::Zone::Ui);
   namespace pr = editor::panel_router;
   auto& p = rt.panels;
   auto& ed = rt.ed;

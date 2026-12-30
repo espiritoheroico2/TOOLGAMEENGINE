@@ -1,6 +1,6 @@
 # Diagramas UML da Arquitetura — Malus Game Engine (Architech)
 
-Todos os **6 diagramas UML** produzidos pelo **Architech (`arch`)** a partir de [ANALISE_ARQUITETURA_EDITOR_E_SPRITEUI.md](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/docs/arch/ANALISE_ARQUITETURA_EDITOR_E_SPRITEUI.md) e [ANALISE_ARQUITETURA_COMPLETA_ENGINE.md](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/docs/arch/ANALISE_ARQUITETURA_COMPLETA_ENGINE.md), reunidos aqui com renderização visual direta.
+Todos os **6 diagramas UML** produzidos pelo **Architech (`arch`)** a partir de [ANALISE_ARQUITETURA_EDITOR_E_SPRITEUI.md](ANALISE_ARQUITETURA_EDITOR_E_SPRITEUI.md) e [ANALISE_ARQUITETURA_COMPLETA_ENGINE.md](ANALISE_ARQUITETURA_COMPLETA_ENGINE.md), reunidos aqui com renderização visual direta.
 
 ---
 

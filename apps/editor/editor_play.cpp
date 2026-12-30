@@ -185,13 +185,18 @@ void stepPhysics2D(tool::World& w, Physics2DRuntime& p2, float dt) {
   applyBodyShift(p2.shift, p2.world->stats.steps, p2.world->Alpha(), p2.renderTf);
   const bool interp = p2.world->enableInterpolation;
   p2.shift.ready = interp;
+  p2.settled.resize(p2.ents.size(), 0);
   for (size_t i = 0; i < p2.ents.size(); ++i) {
     if (!w.alive(p2.ents[i])) continue;
-    // Pula estaticos e dormindo (sem shift pendente) para nao marcar epochOf<Transform>().
+    // Pula estaticos e quem dorme ja na pose final: como no 3D, o Transform deles deixa de ser da fisica.
     if (p2.rb[i].inverseMass == 0.f) continue;
-    if (p2.rb[i].isSleeping && !p2.shift.ready) continue;
+    if (!p2.rb[i].isSleeping) p2.settled[i] = 0;
+    else if (p2.settled[i]) continue;
     const Newtoon::Transform2D& pose = interp ? p2.renderTf[i] : p2.tf[i];
     const float rotZ = pose.rotation / kDeg2Rad;
+    // No quadro em que adormece a interpolada ainda fica atras da pose real: so assenta quando as duas batem.
+    p2.settled[i] = p2.rb[i].isSleeping && pose.position.x == p2.tf[i].position.x && pose.position.y == p2.tf[i].position.y &&
+                    pose.rotation == p2.tf[i].rotation;
     const Transform* ct = std::as_const(w).get<Transform>(p2.ents[i]);
     if (!ct) continue;
     if (std::fabs(ct->pos[0] - pose.position.x) <= 1e-6f &&

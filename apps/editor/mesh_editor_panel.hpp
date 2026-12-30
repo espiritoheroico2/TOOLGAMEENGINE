@@ -153,8 +153,12 @@ inline const std::vector<tool_shell::ToolSpec>& toolRegistry() {
     {kActToggleWireframe, Z::Top,  "View",  "Wire",      I(tool_icons::Icon::Wireframe), "Z",      K::Gizmo, true},
     {kActToggleXRay,      Z::Top,  "View",  "X-Ray",     I(tool_icons::Icon::XRay),      "Alt+Z",  K::Gizmo, true},
     {kActFrameSel,        Z::Top,  "View",  "Frame",     I(tool_icons::Icon::Camera),    "F",      K::Gizmo, true},
+    {kActHideSel,         Z::Top,  "View",  "Hide Selected", I(tool_icons::Icon::Hide),   "H",       K::Gizmo, true},
+    {kActUnhideAll,       Z::Top,  "View",  "Unhide All",    I(tool_icons::Icon::Unhide), "Alt+H",   K::Gizmo, true},
+    {kActIsolateSel,      Z::Top,  "View",  "Isolate",       I(tool_icons::Icon::Isolate),"Shift+H", K::Gizmo, true},
     // Esquerda: Manipulacao (Selecao, Transformacao, Topologia, Limpeza)
     {kActSelectAll,       Z::Left, "Sel",   "Select All",   I(tool_icons::Icon::SelectAll), "A",      K::Manipulation, true},
+    {kActSelectNone,      Z::Left, "Sel",   "Select None",  I(tool_icons::Icon::SelectNone),"Alt+A",  K::Manipulation, true},
     {kActSelectInvert,    Z::Left, "Sel",   "Invert",       I(tool_icons::Icon::Invert),    "Ctrl+I", K::Manipulation, true},
     {kActGizmoMove,       Z::Left, "Xform", "Move",         I(tool_icons::Icon::Move),      "G",      K::Manipulation, true},
     {kActGizmoRotate,     Z::Left, "Xform", "Rotate",       I(tool_icons::Icon::Rotate),    "R",      K::Manipulation, true},
@@ -192,6 +196,8 @@ struct Values {
   mesh_face_pick::Data faces;            // modo Face: malha projetada, para o clique em qualquer ponto da face
   std::vector<std::uint8_t> sel;
   bool canExtrude = false, canUndo = false, canRedo = false;
+  bool hasSelection = false;
+  std::size_t hiddenFaces = 0;
   bool modalActive = false;              // Q-223: operador modal (E/I) em curso: o painel engole mouse e teclado ate confirmar/cancelar
   // Estados 1.0 adicionais (com padroes seguros para retrocompatibilidade).
   bool snapOn = false;
@@ -306,7 +312,7 @@ inline int pickId(const Values& v, vm::Pixel p) {
 
 class MeshEditorPanel {
 public:
-  MeshEditorPanel(const sui::TextAtlasSet& text, sui::SpriteUiSdlRenderer& sdl) : painter_{text}, sdl_{sdl} {}
+  MeshEditorPanel(const sui::TextAtlasSet& text, sui::SpriteUiSdlRenderer& sdl) : text_{text}, painter_{text}, sdl_{sdl} {}
   MeshEditorPanel(const MeshEditorPanel&) = delete;
   MeshEditorPanel& operator=(const MeshEditorPanel&) = delete;
 
@@ -322,6 +328,15 @@ public:
     const auto& reg = toolRegistry();
     return tool_shell::matchToolShortcut(reg.data(), reg.size(), sdlKeyName(key), (mod & SDL_KMOD_CTRL) != 0,
                                          (mod & SDL_KMOD_SHIFT) != 0, (mod & SDL_KMOD_ALT) != 0);
+  }
+
+  static bool actionEnabled(const Values& v, int act) {
+    if (act == kActUndo) return v.canUndo;
+    if (act == kActRedo) return v.canRedo;
+    if (act == kActExtrude) return v.canExtrude;
+    if (act == kActSelectNone || act == kActHideSel || act == kActIsolateSel) return v.hasMesh && v.hasSelection;
+    if (act == kActUnhideAll) return v.hasMesh && v.hiddenFaces > 0;
+    return v.hasMesh;
   }
 
   // Pontos/arestas do modo atual e contorno da selecao. Estatico: a Scene desenha igual sobre a cena real.
@@ -440,12 +455,7 @@ private:
   void drawPanelFrameAndBody(const Values& v, bool framed, view::PaintList& list);
   static sui::Box toSui(const tool_shell::Box& b) { return {b.x, b.y, b.w, b.h}; }
 
-  bool isActionEnabled(const Values& v, int act) const {
-    if (act == kActUndo) return v.canUndo;
-    if (act == kActRedo) return v.canRedo;
-    if (act == kActExtrude) return v.canExtrude;
-    return v.hasMesh;
-  }
+  bool isActionEnabled(const Values& v, int act) const { return actionEnabled(v, act); }
 
   bool isActionActive(const Values& v, int act) const {
     if (act == kActToggleSnap) return v.snapOn;
@@ -768,6 +778,7 @@ private:
     const std::size_t issues = v.diag.nonManifoldEdges + v.diag.degenerateFaces + v.diag.looseVertices;
     std::string info = "V:" + std::to_string(v.stats.vertices) + " E:" + std::to_string(v.stats.edges) +
                        " F:" + std::to_string(v.stats.faces);
+    if (v.hiddenFaces > 0) info += " | H:" + std::to_string(v.hiddenFaces);
     if (issues > 0) info += "  |  ! " + std::to_string(issues) + " issue";
     const float pw = painter_.measure(info, kSmallFont) + 14.f;
     const float px = body_.x + 8.f, py = body_.y + body_.h - 24.f;
@@ -848,7 +859,8 @@ private:
     const vm::Pixel hc{help.position.x + help.size.x * 0.5f, help.position.y + help.size.y * 0.5f};
     const editor::palette::Rgb hb = editor::window_help_icon::BubbleRgb(help);
     out.circleFilled(hc, help.size.x * 0.5f, view::rgbaF(hb.r, hb.g, hb.b, 1.f));
-    out.textMiddle(hc, "?", kFont, pf_.colors.text, true);
+    const SU::Vec2 qo = editor::window_help_icon::GlyphOrigin(help, *text_.line("?", kFont));
+    out.text({qo.x, qo.y}, "?", kFont, pf_.colors.text);
     const float tx = frame_.titleTextX();
     const float ty = head.position.y + (head.size.y - kTitleFont) * 0.5f;
     out.text({tx, ty}, editor::T("Mesh Editor"), kTitleFont, pf_.colors.text);
@@ -935,6 +947,7 @@ private:
   std::vector<MatSlotButton> matSlotButtons_;
   sui::Box zoomOutBox_{}, zoomInBox_{};
 
+  const sui::TextAtlasSet& text_;
   view::ShapePainter painter_;
   sui::SpriteUiSdlRenderer& sdl_;
   SR::RenderExtractor extractor_;

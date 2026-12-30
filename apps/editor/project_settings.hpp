@@ -16,6 +16,7 @@
 #include "settings_model.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <string>
 #include <vector>
@@ -205,7 +206,17 @@ inline settings_model::GameScreen screenFromJson(const tool::Json& j) {
   return s;
 }
 
+// Ajuste do Configuration Canvas no Play: vale so na memoria. Enquanto o campo ainda tem o valor deixado pelo Canvas,
+// a gravacao usa `disk`; se a janela Settings mudou o campo depois, vai o valor dela. Nao entra no JSON.
+struct PlayHold {
+  bool on = false;
+  float canvas = 0.f, disk = 0.f;
+  float pick(float cur) const { return on && std::fabs(cur - canvas) <= 1e-6f ? disk : cur; }
+};
+struct PlayHolds { PlayHold renderScale, uiScale, masterVolume, maxVoices; };
+
 struct ProjectSettings {
+  PlayHolds playHold;
   std::vector<TagLink> links;
   ExportPreset exportPreset;
   // Editor de codigo externo para o botao "Edit external" dos scripts. Vazio = padrao da plataforma (Windows: notepad.exe). Executado SEM shell.
@@ -282,14 +293,17 @@ struct ProjectSettings {
 
   void toProfileJson(tool::Json& j) const {
     using tool::Json;
-    j.set("engine", engine.toJson());
+    EngineSettings eng = engine;
+    eng.renderScale = playHold.renderScale.pick(eng.renderScale);
+    eng.uiScale = playHold.uiScale.pick(eng.uiScale);
+    j.set("engine", eng.toJson());
     j.set("renderLayers", renderLayers.toJson());
     {
       Json au = Json::object();
       au.set("format", audio.format);
       au.set("stereo", audio.stereo);
       au.set("outputMode", audio.outputMode);
-      au.set("maxVoices", audio.maxVoices);
+      au.set("maxVoices", static_cast<int>(playHold.maxVoices.pick(static_cast<float>(audio.maxVoices))));
       au.set("hrtfEnabled", audio.hrtfEnabled);
       au.set("dopplerFactor", static_cast<double>(audio.dopplerFactor));
       au.set("reverbEnabled", audio.reverbEnabled);
@@ -299,9 +313,10 @@ struct ProjectSettings {
       au.set("debugAudioSources", audio.debugAudioSources);
       Json chs = Json::array();
       for (const auto& c : audio.channels) {
+        const float vol = &c == &audio.channels.front() ? playHold.masterVolume.pick(c.volume) : c.volume;
         Json co = Json::object();
         co.set("name", c.name);
-        co.set("volume", static_cast<double>(c.volume));
+        co.set("volume", static_cast<double>(vol));
         co.set("muted", c.muted);
         chs.push(co);
       }

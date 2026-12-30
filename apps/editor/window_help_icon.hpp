@@ -11,6 +11,7 @@
 
 #include "SpriteUi/Elements/Panel.hpp"
 #include "SpriteUi/Rendering/DrawList.hpp"
+#include "SpriteUi/Text/TextLayout.hpp"
 
 #include "sui_panel.hpp"
 #include "theme_colors.hpp"
@@ -18,6 +19,8 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -25,6 +28,7 @@ namespace editor::window_help_icon {
 
 namespace SU = ToolEngine::SpriteUi;
 namespace El = ToolEngine::SpriteUi::Elements;
+namespace ST = ToolEngine::SpriteUi::Text;
 
 // Cor do circulo (sRGB): neutra, indo ao destaque conforme o hover.
 inline palette::Rgb BubbleRgb(const SU::Rect& box) {
@@ -51,6 +55,34 @@ inline std::vector<SU::Rendering::UIRenderItem> BuildCircleItems(SU::UIHandle ow
   paint += items.size() + 1;
   for (SU::Rendering::UIRenderItem& item : items) item.handle = owner;
   return items;
+}
+
+// Caixa real da tinta dos glifos (uniao de GlyphQuad::bounds) para centrar opticamente o "?".
+inline SU::Rect InkBounds(const ST::TextLayoutResult& layout) noexcept {
+  if (layout.quads.empty()) return {};
+  float minX = layout.quads[0].bounds.position.x;
+  float minY = layout.quads[0].bounds.position.y;
+  float maxX = minX + layout.quads[0].bounds.size.x;
+  float maxY = minY + layout.quads[0].bounds.size.y;
+  for (std::size_t i = 1; i < layout.quads.size(); ++i) {
+    const SU::Rect& b = layout.quads[i].bounds;
+    minX = std::min(minX, b.position.x);
+    minY = std::min(minY, b.position.y);
+    maxX = std::max(maxX, b.position.x + b.size.x);
+    maxY = std::max(maxY, b.position.y + b.size.y);
+  }
+  return {{minX, minY}, {std::max(0.f, maxX - minX), std::max(0.f, maxY - minY)}};
+}
+
+// Origem do layout para centrar a tinta do "?" dentro do disco `box`.
+inline SU::Vec2 GlyphOrigin(const SU::Rect& box, const ST::TextLayoutResult& layout) noexcept {
+  const SU::Rect ink = InkBounds(layout);
+  if (ink.size.x <= 0.f && ink.size.y <= 0.f) {
+    return {box.position.x + (box.size.x - layout.size.x) * 0.5f,
+            box.position.y + (box.size.y - layout.lineHeight) * 0.5f};
+  }
+  return {box.position.x + (box.size.x - ink.size.x) * 0.5f - ink.position.x,
+          box.position.y + (box.size.y - ink.size.y) * 0.5f - ink.position.y};
 }
 
 }  // namespace editor::window_help_icon

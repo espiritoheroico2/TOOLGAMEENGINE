@@ -37,7 +37,7 @@ Só leitura do código. O Painter entrega:
 
 ## 5. Já em andamento, não repetir
 
-O passo 3.1 do [plano 21](../planos/21_EXECUCAO.md) está mudando esta janela agora: contorno dos recortes reais, número, faixas por animação, arrastar para criar animação e botões de encaixe. Contrato K. O Painter avalia o conjunto contando com isso.
+O passo 3.1 do plano 21 (em `C:\Notused`) está mudando esta janela agora: contorno dos recortes reais, número, faixas por animação, arrastar para criar animação e botões de encaixe. Contrato K. O Painter avalia o conjunto contando com isso.
 
 Defeitos de perda de trabalho já foram tratados no lote 1, a partir do [Flow 007](../flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md).
 
@@ -175,7 +175,7 @@ Commit-base `a06e68c` mais mudancas locais. Escrito so em `docs/painter/`: este 
 
 ## 11. Complemento da fase 2 (25/12/2026)
 
-Responde as lacunas do [processo 028](../processos/028_PAINTER.md), secao 5. Onde diferir da secao 10, vale esta. Nenhum codigo do projeto mudou. Passo 3.1 terminado; painel `2a50e1908841`, **1.537 linhas** (`wc -l`), vista `33b2dd1266d3`, sobreposicao `561ecad739bf`.
+Responde as lacunas do [processo 028](../028_PAINTER.md), secao 5. Onde diferir da secao 10, vale esta. Nenhum codigo do projeto mudou. Passo 3.1 terminado; painel `2a50e1908841`, **1.537 linhas** (`wc -l`), vista `33b2dd1266d3`, sobreposicao `561ecad739bf`.
 
 Decisoes: pergunta 1, Joao ("Sigo a sua recomendacao": faixa recolhida); perguntas 2 (traduzir, mantendo "Sprite" e "FPS") e 3 (so icones na janela estreita), coordenacao.
 

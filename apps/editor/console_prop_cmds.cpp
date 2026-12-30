@@ -171,7 +171,7 @@ Result layerList(Editor& ed) {
   std::string json, text = "layer.list:";
   for (const SceneLayer& l : all) {
     std::size_t n = 0;
-    w.eachEntity([&](tool::Entity e) { n += scene_layers::layerOf(w, e) == l.id; });
+    w.eachAlive([&](tool::Entity e) { n += scene_layers::layerOf(w, e) == l.id; });
     json += std::string(json.empty() ? "" : ",") + "{\"id\":" + std::to_string(l.id) + ",\"name\":" + q(l.name) + ",\"objects\":" + std::to_string(n) + "}";
     text += " " + l.name + " (" + std::to_string(n) + ")";
   }

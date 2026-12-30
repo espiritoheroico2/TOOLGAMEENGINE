@@ -1,6 +1,8 @@
 // Fabrica de objetos da cena (Passo 1b do Processo 017): criacao, copia e script de objetos.
 #include "editor_state.hpp"
 
+#include <utility>
+
 namespace editor {
 
 tool::Entity ObjectFactory::make(tool::Scene& scene, const char* name, bool withTransform) {
@@ -50,8 +52,9 @@ void ObjectFactory::releaseScript(tool::Scene& scene, const Project& project, to
   auto* n = w.get<Name>(e);
   if (!sc || !n || !sc->path[0]) return;
   bool shared = false;
-  w.each<ScriptComp>([&](tool::Entity o, ScriptComp& other) {
-    if (o != e && std::strcmp(other.path, sc->path) == 0) shared = true;
+  w.eachAlive([&](tool::Entity o) {   // inclui os dormentes: o arquivo deles nao pode ser apagado
+    const ScriptComp* other = std::as_const(w).get<ScriptComp>(o);
+    if (other && o != e && std::strcmp(other->path, sc->path) == 0) shared = true;
   });
   std::string text;
   if (!shared && readScript(project, sc->path, text) && text == scriptTemplate(n->text)) {

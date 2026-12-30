@@ -1,5 +1,7 @@
 // Luz volumetrica (volumetric_pass.hpp): o que sobe no cbuffer e os tres desenhos. Sem GPU.
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 
@@ -139,4 +141,46 @@ TEST(volumetric_pass_release_frees_everything_and_restarts_the_phase) {
   const size_t passes = r.dev.passes.size();
   CHECK(r.pass.run(r.dev, im, sh, r.tri, 8, 8).isNull() && r.dev.passes.size() == passes);
   CHECK(r.dev.formatMismatches() == 0 && r.dev.storageUploadsInPass() == 0);
+}
+
+TEST(volumetric_fixed_dt_env_is_read_once) {
+  const double before = detail::resolveFixedDtSeconds(-1.0);
+#ifdef _WIN32
+  _putenv_s("TOOL_FIXED_DT", "0.125");
+  const double after = detail::resolveFixedDtSeconds(-1.0);
+  _putenv_s("TOOL_FIXED_DT", "");
+#else
+  setenv("TOOL_FIXED_DT", "0.125", 1);
+  const double after = detail::resolveFixedDtSeconds(-1.0);
+  unsetenv("TOOL_FIXED_DT");
+#endif
+  CHECK(after == before);
+  CHECK(detail::resolveFixedDtSeconds(0.25) == 0.25);
+}
+
+namespace {
+// Restaura o passo fixo anterior ao sair, mesmo se um CHECK falhar.
+struct FixedDtScope {
+  double prev;
+  explicit FixedDtScope(double dt) : prev(detail::volumetricFixedDtOverride(dt)) {}
+  ~FixedDtScope() { detail::volumetricFixedDtOverride(prev); }
+};
+// Soma dt de n quadros com uma pausa real entre eles: so passo fixo deixa a soma igual.
+double clockPhase(int frames) {
+  std::chrono::steady_clock::time_point last{};
+  double phase = 0.0;
+  for (int i = 0; i < frames; ++i) {
+    phase += detail::stepVolumetricClock(last);
+    std::this_thread::sleep_for(std::chrono::milliseconds(3));
+  }
+  return phase;
+}
+}  // namespace
+
+TEST(volumetric_clock_fixed_dt_gives_same_phase) {
+  FixedDtScope fixed(1.0 / 60.0);
+  const double a = clockPhase(6);
+  const double b = clockPhase(6);
+  CHECK(a == b);
+  CHECK(std::fabs(a - 5.0 / 60.0) < 1e-12);   // 1o quadro fase 0; os 5 seguintes avancam o passo fixo
 }

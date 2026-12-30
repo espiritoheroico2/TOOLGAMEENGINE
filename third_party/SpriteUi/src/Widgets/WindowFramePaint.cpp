@@ -77,7 +77,7 @@ std::vector<Rendering::UIRenderItem> BuildWindowFrameItems(UIHandle owner, Rect 
     const Rect header = Inset(WindowFrameHeader(frame, metrics, state.docked), metrics.borderWidth);
     AppendHeader(owner, header, innerRadius, HeaderColor(state, colors), zOrder, paint, out);
 
-    if (metrics.showHelpButton) {
+    if (metrics.showHelpButton && metrics.paintHelpBubble) {
         const Rect help = WindowFrameHelpRect(frame, metrics, state.docked);
         if (help.size.x > 0.0f) {
             Elements::AppendFill(owner, help, 0.5f * help.size.x, colors.helpBubble,

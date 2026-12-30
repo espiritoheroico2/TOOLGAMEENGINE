@@ -29,7 +29,7 @@ constexpr Rect kCanvas{{0.0f, 0.0f}, {400.0f, 300.0f}};
 constexpr Vec2 kOffset{12.0f, 16.0f};
 
 void TestAppearsOnlyAfterDelay() {
-    TooltipControl tip(TooltipConfig{0.5f, kOffset});
+    TooltipControl tip(TooltipConfig{0.5f, 3.0f, kOffset});
     tip.Enter(7, {10.0f, 10.0f}, 1.0f);
     CHECK(!tip.Visible(1.2f));
     CHECK(tip.Visible(1.5f)); // exatamente no atraso ja aparece
@@ -37,9 +37,9 @@ void TestAppearsOnlyAfterDelay() {
 }
 
 void TestSameTargetKeepsTimerNewTargetRestarts() {
-    TooltipControl tip(TooltipConfig{0.5f, kOffset});
+    TooltipControl tip(TooltipConfig{0.5f, 3.0f, kOffset});
     tip.Enter(7, {10.0f, 10.0f}, 1.0f);
-    tip.Enter(7, {50.0f, 50.0f}, 1.4f); // mesmo alvo: o relogio continua
+    tip.Enter(7, {12.0f, 11.0f}, 1.4f); // tremor abaixo do moveSlop: o relogio continua
     CHECK(tip.Visible(1.5f));
     tip.Enter(8, {50.0f, 50.0f}, 1.6f); // alvo novo: reinicia
     CHECK(!tip.Visible(1.9f));
@@ -48,7 +48,7 @@ void TestSameTargetKeepsTimerNewTargetRestarts() {
 }
 
 void TestLeaveHidesAtOnce() {
-    TooltipControl tip(TooltipConfig{0.5f, kOffset});
+    TooltipControl tip(TooltipConfig{0.5f, 3.0f, kOffset});
     tip.Enter(7, {10.0f, 10.0f}, 0.0f);
     CHECK(tip.Visible(1.0f));
     tip.Leave();
@@ -58,14 +58,27 @@ void TestLeaveHidesAtOnce() {
 }
 
 void TestAnchorIsFixedWhileHovering() {
-    TooltipControl tip(TooltipConfig{0.5f, kOffset});
+    TooltipControl tip(TooltipConfig{0.5f, 3.0f, kOffset});
     tip.Enter(7, {10.0f, 10.0f}, 0.0f);
-    tip.Enter(7, {90.0f, 90.0f}, 0.1f); // ponteiro andou no mesmo alvo
+    tip.Enter(7, {12.0f, 11.0f}, 0.1f); // tremor antes de aparecer
     CHECK(Near(tip.Anchor().x, 10.0f) && Near(tip.Anchor().y, 10.0f));
+    CHECK(tip.Tick(0.6f));
+    tip.Enter(7, {90.0f, 90.0f}, 0.7f); // depois de aparecer, a dica nao anda com o ponteiro
+    CHECK(Near(tip.Anchor().x, 10.0f) && Near(tip.Anchor().y, 10.0f));
+    CHECK(tip.Visible(0.7f));
+}
+
+void TestMovingBeforeShownRestartsDelay() {
+    TooltipControl tip(TooltipConfig{0.5f, 3.0f, kOffset});
+    tip.Enter(7, {10.0f, 10.0f}, 0.0f);
+    tip.Enter(7, {50.0f, 50.0f}, 0.4f); // andou alem do moveSlop: espera de novo, na posicao nova
+    CHECK(!tip.Visible(0.6f));
+    CHECK(tip.Visible(0.95f));
+    CHECK(Near(tip.Anchor().x, 50.0f) && Near(tip.Anchor().y, 50.0f));
 }
 
 void TestTickReportsOnlyTransitions() {
-    TooltipControl tip(TooltipConfig{0.5f, kOffset});
+    TooltipControl tip(TooltipConfig{0.5f, 3.0f, kOffset});
     CHECK(!tip.Tick(0.0f)); // sem alvo: nada mudou
     tip.Enter(7, {0.0f, 0.0f}, 0.0f);
     CHECK(!tip.Tick(0.1f));
@@ -77,7 +90,7 @@ void TestTickReportsOnlyTransitions() {
 }
 
 void TestTickSeesTargetChangeWhileShown() {
-    TooltipControl tip(TooltipConfig{0.5f, kOffset});
+    TooltipControl tip(TooltipConfig{0.5f, 3.0f, kOffset});
     tip.Enter(7, {0.0f, 0.0f}, 0.0f);
     CHECK(tip.Tick(1.0f));
     tip.Enter(8, {0.0f, 0.0f}, 1.0f); // troca de alvo esconde e reinicia
@@ -123,6 +136,7 @@ int main() {
     TestSameTargetKeepsTimerNewTargetRestarts();
     TestLeaveHidesAtOnce();
     TestAnchorIsFixedWhileHovering();
+    TestMovingBeforeShownRestartsDelay();
     TestTickReportsOnlyTransitions();
     TestTickSeesTargetChangeWhileShown();
     TestPlaceBelowAndRightOfPointer();

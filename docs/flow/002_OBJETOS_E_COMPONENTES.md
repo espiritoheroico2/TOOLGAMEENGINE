@@ -1,6 +1,6 @@
 # Flow 002 — Objetos e componentes: o `ToolObject`
 
-Aberto em 24/12/2026. **Vem antes do [001](001_CANVAS_E_NARRATIVE_NO_CODIGO.md)**, por ordem do João. Commit-base `a0d1326` mais as mudanças sem commit.
+Aberto em 24/12/2026. **Vem antes do [001](../finalizados/flow/001_CANVAS_E_NARRATIVE_NO_CODIGO.md)**, por ordem do João. Commit-base `a0d1326` mais as mudanças sem commit.
 
 ## 1. Pedido do João
 
@@ -46,7 +46,7 @@ Há build em andamento: **não editar código, ajuda nem traduções**. Entregar
 - Uma compilação por valor de `//[visible]`: plano à parte, com medição antes.
 - Achado na conferência (D10, por leitura): criar cópia durante o jogo grava um arquivo de script no disco e o apaga em seguida, a cada cópia (`editor_scripts.cpp`, `spawnCopy` chama `duplicate(t)` sem pedir o compartilhado). Corrigir na etapa 4: `duplicate(t, true)`, com teste.
 - Script é **opcional** por objeto. A etapa 2 não pode impedir o futuro "sistema com complemento por entidade" ([plano 04](../planos/04_PLANO_ECS_FISICA_E_ESCALA.md), seção 8): o estado `T` fica separado da chamada, para um sistema poder percorrer vários de uma vez.
-- Narrative: plano [003](003_NARRATIVE_BLOCOS_QUE_NAO_RODAM.md).
+- Narrative: plano [003](../finalizados/flow/003_NARRATIVE_BLOCOS_QUE_NAO_RODAM.md).
 
 ### Etapa 1: feita em 24/12, compilada e testada no Play
 

@@ -2,8 +2,8 @@
 
 - **Autor:** Professor Flow (`Gemini Hydrogen Medium`)
 - **Juiz:** Juiz-2 (`f914a5ba-d4c3-47ff-99ef-870ee5b0720b`)
-- **Plano:** [docs/planos/26_PLANO_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md](../planos/26_PLANO_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md)
-- **Parecer:** [docs/flow/016_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md](../flow/016_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md)
+- **Plano:** [docs/planos/26_PLANO_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md](26_PLANO_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md)
+- **Parecer:** [docs/flow/016_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md](flow/016_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md)
 - **Data:** 26/12/2026
 - **Situação:** Aguardando sentença do Juiz-2 (nenhum código `.hpp`/`.cpp`/`CMakeLists.txt` editado nesta rodada; build `task-5853` em andamento).
 

@@ -83,11 +83,41 @@ void TestChromeHostDockFloatMinimizeAndResize() {
     CHECK(host.Metrics().tabWidth > 180.0f);
 }
 
+void TestEditorHelpInsetAndNoDuplicateBubble() {
+    WindowFrameMetrics m;
+    m.headerHeight = 30.0f;
+    m.showHelpButton = true;
+    m.helpButtonSize = 22.0f;
+    m.helpGap = 4.0f;
+    m.helpLeftInset = 18.0f;
+    m.paintHelpBubble = false;
+    const Rect frame{{100.0f, 100.0f}, {300.0f, 200.0f}};
+
+    // Com paintHelpBubble = false, BuildWindowFrameItems nao pinta o disco do "?".
+    WindowFrameMetrics noHelp = m;
+    noHelp.showHelpButton = false;
+    const auto withHelp = BuildWindowFrameItems(UIHandle{1, 1}, frame, m, WindowFrameState{}, WindowFrameColors{}, 0.0f, 0);
+    const auto withoutHelp = BuildWindowFrameItems(UIHandle{1, 1}, frame, noHelp, WindowFrameState{}, WindowFrameColors{}, 0.0f, 0);
+    CHECK(withHelp.size() == withoutHelp.size());
+
+    // Clique no centro do disco (inset 18) devolve Help, e o titulo comeca depois dele.
+    const Rect help = WindowFrameHelpRect(frame, m, false);
+    CHECK(help.position.x == 118.0f && help.size.x == 22.0f);
+    CHECK(WindowFramePartAt(frame, m, false, {help.position.x + 11.0f, help.position.y + 11.0f}) == WindowFramePart::Help);
+    const Rect title = WindowFrameTitleRect(frame, m, false);
+    CHECK(title.position.x == help.position.x + help.size.x + m.helpGap);
+
+    WindowChromeHost host(m);
+    host.Place({{0.0f, 0.0f}, {1000.0f, 700.0f}}, std::nullopt, {300.0f, 200.0f}, 100.0f);
+    CHECK(host.HelpRect().position.x == host.FrameRect().position.x + 18.0f);
+}
+
 } // namespace
 
 int main() {
     TestHelpButtonAndResizeBand();
     TestChromeHostDockFloatMinimizeAndResize();
+    TestEditorHelpInsetAndNoDuplicateBubble();
 
     std::printf("WindowChromeHost: %d checks, %d failed\n", run, failed);
     return failed == 0 ? 0 : 1;

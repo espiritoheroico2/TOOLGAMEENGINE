@@ -6,14 +6,14 @@
 
 ---
 
-## 1. Situação atual da fila de processos (29/12/2026)
+## 1. Situação atual da fila de processos (30/12/2026)
 
 Antes de puxar itens do Presente de Natal, este é o retrato exato da fila ativa na [`LISTA_DO_JUIZ.md`](../processos/LISTA_DO_JUIZ.md):
 
-### Processos entregues, validados e arquivados (`205/205 ctest`, `384/393 BUGCOUT = 97,7%`, `0` parciais, `5` abertos)
-- **Monólitos eliminados da Lei 13 (100% em produção):** `013` (`main.cpp` 189L), `017`/`054`/`058` (`editor_state.hpp` 1.193L), `018`/`052`/`059` (`gpu_renderer.hpp` 1.133L), `019` (`diligent_device.cpp` 257L / `soft_renderer.hpp` 1.119L), `051` (Plano 29), `053` (`console_commands.hpp` 1.100L / `coding_panel.hpp` 1.070L), `055` (`sprite_editor_panel.hpp` 756L / `shader_graph_panel.hpp` 975L), `scenes_spriteui.hpp` (1.169L).
-- **Entregas funcionais e bugs validados e arquivados em `docs/finalizados/` (29/12, C++23 Release):** `031`, `033`, `034`, `036`–`044`, `046`, `048`, `056`–`062`, `065`, `067`–`069`, `071`–`085`, `090`, `091`, `099` (`37/37` `SpriteUI.Upstream099`) e Plano `32` (`C++23`), incluindo `PN-03`, `PN-04`, `PN-07`–`PN-11`, `PN-13`, `PN-15`, `PN-16`–`PN-20` Etapa 1, além de `BUG-012..015`, `019`, `035`, `038`, `039`, `047`, `052`, `053`, `388..393`.
-- **Build Release 29/12:** **VERDE** (`Projeto Final\ToolEditor.exe` C++23 Release + **205/205 `ctest`** + **10/10 `occlusion_test vulkan`**).
+### Processos entregues, validados e arquivados (`207/207 ctest`, `389/393 BUGCOUT = 99,0%`, `0` parciais, `4` abertos, `0` a reconferir)
+- **Monólitos eliminados da Lei 13 (100% em produção):** `013` (`main.cpp` 189L), `017`/`054`/`058` (`editor_state.hpp` 1.195L), `018`/`052`/`059` (`gpu_renderer.hpp` 1.148L), `019` (`diligent_device.cpp` 257L / `soft_renderer.hpp` 1.127L), `051` (Plano 29), `053` (`console_commands.hpp` 1.101L / `coding_panel.hpp` 1.124L), `055` (`sprite_editor_panel.hpp` 756L / `shader_graph_panel.hpp` 975L), `scenes_spriteui.hpp` (1.183L).
+- **Entregas funcionais, ondas arquiteturais e bugs validados e arquivados em `docs/finalizados/` (30/12, C++23 Release):** `031`, `033`, `034`, `036`–`044`, `046`, `048`, `056`–`062`, `065`, `066`, `067`–`069`, `071`–`086` (`BUG-057` fechado por A3 do João), `090`, `091`, `099` (`37/37` `SpriteUI.Upstream099`), ondas **`100`–`103`** (SpriteUI retained/uber, RenderGraph aliasing `-66,7%` Bloom VRAM, Play/Stop snapshot binário, PCH estável/fronteira) e Planos `19` e `32` (`C++23`), incluindo `PN-03`, `PN-04`, `PN-07`–`PN-11`, `PN-13`, `PN-15`, `PN-16`–`PN-20` Etapa 1, além de `BUG-012..015`, `019`, `035`, `038`, `039`, `047`, `052`, `053`, `057`, `062`, `065`, `066`, `070`, `388..393`.
+- **Build Release 30/12:** **VERDE** (`Projeto Final\ToolEditor.exe` C++23 Release + **207/207 `ctest`** + **18/18 GPU tests** + **`editor_selftest` 1.651/1.651** + **10/10 `occlusion_test vulkan`**).
 
 ### Processos abertos / em espera de decisão ou base
 | Processo | Tema | Estado atual |

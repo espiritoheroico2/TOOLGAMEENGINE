@@ -65,7 +65,7 @@ inline std::string hex64(std::uint64_t h) {
 inline std::size_t countWb(Editor& ed) {
   std::size_t n = 0;
   const tool::World& w = std::as_const(ed.scene.world());
-  w.eachEntity([&](tool::Entity e) { if (w.has<WbTransient>(e)) ++n; });
+  w.eachAlive([&](tool::Entity e) { if (w.has<WbTransient>(e)) ++n; });
   return n;
 }
 
@@ -81,7 +81,7 @@ inline std::size_t clearCity(Editor& ed) {
   ed.wbAi.reset();   // antes de destruir as entidades: nenhum Entity morto sobra no AiWorld nem no snapshot
   tool::World& w = ed.scene.world();
   std::vector<tool::Entity> orphans, city;
-  std::as_const(w).eachEntity([&](tool::Entity e) {
+  std::as_const(w).eachAlive([&](tool::Entity e) {   // inclui os dormentes
     if (w.has<WbTransient>(e)) { city.push_back(e); return; }
     if (const Parent* p = std::as_const(w).get<Parent>(e)) if (w.has<WbTransient>(p->e)) orphans.push_back(e);
   });
@@ -99,7 +99,7 @@ inline std::size_t clearCity(Editor& ed) {
 inline std::size_t lockStatics(Editor& ed, bool on) {
   tool::World& w = ed.scene.world();
   std::vector<tool::Entity> hit;
-  std::as_const(w).eachEntity([&](tool::Entity e) { if (w.has<WbTransient>(e) && w.has<MeshRenderer>(e)) hit.push_back(e); });
+  std::as_const(w).eachAlive([&](tool::Entity e) { if (w.has<WbTransient>(e) && w.has<MeshRenderer>(e)) hit.push_back(e); });
   for (tool::Entity e : hit) { if (on) { if (!w.has<Locked>(e)) w.add<Locked>(e); } else w.remove<Locked>(e); }
   ed.requestViews();
   return hit.size();

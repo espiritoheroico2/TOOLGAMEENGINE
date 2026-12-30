@@ -20,6 +20,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -142,6 +144,16 @@ inline GraphIndex indexNarrativeGraph(const tool::Json& graph, TranspileResult& 
       idx.allNodes.push_back(&n);
       const std::string vn = n["var"].asString();
       if (!vn.empty() && idx.vars.find(vn) == idx.vars.end()) idx.vars[vn] = 0.0;
+      if (n["type"].asString() == "action" && n["name"].asString() == "getParam") {
+        // Declara na NarrativeState a variavel destino do getParam mesmo sem pre-declaracao.
+        const std::string arg = n["arg"].asString();
+        const size_t b1 = arg.find('|');
+        const size_t b2 = (b1 != std::string::npos) ? arg.find('|', b1 + 1) : std::string::npos;
+        if (b2 != std::string::npos) {
+          const std::string gvn = arg.substr(b2 + 1);
+          if (!gvn.empty() && idx.vars.find(gvn) == idx.vars.end()) idx.vars[gvn] = 0.0;
+        }
+      }
     }
   }
   res.nodeCount = static_cast<int>(idx.allNodes.size());
@@ -194,8 +206,60 @@ inline std::string cppTargetOrSelf(const tool::Json& n) {
   return "\"" + escapeCppString(obj) + "\"";
 }
 
-// Despacha no "action" para chamadas reais da ABI v9 quando o nome corresponder.
-inline void emitCustomActionNode(const tool::Json& n, const std::string& indent, std::vector<std::string>& lines) {
+inline bool parseNarrativeVec3(const std::string& s, float out[3]) {
+  int n = 0;
+  if (std::sscanf(s.c_str(), " %f , %f , %f %n", &out[0], &out[1], &out[2], &n) != 3) return false;
+  if (n <= 0 || s[static_cast<std::size_t>(n)] != '\0') return false;
+  return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
+}
+
+// Emite setPos/setRot/setScale/move/getParam/select com validacao equivalente ao Play.
+inline bool emitTransformOrParamAction(const std::string& name, const std::string& arg, const std::string& indent,
+                                         std::vector<std::string>& lines, TranspileResult& res) {
+  const bool isVec = (name == "setPos" || name == "setRot" || name == "setScale" || name == "move");
+  if (name != "select" && !isVec && name != "getParam") return false;
+  if (name == "select") {
+    lines.push_back(indent + "if (ctx && ctx->logInfo) ctx->logInfo(ctx->host, \"[Narrative Action] select (editor-only): " + escapeCppString(arg) + "\");");
+    return true;
+  }
+  const size_t bar = arg.find('|');
+  if (bar == std::string::npos) {
+    res.warnings.push_back(name + ": argumento invalido '" + arg + "' (faltando '|')");
+    return true;
+  }
+  const std::string lhs = escapeCppString(arg.substr(0, bar));
+  const std::string rest = arg.substr(bar + 1);
+  if (isVec) {
+    float v[3] = {};
+    if (!parseNarrativeVec3(rest, v)) {
+      res.warnings.push_back(name + ": vetor invalido '" + rest + "' em '" + arg + "'");
+      return true;
+    }
+    const char* fn = (name == "setPos") ? "setPosition" : (name == "setRot") ? "setRotation" : (name == "setScale") ? "setScale" : "moveBy";
+    lines.push_back(indent + "if (ctx && ctx->" + fn + ") ctx->" + fn + "(ctx->host, \"" + lhs + "\", " +
+                    fmtFloat(v[0]) + ", " + fmtFloat(v[1]) + ", " + fmtFloat(v[2]) + ");");
+    return true;
+  }
+  const size_t bar2 = rest.find('|');
+  if (bar2 == std::string::npos) {
+    res.warnings.push_back("getParam: argumento invalido '" + arg + "' (esperado Objeto|param|var)");
+    return true;
+  }
+  const std::string param = rest.substr(0, bar2), varName = rest.substr(bar2 + 1);
+  if (param.empty() || varName.empty()) {
+    res.warnings.push_back("getParam: parametro ou variavel vazio em '" + arg + "'");
+    return true;
+  }
+  const std::string vIdent = sanitizeIdent(varName, "v");
+  lines.push_back(indent + "if (ctx && ctx->getParam && ctx->getParam(ctx->host, \"" + lhs + "\", \"" +
+                  escapeCppString(param) + "\", &gState.v_" + vIdent + ")) {");
+  lines.push_back(indent + "  if (ctx->varSet) ctx->varSet(ctx->host, \"" + escapeCppString(varName) + "\", gState.v_" + vIdent + ");");
+  lines.push_back(indent + "}");
+  return true;
+}
+
+// Despacha no "action" para chamadas reais da ABI v11 quando o nome corresponder.
+inline void emitCustomActionNode(const tool::Json& n, const std::string& indent, std::vector<std::string>& lines, TranspileResult& res) {
   const std::string name = n["name"].asString();
   const std::string arg = n["arg"].asString();
   const size_t bar = arg.find('|');
@@ -204,7 +268,7 @@ inline void emitCustomActionNode(const tool::Json& n, const std::string& indent,
   if (name == "destroy") {
     lines.push_back(indent + "if (ctx && ctx->destroyObject) ctx->destroyObject(ctx->host, \"" + escapeCppString(arg) + "\", 0.0f);");
   } else if (name == "spawn") {
-    lines.push_back(indent + "if (ctx && ctx->spawnCopy) ctx->spawnCopy(ctx->host, \"" + escapeCppString(arg) + "\", \"" + escapeCppString(arg) + "\", nullptr);");
+    lines.push_back(indent + "if (ctx && ctx->spawnCopy) ctx->spawnCopy(ctx->host, \"" + escapeCppString(arg) + "\", nullptr, nullptr);");
   } else if (name == "send") {
     lines.push_back(indent + "if (ctx && ctx->sendEvent) ctx->sendEvent(ctx->host, \"" + (lhs.empty() ? "*" : lhs) + "\", \"" + rhs + "\");");
   } else if (name == "setActive") {
@@ -214,8 +278,15 @@ inline void emitCustomActionNode(const tool::Json& n, const std::string& indent,
     const std::string target = lhs.empty() ? escapeCppString(arg) : lhs;
     const std::string on = (name == "canvasShow") ? "true" : "false";
     lines.push_back(indent + "if (ctx && ctx->setActive) ctx->setActive(ctx->host, \"" + target + "\", " + on + ");");
+  } else if (name == "ui_show" || name == "ui_hide") {
+    const std::string on = (name == "ui_show") ? "true" : "false";
+    lines.push_back(indent + "if (ctx && ctx->setCanvasVisible) ctx->setCanvasVisible(ctx->host, \"" + escapeCppString(arg) + "\", " + on + ");");
+  } else if (name == "particles_on" || name == "particles_off") {
+    const std::string on = (name == "particles_on") ? "true" : "false";
+    lines.push_back(indent + "if (ctx && ctx->setParticlesPlaying) ctx->setParticlesPlaying(ctx->host, \"" + escapeCppString(arg) + "\", " + on + ");");
   } else if (name == "playSprite") {
     lines.push_back(indent + "if (ctx && ctx->spritePlay) ctx->spritePlay(ctx->host, \"" + lhs + "\", \"" + rhs + "\", false);");
+  } else if (emitTransformOrParamAction(name, arg, indent, lines, res)) {
   } else {
     lines.push_back(indent + "if (ctx && ctx->logInfo) ctx->logInfo(ctx->host, \"[Narrative Action] " +
                     escapeCppString(name) + ": " + escapeCppString(arg) + "\");");
@@ -223,7 +294,7 @@ inline void emitCustomActionNode(const tool::Json& n, const std::string& indent,
 }
 
 // Emite o corpo C++ de um no folha/sequencial (sem filhos de controle).
-inline void emitSimpleActionNode(const tool::Json& n, const std::string& t, const std::string& indent, std::vector<std::string>& lines) {
+inline void emitSimpleActionNode(const tool::Json& n, const std::string& t, const std::string& indent, std::vector<std::string>& lines, TranspileResult& res) {
   auto emit = [&](const std::string& s) { lines.push_back(indent + s); };
   if (t == "set" || t == "add" || t == "damage") {
     const std::string rawVar = (t == "damage" && n["var"].asString().empty()) ? "hp" : n["var"].asString();
@@ -237,14 +308,14 @@ inline void emitSimpleActionNode(const tool::Json& n, const std::string& t, cons
     const std::string tgt = n["target"].asString().empty() ? "*" : n["target"].asString();
     emit("if (ctx && ctx->sendEvent) ctx->sendEvent(ctx->host, \"" + escapeCppString(tgt) + "\", \"" + escapeCppString(n["event"].asString()) + "\");");
   } else if (t == "action") {
-    emitCustomActionNode(n, indent, lines);
+    emitCustomActionNode(n, indent, lines, res);
   } else if (t == "create" || t == "spawn") {
     const std::string obj = escapeCppString(n["object"].asString());
-    emit("if (ctx && ctx->spawnCopy) ctx->spawnCopy(ctx->host, \"" + obj + "\", \"" + obj + "\", nullptr);");
+    emit("if (ctx && ctx->spawnCopy) ctx->spawnCopy(ctx->host, \"" + obj + "\", nullptr, nullptr);");
   } else if (t == "destroy") {
     emit("if (ctx && ctx->destroyObject) ctx->destroyObject(ctx->host, \"" + escapeCppString(n["object"].asString()) + "\", " + fmtFloat(std::max(0.0, n["delay"].asNumber())) + ");");
   } else if (t == "move") {
-    emit("if (ctx && ctx->setPosition) ctx->setPosition(ctx->host, " + cppTargetOrSelf(n) + ", " +
+    emit("if (ctx && ctx->moveBy) ctx->moveBy(ctx->host, " + cppTargetOrSelf(n) + ", " +
          fmtFloat(n["dx"].asNumber()) + ", " + fmtFloat(n["dy"].asNumber()) + ", " + fmtFloat(n["dz"].asNumber()) + ");");
   } else if (t == "material") {
     const std::string obj = escapeCppString(n["object"].asString());
@@ -258,6 +329,13 @@ inline void emitSimpleActionNode(const tool::Json& n, const std::string& t, cons
     if (t == "savepoint") emit("gState.lastSaveSlot = " + std::to_string(slotNum) + ";");
     else emit("if (ctx && ctx->sendEvent) ctx->sendEvent(ctx->host, \"*\", \"Narrative:loadpoint:" + std::to_string(slotNum) + "\");");
   } else {
+    if (t == "ui") {
+      const std::string tgt = !n["target"].asString().empty() ? n["target"].asString() : n["element"].asString();
+      if (!tgt.empty()) emit("if (ctx && ctx->setCanvasVisible) ctx->setCanvasVisible(ctx->host, \"" + escapeCppString(tgt) + "\", true);");
+    } else if (t == "particle") {
+      const std::string tgt = !n["target"].asString().empty() ? n["target"].asString() : n["preset"].asString();
+      if (!tgt.empty()) emit("if (ctx && ctx->setParticlesPlaying) ctx->setParticlesPlaying(ctx->host, \"" + escapeCppString(tgt) + "\", true);");
+    }
     // audio, particle, ui, camera, dialogue, quest: registra log e envia evento de integracao para a cena.
     const std::string arg = !n["clip"].asString().empty() ? n["clip"].asString()
                           : !n["preset"].asString().empty() ? n["preset"].asString()
@@ -309,7 +387,7 @@ inline void emitNodeChain(const GraphIndex& idx, const std::string& id, const st
     }
     lines.push_back(indent + "}");
   } else {
-    emitSimpleActionNode(n, t, indent, lines);
+    emitSimpleActionNode(n, t, indent, lines, res);
     for (const Edge& e : edges) emitNodeChain(idx, e.to, indent, visited, lines, res);
   }
   res.nodeLines[id] = {startLine, static_cast<int>(lines.size())};

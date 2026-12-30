@@ -1097,10 +1097,10 @@ inline bool saveSceneFile(const Project& proj, tool::Scene& sc, const SceneFile&
 // Apaga TODOS os objetos da cena atual (usado ao trocar de cena).
 // keepTransient: undo/redo/Stop preservam a cidade do World Builder (WbTransient).
 inline void clearScene(tool::Scene& sc, bool keepTransient = false) {
+  sc.flushPool();   // antes: destruir uma entidade que ainda esta no pool deixaria o handle velho la dentro
   std::vector<tool::Entity> all;
-  sc.world().eachEntity([&](tool::Entity e) { if (!(keepTransient && sc.world().has<WbTransient>(e))) all.push_back(e); });
+  sc.world().eachAlive([&](tool::Entity e) { if (!(keepTransient && sc.world().has<WbTransient>(e))) all.push_back(e); });   // inclui dormentes
   for (auto e : all) sc.world().destroy(e);
-  sc.flushPool();
   sc.world().reuseInOrder();   // sem isto, desfazer e Stop recriavam a lista de tras para a frente
 }
 

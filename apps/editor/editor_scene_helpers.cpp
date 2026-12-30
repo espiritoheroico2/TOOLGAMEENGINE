@@ -47,7 +47,7 @@ tool::Entity Editor::makeVoxel(const char* name, int cx, int cz, bool terrain) {
 int Editor::generateChunkMap(int side) {
   side = std::clamp(side, 1, 256);
   std::vector<tool::Entity> old;
-  scene.world().each<VoxelChunk>([&](tool::Entity e, VoxelChunk&) { old.push_back(e); });
+  scene.world().eachAlive([&](tool::Entity e) { if (scene.world().has<VoxelChunk>(e)) old.push_back(e); });   // inclui os dormentes
   for (tool::Entity e : old) { scriptHost.remove(e.index, e.generation); scene.world().destroy(e); }
   selected = {};
   const int half = side / 2;

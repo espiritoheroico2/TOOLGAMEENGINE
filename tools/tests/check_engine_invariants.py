@@ -24,6 +24,7 @@ HLSL_FN_RX = re.compile(
     r'^[ \t]*(?:\[[^\]\n]*\]\s*)*(?:static\s+|inline\s+)*[\w]+\s+(\w+)\s*\(([^;{}]*)\)\s*(?::\s*\w+\s*)?\{',
     re.M,
 )
+DYN_HEAP_DEFAULT_RX = re.compile(r'^set\(\s*TOOL_DYNAMIC_HEAP_MB\s+"([^"]*)"\s+CACHE\b', re.M)
 HLSL_OUT_PARAM_RX = re.compile(r'\bout\s+(?:const\s+)?\w+\s+(\w+)\s*(?:\[[^\]]*\])?')
 
 
@@ -163,6 +164,20 @@ def check_bugcout_unique_ids(root: Path) -> list[str]:
     return errs
 
 
+def check_root_dynamic_heap_default(root: Path) -> list[str]:
+    """BUG-386: o padrao do cache TOOL_DYNAMIC_HEAP_MB na raiz tem de ser vazio, senao anula o 32 de rhi.hpp."""
+    p = root / 'CMakeLists.txt'
+    if not p.exists():
+        return ['CMakeLists.txt da raiz ausente (BUG-386)']
+    # So a linha de nivel zero: os set() indentados dentro da migracao nao sao o padrao.
+    m = DYN_HEAP_DEFAULT_RX.search(_read(p))
+    if m is None:
+        return ['CMakeLists.txt da raiz sem padrao de TOOL_DYNAMIC_HEAP_MB (BUG-386)']
+    if m.group(1) != '':
+        return [f'Padrao de TOOL_DYNAMIC_HEAP_MB na raiz deve ser vazio, achado "{m.group(1)}" (BUG-386)']
+    return []
+
+
 def _hlsl_body(txt: str, open_brace: int) -> str:
     depth = 0
     for idx in range(open_brace, len(txt)):
@@ -213,6 +228,7 @@ def run_all(root: Path) -> list[str]:
         check_hlsl_fresnel_pow,
         check_bugcout_unique_ids,
         check_hlsl_out_init,
+        check_root_dynamic_heap_default,
     ):
         errs.extend(fn(root))
     return errs
@@ -236,6 +252,7 @@ def run_self_test() -> int:
         _write(r, 'docs/planos/TARGET.md', 'ok\n')
         _write(r, 'docs/processos/LISTA_DO_JUIZ.md', '[ok](#sec)\n')
         _write(r, 'docs/referencia/BUGCOUT.md', '| BUG-001 | x | x | x | Corrigido | x |\n| BUG-002 | x | x | x | Aberto | x |\n')
+        _write(r, 'CMakeLists.txt', 'set(TOOL_DYNAMIC_HEAP_MB "" CACHE STRING "Sobrescreve o heap")\n')
         if run_all(r):
             print('SELF-TEST FALHOU (caso positivo):', run_all(r))
             return 1
@@ -249,6 +266,8 @@ def run_self_test() -> int:
         _write(r, 'third_party/BadLib/CMakeLists.txt', 'set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")\n')
         _write(r, 'docs/processos/LISTA_DO_JUIZ.md', '[quebrado](nao_existe.md)\n')
         _write(r, 'docs/referencia/BUGCOUT.md', '| BUG-001 | x | x | x | Aberto | x |\n| BUG-001 | x | x | x | Corrigido | x |\n')
+        # BUG-386: padrao 64 na raiz anularia o 32 de rhi.hpp
+        _write(r, 'CMakeLists.txt', 'set(TOOL_DYNAMIC_HEAP_MB "64" CACHE STRING "Sobrescreve o heap")\n')
 
         checks = [
             ('layer', check_layer_boundaries(r)),
@@ -259,6 +278,7 @@ def run_self_test() -> int:
             ('fresnel_pow', check_hlsl_fresnel_pow(r)),
             ('bugcout_ids', check_bugcout_unique_ids(r)),
             ('hlsl_out_init', check_hlsl_out_init(r)),
+            ('dyn_heap_default', check_root_dynamic_heap_default(r)),
         ]
         failed = [name for name, res in checks if not res]
         if failed:
@@ -277,7 +297,7 @@ def main() -> int:
             print('ERRO:', e)
         print(f'check_engine_invariants: {len(errs)} erro(s)')
         return 1
-    print('check_engine_invariants: 0 erros (8 invariantes OK)')
+    print('check_engine_invariants: 0 erros (9 invariantes OK)')
     return 0
 
 

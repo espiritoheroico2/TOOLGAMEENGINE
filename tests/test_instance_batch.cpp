@@ -3,6 +3,8 @@
 #include "tool/render/instance_batch.hpp"
 #include "tool/render/render_queue.hpp"
 
+#include <memory>
+
 using namespace tool::render;
 
 namespace {
@@ -114,6 +116,16 @@ TEST(instance_batch_adjacent_preserves_order_and_splits_runs) {
   CHECK(total(plan) == items.size());
 }
 
+// BUG-384: a chave de malha vem so do handle. Duas copias da mesma malha em enderecos diferentes dao a mesma chave.
+TEST(instance_batch_mesh_key_ignores_address) {
+  auto a = std::make_unique<tool::Handle>(tool::Handle{5, 2});
+  auto b = std::make_unique<tool::Handle>(tool::Handle{5, 2});
+  CHECK(a.get() != b.get());
+  CHECK(meshBatchKey(*a) == meshBatchKey(*b));
+  CHECK(meshBatchKey(*a) != meshBatchKey(tool::Handle{6, 2}));   // outro indice
+  CHECK(meshBatchKey(*a) != meshBatchKey(tool::Handle{5, 3}));   // outra geracao
+}
+
 TEST(instance_gpu_layout_matches_object_cb) {
   CHECK(sizeof(InstanceGPU) == 160);
 }
@@ -200,4 +212,14 @@ TEST(adjacent_plan_keeps_original_order_and_invariants) {
     for (std::size_t k = 0; k < plan.order.size(); ++k) CHECK(plan.order[k] == k);
     checkPlanInvariants(items, plan, 16);
   }
+}
+
+TEST(stable_sort_with_side_keeps_ties_and_moves_the_side_array) {
+  struct Item { int key; int id; };
+  std::vector<Item> items = {{2, 0}, {1, 1}, {2, 2}, {1, 3}, {0, 4}};
+  std::vector<int> slots = {10, 11, 12, 13, 14};
+  std::vector<std::uint32_t> scratch;
+  stableSortWithSide(items, slots, scratch, [](const Item& a, const Item& b) { return a.key < b.key; });
+  const int expected[] = {4, 1, 3, 0, 2};
+  for (int i = 0; i < 5; ++i) CHECK(items[i].id == expected[i] && slots[i] == 10 + expected[i]);
 }

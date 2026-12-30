@@ -213,7 +213,8 @@ void ScenePanel::buildHeader(view::ShapeList& out) {
   const vm::Pixel hc{help.position.x + help.size.x * 0.5f, help.position.y + help.size.y * 0.5f};
   const editor::palette::Rgb hb = editor::window_help_icon::BubbleRgb(help);
   out.circleFilled(hc, help.size.x * 0.5f, view::rgbaF(hb.r, hb.g, hb.b, 1.f));
-  out.textMiddle(hc, "?", kFont, kText, true);
+  const SU::Vec2 qo = editor::window_help_icon::GlyphOrigin(help, *text_.line("?", kFont));
+  out.text({qo.x, qo.y}, "?", kFont, kText);
   const float tx = frame_.titleTextX();
   const float ty = head.position.y + (head.size.y - kTitleFont) * 0.5f;
   out.text({tx, ty}, editor::T("Scene"), kTitleFont, kText);
@@ -790,31 +791,33 @@ void ScenePanel::buildToolbar(const Values& v, view::ShapeList& out) {
     addButton(out, x, y, kBtnH, T("Edge (2)"), Btn::MeshEdge, v.meshEdit && v.mesh.mode == 1, !v.playing, 9.f);
     addButton(out, x, y, kBtnH, T("Face (3)"), Btn::MeshFace, v.meshEdit && v.mesh.mode == 2, !v.playing, 9.f);
   }
-  // Q-198: a dica longa saiu da barra. Navegando livre ela e estado (as teclas mudam), entao fica a linha curta;
-  // no resto vira o balao de um "?" pequeno no canto direito (overflow_tips: o host mostra no hover).
+  // Dica de navegacao da Scene vai para o "?" da moldura (sem 3o "?" pontilhado na barra).
   const float right = rect_.x + rect_.w - kPad;
   if (v.freeFly) {
     const std::string hint = v.altHeld ? T("LOOKING AROUND: move the mouse; release Alt to go back")
                                        : T("FREE NAVIGATION: WASD move, Q/E down/up, Shift fast, wheel speed, Alt/Esc exit");
-    out.text({x + 8.f, rect_.y + (kToolbarH - kFont) * 0.5f}, hint, kFont, kTextDim, false, std::max(0.f, right - x - 8.f - 24.f));
+    out.text({x + 8.f, rect_.y + (kToolbarH - kFont) * 0.5f}, hint, kFont, kTextDim, false, std::max(0.f, right - x - 8.f));
   }
   const std::string navHint = T("right: orbit | middle: pan | wheel: zoom | tap Alt: free navigation | hold Alt: look around | double-click in Hierarchy: focus");
-  const float hs = 16.f;
-  const sui::Box hb{right - hs, rect_.y + (kToolbarH - hs) * 0.5f, hs, hs};
-  const bool hot = hb.contains(mouse_.x, mouse_.y);
-  const float k = editor::uianim::level(editor::uianim::key(editor::uianim::kSceneBtn, 99, 3), hot);
-  out.circle({hb.x + hs * 0.5f, hb.y + hs * 0.5f}, hs * 0.5f - 0.5f, mixColor(kTextDim, kText, k), 1.f);
-  out.text({hb.x + hs * 0.5f, hb.y + (hs - keycap::kFont) * 0.5f}, "?", keycap::kFont, mixColor(kTextDim, kText, k), true);
-  editor::tooltip::overflow().add(hb.x, hb.y, hb.w, hb.h, navHint);
+  const SU::Rect help = frame_.helpRect();
+  if (help.size.x > 0.f && help.size.y > 0.f) {
+    editor::tooltip::overflow().add(help.position.x, help.position.y, help.size.x, help.size.y, navHint);
+  }
 }
 
 void ScenePanel::buildFloatingBar(const Values& v, const sui::Box& img, view::ShapeList& out) {
   if (img.w < 120.f || img.h < 60.f) return;
-  const float width = floatingBarWidth(v);
-  const float x0 = std::clamp(img.x + kFloatMargin + floatOffset_.x, img.x + 4.f,
-                              std::max(img.x + 4.f, img.x + img.w - width - 4.f));
-  const float y = std::clamp(img.y + img.h - kFloatMargin - kFloatH + floatOffset_.y, img.y + 4.f,
-                             std::max(img.y + 4.f, img.y + img.h - kFloatH - 4.f));
+  char val[32];
+  std::snprintf(val, sizeof val, "%.2f m", static_cast<double>(v.snapStep));
+  const float valW = painter_.measure(val, kFont);
+  const float totalW = floatingBarWidth(v);
+  const float row2W = 8.f + kSliderW + 6.f + valW + 10.f + buttonWidth(T("Snap to contact"), 8.f) + 4.f + 8.f +
+                      buttonWidth(T("GameMode"), 8.f) + 4.f;
+  const float row1W = std::max(0.f, totalW - 26.f - row2W - 4.f);
+  const FloatingBarLayout lay = ComputeFloatingBarLayout(row1W, row2W, img.x, img.y, img.w, img.h,
+                                                         floatOffset_.x, floatOffset_.y);
+  const float x0 = lay.x0;
+  const float y = lay.y;
   view::ShapeList bar;
   float x = x0 + 26.f;
   const float by = y + (kFloatH - kBtnH) * 0.5f;
@@ -835,26 +838,27 @@ void ScenePanel::buildFloatingBar(const Values& v, const sui::Box& img, view::Sh
   if (kDiv && v.selCanvas && v.canvasEdit) addButton(bar, x, by, kBtnH, T("Line"), Btn::AddLine, v.divisionLine, true, 8.f);
   if (kDiv && v.selCanvas && v.canvasEdit && v.divisionLine) addButton(bar, x, by, kBtnH, T("Dotted"), Btn::DottedLine, v.dottedLine, true, 8.f);
   if (kDiv && v.selCanvas && v.canvasEdit && v.selLine >= 0) addButton(bar, x, by, kBtnH, T("Remove line"), Btn::RemoveLine, false, true, 8.f);
-  x += 8.f;
-  sliderBox_ = {x, y + (kFloatH - 8.f) * 0.5f, kSliderW, 8.f};
+  float right = x + 4.f;
+  const float y2 = lay.row2Y;
+  const float by2 = y2 + (kFloatH - kBtnH) * 0.5f;
+  x = lay.row2X + 8.f;
+  sliderBox_ = {x, y2 + (kFloatH - 8.f) * 0.5f, kSliderW, 8.f};
   const float t = stm::sliderFromSnapStep(v.snapStep);
   bar.rectFilled({sliderBox_.x, sliderBox_.y}, {sliderBox_.x + sliderBox_.w, sliderBox_.y + sliderBox_.h}, kField, 4.f);
   bar.rectFilled({sliderBox_.x, sliderBox_.y}, {sliderBox_.x + sliderBox_.w * t, sliderBox_.y + sliderBox_.h}, kAccent, 4.f);
-  char val[32];
-  std::snprintf(val, sizeof val, "%.2f m", static_cast<double>(v.snapStep));
   const float valX = sliderBox_.x + sliderBox_.w + 6.f;
-  bar.text({valX, y + (kFloatH - kFont) * 0.5f}, val, kFont, kText);
-  x = valX + painter_.measure(val, kFont) + 10.f;
-  addButton(bar, x, by, kBtnH, T("Snap to contact"), Btn::SnapContact, false, v.sel.present && !v.sel.locked, 8.f);
+  bar.text({valX, y2 + (kFloatH - kFont) * 0.5f}, val, kFont, kText);
+  x = valX + valW + 10.f;
+  addButton(bar, x, by2, kBtnH, T("Snap to contact"), Btn::SnapContact, false, v.sel.present && !v.sel.locked, 8.f);
   x += 8.f;
-  addButton(bar, x, by, kBtnH, T("GameMode"), Btn::GameMode, v.gameMode, true, 8.f);
-  const float right = x - 4.f + 8.f;
-  floatRect_ = {x0, y, right - x0, kFloatH};
-  floatDragHandle_ = {x0 + 2.f, y + 3.f, 18.f, kFloatH - 6.f};
-  out.panel({x0, y}, {right, y + kFloatH}, 6.f, kFloatFill, kPanelEdge);
+  addButton(bar, x, by2, kBtnH, T("GameMode"), Btn::GameMode, v.gameMode, true, 8.f);
+  right = std::max(right, x - 4.f + 8.f);
+  floatRect_ = {x0, y, right - x0, lay.h};
+  floatDragHandle_ = {x0 + 2.f, y + 3.f, 18.f, lay.h - 6.f};
+  out.panel({x0, y}, {right, y + lay.h}, 6.f, kFloatFill, kPanelEdge);
   for (int i = 0; i < 3; ++i) {
     const float gx = floatDragHandle_.x + 5.f + static_cast<float>(i) * 4.f;
-    bar.line({gx, y + (kFloatH - 10.f) * 0.5f}, {gx, y + (kFloatH + 10.f) * 0.5f}, 1.5f, kTextDim);
+    bar.line({gx, y + (lay.h - 10.f) * 0.5f}, {gx, y + (lay.h + 10.f) * 0.5f}, 1.5f, kTextDim);
   }
   out.append(bar);
 }

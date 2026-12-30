@@ -91,6 +91,25 @@ static void bindGameReads(Editor& ed) {
     return true;
   };
   host.writeVar = [&ed](const std::string& n, float v) { ed.vars[n] = v; };
+  host.readParam = [&ed](const std::string& n, const std::string& param, float& outVal) {
+    const auto& w = std::as_const(ed.scene.world());
+    const tool::Entity t = ed.findByName(n);
+    if (!w.alive(t)) return false;
+    if (param == "active") { outVal = w.has<Inactive>(t) ? 0.f : 1.f; return true; }
+    const Transform* tr = w.get<Transform>(t);
+    if (!tr) return false;
+    if (param == "pos.x") outVal = tr->pos[0];
+    else if (param == "pos.y") outVal = tr->pos[1];
+    else if (param == "pos.z") outVal = tr->pos[2];
+    else if (param == "rot.x") outVal = tr->rot[0];
+    else if (param == "rot.y") outVal = tr->rot[1];
+    else if (param == "rot.z") outVal = tr->rot[2];
+    else if (param == "scale.x") outVal = tr->scale[0];
+    else if (param == "scale.y") outVal = tr->scale[1];
+    else if (param == "scale.z") outVal = tr->scale[2];
+    else return false;
+    return true;
+  };
   host.readAction = [&ed](const std::string& n, tool::ActionState& s) { return ed.inputMap.read(ed.input, n, s); };
   host.actionNames = [&ed] { return ed.inputMap.names(); };
   host.readTouch = [&ed](int i, tool::Touch& t) {
@@ -355,10 +374,20 @@ void applyScriptCompCmd(tool::Scene& scene, tool::Entity t, const ScriptHost::Cm
 
 void applyScriptMotionOrMatCmd(Editor& ed, tool::Entity t, const ScriptHost::Cmd& c) {
   using K = ScriptHost::CmdKind;
-  if (c.kind == K::SetPos || c.kind == K::SetRot) {
+  if (c.kind == K::SetPos || c.kind == K::SetRot || c.kind == K::SetScale || c.kind == K::MoveBy) {
     if (Transform* tr = ed.scene.object(t).component<Transform>()) {
       if (c.kind == K::SetPos) { moveBody(ed.play, t, tr->pos, tr->rot, c.v, tr->rot); std::memcpy(tr->pos, c.v, sizeof tr->pos); }
-      else { moveBody(ed.play, t, tr->pos, tr->rot, tr->pos, c.v); std::memcpy(tr->rot, c.v, sizeof tr->rot); }
+      else if (c.kind == K::SetRot) { moveBody(ed.play, t, tr->pos, tr->rot, tr->pos, c.v); std::memcpy(tr->rot, c.v, sizeof tr->rot); }
+      else if (c.kind == K::SetScale) {
+        // Fisica precisa ser redimensionada junto com a escala (evita BUG-041).
+        const bool sized = std::memcmp(tr->scale, c.v, sizeof tr->scale) != 0;
+        std::memcpy(tr->scale, c.v, sizeof tr->scale);
+        if (sized) resizeBody(ed, t);
+      } else {
+        const float nextPos[3] = {tr->pos[0] + c.v[0], tr->pos[1] + c.v[1], tr->pos[2] + c.v[2]};
+        moveBody(ed.play, t, tr->pos, tr->rot, nextPos, tr->rot);
+        std::memcpy(tr->pos, nextPos, sizeof tr->pos);
+      }
     }
     return;
   }
@@ -397,7 +426,18 @@ void applySingleScriptCmd(Editor& ed, const ScriptHost::Cmd& c) {
       break;
     case K::Motor: case K::Drive: case K::Ragdoll: case K::Fly: applyLinkCmd(ed, c); break;
     case K::SpritePlay: case K::SpriteSet: applySpriteCmd(ed, c); break;
-    case K::SetPos: case K::SetRot: case K::SetVel: case K::AddImpulse: case K::SetColor: case K::SetMat:
+    case K::SetCanvasVisible:
+      if (const tool::Entity t = ed.findByName(c.a); w.alive(t)) {
+        if (auto* u = w.get<CanvasComp>(t)) u->visible = c.flag;
+      }
+      break;
+    case K::SetParticlesPlaying:
+      if (const tool::Entity t = ed.findByName(c.a); w.alive(t)) {
+        if (auto* p = w.get<ParticleFxComp>(t)) p->playing = c.flag;
+      }
+      break;
+    case K::SetPos: case K::SetRot: case K::SetScale: case K::MoveBy:
+    case K::SetVel: case K::AddImpulse: case K::SetColor: case K::SetMat:
       if (const tool::Entity t = ed.findByName(c.a); w.alive(t)) applyScriptMotionOrMatCmd(ed, t, c);
       break;
   }

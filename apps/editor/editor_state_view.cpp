@@ -1,6 +1,7 @@
 // Corpos de editor_state.hpp: imagem de uma vista (Scene, Game, Mesh).
 #include "editor_state.hpp"
 
+#include <utility>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -35,8 +36,10 @@ void Editor::setEntityRenderLayer(tool::Entity e, std::uint32_t layerId) {
 }
 
 void Editor::sanitizeDeletedRenderLayers() {
-  scene.world().each<RenderLayerComp>([&](tool::Entity, RenderLayerComp& rl) {
-    if (!projSettings.renderLayers.findById(rl.layerId)) rl.layerId = kDefaultRenderLayerId;
+  tool::World& w = scene.world();
+  w.eachAlive([&](tool::Entity e) {   // inclui os dormentes
+    const RenderLayerComp* rl = std::as_const(w).get<RenderLayerComp>(e);
+    if (rl && !projSettings.renderLayers.findById(rl->layerId)) w.get<RenderLayerComp>(e)->layerId = kDefaultRenderLayerId;
   });
 }
 

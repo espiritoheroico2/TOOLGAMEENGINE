@@ -69,9 +69,11 @@ using PlayCompTuple = std::tuple<
 template <class T>
 void captureComp(const tool::World& w, const std::unordered_map<std::uint32_t, std::size_t>& slotOf,
                  CompVec<T>& dst) {
-  w.eachRead<T>([&](tool::Entity e, const T& v) {
-    if (const auto it = slotOf.find(e.index); it != slotOf.end()) dst.items.emplace_back(it->second, v);
-  });
+  // Vetor denso em vez de eachRead: este pula as dormentes (streaming por regiao).
+  const auto dv = w.denseView<T>();
+  for (std::size_t p = 0; p < dv.n; ++p) {
+    if (const auto it = slotOf.find(dv.idx[p]); it != slotOf.end()) dst.items.emplace_back(it->second, dv.data[p]);
+  }
 }
 
 template <class T>
@@ -89,6 +91,7 @@ struct PlayWorldSnapshot {
   bool valid = false;
   std::vector<std::vector<std::string>> tags;
   std::vector<int> parentSlot;
+  std::vector<std::size_t> dormantSlots;
   detail::PlayCompTuple comps;
 
   std::size_t entitiesCount() const { return count; }
@@ -100,7 +103,8 @@ inline PlayWorldSnapshot capturePlaySnapshot(tool::Scene& scene, tool::Entity se
   std::unordered_map<std::uint32_t, std::size_t> slotOf;
   std::vector<tool::Entity> order;
 
-  w.eachEntity([&](tool::Entity e) {
+  scene.flushPool();   // o que esta no pool ja foi apagado pelo jogo: nao pode voltar no Stop
+  w.eachAlive([&](tool::Entity e) {
     if (w.has<WbTransient>(e)) return;
     const std::size_t slot = order.size();
     slotOf[e.index] = slot;
@@ -114,6 +118,7 @@ inline PlayWorldSnapshot capturePlaySnapshot(tool::Scene& scene, tool::Entity se
 
   for (std::size_t i = 0; i < snap.count; ++i) {
     const tool::Entity e = order[i];
+    if (w.isDormant(e)) snap.dormantSlots.push_back(i);
     const tool::TagMask mask = w.tagMask(e);
     for (tool::TagId ti = 0; ti < scene.tags().size(); ++ti) {
       if (mask.test(ti)) snap.tags[i].emplace_back(scene.tags().name(ti));
@@ -130,12 +135,12 @@ inline PlayWorldSnapshot capturePlaySnapshot(tool::Scene& scene, tool::Entity se
 
 inline tool::Entity restorePlaySnapshot(tool::Scene& scene, const PlayWorldSnapshot& snap) {
   tool::World& w = scene.world();
+  scene.flushPool();   // antes: apagar direto uma dormente do pool deixaria o handle velho la dentro
   std::vector<tool::Entity> toDestroy;
-  w.eachEntity([&](tool::Entity e) {
+  w.eachAlive([&](tool::Entity e) {
     if (!w.has<WbTransient>(e)) toDestroy.push_back(e);
   });
   for (tool::Entity e : toDestroy) w.destroy(e);
-  scene.flushPool();
   w.reuseInOrder();
 
   std::vector<tool::Entity> out(snap.count);
@@ -153,10 +158,20 @@ inline tool::Entity restorePlaySnapshot(tool::Scene& scene, const PlayWorldSnaps
     }
   }
 
+  for (const std::size_t i : snap.dormantSlots) w.setDormant(out[i], true);
+
   if (snap.selectedIdx >= 0 && static_cast<std::size_t>(snap.selectedIdx) < out.size()) {
     return out[static_cast<std::size_t>(snap.selectedIdx)];
   }
   return {};
+}
+
+// Sob demanda (salvar cena durante Play ou texto de recuperacao): materializa JSON do snapshot binario.
+inline std::string serializePlaySnapshotJson(const PlayWorldSnapshot& snap) {
+  if (!snap.valid) return {};
+  tool::Scene tmp;
+  restorePlaySnapshot(tmp, snap);
+  return saveAllEntities(tmp).dump();
 }
 
 }  // namespace editor

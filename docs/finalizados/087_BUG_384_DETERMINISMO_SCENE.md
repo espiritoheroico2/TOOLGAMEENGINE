@@ -1,7 +1,7 @@
 # Processo 087 — [P0] Determinismo de Render (`BUG-384`)
 
 - **Prioridade:** **P0** (Determinismo de render)
-- **Status:** **`087-A` (gancho/comparador) e `087-C` (`BUG-051`, 10/10 Vulkan) VALIDADOS (29/12, 205/205 ctest)**; **`087-B` (`BUG-384`) PENDENTE** aguardando coleta de dump sem `--ui-gpu`.
+- **Status:** **CONCLUÍDO (30/12)**: `BUG-384` fechado; provas na seção 6 do [104](../processos/104_FECHAMENTO_DOS_BUGS_ABERTOS.md). O texto abaixo é o histórico de 29/12.
 
 ## 1. Delta Pendente — `087-B` (`BUG-384`)
 - **Problema:** pixel não-determinístico `(786, 368)` na vista `Scene` (1280x720) entre execuções idênticas (`A12` / `968dc0f`).

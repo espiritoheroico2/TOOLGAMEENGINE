@@ -27,7 +27,7 @@ O que ele falou, item por item:
 
 ## 3. Provas
 
-- Pareceres do Flow: [006](../flow/006_CRIACAO_DE_JOGOS_2D.md) e [007](../flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md).
+- Pareceres do Flow: [006](flow/006_CRIACAO_DE_JOGOS_2D.md) e [007](flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md).
 - BUG-315, BUG-317 e SUS-012 no [Bugcout](../referencia/BUGCOUT.md).
 - Os arquivos citados em cada ficha.
 
@@ -85,7 +85,7 @@ As melhorias M1, M2, M3, M4, M5, M7, M8, M10, M12, M13, M14, M16, M17, M19, M21,
 
 ## 10. Segundo julgamento
 
-Réus: a segunda versão do [plano 21](../planos/21_PLANO_JOGOS_2D_CANVAS_E_CAMADAS.md) e o [plano de execução](../planos/21_EXECUCAO.md). Perguntas:
+Réus: a segunda versão do [plano 21](../planos/21_PLANO_JOGOS_2D_CANVAS_E_CAMADAS.md) e o plano de execução (em `C:\Notused`). Perguntas:
 
 1. Cada uma das 14 lacunas foi fechada?
 2. O lote 1 pode ser executado por quem lê só a execução e as fichas?

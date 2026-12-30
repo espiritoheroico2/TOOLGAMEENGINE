@@ -2,6 +2,7 @@
 // Todas as funcoes <= 80 linhas (Lei 34); comportamento identico ao corpo original de editor_state.hpp.
 #include "editor_state.hpp"
 #include "chunk_cull_radius.hpp"
+#include "tool/render/effect_fog.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -507,9 +508,11 @@ struct RenderSceneCtx {
   ed.drawGiDebugProbes(ctx.cam, tool::Frustum::fromViewProj(ctx.proj * ctx.view));
 }
 
-  static void applyEffectBoxesToPostFx(Editor& ed, const tool::Vec3& camPos, tool::PostFx& fx) {
-    struct Hit { int prio; float w; const tool::scene::EffectBoxComp* b; };
-    std::vector<Hit> hits;
+  struct EffectHit { int prio; float w; const tool::scene::EffectBoxComp* b; };
+
+  // Efx Areas ativas na posicao da camera, da menor para a maior prioridade.
+  static std::vector<EffectHit> effectBoxHits(Editor& ed, const tool::Vec3& camPos) {
+    std::vector<EffectHit> hits;
     const float sample[3]{camPos.x, camPos.y, camPos.z};
     ed.scene.world().eachRead<tool::scene::EffectBoxComp>([&](tool::Entity e, const tool::scene::EffectBoxComp& b) {
       if (ed.scene.world().has<Inactive>(e) || (!b.overridePostFx && !b.overrideFog)) return;
@@ -518,9 +521,19 @@ struct RenderSceneCtx {
       const float w = tool::scene::evaluateWeight(b, center, sample);
       if (w > 1e-4f) hits.push_back({b.priority, w, &b});
     });
-    if (hits.empty()) return;
-    std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.prio < b.prio; });
-    for (const Hit& h : hits) {
+    // stable_sort preserva a ordem de mistura entre caixas com mesma prioridade.
+    std::stable_sort(hits.begin(), hits.end(), [](const EffectHit& a, const EffectHit& b) { return a.prio < b.prio; });
+    return hits;
+  }
+
+  static void applyEffectBoxesToFog(Editor& ed, const tool::Vec3& camPos, tool::AerialFogSettings& fog) {
+    for (const EffectHit& h : effectBoxHits(ed, camPos))
+      if (h.b->overrideFog)
+        tool::render::blendFogVolume(fog, {h.b->fogColor[0], h.b->fogColor[1], h.b->fogColor[2]}, h.b->fogDensity, h.w);
+  }
+
+  static void applyEffectBoxesToPostFx(Editor& ed, const tool::Vec3& camPos, tool::PostFx& fx) {
+    for (const EffectHit& h : effectBoxHits(ed, camPos)) {
       if (h.b->overridePostFx) {
         fx.enabled = true;
         fx.exposure = fx.exposure * (1.f - h.w) + h.b->exposure * h.w;
@@ -544,7 +557,12 @@ struct RenderSceneCtx {
   const float sceneBloom = ed.sceneInfo.render.lighting.bloom ? ed.sceneInfo.render.lighting.bloomStrength : 0.f;
   const float bloomStr = probeBloom ? std::max(sceneBloom, 0.5f * ed.probeBloomW_) : ed.sceneInfo.render.lighting.bloomStrength;
   ed.gpu.setBloom((ed.sceneInfo.render.lighting.bloom || probeBloom) && !ctx.cam.ortho, bloomStr);
-  { auto fog = ed.sceneInfo.render.aerialFog; if (ed.meshStudioView) fog.enabled = false; ed.gpu.setAerialFog(fog); }
+  {
+    auto fog = ed.sceneInfo.render.aerialFog;
+    applyEffectBoxesToFog(ed, ctx.cam.eye, fog);
+    if (ed.meshStudioView) fog.enabled = false;
+    ed.gpu.setAerialFog(fog);
+  }
   ed.gpu.setSssPrismatic(ed.sssCurve.enabled && !ctx.cam.ortho,
                          {ed.sssCurve.shadow.x, ed.sssCurve.shadow.y, ed.sssCurve.shadow.z},
                          {ed.sssCurve.neutral.x, ed.sssCurve.neutral.y, ed.sssCurve.neutral.z},
@@ -618,7 +636,12 @@ struct RenderSceneCtx {
     tool::logInfo(std::string(ctx.vi ? "Game" : "Scene") + " view: GPU readback in use, zero-copy off: " + (why ? why : "none (benchmark path)"));
   }
   int rd = 0;
-  { ZoneTimer readbackTimer(ed.prof, Zone::GpuReadback); rd = ed.gpu.readbackAsync(ctx.vi, ed.gpuPixels[ctx.vi], rw, rh); }
+  {
+    ZoneTimer readbackTimer(ed.prof, Zone::GpuReadback);
+    // Diagnostico BUG-384 exige leitura sincrona do quadro atual, sem atraso da fila assincrona.
+    if (forceDump384) rd = ed.gpu.readback(ed.gpuPixels[ctx.vi], rw, rh) ? 1 : -1;
+    else rd = ed.gpu.readbackAsync(ctx.vi, ed.gpuPixels[ctx.vi], rw, rh);
+  }
   const bool newPixels = rd == 1;
   if (rd == 1) { ed.gpuPixW[ctx.vi] = static_cast<int>(rw); ed.gpuPixH[ctx.vi] = static_cast<int>(rh); }
   updateGpuBadFrames(ed, errBefore);

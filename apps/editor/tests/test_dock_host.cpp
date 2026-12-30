@@ -2,9 +2,14 @@
 // Sem janela: o host so usa SDL_Event e geometria; o SDL e carregado so para o destrutor do renderizador.
 // Roda no ctest como Editor.DockHost.
 #include "dock_host.hpp"
+#include "scene_view_panel.hpp"
+#include "statusbar_panel.hpp"
 
 #include <algorithm>
 #include <cstdio>
+
+namespace dh = editor::dock_host;
+namespace SU = ToolEngine::SpriteUi;
 
 namespace {
 
@@ -41,9 +46,94 @@ SDL_Event Motion(float x, float y, bool held) {
 }  // namespace
 
 // Roda os testes do host do dock: arraste do grip (flutuar), redimensionar pela borda duas vezes e geometria das abas.
+// 7. Etapa 3: barra de status com >= 8 px antes e depois de cada filete separador de 1 px.
+void testStatusBarGaps(const editor::sui::TextAtlasSet& text, editor::sui::SpriteUiSdlRenderer& sdl) {
+  editor::statusbar::StatusBarPanel bar(text, sdl);
+  editor::statusbar::Info info;
+  info.scene = "Main";
+  info.entities = 48;
+  info.frameMs = 16.6;
+  const auto items = bar.buildItems(info, [](const char* s) { return s; }, 1.0, 1200.f, 800.f, 24.f);
+  std::vector<float> sepX;
+  for (const auto& it : items) {
+    if (it.textureSlice == ToolEngine::SpriteUi::Rendering::WhiteTextureSlice &&
+        it.layout.resolvedSize.x == 1.f && it.layout.resolvedSize.y > 4.f) {
+      sepX.push_back(it.layout.resolvedPosition.x);
+    }
+  }
+  Check(!sepX.empty(), "barra de status tem separadores verticais de 1 px");
+  bool gapOk = !sepX.empty();
+  for (float sx : sepX) {
+    float maxRightBefore = 0.f;
+    float minLeftAfter = 1e9f;
+    for (const auto& it : items) {
+      if (it.layout.resolvedSize.x >= 1100.f) continue;   // ignora fundo e filete horizontal do topo
+      const float x0 = it.layout.resolvedPosition.x;
+      const float x1 = x0 + it.layout.resolvedSize.x;
+      if (x1 <= sx + 0.01f && x1 > maxRightBefore) maxRightBefore = x1;
+      if (x0 >= sx + 1.f - 0.01f && x0 < minLeftAfter) minLeftAfter = x0;
+    }
+    std::printf("  filete em %.2f: %.2f px antes, %.2f px depois\n", sx, sx - maxRightBefore, minLeftAfter - sx - 1.f);
+    // O espaco e de 8 px entre avancos de texto; a caixa do glifo passa do avanco em menos de 1 px (borda do atlas).
+    if ((sx - maxRightBefore) <= 7.f || (minLeftAfter - (sx + 1.f)) <= 7.f) gapOk = false;
+  }
+  Check(gapOk, "barra de status tem >= 8 px antes e depois de cada filete");
+}
+
+// 8. Etapa 4: barra flutuante da Scene quebra em 2 linhas quando estreita (img.w = 640) sem cortar GameMode.
+void testFloatingBarTwoRows() {
+  const editor::sui::Box img{0.f, 30.f, 640.f, 400.f};
+  const auto lay = editor::scene_view_panel::ComputeFloatingBarLayout(500.f, 360.f, img, 0.f, 0.f);
+  Check(lay.twoLines && lay.h == 2.f * editor::scene_view_panel::kFloatH, "barra flutuante da Scene quebra em 2 linhas em 640 px");
+  Check(lay.x0 >= img.x + 4.f && lay.x0 + lay.w <= img.x + img.w - 4.f, "barra flutuante de 2 linhas cabe inteira em 640 px");
+  // Limite exato: a alca de 26 px tambem conta. 26 + 500 + 360 + 4 = 890, entao 892 ja nao cabe com a folga de 8.
+  const auto edge = editor::scene_view_panel::ComputeFloatingBarLayout(500.f, 360.f, {0.f, 30.f, 892.f, 400.f}, 0.f, 0.f);
+  Check(edge.twoLines, "barra flutuante conta a alca de arraste ao decidir a quebra");
+  const auto wide = editor::scene_view_panel::ComputeFloatingBarLayout(500.f, 360.f, {0.f, 30.f, 900.f, 400.f}, 0.f, 0.f);
+  Check(!wide.twoLines && wide.x0 + wide.w <= 896.f, "barra flutuante fica em uma linha quando cabe");
+}
+
+// 9. Item 4: GlyphOrigin centra "?" pela caixa real da tinta dentro do disco de 22x22.
+void testHelpGlyphCentered(const editor::sui::TextAtlasSet& text) {
+  const SU::Rect box{{100.f, 50.f}, {22.f, 22.f}};
+  const auto line = text.line("?", 12.f);
+  const auto& ql = *line;
+  const SU::Vec2 qo = editor::window_help_icon::GlyphOrigin(box, ql);
+  const SU::Rect ink = editor::window_help_icon::InkBounds(ql);
+  const float cx = qo.x + ink.position.x + ink.size.x * 0.5f;
+  const float cy = qo.y + ink.position.y + ink.size.y * 0.5f;
+  Check(std::fabs(cx - 111.f) < 0.01f && std::fabs(cy - 61.f) < 0.01f, "GlyphOrigin centra a tinta do '?' no centro do disco 22x22");
+}
+
+// 3. Geometria pura das abas: largura pelo titulo, X sempre com espaco proprio, "..." no lugar de sobrepor.
+void testTabGeometry() {
+  const std::vector<float> fit = dh::tabWidths({40.f, 60.f}, 1000.f);
+  Check(fit.size() == 2 && fit[0] == dh::kTabOverhead + 40.f && fit[1] == dh::kTabOverhead + 60.f, "aba tem a largura do titulo mais grip e X");
+  const std::vector<float> longTitle = dh::tabWidths({900.f}, 1000.f);
+  Check(longTitle[0] == dh::kTabMaxWidth, "titulo enorme e limitado a largura maxima da aba");
+  const std::vector<float> tight = dh::tabWidths({80.f, 80.f, 80.f}, 300.f);
+  float tightSum = 0.f;
+  for (float v : tight) tightSum += v;
+  Check(tightSum <= 300.f + 0.01f, "abas encolhem juntas para caber na barra");
+  bool allMin = true;
+  for (float v : tight) allMin = allMin && v >= dh::kTabMinWidth - 0.01f;
+  Check(allMin, "aba encolhida mantem espaco para grip, X e um pedaco do nome");
+  const std::vector<float> tiny = dh::tabWidths({80.f, 80.f, 80.f, 80.f}, 100.f);
+  float tinySum = 0.f;
+  for (float v : tiny) tinySum += v;
+  Check(tinySum <= 100.01f, "barra minuscula: abas dividem a largura sem passar dela");
+  auto measure = [](const std::string& t) { return static_cast<float>(t.size()) * 7.f; };
+  Check(dh::fitText("Hierarchy", 200.f, measure) == "Hierarchy", "titulo que cabe fica inteiro");
+  const std::string cut = dh::fitText("Hierarchy", 50.f, measure);
+  Check(cut.size() >= 3 && cut.substr(cut.size() - 3) == "..." && measure(cut) <= 50.f, "titulo longo vira texto com ... que cabe na faixa");
+  Check(dh::fitText("Hierarchy", 0.f, measure).empty(), "faixa de largura 0 nao desenha o nome (nunca sem limite)");
+  Check(dh::fitText("Hierarchy", 10.f, measure).empty(), "nem o ... cabe: nada e desenhado");
+  const SU::Rect leaf{{100.f, 50.f}, {600.f, 400.f}};
+  const SU::Rect help = dh::helpRectOf(leaf);
+  Check(dh::tabsStartX(leaf) > help.position.x + help.size.x, "abas comecam depois do ? (sem sobrepor)");
+}
+
 int main() {
-  namespace dh = editor::dock_host;
-  namespace SU = ToolEngine::SpriteUi;
   namespace wf = editor::window_frame;
 
   constexpr int kWinW = 1600, kWinH = 900;
@@ -103,33 +193,7 @@ int main() {
     Check(frame.rect().size.x == after, "depois de soltar a janela nao segue mais o mouse");
   }
 
-  // 3. Geometria pura das abas: largura pelo titulo, X sempre com espaco proprio, "..." no lugar de sobrepor.
-  {
-    const std::vector<float> fit = dh::tabWidths({40.f, 60.f}, 1000.f);
-    Check(fit.size() == 2 && fit[0] == dh::kTabOverhead + 40.f && fit[1] == dh::kTabOverhead + 60.f, "aba tem a largura do titulo mais grip e X");
-    const std::vector<float> longTitle = dh::tabWidths({900.f}, 1000.f);
-    Check(longTitle[0] == dh::kTabMaxWidth, "titulo enorme e limitado a largura maxima da aba");
-    const std::vector<float> tight = dh::tabWidths({80.f, 80.f, 80.f}, 300.f);
-    float tightSum = 0.f;
-    for (float v : tight) tightSum += v;
-    Check(tightSum <= 300.f + 0.01f, "abas encolhem juntas para caber na barra");
-    bool allMin = true;
-    for (float v : tight) allMin = allMin && v >= dh::kTabMinWidth - 0.01f;
-    Check(allMin, "aba encolhida mantem espaco para grip, X e um pedaco do nome");
-    const std::vector<float> tiny = dh::tabWidths({80.f, 80.f, 80.f, 80.f}, 100.f);
-    float tinySum = 0.f;
-    for (float v : tiny) tinySum += v;
-    Check(tinySum <= 100.01f, "barra minuscula: abas dividem a largura sem passar dela");
-    auto measure = [](const std::string& t) { return static_cast<float>(t.size()) * 7.f; };
-    Check(dh::fitText("Hierarchy", 200.f, measure) == "Hierarchy", "titulo que cabe fica inteiro");
-    const std::string cut = dh::fitText("Hierarchy", 50.f, measure);
-    Check(cut.size() >= 3 && cut.substr(cut.size() - 3) == "..." && measure(cut) <= 50.f, "titulo longo vira texto com ... que cabe na faixa");
-    Check(dh::fitText("Hierarchy", 0.f, measure).empty(), "faixa de largura 0 nao desenha o nome (nunca sem limite)");
-    Check(dh::fitText("Hierarchy", 10.f, measure).empty(), "nem o ... cabe: nada e desenhado");
-    const SU::Rect leaf{{100.f, 50.f}, {600.f, 400.f}};
-    const SU::Rect help = dh::helpRectOf(leaf);
-    Check(dh::tabsStartX(leaf) > help.position.x + help.size.x, "abas comecam depois do ? (sem sobrepor)");
-  }
+  testTabGeometry();
 
   // 4. Janela solta volta ao dock, mesmo quando esta por cima da faixa de abas de um grupo.
   {
@@ -363,6 +427,10 @@ int main() {
     h4.beginFrame(area, kWinW, kWinH);
     Check(h4.visible(idS, wScene.open) && h4.visible(idG, wGame.open), "lado a lado: Scene e Game visiveis ao mesmo tempo");
   }
+
+  testStatusBarGaps(text, sdl);
+  testFloatingBarTwoRows();
+  testHelpGlyphCentered(text);
 
   std::printf("\n%d de %d verificacoes passaram\n", gChecks - gFailures, gChecks);
   return gFailures == 0 ? 0 : 1;

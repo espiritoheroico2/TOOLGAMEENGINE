@@ -20,7 +20,7 @@ Sim. Sem fechar esses 6 pontos:
 
 | # | Ponto estrutural | Pilar (Lei 4) | Plano dono | Situação atual | Critério objetivo de fechamento |
 |---|---|---|---|---|---|
-| 1 | **Sem CI real** | Pilar 1 & 2 (Base) | **Este plano (28)** | Não existe workflow `.github/workflows/` | Workflow GitHub Actions CPU-only verde: configure + build núcleo + `ctest` núcleo + `check_laws.py` + `bugcout.py --check` em todo push/PR |
+| 1 | **Sem CI real** | Pilar 1 & 2 (Base) | **Este plano (28)** | Existe `.github/workflows/ci.yml`; ainda não ficou verde (`BUG-408`) | Workflow GitHub Actions CPU-only verde: configure + build núcleo + `ctest` núcleo + `check_laws.py` + `bugcout.py --check` em todo push/PR |
 | 2 | **Sem golden images por backend** | Pilar 1 (Render) | [Plano 14 (H1)](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) / Processo 018 | Em parte (captura existe, falta suíte de comparação) | 3+ cenas de referência capturadas e comparadas por tolerância PSNR/RMSE em D3D12, Vulkan e OpenGL sem inversão nem falha de pass |
 | 3 | **OpenGL como modo de compatibilidade frágil** | Pilar 1 (Render) | [Plano 03](03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) / [Plano 14 (C)](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) | Em parte (4 avisos; sem suíte de paridade mínima) | Diagnóstico explícito de recursos não suportados (sem crash/tela preta), paridade mínima de PBR/sombras/UI validada pelas golden images |
 | 4 | **glTF sem skinning/animação de verdade** | Pilar 2 & 3 (Escala) | [Plano 14 (H6)](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) / [Plano 10](10_PLANO_ANIMACAO.md) | Não existe (importador ignora ossos/pesos/clipes) | Importar `.glb`/`.gltf` com `SKIN`/`JOINTS_0`/`WEIGHTS_0` e `ANIMATION` preservando hierarquia de ossos e clipes no editor |

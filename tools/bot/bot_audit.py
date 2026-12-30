@@ -6,13 +6,16 @@ import hashlib
 import re
 import subprocess
 from pathlib import Path
+from urllib.parse import unquote
+
+from bot_files import CPP_EXTS, untracked
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def _read_added_from_git(files: list[str]) -> dict[Path, list[tuple[int, str]]]:
   cmd = ["git", "-C", str(ROOT), "diff", "--unified=0", "--", *files]
-  proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+  proc = subprocess.run(cmd, capture_output=True, text=True, check=False, encoding="utf-8", errors="replace")
   out: dict[Path, list[tuple[int, str]]] = {}
   cur: Path | None = None
   ln = 0
@@ -31,7 +34,9 @@ def _read_added_from_git(files: list[str]) -> dict[Path, list[tuple[int, str]]]:
 
 def _collect_diff_targets(files: list[str]) -> dict[Path, list[tuple[int, str]]]:
   if not files:
-    return _read_added_from_git([])
+    added = _read_added_from_git([])
+    news = [f for f in untracked() if Path(f).suffix in CPP_EXTS]
+    return {**added, **(_collect_diff_targets(news) if news else {})}
   out: dict[Path, list[tuple[int, str]]] = {}
   for f in files:
     p = Path(f) if Path(f).is_absolute() else ROOT / f
@@ -87,7 +92,10 @@ def _collect_md_broken_links() -> list[str]:
         raw = m.group(1).strip().split()[0]
         if raw.startswith(("http://", "https://", "mailto:", "#")):
           continue
-        target = raw.split("#", 1)[0]
+        if raw.startswith("file:"):
+          broken.append(f"{md.relative_to(ROOT)}:{idx} -> {raw} (caminho absoluto: so abre neste computador)")
+          continue
+        target = unquote(raw.split("#", 1)[0])
         if not target or not target.endswith(".md"):
           continue
         if not (md.parent / target).resolve().exists():
@@ -118,7 +126,7 @@ def cmd_sync_docs(_args: argparse.Namespace) -> int:
     errors += 1
   broken = _collect_md_broken_links()
   for b in broken:
-    print(f"[ERRO] Link quebrado: {b}")
+    print(f"[ERRO] Link: {b}")
   errors += len(broken)
   missing_bugs = _check_bugcout_sync()
   for m in missing_bugs:
@@ -160,8 +168,18 @@ def _check_hlsl_out_and_cbuffers() -> tuple[list[str], list[str]]:
     for m in cb_pat.finditer(txt):
       fields = [ln.strip() for ln in m.group(2).splitlines() if ln.strip() and not ln.strip().startswith("//")]
       cb_info.append(f"{rel}: cbuffer {m.group(1)} ({len(fields)} campos)")
-    for idx, line in enumerate(txt.splitlines(), 1):
-      if "out " in line and "(" in line and "// out-init: ok" not in line and "return false" in "\n".join(txt.splitlines()[idx:idx + 6]):
+    lines = txt.splitlines()
+    for idx, line in enumerate(lines, 1):
+      if "out " in line and "(" in line and "// out-init: ok" not in line:
+        window = lines[idx:idx + 8]
+        ret_off = next((k for k, w in enumerate(window) if "return false" in w), None)
+        if ret_off is None:
+          continue
+        sig = " ".join(lines[idx - 1:idx + 2])
+        out_params = re.findall(r"\bout\s+[\w<>]+\s+(\w+)", sig)
+        body = "\n".join(window[:ret_off + 1])
+        if out_params and all(re.search(rf"\b{re.escape(p)}\s*(?:\.\w+\s*)?=", body) for p in out_params):
+          continue
         out_warns.append(f"{rel}:{idx}: possivel 'out' antes de return false")
   return out_warns, cb_info
 

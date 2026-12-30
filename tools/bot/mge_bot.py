@@ -18,24 +18,11 @@ if BOT_DIR not in sys.path:
 import bot_arch
 import bot_audit
 import bot_code
+from bot_files import CPP_EXTS, HDR_EXTS, code_roots, debt, functions, is_test, iter_files, type_pattern
 import bot_ui
 import bot_web
 
 ROOT = Path(__file__).resolve().parents[2]
-CPP_EXTS = {".hpp", ".h", ".cpp", ".cc", ".cxx"}
-HDR_EXTS = {".hpp", ".h"}
-SKIP_DIRS = {"build", "out", ".git", ".vs", ".vscode", "node_modules", "__pycache__"}
-
-
-def iter_files(roots: list[Path], exts: set[str]) -> list[Path]:
-    out: list[Path] = []
-    for base in roots:
-        if not base.exists():
-            continue
-        for p in base.rglob("*"):
-            if p.is_file() and p.suffix in exts and not any(part in SKIP_DIRS for part in p.relative_to(ROOT).parts):
-                out.append(p)
-    return out
 
 
 def run_tool(cmd: list[str]) -> dict:
@@ -49,7 +36,7 @@ def top_largest_files(limit: int = 10) -> list[dict]:
     counts: list[tuple[int, str]] = []
     for p in files:
         try:
-            lines = p.read_text(encoding="utf-8", errors="replace").count("\n") + 1
+            lines = p.read_text(encoding="utf-8", errors="replace").count("\n")
             counts.append((lines, p.relative_to(ROOT).as_posix()))
         except OSError:
             continue
@@ -60,9 +47,10 @@ def top_largest_files(limit: int = 10) -> list[dict]:
 def cmd_scan(as_json: bool) -> int:
     cmds = [
         [sys.executable, "tools/leis/check_laws.py"],
+        [sys.executable, "tools/leis/lawandorder.py", "--check"],
         [sys.executable, "tools/tests/check_engine_invariants.py"],
         [sys.executable, "tools/editor/check_include_cycles.py"],
-        [sys.executable, "tools/docs/bugcout.py"],
+        [sys.executable, "tools/docs/bugcout.py", "--check"],  # varredura nao grava documento
     ]
     with ThreadPoolExecutor(max_workers=6) as pool:
         futs = [pool.submit(run_tool, c) for c in cmds]
@@ -107,19 +95,20 @@ def search_header_api(path: Path, sym: str, member: str | None) -> list[str]:
     if sym not in text:
         return []
     lines = text.splitlines()
-    pat = re.compile(rf"\b(?:class|struct|enum\s+class|enum)\s+{re.escape(sym)}\b")
+    pat = type_pattern(sym)
     rel = path.relative_to(ROOT).as_posix()
     hits: list[str] = []
     for i, line in enumerate(lines):
         if pat.search(line):
-            block = extract_brace_block(lines, i, 1200 if member else 120)
+            block = extract_brace_block(lines, i, len(lines))
             if member:
                 ml = member.lower()
                 filtered = [block[0]] + [b for b in block[1:] if ml in b.lower()]
                 if len(filtered) > 1:
                     hits.append(f"--- {rel}:{i + 1} ---\n" + "\n".join(filtered))
             else:
-                hits.append(f"--- {rel}:{i + 1} ---\n" + "\n".join(block))
+                more = [f"... (+{len(block) - 120} linhas; use: api {sym} <membro>)"] if len(block) > 120 else []
+                hits.append(f"--- {rel}:{i + 1} ---\n" + "\n".join(block[:120] + more))
     if hits or member:
         return hits
     fn_pat = re.compile(rf"\b{re.escape(sym)}\s*\([^;]*\)\s*(?:const|noexcept|override|\s)*[;{{]")
@@ -130,8 +119,7 @@ def search_header_api(path: Path, sym: str, member: str | None) -> list[str]:
 
 
 def cmd_api(symbol: str, member: str | None) -> int:
-    roots = [ROOT / "engine", ROOT / "apps", ROOT / "third_party" / "SpriteUi" / "include"]
-    headers = iter_files(roots, HDR_EXTS)
+    headers = iter_files(code_roots("engine", "apps"), HDR_EXTS)
     results: list[str] = []
     with ThreadPoolExecutor(max_workers=8) as pool:
         for res in pool.map(lambda p: search_header_api(p, symbol, member), headers):
@@ -192,48 +180,53 @@ def cmd_precheck(files: list[str]) -> int:
     errors: list[str] = []
     for p in paths:
         errors.extend(check_cpp_file(p, inc_dirs))
-    rel_args = [p.relative_to(ROOT).as_posix() if p.is_relative_to(ROOT) else str(p) for p in paths]
-    fl = run_tool([sys.executable, "tools/leis/function_lines.py", *rel_args])
-    if not fl["ok"]:
-        errors.extend([ln for ln in fl["output"].splitlines() if "tem " in ln and "maximo" in ln])
+    worse, old = debt(paths)
+    errors.extend(worse)
+    if old:
+        print(f"Aviso, divida antiga da Lei 34 ({len(old)}): " + "; ".join(old))
     if errors:
         print("PRECHECK FALHOU:")
         for e in errors:
             print(f"  - {e}")
         return 1
-    print(f"PRECHECK OK ({len(paths)} arquivo(s), Lei 13/34/includes/cstdlib/pragma OK)")
+    print(f"PRECHECK OK ({len(paths)} arquivo(s), Lei 13/34/35/includes/cstdlib/pragma OK)")
     return 0
 
 
-def search_context_file(path: Path, term: str, def_pat: re.Pattern[str]) -> tuple[str, list[str]]:
+def search_context_file(path: Path, tokens: list[str]) -> list[tuple[str, str]]:
     rel = path.relative_to(ROOT).as_posix()
     txt = path.read_text(encoding="utf-8", errors="replace")
-    if term not in txt:
-        return ("", [])
-    bucket = "docs" if path.suffix == ".md" else ("tests" if "tests/" in rel else "callers")
-    hits: list[str] = []
+    low_txt = txt.lower()
+    if not all(tok in low_txt for tok in tokens):
+        return []
+    bucket = "docs" if path.suffix == ".md" else ("tests" if is_test(rel) else "callers")
+    def_lines: set[int] = set()
+    type_pat = None
+    if bucket == "callers" and len(tokens) == 1:
+        type_pat = re.compile(type_pattern(tokens[0]).pattern, re.I)
+        def_lines = {line for name, line, _ in functions(txt)[1] if name.lower().split("::")[-1] == tokens[0]}
+    hits: list[tuple[str, str]] = []
     for i, line in enumerate(txt.splitlines(), 1):
-        if term in line:
-            tag = "defs" if (bucket == "callers" and def_pat.search(line)) else bucket
-            hits.append(f"{tag}|{rel}:{i}: {line.strip()[:120]}")
-    return (bucket, hits)
+        low = line.lower()
+        if all(tok in low for tok in tokens):
+            is_def = i in def_lines or (type_pat and type_pat.search(line))
+            hits.append(("defs" if is_def else bucket, f"{rel}:{i}: {line.strip()[:120]}"))
+    return hits
 
 
 def cmd_context(term: str, limit: int) -> int:
-    code_roots = [ROOT / "engine", ROOT / "apps", ROOT / "tests", ROOT / "third_party" / "SpriteUi"]
-    code_files = iter_files(code_roots, CPP_EXTS)
+    code_files = iter_files(code_roots("engine", "apps", "tests"), CPP_EXTS)
     doc_files = iter_files([ROOT / "docs"], {".md"})
-    def_pat = re.compile(rf"\b(?:class|struct|enum\s+class|enum)\s+{re.escape(term)}\b")
+    tokens = [t for t in term.lower().split() if t]
     grouped: dict[str, list[str]] = {"defs": [], "callers": [], "tests": [], "docs": []}
     with ThreadPoolExecutor(max_workers=8) as pool:
-        for _, hits in pool.map(lambda p: search_context_file(p, term, def_pat), code_files + doc_files):
-            for h in hits:
-                cat, rest = h.split("|", 1)
-                if len(grouped[cat]) < limit:
-                    grouped[cat].append(rest)
+        for hits in pool.map(lambda p: search_context_file(p, tokens), code_files + doc_files):
+            for cat, rest in hits:
+                grouped[cat].append(rest)
     for label, key in [("Definicoes", "defs"), ("Chamadores", "callers"), ("Testes", "tests"), ("Documentos", "docs")]:
-        print(f"=== {label} ({len(grouped[key])}) ===")
-        for item in grouped[key]:
+        items = grouped[key]
+        print(f"=== {label} ({len(items)}" + (f", mostrando {limit}; use --limit" if len(items) > limit else "") + ") ===")
+        for item in items[:limit]:
             print(f"  {item}")
     return 0
 

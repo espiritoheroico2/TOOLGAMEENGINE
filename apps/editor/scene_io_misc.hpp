@@ -126,6 +126,7 @@ inline void saveEffectBox(tool::World& w, tool::Entity e, tool::Json& j) {
     o.set("exposure", static_cast<double>(b->exposure));
     o.set("saturation", static_cast<double>(b->saturation));
     o.set("overrideFog", b->overrideFog);
+    o.set("fogColor", ser::vec(b->fogColor, 3));
     o.set("fogDensity", static_cast<double>(b->fogDensity));
     o.set("overrideReverb", b->overrideReverb);
     o.set("reverbWet", static_cast<double>(b->reverbWet));
@@ -150,6 +151,8 @@ inline void loadEffectBox(tool::World& w, tool::Entity e, const tool::Json& j) {
   b.exposure = ser::clampNum(o, "exposure", 1.f, 0.05f, 10.f);
   b.saturation = ser::clampNum(o, "saturation", 1.f, 0.f, 3.f);
   b.overrideFog = ser::flag(o, "overrideFog", false);
+  ser::readVec(o["fogColor"], b.fogColor, 3);   // cena antiga sem a chave fica na cor padrao
+  for (float& c : b.fogColor) c = std::clamp(c, 0.f, 1.f);
   b.fogDensity = ser::clampNum(o, "fogDensity", 0.02f, 0.f, 1.f);
   b.overrideReverb = ser::flag(o, "overrideReverb", false);
   b.reverbWet = ser::clampNum(o, "reverbWet", 0.35f, 0.f, 1.f);

@@ -303,64 +303,78 @@ editor::settings_panel::Values settingsValues(editor::Editor& ed,
   return v;
 }
 
-void selfTestSettingsLayout(editor::Editor& ed, const editor::SelfTestCheck& check) {
+namespace {
+
+using LayoutRows = editor::settings_form::Rows;
+using editor::settings_form::RowKind;
+
+std::vector<std::string> layoutHeads(const LayoutRows& rows) {
+  std::vector<std::string> h;
+  for (const auto& r : rows) if (r.kind == RowKind::Heading) h.push_back(r.label);
+  return h;
+}
+
+int layoutIndexOfId(const LayoutRows& rows, int id) {
+  for (std::size_t i = 0; i < rows.size(); ++i)
+    if (rows[i].id == id && rows[i].kind != RowKind::Heading && rows[i].kind != RowKind::Note) return static_cast<int>(i);
+  return -1;
+}
+
+int layoutIndexOfHead(const LayoutRows& rows, const char* label) {
+  for (std::size_t i = 0; i < rows.size(); ++i)
+    if (rows[i].kind == RowKind::Heading && rows[i].label == label) return static_cast<int>(i);
+  return -1;
+}
+
+bool layoutHasLabel(const LayoutRows& rows, const char* label) {
+  for (const auto& r : rows) if (r.label == label) return true;
+  return false;
+}
+
+// Quality, Raytracing e Optimization: grupos na ordem certa e o preset de cada uma.
+void checkQualityLayout(const editor::settings_panel::Values& v, const editor::SelfTestCheck& check) {
   namespace smod = ::editor::settings_model;
-  using editor::settings_form::RowKind;
-  const editor::settings_panel::Values v = settingsValues(ed);
-  auto heads = [](const editor::settings_form::Rows& rows) {
-    std::vector<std::string> h;
-    for (const auto& r : rows) if (r.kind == RowKind::Heading) h.push_back(r.label);
-    return h;
-  };
-  auto indexOfId = [](const editor::settings_form::Rows& rows, int id) {
-    for (std::size_t i = 0; i < rows.size(); ++i)
-      if (rows[i].id == id && rows[i].kind != RowKind::Heading && rows[i].kind != RowKind::Note) return static_cast<int>(i);
-    return -1;
-  };
-  auto indexOfHead = [](const editor::settings_form::Rows& rows, const char* label) {
-    for (std::size_t i = 0; i < rows.size(); ++i)
-      if (rows[i].kind == RowKind::Heading && rows[i].label == label) return static_cast<int>(i);
-    return -1;
-  };
-  auto hasLabel = [](const editor::settings_form::Rows& rows, const char* label) {
-    for (const auto& r : rows) if (r.label == label) return true;
-    return false;
-  };
   const auto& quality = v.form[smod::kTabQuality];
   const auto& rt = v.form[smod::kTabRaytracing];
-  const auto& light = v.form[smod::kTabLight];
-  const auto& shadows = v.form[smod::kTabShadows];
-  const auto& adv = v.form[smod::kTabAdvancedLight];
   const auto& opt = v.form[smod::kTabOptimization];
-  check(heads(quality) == std::vector<std::string>{"Graphics preset", "Preset RayTracing", "Light Prism: quality"},
+  check(layoutHeads(quality) == std::vector<std::string>{"Graphics preset", "Preset RayTracing", "Light Prism: quality"},
         "Settings layout: Quality has the groups Graphics preset, Preset RayTracing and Light Prism: quality, in this order");
-  check(indexOfId(quality, kOptGraphicsPreset) >= 0 && indexOfId(quality, kRtPreset) > indexOfId(quality, kOptGraphicsPreset) &&
-            indexOfId(quality, kLitTier) > indexOfId(quality, kRtPreset) &&
-            indexOfId(quality, kLitRenderPath) > indexOfId(quality, kLitTier),
+  check(layoutIndexOfId(quality, kOptGraphicsPreset) >= 0 &&
+            layoutIndexOfId(quality, kRtPreset) > layoutIndexOfId(quality, kOptGraphicsPreset) &&
+            layoutIndexOfId(quality, kLitTier) > layoutIndexOfId(quality, kRtPreset) &&
+            layoutIndexOfId(quality, kLitRenderPath) > layoutIndexOfId(quality, kLitTier),
         "Settings layout: Quality holds the Graphics preset, RT preset, Light Prism quality and Renderer combos in order");
-  check(indexOfId(opt, kOptGraphicsPreset) < 0 && indexOfHead(opt, "Graphics preset") < 0,
+  check(layoutIndexOfId(opt, kOptGraphicsPreset) < 0 && layoutIndexOfHead(opt, "Graphics preset") < 0,
         "Settings layout: Optimization And Tools no longer has the Graphics preset");
-  check(indexOfId(rt, kRtPreset) < 0 && indexOfHead(rt, "Preset") < 0,
+  check(layoutIndexOfId(rt, kRtPreset) < 0 && layoutIndexOfHead(rt, "Preset") < 0,
         "Settings layout: Raytracing no longer has the preset group");
   check(!rt.empty() && rt.front().kind == RowKind::Note,
         "Settings layout: Raytracing still starts with the GPU status line");
-  check(indexOfId(light, kLitTier) < 0 && indexOfId(shadows, kLitTier) < 0,
+}
+
+// Light, Shadows e Advanced Light: cada opcao numa aba so, e nenhuma some ao reorganizar.
+void checkLightShadowLayout(editor::Editor& ed, const editor::settings_panel::Values& v, const editor::SelfTestCheck& check) {
+  namespace smod = ::editor::settings_model;
+  const auto& light = v.form[smod::kTabLight];
+  const auto& shadows = v.form[smod::kTabShadows];
+  const auto& adv = v.form[smod::kTabAdvancedLight];
+  check(layoutIndexOfId(light, kLitTier) < 0 && layoutIndexOfId(shadows, kLitTier) < 0,
         "Settings layout: Light and Shadows no longer have the quality preset combo");
   std::vector<std::string> wantLightHeads{"Sun (Global Light)", "Ambient and exposure", "Point and spot lights", "Light clusters (Light Prism)"};
   if (ed.sceneInfo.twoD) wantLightHeads.insert(wantLightHeads.begin(), "Background (2D scene)");
-  check(heads(light) == wantLightHeads, "Settings layout: Light has the expected groups in order");
-  check(heads(shadows) == std::vector<std::string>{"Sun shadows", "Shadow quality (Light Prism)", "Point and spot shadows", "Ambient Occlusion (GTAO / SSAO)"},
+  check(layoutHeads(light) == wantLightHeads, "Settings layout: Light has the expected groups in order");
+  check(layoutHeads(shadows) == std::vector<std::string>{"Sun shadows", "Shadow quality (Light Prism)", "Point and spot shadows", "Ambient Occlusion (GTAO / SSAO)"},
         "Settings layout: Shadows has the expected groups in order");
   const int shadowAoIds[] = {kLitSunShadow, kLitShadows, kLitShadowDistance, kLitSplitLambda, kLitBlend, kLitCasterExt, kLitDepthBias,
                              kLitNormalBias, kLitSnap, kLitCascades, kLitShadowRes, kLitPcf, kLitPointShadowLights, kLitPointShadowRes,
                              kLitSsao, kLitAoMethod, kLitSsaoKernel, kLitSsaoRadius, kLitSsaoBias, kLitSsaoPower};
   bool noShadowAoInLightOrAdv = true;
   for (int id : shadowAoIds) {
-    if (indexOfId(light, id) >= 0 || indexOfId(adv, id) >= 0) noShadowAoInLightOrAdv = false;
+    if (layoutIndexOfId(light, id) >= 0 || layoutIndexOfId(adv, id) >= 0) noShadowAoInLightOrAdv = false;
   }
   check(noShadowAoInLightOrAdv, "Settings layout: no shadow or AO row remains in Light or Advanced Light");
-  check(indexOfId(shadows, kLitAoMethod) >= 0, "Settings layout: kLitAoMethod is in Shadows");
-  check(indexOfId(adv, kVolDustSpeed) >= 0, "Settings layout: kVolDustSpeed is in Advanced Light");
+  check(layoutIndexOfId(shadows, kLitAoMethod) >= 0, "Settings layout: kLitAoMethod is in Shadows");
+  check(layoutIndexOfId(adv, kVolDustSpeed) >= 0, "Settings layout: kVolDustSpeed is in Advanced Light");
   const int alwaysIds[] = {kLitCustom, kLitCascades, kLitShadowRes, kLitPcf, kLitMaxLightsCluster, kLitIndicesCluster, kLitAutoRadius,
                            kLitMaxPoint, kLitMaxSpot, kLitShadows, kLitShadowDistance, kLitSplitLambda, kLitBlend, kLitCasterExt,
                            kLitDepthBias, kLitNormalBias, kLitSnap, kLitPointShadowLights, kLitPointShadowRes, kLitAmbient, kLitPreExposure,
@@ -373,25 +387,43 @@ void selfTestSettingsLayout(editor::Editor& ed, const editor::SelfTestCheck& che
                            kLitSsaoKernel, kLitSsaoRadius, kLitSsaoBias, kLitSsaoPower, kLitSssPrismatic, kLitSssOpen};
   bool allPresent = true;
   for (int id : alwaysIds) {
-    if (indexOfId(light, id) < 0 && indexOfId(shadows, id) < 0 && indexOfId(adv, id) < 0) allPresent = false;
+    if (layoutIndexOfId(light, id) < 0 && layoutIndexOfId(shadows, id) < 0 && layoutIndexOfId(adv, id) < 0) allPresent = false;
   }
   if (settingsSunLight(ed)) {
-    const int sunIds[] = {kLitSunR, kLitSunG, kLitSunB, kLitSunA, kLitSunIntensity, kLitSunAzimuth, kLitSunElevation,
+    const int sunIds[] = {kLitSunR, kLitSunG, kLitSunB, kLitSunIntensity, kLitSunAzimuth, kLitSunElevation,
                           kLitAmbR, kLitAmbG, kLitAmbB, kLitSunShadow};
     for (int id : sunIds) {
-      if (indexOfId(light, id) < 0 && indexOfId(shadows, id) < 0) allPresent = false;
+      if (layoutIndexOfId(light, id) < 0 && layoutIndexOfId(shadows, id) < 0) allPresent = false;
     }
   }
   check(allPresent, "Settings layout: every option from Light, Shadows and Advanced Light is present");
-  check(hasLabel(shadows, "Enable shadows light prism"),
+  check(!layoutHasLabel(light, formrow::channel("Light color", "A").c_str()),
+        "Settings layout: the sun has no alpha slider (the render ignores it)");
+  check(layoutHasLabel(shadows, "Enable shadows light prism"),
         "Settings layout: the light prism shadows toggle is named Enable shadows light prism");
-  check(indexOfHead(adv, "World Subsurface Prismatic (SSP)") >= 0,
+}
+
+// Advanced Light (grupo SSP) e o fim de Optimization And Tools (compressao de textura).
+void checkAdvancedAndOptLayout(const editor::settings_panel::Values& v, const editor::SelfTestCheck& check) {
+  namespace smod = ::editor::settings_model;
+  const auto& adv = v.form[smod::kTabAdvancedLight];
+  const auto& opt = v.form[smod::kTabOptimization];
+  check(layoutIndexOfHead(adv, "World Subsurface Prismatic (SSP)") >= 0,
         "Settings layout: Advanced Light names the SSP group World Subsurface Prismatic (SSP)");
-  const auto optHeads = heads(opt);
+  const auto optHeads = layoutHeads(opt);
   check(!optHeads.empty() && optHeads.back() == "Texture compression",
         "Settings layout: Texture compression is the last group of Optimization And Tools");
-  check(hasLabel(opt, "Compression mode") && hasLabel(opt, "Compress on export") && hasLabel(opt, "Recompress all textures"),
+  check(layoutHasLabel(opt, "Compression mode") && layoutHasLabel(opt, "Compress on export") && layoutHasLabel(opt, "Recompress all textures"),
         "Settings layout: the texture compression options exist");
+}
+
+}  // namespace
+
+void selfTestSettingsLayout(editor::Editor& ed, const editor::SelfTestCheck& check) {
+  const editor::settings_panel::Values v = settingsValues(ed);
+  checkQualityLayout(v, check);
+  checkLightShadowLayout(ed, v, check);
+  checkAdvancedAndOptLayout(v, check);
 }
 
 void SettingsEditorTarget::setPalette(int i) {

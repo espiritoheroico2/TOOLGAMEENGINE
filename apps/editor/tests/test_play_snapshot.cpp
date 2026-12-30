@@ -1,6 +1,8 @@
 // Snapshot binario de Play/Stop (play_snapshot.hpp): round-trip identico ao JSON e benchmark de 1.000 entidades.
 // Sem janela. Roda como Editor.PlaySnapshot.
 #include "play_snapshot.hpp"
+#include "gamepad_start_policy.hpp"
+#include "project.hpp"   // clearScene
 
 #include <chrono>
 #include <cstdio>
@@ -77,6 +79,75 @@ static void testRoundTrip() {
   check(nonTransientCount == 2, "entities spawned during Play are removed on restore");
 }
 
+// Dormente (streaming por regiao) antes do Play volta dormente; quem dorme durante o Play nao sobra nem duplica.
+static void testDormant() {
+  tool::Scene sc;
+  tool::World& w = sc.world();
+  const tool::Entity far = w.create();
+  w.add<Name>(far, Name{"Far"});
+  w.add<Transform>(far, Transform{{7.f, 0.f, 0.f}});
+  w.setDormant(far, true);
+  w.add<Name>(w.create(), Name{"Near"});
+
+  const PlayWorldSnapshot snap = capturePlaySnapshot(sc, {});
+  check(serializePlaySnapshotJson(snap).find("Far") != std::string::npos, "dormant entity is in the saved text");
+  w.eachEntity([&](tool::Entity e) { w.setDormant(e, true); });   // o streaming descarregou "Near" durante o Play
+  restorePlaySnapshot(sc, snap);
+
+  check(w.liveCount() == 2, "no dormant entity leaks or vanishes on Stop");
+  std::size_t awake = 0;
+  bool nearAwake = false;
+  w.eachEntity([&](tool::Entity e) { ++awake; nearAwake = std::strcmp(w.get<Name>(e)->text, "Near") == 0; });
+  check(awake == 1 && nearAwake, "dormant state is restored");
+}
+
+// Streaming: a dormente e o filho dela vao para o arquivo com o pai certo; o que esta no pool (apagado pelo jogo) nao entra.
+// Antes da correcao, saveAllEntities usava eachEntity: a dormente e o filho sumiam. Pool so prova que o flushPool existe.
+static void testSaveKeepsDormantAndSkipsPool() {
+  tool::Scene sc;
+  tool::World& w = sc.world();
+  w.add<Name>(w.create(), Name{"Awake"});
+  const tool::Entity dorm = w.create();
+  w.add<Name>(dorm, Name{"Dorm"});
+  w.setDormant(dorm, true);
+  const tool::Entity child = w.create();
+  w.add<Name>(child, Name{"DormChild"});
+  w.add<Parent>(child, Parent{dorm});
+  tool::Blueprint bp;
+  bp.with<Name>(Name{"Pooled"});
+  sc.deleteAndReuse(sc.spawn(bp), 0.0);   // viva e dormente, mas no pool
+
+  const tool::Json j = saveAllEntities(sc);
+  check(j.items().size() == 3, "save writes awake + dormant + child, and not the pooled entity");
+  int dormIdx = -1, childParent = -2;
+  for (std::size_t i = 0; i < j.items().size(); ++i) {
+    const tool::Json& o = j.items()[i];
+    if (o["name"].asString() == "Dorm") dormIdx = static_cast<int>(i);
+  }
+  for (const tool::Json& o : j.items()) {
+    if (o["name"].asString() == "DormChild") childParent = static_cast<int>(o["parent"].asNumber(-1));
+  }
+  check(dormIdx >= 0 && childParent == dormIdx, "dormant child keeps its parent index");
+  check(j.dump().find("Pooled") == std::string::npos, "pooled entity is not saved");
+}
+
+// Trocar de cena apaga a dormente e o pool (antes ficavam para a cena seguinte).
+static void testClearSceneTakesDormantAndPool() {
+  tool::Scene sc;
+  tool::World& w = sc.world();
+  const tool::Entity dorm = w.create();
+  w.add<Name>(dorm, Name{"Dorm"});
+  w.setDormant(dorm, true);
+  w.add<Name>(w.create(), Name{"Awake"});
+  tool::Blueprint bp;
+  bp.with<Name>(Name{"Pooled"});
+  sc.deleteAndReuse(sc.spawn(bp), 0.0);
+
+  clearScene(sc);
+  check(w.liveCount() == 0, "clearScene leaves no dormant or pooled entity");
+  check(!w.isDormant(w.create()), "a new object after clearScene is awake");
+}
+
 static void testBenchmark1000() {
   tool::Scene sc;
   tool::World& w = sc.world();
@@ -110,9 +181,22 @@ static void testBenchmark1000() {
   check(binMs < jsonMs, "binary PlayWorldSnapshot capture+restore is faster than JSON on 1000 entities");
 }
 
+// BUG-387: o gamepad sobe so com Play, Input Map ou modo player.
+static void testGamepadStartCondition() {
+  check(!gamepadStartNeeded(false, false, false), "gamepad fica desligado no editor parado");
+  check(gamepadStartNeeded(true, false, false), "gamepad sobe no Play");
+  check(gamepadStartNeeded(false, true, false), "gamepad sobe no Input Map");
+  check(gamepadStartNeeded(false, false, true), "gamepad sobe no modo player");
+  check(gamepadStartNeeded(true, true, true), "gamepad sobe com tudo ligado");
+}
+
 int main() {
   testRoundTrip();
+  testDormant();
+  testSaveKeepsDormantAndSkipsPool();
+  testClearSceneTakesDormantAndPool();
   testBenchmark1000();
+  testGamepadStartCondition();
   if (g_fail == 0) std::printf("OK: play_snapshot\n");
   return g_fail == 0 ? 0 : 1;
 }

@@ -4,14 +4,14 @@
 
 > **Conferido em 27/12/2026 (varredura estática sem build):** `python tools/leis/check_laws.py` = `13: 2, 15: 0, 32: 0, 36: 0, 136: 0 | pioras: 0`. Monólitos da Lei 13 caíram de 13 para **2** (**0 arquivos de produção**; `gpu_renderer.hpp` em `1.133L` e `editor_state.hpp` abaixo de `1.200L`). **Lei 36 zerada (`36: 0`).** Nova suíte automática `tools/tests/check_engine_invariants.py` (7 invariantes) automatiza verificações de Leis 15/16 (0 includes cruzados), balanço HLSL, regressão de normal falsa/Fresnel `NaN`, higiene CRT/C++23 de terceiros, links de governança e unicidade de IDs do `BUGCOUT.md`. As demais classificações sem nova medição permanecem de 23/12.
 
-**A engine ainda não cumpre as leis.** Das 100 obrigatórias, 13 estão cumpridas, 34 em parte, 17 não, e 32 nunca foram medidas.
+**A engine ainda não cumpre as leis.** Das 100 obrigatórias, 15 estão cumpridas, 34 em parte, 16 não, e 31 nunca foram medidas.
 
 | Situação | Leis 1–100 | Leis 101–140 |
 |---|---:|---:|
-| Cumpre | 13 | 4 |
-| Parcial | 34 | 15 |
-| Não cumpre | 17 | 3 |
-| Não medido | 32 | 15 |
+| Cumpre | 15 | 5 |
+| Parcial | 34 | 14 |
+| Não cumpre | 16 | 3 |
+| Não medido | 31 | 15 |
 | Do usuário | 4 | 3 |
 
 - **Não medido** quer dizer que ninguém verificou. Não é aprovação.
@@ -47,19 +47,7 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 
 ## Verificador automático
 
-`python tools/leis/check_laws.py` compara o código com `tools/leis/baseline.json`. A dívida antiga é tolerada e só pode diminuir. Os testes `Laws.Check` e `Laws.SelfTest` rodam no `ctest`.
-
-<details><summary>Arquivos acima de 1.200 linhas (5 arquivos em 27/12/2026 — 2 de produção + 3 de teste)</summary>
-
-| Arquivo | Linhas | Tipo |
-|---|---:|---|
-| `engine/render/include/tool/render/gpu_renderer.hpp` | 2.001 | produção |
-| `apps/editor/editor_state.hpp` | 1.995 | produção |
-| `third_party/SpriteUi/tests/test_main.cpp` | 1.637 | teste |
-| `third_party/SpriteUi/tests/Visual/ElementCaptures.cpp` | 1.504 | teste |
-| `tests/test_render.cpp` | 1.410 | teste |
-
-</details>
+`python tools/leis/check_laws.py` compara o código com `tools/leis/baseline.json` (leis 13, 15, 32, 36 e 136). `python tools/leis/lawandorder.py` mede as leis 34 e 35 e escreve o [LAWANDORDER](LAWANDORDER.md), que é o placar da dívida. Nos dois, a dívida antiga é tolerada e só pode diminuir.
 
 ## Lei a lei
 
@@ -84,8 +72,8 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 
 | Lei | Enunciado | Situação | Evidência |
 |---:|---|---|---|
-| 13 | Nenhum arquivo fonte pode ultrapassar 1.200 linhas. | Não cumpre | 5 arquivos acima de 1.200L em 27/12/2026 (`check_laws.py`: `13: 5`, `pioras: 0`). Apenas 2 de produção restantes (`gpu_renderer.hpp` 2.001L e `editor_state.hpp` 1.995L) + 3 de teste |
-| 14 | Todo monólito (`gpu_renderer.hpp`, `selftest.hpp`, `editor_state.hpp`) deve ser quebrado em no máximo 6 meses. | Não cumpre | Em 27/12/2026: `gpu_renderer.hpp` caiu de 5.020L para **2.001L** (510 → 262 campos; falta `end()`), `editor_state.hpp` caiu de 3.540L para **1.995L** (falta `renderScene()`). `diligent_device.cpp` (6 `.cpp` <= 800L), `main.cpp` (189L), `selftest.hpp`, `console_commands.hpp`, `coding_panel.hpp`, `sprite_editor_panel.hpp`, `shader_graph_panel.hpp`, `scenes_spriteui.hpp` e `soft_renderer.hpp` saíram da Lei 13 |
+| 13 | Nenhum arquivo fonte pode ultrapassar 1.200 linhas. | Parcial | 30/12/2026: nenhum arquivo de produção passa do limite. Restam 2 de teste da SpriteUi (`test_main.cpp`, 1.637; `ElementCaptures.cpp`, 1.504). Três de produção estão a menos de 45 linhas do limite: `editor_state.hpp`, `scenes_spriteui.hpp` e `gpu_renderer.hpp` |
+| 14 | Todo monólito (`gpu_renderer.hpp`, `selftest.hpp`, `editor_state.hpp`) deve ser quebrado em no máximo 6 meses. | Cumpre | 30/12/2026: `gpu_renderer.hpp` caiu de 5.020 para 1.166 linhas, `editor_state.hpp` de 3.540 para 1.197 e `selftest.hpp` foi dividido. Há pouca folga |
 | 15 | A regra de dependência “para baixo” deve ser enforceada por ferramenta (ou script de CI). | Cumpre | `tools/leis/check_laws.py` reprova dependência para cima. Roda no `ctest`; não há CI |
 | 16 | O núcleo (`engine/core` + `engine/ecs` + `engine/rhi`) deve compilar e passar testes sem o editor. | Parcial | O preset `test` compila sem o editor. Não foi executado nesta rodada |
 | 17 | Interfaces públicas devem ser estáveis. Mudanças que quebram a API pública exigem major version bump. | Não cumpre | Versão fixa em 1.0.0. Nada acusa quebra da API pública |
@@ -110,8 +98,8 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 | 31 | Proibido código “temporário” que fica mais de 14 dias. | Não medido | — |
 | 32 | TODO e FIXME devem ter responsável e data de expiração. | Cumpre | Nenhum TODO, FIXME ou HACK solto; verificação automática |
 | 33 | Magic numbers são proibidos em código de produção. Use named constants ou enums. | Não medido | — |
-| 34 | Funções com mais de 80 linhas devem ser justificadas ou quebradas. | Não cumpre | `tools/leis/function_lines.py` em 26/12/2026: `apps/editor` (produção) 113 funções > 80L (`Editor::renderScene` 1.299L, `helpScriptTopics` 735L, `drawIcon` 354L) + 43 em `apps/editor/tests`; `engine/render` 19 funções > 80L (10 em `gpu_renderer.hpp`, maior `end` 891L); `engine/rhi_diligent` 3 funções > 80L (todas em `diligent_device.cpp`, maior 109L); `engine/ecs` 0 funções > 80L |
-| 35 | Complexidade ciclomática acima de 15 em funções críticas deve ser reduzida. | Não medido | Falta ferramenta |
+| 34 | Funções com mais de 80 linhas devem ser justificadas ou quebradas. | Não cumpre | 30/12/2026: 108 funções de produção acima de 80 linhas, maior `inspectorHooks` (432). Lista viva em [LAWANDORDER](LAWANDORDER.md) |
+| 35 | Complexidade ciclomática acima de 15 em funções críticas deve ser reduzida. | Não cumpre | 30/12/2026, primeira medição: 672 funções de produção acima de 15, das críticas e das comuns. Contagem por palavras, sem compilar. Lista em [LAWANDORDER](LAWANDORDER.md) |
 | 36 | Nunca use `new`/`delete` cru em código novo. Prefira containers e smart pointers da engine. | Cumpre (automático) | `check_laws.py` em 27/12/2026: `36: 0` (zerado no Processo `061` via RAII + ajuste de `operator new/delete` no verificador) |
 | 37 | Todos os erros recuperáveis devem usar o sistema de diagnósticos `TOOL-Exxx`. | Parcial | O sistema `TOOL-xxx` existe. A cobertura não foi medida |
 | 38 | Logs de erro devem conter contexto suficiente para reproduzir o problema. | Não medido | — |

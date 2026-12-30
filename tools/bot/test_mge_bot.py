@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import subprocess
@@ -25,7 +26,7 @@ def main() -> int:
     r_scan = run_bot("scan", "--json")
     assert r_scan.returncode == 0, f"scan falhou: {r_scan.stderr}\n{r_scan.stdout}"
     payload = json.loads(r_scan.stdout)
-    assert payload["ok"] is True and len(payload["checks"]) == 4 and len(payload["largest_files"]) == 10
+    assert payload["ok"] is True and len(payload["checks"]) == 5 and len(payload["largest_files"]) == 10
 
     # 2) api UiGpuBackend usingUber
     r_api = run_bot("api", "UiGpuBackend", "usingUber")
@@ -57,6 +58,9 @@ def main() -> int:
     )
     assert non_empty >= 3, f"esperava >= 3 secoes preenchidas para PlayWorldSnapshot, veio:\n{r_ctx2.stdout}"
 
+    r_ctx3 = run_bot("context", "playworldsnapshot captureplaysnapshot", "--limit", "5")
+    assert r_ctx3.returncode == 0 and "play_snapshot.hpp" in r_ctx3.stdout, f"context multi-palavra falhou:\n{r_ctx3.stdout}"
+
     # 5) 12 comandos V2 (sem traceback; valida saida estruturada esperada)
     t0 = time.perf_counter()
     v2_cases = [
@@ -71,10 +75,11 @@ def main() -> int:
         (["ui-i18n"], lambda r: r.returncode in (0, 1) and len((r.stdout + r.stderr).strip()) > 0),
         (["deps", "ui_retained_cache.hpp", "--layers"], lambda r: r.returncode == 0 and "DEPS" in r.stdout),
         (["corda", "usingUber", "--depth", "2"], lambda r: r.returncode == 0 and "CORDA" in r.stdout),
-        (["hotspots", "--json"], lambda r: r.returncode == 0 and "files_gt_1000" in r.stdout),
+        (["hotspots", "--json"], lambda r: r.returncode == 0 and json.loads(r.stdout)["funcs_gt_80"]),
     ]
-    for argv, pred in v2_cases:
-        res = run_bot(*argv)
+    with ThreadPoolExecutor(max_workers=4) as pool:   # comandos so leem: podem rodar juntos
+        done = list(pool.map(lambda c: run_bot(*c[0]), v2_cases))
+    for (argv, pred), res in zip(v2_cases, done):
         assert "Traceback" not in res.stderr, f"traceback em {argv}: {res.stderr}"
         assert pred(res), f"falhou {argv} (rc={res.returncode}):\nOUT:{res.stdout}\nERR:{res.stderr}"
 

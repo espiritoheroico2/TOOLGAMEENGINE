@@ -78,7 +78,7 @@ struct Theme {
   static constexpr float kTitleSize = editor::ui_type::kTitle;   // titulo da moldura: mesmo tamanho das outras janelas
   static constexpr float kFieldInset = 8.f;
   static constexpr float kGripWidth = 14.f;   // mesmo valor de UIWindowComponent::gripWidth
-  static constexpr float kHelpSize = 18.f;    // diametro do "?"
+  static constexpr float kHelpSize = 22.f;    // diametro do "?" (padrao unico do editor)
   static constexpr float kHelpGap = 4.f;      // entre grip, "?" e titulo
   // Barras: crumbs, ferramentas e acoes (3 linhas de botoes); filtro e nome (2 campos); grade; status.
   static constexpr float kPanelHeight = 2.f * kPadding + 3.f * kRowHeight + 2.f * kFieldHeight + kGridHeight +

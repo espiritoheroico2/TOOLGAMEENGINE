@@ -56,6 +56,23 @@ void edges(editor::view::ShapePainter& painter) {
   check(std::fabs((k.y0 + k.y1) * 0.5f - 100.f) <= 1.f, "texto quebrado tambem fica no meio");
 }
 
+// Fundo gravado depois de um texto cobre o texto; fundo que nao encosta nao fecha o grupo (mesmo lote).
+void layering(editor::view::ShapePainter& painter) {
+  const auto isRect = [](const auto& it) { return it.layout.resolvedSize.x == 300.f && it.layout.resolvedSize.y == 40.f; };
+  editor::view::ShapeList over;
+  over.text({10.f, 10.f}, "HH", 20.f, 0xffffffffu);
+  over.rectFilled({0.f, 0.f}, {300.f, 40.f}, 0xff000000u, 6.f);
+  editor::view::PaintList a;
+  painter.append(over, 0, a);
+  check(a.items.size() > 1 && isRect(a.items.back()), "fundo sobre o texto sai depois das letras");
+  editor::view::ShapeList apart;
+  apart.text({10.f, 10.f}, "HH", 20.f, 0xffffffffu);
+  apart.rectFilled({0.f, 100.f}, {300.f, 140.f}, 0xff000000u, 6.f);
+  editor::view::PaintList b;
+  painter.append(apart, 0, b);
+  check(b.items.size() > 1 && isRect(b.items.front()), "fundo longe do texto nao quebra o lote de texto");
+}
+
 // canvas_old_scene_keeps_text_position, ida e volta e nome desconhecido.
 void scene() {
   using namespace editor;
@@ -82,6 +99,7 @@ int main() {
   editor::view::ShapePainter painter(atlas);
   centered(painter);
   edges(painter);
+  layering(painter);
   scene();
   return editor::tests::finish(gFailures);
 }

@@ -41,6 +41,8 @@ struct WindowFrameMetrics {
     bool showHelpButton = false;  // botao opcional "?" a esquerda do titulo (false preserva geometria legada)
     float helpButtonSize = 18.0f; // lado do botao de ajuda quando ativo
     float helpGap = 4.0f;         // espaco entre o botao de ajuda e o titulo
+    float helpLeftInset = 8.0f;   // recuo esquerdo do "?" (padrao 8 preserva quem ja usa a biblioteca)
+    bool paintHelpBubble = true;  // true: BuildWindowFrameItems pinta o disco do "?"
     float resizeBand = 6.0f;      // faixa (px) em volta da moldura para redimensionamento
 };
 
@@ -93,8 +95,9 @@ enum class WindowResizeEdge : std::uint8_t {
 [[nodiscard]] float WindowFrameClampScroll(float offset, float contentExtent, float viewExtent) noexcept;
 
 // Retangulo do botao opcional de ajuda ("?") no cabecalho. Tamanho zero quando showHelpButton e false.
+// leftInset < 0 usa metrics.helpLeftInset (fonte unica para desenho, clique, titulo e host).
 [[nodiscard]] Rect WindowFrameHelpRect(Rect frame, const WindowFrameMetrics& metrics, bool docked,
-                                       float leftInset = 8.0f) noexcept;
+                                       float leftInset = -1.0f) noexcept;
 
 // Bordas de redimensionamento sob `point` na faixa `metrics.resizeBand`.
 [[nodiscard]] WindowResizeEdge WindowFrameResizeEdgeAt(Rect frame, const WindowFrameMetrics& metrics,

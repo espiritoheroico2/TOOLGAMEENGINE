@@ -8,30 +8,15 @@ from collections import defaultdict, deque
 import json
 from pathlib import Path
 import re
-import subprocess
-import sys
+
+from bot_files import CPP_EXTS, HDR_EXTS, code_roots, functions, iter_files as _iter_cpp, lawandorder as lo
 
 ROOT = Path(__file__).resolve().parents[2]
-CPP_EXTS = {".hpp", ".h", ".cpp", ".cc", ".cxx"}
-HDR_EXTS = {".hpp", ".h"}
-SKIP_DIRS = {"build", "out", ".git", ".vs", ".vscode", "__pycache__"}
-INC_RE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.MULTILINE)
-
-
-def _iter_cpp(roots: list[Path], exts: set[str] = CPP_EXTS) -> list[Path]:
-    out: list[Path] = []
-    for base in roots:
-        if not base.exists():
-            continue
-        for p in base.rglob("*"):
-            if p.is_file() and p.suffix in exts and not any(part in SKIP_DIRS for part in p.relative_to(ROOT).parts):
-                out.append(p)
-    return out
+INC_RE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]', re.MULTILINE)
 
 
 def _build_include_graph() -> tuple[dict[str, list[str]], dict[str, list[str]]]:
-    roots = [ROOT / "engine", ROOT / "apps", ROOT / "tests", ROOT / "third_party" / "SpriteUi"]
-    files = _iter_cpp(roots)
+    files = _iter_cpp(code_roots("engine", "apps", "tests"), CPP_EXTS)
     by_name: dict[str, list[str]] = defaultdict(list)
     by_rel: dict[str, str] = {}
     for p in files:
@@ -51,7 +36,7 @@ def _build_include_graph() -> tuple[dict[str, list[str]], dict[str, list[str]]]:
             elif inc in by_rel:
                 tgt = inc
             else:
-                hits = [r for r in by_name.get(Path(inc).name, []) if r.endswith(inc)]
+                hits = [r for r in by_name.get(Path(inc).name, []) if r.endswith("/" + inc)]
                 if hits:
                     tgt = hits[0]
             if tgt and tgt not in fwd[src]:
@@ -95,7 +80,7 @@ def cmd_deps(args: argparse.Namespace) -> int:
     print(f"DEPS {root} | fan-out={len(fwd.get(root, []))} | fan-in={len(rev.get(root, []))} | blast-radius={len({v for _, v, _ in r_edges})}")
     if args.layers:
         for layer in ("apps/", "engine/", "third_party/", "tests/"):
-            cnt = sum(1 for _, v, _ in r_edges if v.startswith(layer))
+            cnt = len({v for _, v, _ in r_edges if v.startswith(layer)})
             print(f"  camada {layer}: {cnt} dependente(s)")
     for u, v, d in f_edges[:25]:
         print(f"  {'  ' * (d - 1)}-> {v}")
@@ -107,81 +92,69 @@ def cmd_deps(args: argparse.Namespace) -> int:
     return 0
 
 
-def _fn_lengths(paths: list[Path]) -> dict[str, int]:
-    rels = [p.relative_to(ROOT).as_posix() for p in paths]
-    proc = subprocess.run([sys.executable, "tools/leis/function_lines.py", *rels],
-                          cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    out: dict[str, int] = {}
-    for ln in (proc.stdout + proc.stderr).splitlines():
-        m = re.match(r"^(.+?):(\d+):\s+(\S+)\s+tem\s+(\d+)\s+linhas", ln)
-        if m:
-            out[f"{m.group(1)}:{m.group(3)}"] = int(m.group(4))
+def _calls(files: list[tuple[str, str]], cache: dict, sym: str) -> list[tuple[str, int, str, int]]:
+    """(funcao que chama, linha, arquivo, tamanho dela). Pula declaracao, definicao e comentario."""
+    pat = re.compile(rf"\b{re.escape(sym)}\s*\(")
+    out: list[tuple[str, int, str, int]] = []
+    for rel, txt in files:
+        if sym not in txt:
+            continue
+        if rel not in cache:
+            cache[rel] = functions(txt)
+        clean, fns = cache[rel]
+        done: set[int] = set()
+        for i, ln in enumerate(clean, 1):
+            if not pat.search(ln):
+                continue
+            fn = next((f for f in fns if f[1] <= i <= f[2]), None)
+            head = fn and fn[0].split("::")[-1] == sym and "{" not in "".join(clean[fn[1] - 1:i - 1])
+            if fn and not head and fn[1] not in done:
+                done.add(fn[1])
+                out.append((fn[0], i, rel, fn[2] - fn[1] + 1))
     return out
 
 
-def _enclosing_func(lines: list[str], idx: int) -> str:
-    for j in range(idx, max(-1, idx - 60), -1):
-        m = re.match(r"^\s*(?:[\w:~<>]+\s+)+([\w~]+)\s*\([^;]*\)\s*(?:const|noexcept|override|\s)*\{", lines[j])
-        if m and m.group(1) not in {"if", "for", "while", "switch", "catch"}:
-            return m.group(1)
-    return "<global>"
-
-
 def cmd_corda(args: argparse.Namespace) -> int:
-    files = _iter_cpp([ROOT / "engine", ROOT / "apps"])
-    pat = re.compile(rf"\b{re.escape(args.symbol)}\s*\(")
-    nodes: list[tuple[str, str, int, str]] = []
-    seen_files: set[Path] = set()
-    q: deque[tuple[str, int]] = deque([(args.symbol, 0)])
-    visited = {args.symbol}
-    while q and len(nodes) < 40:
+    files = [(p.relative_to(ROOT).as_posix(), p.read_text(encoding="utf-8", errors="replace"))
+             for p in _iter_cpp(code_roots("engine", "apps"), CPP_EXTS)]
+    cache: dict = {}
+    nodes: list[tuple[str, str, int, str, int]] = []
+    start = args.symbol.split("::")[-1]
+    q: deque[tuple[str, int]] = deque([(start, 0)])
+    visited = {start}
+    while q and len(nodes) < 200:
         sym, d = q.popleft()
         if d >= args.depth:
             continue
-        p_sym = pat if sym == args.symbol else re.compile(rf"\b{re.escape(sym)}\s*\(")
-        for p in files:
-            txt = p.read_text(encoding="utf-8", errors="replace")
-            if sym not in txt:
-                continue
-            lines = txt.splitlines()
-            for i, ln in enumerate(lines):
-                if p_sym.search(ln):
-                    caller = _enclosing_func(lines, i)
-                    rel = p.relative_to(ROOT).as_posix()
-                    nodes.append((caller, sym, i + 1, rel))
-                    seen_files.add(p)
-                    if caller not in {"<global>", sym} and caller not in visited:
-                        visited.add(caller)
-                        q.append((caller, d + 1))
-                    break
-    long_fns = _fn_lengths(list(seen_files)[:25]) if seen_files else {}
+        for caller, ln, rel, size in _calls(files, cache, sym):
+            nodes.append((caller, sym, ln, rel, size))
+            short = caller.split("::")[-1]
+            if short not in visited:
+                visited.add(short)
+                q.append((short, d + 1))
     if args.mermaid:
         print("sequenceDiagram")
-        for caller, sym, ln, rel in nodes[:25]:
+        for caller, sym, ln, rel, _ in nodes[:25]:
             print(f"  {caller}->>{sym}: {Path(rel).name}:{ln}")
         return 0
-    print(f"CORDA '{args.symbol}' ({len(nodes)} elos):")
-    for caller, sym, ln, rel in nodes:
-        tag = f" [Lei34:{long_fns[f'{rel}:{caller}']}L]" if f"{rel}:{caller}" in long_fns else ""
-        print(f"  {caller} -> {sym} ({rel}:{ln}){tag}")
+    print(f"CORDA '{args.symbol}' ({len(nodes)} elos" + ("; busca parou no limite" if q and len(nodes) >= 200 else "") + "):")
+    for caller, sym, ln, rel, size in nodes[:60]:
+        print(f"  {caller} -> {sym} ({rel}:{ln})" + (f" [Lei34:{size}L]" if size > lo.MAX_FN else ""))
+    if len(nodes) > 60:
+        print(f"  ... +{len(nodes) - 60} elos ocultos (diminua --depth)")
     return 0
 
 
 def cmd_hotspots(args: argparse.Namespace) -> int:
-    files = _iter_cpp([ROOT / "engine", ROOT / "apps", ROOT / "tests"])
+    files = _iter_cpp(code_roots("engine", "apps", "tests"), CPP_EXTS)
     big_files: list[dict] = []
     for p in files:
-        n = p.read_text(encoding="utf-8", errors="replace").count("\n") + 1
+        n = p.read_text(encoding="utf-8", errors="replace").count("\n")
         if n > 1000:
             big_files.append({"lines": n, "file": p.relative_to(ROOT).as_posix()})
     big_files.sort(key=lambda x: -x["lines"])
-    proc = subprocess.run([sys.executable, "tools/leis/function_lines.py"],
-                          cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    long_fns: list[dict] = []
-    for ln in (proc.stdout + proc.stderr).splitlines():
-        m = re.match(r"^(.+?):(\d+):\s+(\S+)\s+tem\s+(\d+)\s+linhas", ln)
-        if m:
-            long_fns.append({"lines": int(m.group(4)), "file": m.group(1), "line": int(m.group(2)), "func": m.group(3)})
+    long_fns = [{"lines": n, "file": rel, "line": line, "func": key.split("::", 1)[1]}
+                for rel, key, line, n, _ in lo.measure(ROOT)[1] if n > lo.MAX_FN and not lo.is_test(rel)]
     long_fns.sort(key=lambda x: -x["lines"])
     orphan_hdrs: list[str] = []
     if args.dup_check:
@@ -189,7 +162,7 @@ def cmd_hotspots(args: argparse.Namespace) -> int:
         hdrs = _iter_cpp([ROOT / "engine", ROOT / "third_party" / "SpriteUi" / "include"], HDR_EXTS)
         for h in hdrs:
             rel = h.relative_to(ROOT).as_posix()
-            users = [u for u in rev.get(rel, []) if u.startswith("apps/editor/") or u.startswith("engine/")]
+            users = [u for u in rev.get(rel, []) if not lo.is_test(u)]
             if not users:
                 orphan_hdrs.append(rel)
     if args.json:
@@ -202,7 +175,7 @@ def cmd_hotspots(args: argparse.Namespace) -> int:
     for f in long_fns[:15]:
         print(f"  {f['lines']:4d}L  {f['file']}:{f['line']} {f['func']}")
     if args.dup_check:
-        print(f"\n=== Headers sem #include em engine/ ou apps/editor/ ({len(orphan_hdrs)}) ===")
+        print(f"\n=== Headers que so teste inclui, ou ninguem ({len(orphan_hdrs)}) ===")
         for h in orphan_hdrs[:20]:
             print(f"  {h}")
     return 0

@@ -518,7 +518,7 @@ void InspectorPanel::lightWindowSection() {
 void InspectorPanel::global() {
     GlobalLight& g = *ctx_.global;
     if (!beginSection(im::Section::GlobalLight, T("Global Light (sun)"))) return;
-    swatch(T("Light color"), g.color, true, &g.color[3]);   // color picker padrao com alfa
+    swatch(T("Light color"), g.color);   // sem alfa: o render do sol so usa RGB
     slider(T("Intensity"), &g.intensity, {0.f, 20.f});
     slider(T("Direction (azimuth)"), &g.azimuth, {0.f, 360.f});
     slider(T("Height (elevation)"), &g.elevation, {-10.f, 90.f});
@@ -530,10 +530,10 @@ void InspectorPanel::global() {
     if (g.dynamic) {
         numberRow(T("Hours per day"), &g.dayHours, 1, {0.5f, 240.f});
         numberRow(T("Real seconds per hour"), &g.secondsPerHour, 1, {0.1f, 3600.f});
-        // Pontos de cor do ciclo: cada um fixa a cor (com alfa) do sol em uma hora; entre eles a cor e interpolada (fade).
+        // Pontos de cor do ciclo: cada um fixa a cor do sol em uma hora; entre eles a cor e interpolada (fade).
         for (std::size_t i = 0; i < g.skyKeys.size(); ++i) {
             SkyKey& k = g.skyKeys[i];
-            swatch(T("Color"), k.color, true, &k.color[3]);
+            swatch(T("Color"), k.color);
             // Hora do ponto de cor, editavel em HH:MM (digitado grava; a faixa vai de 00:00 ate o fim do dia).
             timeRow(T("in time"), &k.hour, g.dayHours);
             button(innerX_, T("Remove"), [&g, i] { g.skyKeys.erase(g.skyKeys.begin() + static_cast<std::ptrdiff_t>(i)); });

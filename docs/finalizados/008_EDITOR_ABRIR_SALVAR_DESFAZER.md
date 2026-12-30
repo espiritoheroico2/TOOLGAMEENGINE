@@ -41,7 +41,7 @@ Fora: o que acontece dentro do Play ([009](009_EDITOR_PLAY.md)), Mesh Editor, Sp
 - A gravação da cena é atômica: temporário e troca (`writeTextFile`).
 - A versão do arquivo é conferida antes de limpar a cena aberta.
 - ~~Ao ligar o Play, a cena de antes já é gravada em `<cena>.recovery.scene.json`.~~ **Falso**, apontado pelo Juiz e confirmado: o vigia guarda o texto na memória e só grava se um script travar.
-- A7 tem dono e ordem no [plano 19](../planos/19_PLANO_DIVISAO_DE_ARQUIVOS_E_REVISAO_DAS_LEIS.md). Não se repete aqui.
+- A7 tem dono e ordem no [plano 19](19_PLANO_DIVISAO_E_LEIS.md). Não se repete aqui.
 
 ## 7. Plano (é isto que se julga)
 

@@ -355,9 +355,9 @@ class ProfilerPanel {
     const SU::Rect help = frame_.helpRect();
     auto helpItems = window_help_icon::BuildCircleItems(panel_, help, window_help_icon::Bubble(help), -1.9f, paint);
     out.insert(out.end(), helpItems.begin(), helpItems.end());
-    const float qW = layoutOf("?", Theme::kFont)->size.x;
-    textItem(out, paint, help.position.x + (help.size.x - qW) * 0.5f, help.position.y + help.size.y * 0.5f, "?", Theme::kFont,
-             colors_.text, help.size.x);
+    const ST::TextLayoutResult& qLay = *layoutOf("?", Theme::kFont);
+    const SU::Vec2 qo = window_help_icon::GlyphOrigin(help, qLay);
+    textItem(out, paint, qo.x, qo.y + qLay.lineHeight * 0.5f, "?", Theme::kFont, colors_.text, help.size.x);
     const float titleX = frame_.titleTextX();
     const float titleW = title.position.x + title.size.x - titleX;
     textItem(out, paint, titleX, title.position.y + title.size.y * 0.5f, T("Profiler"), editor::ui_type::kTitle, colors_.text, titleW);

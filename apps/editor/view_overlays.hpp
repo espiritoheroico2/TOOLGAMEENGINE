@@ -16,6 +16,7 @@
 //   buildPhysics:    contornos dos colisores (esferas e caixas) quando "Draw colliders" esta ligado.
 
 #include "audio_debug_overlay.hpp"
+#include "config_canvas_runtime.hpp"
 #include "editor_hier.hpp"
 #include "canvas_text_place.hpp"
 #include "canvas_edit.hpp"
@@ -330,30 +331,9 @@ inline void drawCanvasAnchorMarkers(view::ShapeList& out, tool::canvas::Rect r) 
 }
 
 inline void drawConfigCanvasOverlay(Editor& ed, tool::canvas::Rect r, view::ShapeList& out) {
-  const float pad = std::max(8.f, r.w * 0.02f);
-  const float tabW = std::max(40.f, (r.w - 5.f * pad) * 0.25f);
-  const float tabH = std::max(20.f, std::min(32.f, r.h * 0.08f));
-  const float fs = std::max(10.f, tabH * 0.45f);
-  static const char* const kTabs[4] = {"Graphics", "Audio", "Accessibility", "Effects"};
-  for (int t = 0; t < 4; ++t) {
-    const float x = r.x + pad + static_cast<float>(t) * (tabW + pad);
-    const vm::Pixel a{x, r.y + pad}, b{x + tabW, r.y + pad + tabH};
-    out.rectFilled(a, b, view::Rgba(45, 52, 68, 220), 4.f);
-    out.textAligned({(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f}, T(kTabs[t]), fs, view::Rgba(235, 240, 248), 0.5f, 0.5f, tabW - 6.f, 0.f);
-  }
-  const float bodyY = r.y + 2.f * pad + tabH;
-  const std::string summary = std::string(T("Audio")) + ": " + std::to_string(ed.projSettings.audio.maxVoices) + "v | " +
-                              T("Exposure") + ": " + std::to_string(ed.sceneInfo.render.post.exposure).substr(0, 4);
-  out.textAligned({r.x + pad, bodyY + 8.f}, summary, fs, view::Rgba(200, 210, 225), 0.f, 0.f, r.w - 2.f * pad, 0.f);
-  const float btnW = std::max(48.f, (r.w - 4.f * pad) / 3.f);
-  const float btnY = r.y + r.h - pad - tabH;
-  static const char* const kFoot[3] = {"Save", "Reset", "Close"};
-  for (int b = 0; b < 3; ++b) {
-    const float x = r.x + pad + static_cast<float>(b) * (btnW + pad);
-    const vm::Pixel fa{x, btnY}, fb{x + btnW, btnY + tabH};
-    out.rectFilled(fa, fb, view::Rgba(60, 74, 98, 230), 4.f);
-    out.textAligned({(fa.x + fb.x) * 0.5f, (fa.y + fb.y) * 0.5f}, T(kFoot[b]), fs, view::Rgba(245, 248, 255), 0.5f, 0.5f, btnW - 6.f, 0.f);
-  }
+  struct DummyHit { vm::Pixel a, b; std::string act; };
+  struct DummyCell { view::ShapeList& overlay; std::vector<DummyHit> hits; } cell{out, {}};
+  config_canvas::drawInteractive(ed, r, false, -1, {}, cell);
 }
 
 // Um canvas no retangulo r (pixels de janela): fundo, borda e elementos (fracoes do canvas). Os botoes viram acertos
@@ -446,7 +426,7 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
     }
     if (clipped) out.popClip();
   }
-  if (cv.isConfigCanvas) drawConfigCanvasOverlay(ed, layoutR, out);
+  if (cv.isConfigCanvas) config_canvas::drawInteractive(ed, layoutR, interactive, hoverIdx, pressed, cell);
   if (cv.showAnchors) drawCanvasAnchorMarkers(out, layoutR);
 }
 

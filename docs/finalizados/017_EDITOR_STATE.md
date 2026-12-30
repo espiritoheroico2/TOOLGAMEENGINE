@@ -36,7 +36,7 @@ O arquivo já caiu de 3.753 para 3.660 linhas. A divisão tem plano, mas ficou a
 
 ## 7. Plano (é isto que se julga)
 
-**Dono:** quem coordena. Base: etapas 3 a 5 do [plano 01](../planos/01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md) e seção 5 do [plano 19](../planos/19_PLANO_DIVISAO_E_LEIS.md).
+**Dono:** quem coordena. Base: etapas 3 a 5 do [plano 01](../planos/01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md) e seção 5 do [plano 19](19_PLANO_DIVISAO_E_LEIS.md).
 
 | Passo | O que sai | Aceite |
 |---|---|---|

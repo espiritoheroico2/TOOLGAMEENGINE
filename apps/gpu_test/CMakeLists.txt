@@ -27,6 +27,17 @@ if(WIN32 AND TOOL_WITH_D3D12)   # mesma cena no D3D12, a API padrao do editor
   set_tests_properties(gpu_test_d3d12 PROPERTIES LABELS gpu WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endif()
 
+# BUG-384: a mesma cena 20 vezes na GPU, byte a byte.
+add_executable(scene_determinism_gpu_test scene_determinism_gpu_test.cpp)
+target_link_libraries(scene_determinism_gpu_test PRIVATE tool::render tool::rhi_diligent SDL3::SDL3-static)
+tool_copy_vulkan_dxc_dlls(scene_determinism_gpu_test)
+add_test(NAME scene_determinism_gpu_vulkan COMMAND scene_determinism_gpu_test vulkan 20 1280 720)
+set_tests_properties(scene_determinism_gpu_vulkan PROPERTIES LABELS gpu TIMEOUT 180 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+if(WIN32 AND TOOL_WITH_D3D12)
+  add_test(NAME scene_determinism_gpu_d3d12 COMMAND scene_determinism_gpu_test d3d12 20 1280 720)
+  set_tests_properties(scene_determinism_gpu_d3d12 PROPERTIES LABELS gpu TIMEOUT 180 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+endif()
+
 # Teste com GPU do backend SpriteUI (OpenGL via Xvfb no Linux). Pixels conferidos no proprio programa.
 if(TOOL_WITH_SPRITEUI)
   add_executable(spriteui_gpu_test spriteui_gpu.cpp)

@@ -267,6 +267,10 @@ public:
   virtual BufferId createBuffer(const BufferDesc&, const void* data) = 0;
   // Cria uma textura; data (RGBA8, nivel 0) pode ser nulo. Devolve handle nulo em falha.
   virtual TextureId createTexture(const TextureDesc&, const void* data) = 0;
+  // Pre-cria textura sem dados iniciais (pode ser chamado de thread de trabalho).
+  virtual bool precreateTexture(const TextureDesc&) { return false; }
+  // Descarta texturas pre-criadas ainda nao consumidas.
+  virtual void dropPrecreatedTextures() {}
   // Cria um amostrador de textura. Padrao: handle nulo (backends simples).
   virtual SamplerId createSampler(const SamplerDesc&) { return kNullHandle; }
   // Cria textura com cadeia de mipmaps pronta na CPU (subData[0..d.mips-1]). Padrao: cai em createTexture(d, subData[0]).
@@ -421,7 +425,7 @@ public:
 // uniformes por objeto do editor ("Space in dynamic heap is exhausted"). Configuravel no CMake:
 // -DTOOL_DYNAMIC_HEAP_MB=128. (OpenGL e D3D12 nao expoem um tamanho total no Diligent.)
 #ifndef TOOL_DYNAMIC_HEAP_MB
-#define TOOL_DYNAMIC_HEAP_MB 64
+#define TOOL_DYNAMIC_HEAP_MB 32
 #endif
 
 // Parametros de criacao de um dispositivo real. nativeWindow = HWND / X11 Window (+ display) / nullptr (offscreen).

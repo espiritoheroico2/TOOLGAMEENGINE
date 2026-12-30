@@ -43,6 +43,7 @@ public:
 
   void position(float x, float y, float z) const { ctx_->setPosition(ctx_->host, name_, x, y, z); }
   void rotation(float x, float y, float z) const { ctx_->setRotation(ctx_->host, name_, x, y, z); }
+  void scale(float x, float y, float z) const { if (v11()) ctx_->setScale(ctx_->host, name_, x, y, z); }
   void color(float r, float g, float b) const { ctx_->setColor(ctx_->host, name_, r, g, b); }
   void send(const char* event) const { ctx_->sendEvent(ctx_->host, name_, event); }
   void destroy(float seconds = 0.0f) const { ctx_->destroyObject(ctx_->host, name_, seconds); }
@@ -59,6 +60,7 @@ private:
   bool v7() const { return ctx_->apiVersion >= 7u; }
   bool v8() const { return ctx_->apiVersion >= 8u; }
   bool v9() const { return ctx_->apiVersion >= 9u; }
+  bool v11() const { return ctx_->apiVersion >= 11u; }
 
   struct Member {
     explicit Member(const Object* owner) : o(owner) {}

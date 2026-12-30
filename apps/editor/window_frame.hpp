@@ -108,13 +108,13 @@ class Frame {
   [[nodiscard]] SU::Rect titleRect() const { return SW::WindowFrameTitleRect(frame_, live(), docked_); }
   [[nodiscard]] SU::Rect gripRect() const { return SW::WindowGripRect(header(), Metrics::kGripWidth); }
 
-  // Circulo do "?": logo depois do grip, delegado a WindowFrameHelpRect.
+  // Circulo do "?": logo depois do grip, delegado a WindowFrameHelpRect via helpLeftInset.
   [[nodiscard]] SU::Rect helpRect() const {
-    return SW::WindowFrameHelpRect(frame_, live(), docked_, Metrics::kGripWidth + Metrics::kHelpGap);
+    return SW::WindowFrameHelpRect(frame_, live(), docked_);
   }
   // Onde comeca o texto do titulo: depois do circulo do "?".
   [[nodiscard]] float titleTextX() const {
-    return SW::WindowFrameTitleRect(frame_, live(), docked_, Metrics::kGripWidth + Metrics::kHelpGap).position.x;
+    return SW::WindowFrameTitleRect(frame_, live(), docked_).position.x;
   }
   // Encaixada: a aba do cabecalho cresce ate caber o titulo e o X.
   void fitTitle(float titleWidth) {
@@ -254,6 +254,8 @@ class Frame {
     m.showHelpButton = true;
     m.helpButtonSize = Metrics::kHelpSize;
     m.helpGap = Metrics::kHelpGap;
+    m.helpLeftInset = Metrics::kGripWidth + Metrics::kHelpGap;
+    m.paintHelpBubble = false;
     m.resizeBand = Metrics::kResizeBand;
     return m;
   }()};

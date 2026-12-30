@@ -322,6 +322,19 @@ void TestUiCppHelp() {
   }
 }
 
+void TestNarrativeHelpMentionsActionsAndIds() {
+  current = "TestNarrativeHelpMentionsActionsAndIds";
+  const editor::HelpTopic* t = Find("narrative");
+  Check(t != nullptr, "narrative");
+  if (!t) return;
+  for (const std::string& body : Bodies(*t)) {
+    for (const char* key : {"#N", "id:N", "setPos", "setRot", "setScale", "getParam", "select", "pos.x|"}) {
+      Check(body.find(key) != std::string::npos, key);
+    }
+    Check(body.find("|pos|") == std::string::npos, "sem |pos|");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -347,6 +360,7 @@ int main() {
   TestScriptExamplesUseKnownKeys();
   TestBeginnerTopics();
   TestUiCppHelp();
+  TestNarrativeHelpMentionsActionsAndIds();
   std::printf("Editor.HelpModel: %d checks, %d failed\n", run, failed);
   return failed == 0 ? 0 : 1;
 }

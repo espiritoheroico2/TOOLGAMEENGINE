@@ -289,7 +289,10 @@ struct ThemeColors {
 
         c.keycapBg = WithAlpha(MixSrgbStraight(p.panel, p.text, 0.07f), 1.0f);
         c.keycapText = p.textDim;
-        c.helpBubble = WithAlpha(MixSrgbStraight(p.panel, p.text, 0.14f), 1.0f);
+        // Garante contraste >= 3:1 do disco "?" sobre o cabecalho ativo (visivel tambem nas abas).
+        c.helpBubble = EnsureContrast(
+            WithAlpha(MixSrgbStraight(p.panel, p.text, 0.14f), 1.0f),
+            c.headerActive, p.text, 3.0f);
         c.good = {0.30f, 0.78f, 0.48f, 1.0f};
         c.warn = {0.95f, 0.70f, 0.30f, 1.0f};
         c.bad = p.error;

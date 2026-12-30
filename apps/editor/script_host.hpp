@@ -69,7 +69,7 @@ __declspec(noinline) inline bool sehCallEvent(ToolScriptEventFn fn, ToolScriptCt
 
 class ScriptHost {
 public:
-  enum class CmdKind { Send, SetActive, Instantiate, Destroy, AddComp, RemoveComp, SetPos, SetRot, SetColor, SetMat, SetVel, AddImpulse, Motor, Drive, Ragdoll, Fly, SpritePlay, SpriteSet };
+  enum class CmdKind { Send, SetActive, Instantiate, Destroy, AddComp, RemoveComp, SetPos, SetRot, SetScale, MoveBy, SetCanvasVisible, SetParticlesPlaying, SetColor, SetMat, SetVel, AddImpulse, Motor, Drive, Ragdoll, Fly, SpritePlay, SpriteSet };
   struct Cmd {
     CmdKind kind; std::string a, b; bool flag = false; float delay = 0.f; float v[4] = {0.f, 0.f, 0.f, 0.f};
   };
@@ -147,7 +147,7 @@ public:
   ScriptHost& operator=(const ScriptHost&) = delete;
   // Sem stopScripts antes, o dono pode ja ter destruido o que as funcoes ligadas capturam.
   ~ScriptHost() {
-    lookup = nullptr; exists = nullptr; readLoose = nullptr; readSprite = nullptr; readVehicle = nullptr;
+    lookup = nullptr; exists = nullptr; readLoose = nullptr; readSprite = nullptr; readVehicle = nullptr; readParam = nullptr;
     waitBackgroundBuilds();
     close();
   }
@@ -413,6 +413,7 @@ public:
   std::function<std::string(const std::string&, int)> readTagged;                // referencia do objeto numero i com a tag
   std::function<bool(const std::string&, float&)> readVar;                       // false = a variavel nao existe
   std::function<void(const std::string&, float)> writeVar;
+  std::function<bool(const std::string&, const std::string&, float&)> readParam;   // leitura de active/pos/rot/scale para getParam
   std::function<bool(const std::string&, tool::ActionState&)> readAction;        // false = a acao nao existe no Mapa de botoes
   std::function<std::string()> actionNames;
   std::function<bool(int, tool::Touch&)> readTouch;                              // false = acabaram os toques
@@ -524,6 +525,32 @@ private:
     if (!in->host->checkTarget(in, target, "setRotation")) return;
     Cmd c{CmdKind::SetRot, target, ""}; c.v[0] = x; c.v[1] = y; c.v[2] = z;
     in->host->cmds.push_back(std::move(c));
+  }
+  static void cbSetScale(void* h, const char* target, float x, float y, float z) { pushMotion(h, CmdKind::SetScale, "setScale", target, x, y, z); }
+  static void cbMoveBy(void* h, const char* target, float dx, float dy, float dz) { pushMotion(h, CmdKind::MoveBy, "moveBy", target, dx, dy, dz); }
+  static bool cbGetParam(void* h, const char* target, const char* param, float* outVal) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !in->host->readParam || !target || !param || !outVal) return false;
+    *outVal = 0.f;
+    target = own(in, target);
+    if (!in->host->checkTarget(in, target, "getParam")) return false;
+    if (in->host->readParam(target, param, *outVal)) return true;
+    in->host->warn(in, "TOOL-S006", std::string("getParam: parametro '") + param + "' invalido ou objeto '" + in->host->labelOf(target) + "' sem Transform");
+    return false;
+  }
+  static void cbSetCanvasVisible(void* h, const char* target, bool visible) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !target) return;
+    target = own(in, target);
+    if (!in->host->checkTarget(in, target, "setCanvasVisible")) return;
+    in->host->cmds.push_back({CmdKind::SetCanvasVisible, target, "", visible});
+  }
+  static void cbSetParticlesPlaying(void* h, const char* target, bool playing) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !target) return;
+    target = own(in, target);
+    if (!in->host->checkTarget(in, target, "setParticlesPlaying")) return;
+    in->host->cmds.push_back({CmdKind::SetParticlesPlaying, target, "", playing});
   }
   static void cbSetVel(void* h, const char* target, float x, float y, float z) { pushMotion(h, CmdKind::SetVel, "setVelocity", target, x, y, z); }
   static void cbAddImpulse(void* h, const char* target, float x, float y, float z) { pushMotion(h, CmdKind::AddImpulse, "addImpulse", target, x, y, z); }
@@ -709,6 +736,11 @@ private:
     in.ctx.varSet = &cbVarSet;
     in.ctx.actionState = &cbActionState;
     in.ctx.touchState = &cbTouchState;
+    in.ctx.setScale = &cbSetScale;
+    in.ctx.moveBy = &cbMoveBy;
+    in.ctx.getParam = &cbGetParam;
+    in.ctx.setCanvasVisible = &cbSetCanvasVisible;
+    in.ctx.setParticlesPlaying = &cbSetParticlesPlaying;
   }
 
   bool hasValidCompiledCache(std::uint64_t srcHash) const {

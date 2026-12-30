@@ -730,6 +730,16 @@ target_include_directories(editor_canvas_widgets_tests PRIVATE ${CMAKE_CURRENT_S
 target_link_libraries(editor_canvas_widgets_tests PRIVATE tool_editor_state)
 add_test(NAME Editor.CanvasWidgets COMMAND editor_canvas_widgets_tests)
 
+add_executable(editor_config_canvas_tests tests/test_config_canvas.cpp)
+target_include_directories(editor_config_canvas_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(editor_config_canvas_tests PRIVATE tool_editor_state)
+add_test(NAME Editor.ConfigCanvas COMMAND editor_config_canvas_tests)
+
+add_executable(editor_narrative_manager_runtime_tests tests/test_narrative_manager_runtime.cpp)
+target_include_directories(editor_narrative_manager_runtime_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(editor_narrative_manager_runtime_tests PRIVATE tool_editor_state)
+add_test(NAME Editor.NarrativeManagerRuntime COMMAND editor_narrative_manager_runtime_tests)
+
 # Atributo //[visible] dos scripts (script_vars.hpp): leitura, tipos, troca do valor no codigo e JSON da cena. Sem janela.
 add_executable(editor_script_vars_tests tests/test_script_vars.cpp)
 target_include_directories(editor_script_vars_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -747,6 +757,11 @@ add_executable(editor_play_snapshot_tests tests/test_play_snapshot.cpp)
 target_include_directories(editor_play_snapshot_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(editor_play_snapshot_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
 add_test(NAME Editor.PlaySnapshot COMMAND editor_play_snapshot_tests)
+
+# Vigia da pasta do projeto (project_watch.hpp): abrir/trocar de projeto separado de mudanca no disco. Sem janela.
+add_executable(editor_project_watch_tests tests/test_project_watch.cpp)
+target_include_directories(editor_project_watch_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.ProjectWatch COMMAND editor_project_watch_tests)
 
 # ToolScript_Cleanup (script_host.hpp): compila DLLs com o MSVC e conta as chamadas. Sem janela; so Windows.
 if(WIN32)

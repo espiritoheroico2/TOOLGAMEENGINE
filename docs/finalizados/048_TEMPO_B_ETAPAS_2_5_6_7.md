@@ -2,7 +2,7 @@
 
 - **Autor:** Professor Flow (`Flow-A`)
 - **Juiz:** Juiz-1 (`22bfabc3-c951-4c55-818b-84275e7dc8af`)
-- **Plano:** [docs/planos/26_PLANO_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md](../planos/26_PLANO_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md)
+- **Plano:** [docs/planos/26_PLANO_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md](26_PLANO_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md)
 - **Processo Principal:** [docs/processos/048_FLOW_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md](048_FLOW_SPRITEUI_PROMOCAO_RECURSOS_NATIVOS.md)
 - **Data:** 27/12/2026
 - **Situação:** Aguardando `SENTENÇA: APROVADO` do Juiz-1 antes de editar qualquer arquivo C++.

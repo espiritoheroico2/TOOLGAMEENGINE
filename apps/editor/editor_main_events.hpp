@@ -1,5 +1,6 @@
 #pragma once
 // Espera ociosa, roteamento de eventos SDL/teclado/paineis e atualizacao pos-eventos.
+#include "gamepad_start_policy.hpp"
 
 namespace editor::main_rt {
 
@@ -86,6 +87,7 @@ inline Uint64 beginMainFrame(MainRuntime& rt, bool idled,
 }
 
 inline void pumpPointerGuardAndScript(MainRuntime& rt) {
+  editor::ZoneTimer pumpZone(rt.ed.prof, editor::Zone::Events);
   if (rt.cfg.scriptPlayer) {
     static auto lastStart = std::chrono::steady_clock::now();
     const auto now = std::chrono::steady_clock::now();
@@ -271,46 +273,122 @@ inline FramedToolState handleFramedToolEvents(MainRuntime& rt, const SDL_Event& 
   return st;
 }
 
-template <typename GateFn, typename GateSimpleFn>
-inline void handleWorkspaceAndNodePanels(MainRuntime& rt, const SDL_Event& e, bool dockHandled, bool shortcutKey,
-                                         GateFn&& gate, GateSimpleFn&& gateSimple,
-                                         bool& newPanelHandled, bool& narHandled, bool& uiConsumedClick,
-                                         bool& setHandled, bool& scrHandled, bool& eiHandled) {
+struct WorkspacePanelResult {
+  bool newPanelHandled = false;
+  bool narHandled = false;
+  bool uiConsumedClick = false;
+  bool setHandled = false;
+  bool scrHandled = false;
+  bool eiHandled = false;
+};
+
+template <typename Panel, typename GateFn>
+inline bool gateNodePanel(bool enabled, ToolEngine::SpriteUi::UIHandle h, bool shortcutKey, Panel* panel, GateFn&& gate) {
+  if (!enabled || !panel) return false;
+  return gate(h, [&](const SDL_Event& ev) { return !shortcutKey && panel->handleEvent(ev); },
+              [&] { panel->releaseKeyboard(); });
+}
+
+inline void rebindSssLocalCurve(editor::Editor& ed, editor::SssCurvePanel& sss, tool::Entity target) {
+  if (sss.isLocal() && ed.scene.world().alive(target))
+    if (auto* sl = ed.scene.world().get<ed_::SssLocalComp>(target)) sss.rebindLocal(&sl->curve);
+}
+
+// Roteia eventos para os paineis de grafo (Narrative, ShaderGraph, Fluid, SSS, AnimGraph) com exclusividade de clique.
+template <typename GateFn>
+inline bool handleNodeGraphPanels(MainRuntime& rt, bool dockHandled, bool shortcutKey, GateFn&& gate, bool& narHandled) {
+  namespace pr = editor::panel_router;
+  using DK = editor::dock_host::Kind;
+  auto& p = rt.panels;
+  auto& ed = rt.ed;
+  narHandled = gateNodePanel(!dockHandled && dockShown(DK::Narrative, ed.showNarrative), pr::kNarrativeHandle, shortcutKey, p.narrative.get(), gate);
+  bool newPanelHandled = gateNodePanel(!dockHandled && dockShown(DK::ShaderGraph, ed.showShaderGraph), pr::kShaderGraphHandle, shortcutKey, p.shaderGraph.get(), gate);
+  if (!newPanelHandled)
+    newPanelHandled = gateNodePanel(!dockHandled && dockShown(DK::Fluid, ed.showFluid), pr::kFluidHandle, shortcutKey, p.fluid.get(), gate);
+  if (!dockHandled && !newPanelHandled && p.sss && dockShown(DK::SssCurve, ed.showSssCurve)) {
+    rebindSssLocalCurve(ed, *p.sss, p.sssLocalTarget);
+    if (gateNodePanel(true, pr::kSssCurveHandle, shortcutKey, p.sss.get(), gate)) { newPanelHandled = true; ed.requestFrame(); }
+  }
+  if (!newPanelHandled)
+    newPanelHandled = gateNodePanel(!dockHandled && dockShown(DK::AnimGraph, ed.showAnimGraph), pr::kAnimGraphHandle, shortcutKey, p.animGraph.get(), gate);
+  if (newPanelHandled) ed.requestFrame();
+  return newPanelHandled;
+}
+
+// Roteia o Inspector e salva o material editado em disco quando nao ha entidade selecionada.
+template <typename GateSimpleFn>
+inline bool handleInspectorAndMaterialSave(MainRuntime& rt, const SDL_Event& e, bool active, GateSimpleFn&& gateSimple) {
+  auto& p = rt.panels;
+  auto& ed = rt.ed;
+  if (!active || !p.inspector) return false;
+  const bool inspHandled = gateSimple(editor::panel_router::kInspectorHandle, [&](const SDL_Event& ev) { return p.inspector->handleEvent(ev); });
+  if (!inspHandled) return false;
+  gInspDirty = true;
+  if (!ed.selectedMaterialPath.empty() && !ed.scene.world().alive(ed.selected) &&
+      (e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_KEY_DOWN)) {
+    std::string err;
+    if (editor::material_asset::save(ed.project.root.string(), ed.selectedMaterialAsset, err)) ed.materials.poll(ed.project.root.string());
+  }
+  return true;
+}
+
+// Roteia Profiler, Console, Hierarchy e EditorInfo.
+template <typename GateSimpleFn>
+inline bool handleTopWorkspacePanels(MainRuntime& rt, const SDL_Event& e, bool dockHandled, GateSimpleFn&& gateSimple,
+                                     bool& hierHandled, bool& eiHandled) {
   namespace pr = editor::panel_router;
   using DK = editor::dock_host::Kind;
   auto& p = rt.panels;
   auto& ed = rt.ed;
   const bool profHandled = !dockHandled && p.prof && gateSimple(editor::dock_host::idOf(DK::Profiler), [&](const SDL_Event& ev) { return p.prof->handleEvent(ev, dockShown(DK::Profiler, ed.showProfiler)); });
   const bool consoleHandled = !dockHandled && p.console && gateSimple(editor::dock_host::idOf(DK::Console), [&](const SDL_Event& ev) { return p.console->handleEvent(ev, dockShown(DK::Console, ed.showConsole)); });
-  const bool hierHandled = !dockHandled && p.hierarchy && dockShown(DK::Hierarchy, ed.showHierarchy) && gateSimple(pr::kHierarchyHandle, [&](const SDL_Event& ev) { return p.hierarchy->handleEvent(ev); });
+  hierHandled = !dockHandled && p.hierarchy && dockShown(DK::Hierarchy, ed.showHierarchy) && gateSimple(pr::kHierarchyHandle, [&](const SDL_Event& ev) { return p.hierarchy->handleEvent(ev); });
   eiHandled = !dockHandled && p.editorInfo && ed.showEditorInfo && p.editorInfo->handleEvent(e, true);
-  if (!dockHandled && p.narrative && dockShown(DK::Narrative, ed.showNarrative))
-    narHandled = gate(pr::kNarrativeHandle, [&](const SDL_Event& ev) { return !shortcutKey && p.narrative->handleEvent(ev); }, [&] { p.narrative->releaseKeyboard(); });
-  if (!dockHandled && p.shaderGraph && dockShown(DK::ShaderGraph, ed.showShaderGraph))
-    if (gate(pr::kShaderGraphHandle, [&](const SDL_Event& ev) { return !shortcutKey && p.shaderGraph->handleEvent(ev); }, [&] { p.shaderGraph->releaseKeyboard(); })) newPanelHandled = true;
-  if (!dockHandled && !newPanelHandled && p.fluid && dockShown(DK::Fluid, ed.showFluid))
-    if (gate(pr::kFluidHandle, [&](const SDL_Event& ev) { return !shortcutKey && p.fluid->handleEvent(ev); }, [&] { p.fluid->releaseKeyboard(); })) newPanelHandled = true;
-  if (!dockHandled && !newPanelHandled && p.sss && dockShown(DK::SssCurve, ed.showSssCurve)) {
-    if (p.sss->isLocal() && ed.scene.world().alive(p.sssLocalTarget))
-      if (auto* sl = ed.scene.world().get<ed_::SssLocalComp>(p.sssLocalTarget)) p.sss->rebindLocal(&sl->curve);
-    if (gate(pr::kSssCurveHandle, [&](const SDL_Event& ev) { return !shortcutKey && p.sss->handleEvent(ev); }, [&] { p.sss->releaseKeyboard(); })) { newPanelHandled = true; ed.requestFrame(); }
-  }
-  if (!dockHandled && !newPanelHandled && p.animGraph && dockShown(DK::AnimGraph, ed.showAnimGraph))
-    if (gate(pr::kAnimGraphHandle, [&](const SDL_Event& ev) { return !shortcutKey && p.animGraph->handleEvent(ev); }, [&] { p.animGraph->releaseKeyboard(); })) newPanelHandled = true;
-  if (newPanelHandled) ed.requestFrame();
-  const bool inspHandled = !dockHandled && !hierHandled && !newPanelHandled && p.inspector && dockShown(DK::Inspector, ed.showInspector) && gateSimple(pr::kInspectorHandle, [&](const SDL_Event& ev) { return p.inspector->handleEvent(ev); });
-  if (inspHandled) gInspDirty = true;
-  if (inspHandled && !ed.selectedMaterialPath.empty() && !ed.scene.world().alive(ed.selected) &&
-      (e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_KEY_DOWN)) {
-    std::string err;
-    if (editor::material_asset::save(ed.project.root.string(), ed.selectedMaterialAsset, err)) ed.materials.poll(ed.project.root.string());
-  }
-  setHandled = !dockHandled && !hierHandled && !newPanelHandled && !inspHandled && p.settings && dockShown(DK::Settings, ed.showSettings) && gateSimple(pr::kSettingsHandle, [&](const SDL_Event& ev) { return !shortcutKey && p.settings->handleEvent(ev); });
-  scrHandled = !dockHandled && !hierHandled && !newPanelHandled && gScriptPanel && gScriptPanel->handleEvent(e, ed);
-  const bool codHandled = !dockHandled && !hierHandled && !newPanelHandled && p.coding && dockShown(DK::Coding, ed.showCoding) && gateSimple(pr::kCodingHandle, [&](const SDL_Event& ev) { return p.coding->handleEvent(ev); });
-  const bool scnHandled = !dockHandled && !hierHandled && !newPanelHandled && p.scenes && gateSimple(pr::kScenesHandle, [&](const SDL_Event& ev) { return p.scenes->handleEvent(ev, dockShown(DK::Scenes, ed.showScenes)); });
-  const bool asstHandled = !dockHandled && !hierHandled && !newPanelHandled && p.assets && gateSimple(pr::kAssetsHandle, [&](const SDL_Event& ev) { return p.assets->handleEvent(ev, dockShown(DK::Assets, ed.showAssets)); });
-  uiConsumedClick = hierHandled || inspHandled || setHandled || scrHandled || codHandled || scnHandled || asstHandled || consoleHandled || profHandled;
+  return profHandled || consoleHandled || hierHandled;
+}
+
+// Roteia Settings, Script e Coding.
+template <typename GateSimpleFn>
+inline bool handleDockToolPanels(MainRuntime& rt, const SDL_Event& e, bool subActive, bool inspHandled, bool shortcutKey,
+                                 GateSimpleFn&& gateSimple, WorkspacePanelResult& res) {
+  namespace pr = editor::panel_router;
+  using DK = editor::dock_host::Kind;
+  auto& p = rt.panels;
+  auto& ed = rt.ed;
+  res.setHandled = subActive && !inspHandled && p.settings && dockShown(DK::Settings, ed.showSettings) &&
+                   gateSimple(pr::kSettingsHandle, [&](const SDL_Event& ev) { return !shortcutKey && p.settings->handleEvent(ev); });
+  res.scrHandled = subActive && gScriptPanel && gScriptPanel->handleEvent(e, ed);
+  const bool codHandled = subActive && p.coding && dockShown(DK::Coding, ed.showCoding) &&
+                          gateSimple(pr::kCodingHandle, [&](const SDL_Event& ev) { return p.coding->handleEvent(ev); });
+  return res.setHandled || res.scrHandled || codHandled;
+}
+
+// Roteia Scenes e Assets.
+template <typename GateSimpleFn>
+inline bool handleContentBrowserPanels(MainRuntime& rt, bool subActive, GateSimpleFn&& gateSimple) {
+  namespace pr = editor::panel_router;
+  using DK = editor::dock_host::Kind;
+  auto& p = rt.panels;
+  auto& ed = rt.ed;
+  const bool scnHandled = subActive && p.scenes && gateSimple(pr::kScenesHandle, [&](const SDL_Event& ev) { return p.scenes->handleEvent(ev, dockShown(DK::Scenes, ed.showScenes)); });
+  const bool asstHandled = subActive && p.assets && gateSimple(pr::kAssetsHandle, [&](const SDL_Event& ev) { return p.assets->handleEvent(ev, dockShown(DK::Assets, ed.showAssets)); });
+  return scnHandled || asstHandled;
+}
+
+template <typename GateFn, typename GateSimpleFn>
+inline WorkspacePanelResult handleWorkspaceAndNodePanels(MainRuntime& rt, const SDL_Event& e, bool dockHandled, bool shortcutKey,
+                                                         GateFn&& gate, GateSimpleFn&& gateSimple) {
+  WorkspacePanelResult res;
+  bool hierHandled = false;
+  const bool topConsumed = handleTopWorkspacePanels(rt, e, dockHandled, gateSimple, hierHandled, res.eiHandled);
+  res.newPanelHandled = handleNodeGraphPanels(rt, dockHandled, shortcutKey, gate, res.narHandled);
+  const bool subActive = !dockHandled && !hierHandled && !res.newPanelHandled;
+  const bool inspHandled = handleInspectorAndMaterialSave(
+      rt, e, subActive && dockShown(editor::dock_host::Kind::Inspector, rt.ed.showInspector), gateSimple);
+  const bool dockConsumed = handleDockToolPanels(rt, e, subActive, inspHandled, shortcutKey, gateSimple, res);
+  const bool contentConsumed = handleContentBrowserPanels(rt, subActive, gateSimple);
+  res.uiConsumedClick = topConsumed || inspHandled || dockConsumed || contentConsumed;
+  return res;
 }
 
 inline void handlePostViewAndGlobalEvents(MainRuntime& rt, const SDL_Event& e, bool sceneFrameHandled) {
@@ -330,71 +408,176 @@ inline void handlePostViewAndGlobalEvents(MainRuntime& rt, const SDL_Event& e, b
   }
 }
 
-inline void dispatchEditorEvent(MainRuntime& rt, const SDL_Event& e, int& nEvents) {
+struct PointerEventInfo {
+  bool pointerEvt = false;
+  float x = 0.f;
+  float y = 0.f;
+  editor::panel_router::Phase phase = editor::panel_router::Phase::Move;
+  editor::panel_router::PointerId id = editor::panel_router::kMousePointer;
+  bool released = false;
+};
+
+struct PopupArrivalInfo {
+  bool inspPopupOpen = false;
+  bool setPopupOpen = false;
+  bool popupOnArrival = false;
+};
+
+struct PanelRouteResult {
+  bool handled = false;
+  bool keepWake = true;
+  bool sceneFrameHandled = false;
+};
+
+// Trata splash, toque em tela cheia e entrada direta em Game-only antes do roteamento de paineis.
+inline bool handleEarlyEventBypass(MainRuntime& rt, const SDL_Event& e) {
   auto& ed = rt.ed;
-  auto& p = rt.panels;
-  rt.trailingAt = static_cast<double>(SDL_GetTicksNS()) * 1e-9 + 0.45;
-  if (!rt.splash.done() && (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_KEY_DOWN)) { rt.splash.skip(); ed.requestFrame(); return; }
-  if (editor::fullscreenEscape(e) || forwardTouch(ed, e, rt.window, gameOnly(rt) || dockShown(editor::dock_host::Kind::Game, ed.showGame))) return;
+  if (!rt.splash.done() && (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_KEY_DOWN)) {
+    rt.splash.skip();
+    ed.requestFrame();
+    return true;
+  }
+  if (editor::fullscreenEscape(e) || forwardTouch(ed, e, rt.window, gameOnly(rt) || dockShown(editor::dock_host::Kind::Game, ed.showGame)))
+    return true;
   editor::frameInput().onEvent(e);
   handleDragRefAndLeftGuard(rt, e);
   if (editor::fullscreenInput(e) && !(gModal && gModal->isOpen())) {
     gGamePanel->handleEvent(e);
     if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) editor::globalShortcut(ed, e.key, rt.cfg.playerMode, false, rt.quit);
-    return;
+    return true;
   }
-  const bool hoverOnly = e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state == 0 && !ed.view.freeFly;
-  struct WakeOnExit { int& n; bool pending; ~WakeOnExit() { if (pending) ++n; } } wake{nEvents, !hoverOnly};
-  const bool clickOrWheel = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_MOUSE_WHEEL;
-  const bool inspPopupOpen = p.inspector && dockShown(editor::dock_host::Kind::Inspector, ed.showInspector) && p.inspector->popupOpen();
-  const bool setPopupOpen = p.settings && dockShown(editor::dock_host::Kind::Settings, ed.showSettings) && p.settings->overlayOpen();
-  const bool pointerEvt = isPointerEvent(e);
-  const float ptrX = pointerEvt ? pointerX(e) : 0.f, ptrY = pointerEvt ? pointerY(e) : 0.f;
-  const editor::panel_router::Phase ptrPhase =
+  return false;
+}
+
+// Extrai posicao, fase e identificador de ponteiro (mouse ou toque) para o roteador de paineis.
+inline PointerEventInfo classifyPointerEvent(const SDL_Event& e) {
+  PointerEventInfo info;
+  info.pointerEvt = isPointerEvent(e);
+  if (info.pointerEvt) {
+    info.x = pointerX(e);
+    info.y = pointerY(e);
+  }
+  info.phase =
       (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_FINGER_DOWN) ? editor::panel_router::Phase::Down
       : (e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED)
           ? editor::panel_router::Phase::Up
       : e.type == SDL_EVENT_MOUSE_WHEEL ? editor::panel_router::Phase::Wheel
                                         : editor::panel_router::Phase::Move;
-  const editor::panel_router::PointerId ptrId = (e.type >= SDL_EVENT_FINGER_DOWN && e.type <= SDL_EVENT_FINGER_CANCELED)
-                                                    ? static_cast<editor::panel_router::PointerId>(e.tfinger.fingerID) + 1u
-                                                    : editor::panel_router::kMousePointer;
+  info.id = (e.type >= SDL_EVENT_FINGER_DOWN && e.type <= SDL_EVENT_FINGER_CANCELED)
+                ? static_cast<editor::panel_router::PointerId>(e.tfinger.fingerID) + 1u
+                : editor::panel_router::kMousePointer;
   // Encerra a captura tanto no soltar do mouse quanto no fim/cancelamento de toque (evita trava no gPanelRouter).
-  const bool ptrReleased = e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED;
-  struct PressEnd { bool up; editor::panel_router::PointerId id; ~PressEnd() { if (up) gPanelRouter.endPress(id); } } pressEnd{ptrReleased, ptrId};
+  info.released = e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED;
+  return info;
+}
+
+// Verifica se algum modal, menu ou popup ja estava aberto antes da entrega do evento.
+inline PopupArrivalInfo detectPopupArrival(const MainRuntime& rt, bool pointerEvt) {
+  const auto& ed = rt.ed;
+  const auto& p = rt.panels;
+  PopupArrivalInfo pop;
+  pop.inspPopupOpen = p.inspector && dockShown(editor::dock_host::Kind::Inspector, ed.showInspector) && p.inspector->popupOpen();
+  pop.setPopupOpen = p.settings && dockShown(editor::dock_host::Kind::Settings, ed.showSettings) && p.settings->overlayOpen();
+  pop.popupOnArrival = pointerEvt && ((gModal && gModal->isOpen()) || (p.menu && p.menu->popupOpen()) ||
+                                      (p.hierarchy && p.hierarchy->hasOpenMenu()) || pop.inspPopupOpen || pop.setPopupOpen);
+  return pop;
+}
+
+template <typename Fn, typename BlockedFn>
+inline bool gatePanelEvent(const SDL_Event& e, const SDL_Event& offEvt, const PointerEventInfo& ptr,
+                           ToolEngine::SpriteUi::UIHandle h, Fn&& fn, BlockedFn&& onBlocked) {
+  if (!ptr.pointerEvt) return fn(e);
+  const editor::panel_router::Route r = gPanelRouter.route(h, ptr.phase, ptr.x, ptr.y, ptr.id);
+  if (r == editor::panel_router::Route::Deliver) {
+    const bool used = fn(e);
+    if (used && ptr.phase == editor::panel_router::Phase::Down) gPanelRouter.beginPress(h, ptr.id);
+    return used;
+  }
+  onBlocked();
+  if (r == editor::panel_router::Route::HoverOff) (void)fn(offEvt);
+  return false;
+}
+
+// Decide se a viewport pode receber o evento e se cliques sem efeito devem suprimir o wake.
+inline bool resolveViewDelivery(const SDL_Event& e, bool pointerEvt, bool uiOwnsPointer, bool dockHandled,
+                                bool popupOnArrival, const WorkspacePanelResult& ws, bool& keepWake) {
+  const bool viewMaySee = pointerEvt ? trackMainPointer(e, uiOwnsPointer)
+                                     : (!dockHandled && !ws.newPanelHandled && !ws.uiConsumedClick);
+  const bool clickOrWheel = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+                            e.type == SDL_EVENT_MOUSE_WHEEL;
+  if (clickOrWheel && !viewMaySee && !popupOnArrival && !ws.setHandled && !ws.scrHandled && !ws.newPanelHandled)
+    keepWake = false;
+  return viewMaySee;
+}
+
+// Algum painel usou o evento? O primeiro valor tambem desconta a rodinha; o segundo so tira o ponteiro da vista.
+struct UiClaim {
+  bool consumed = false;
+  bool ownsPointer = false;
+};
+
+inline UiClaim claimOf(const FramedToolState& ft, const WorkspacePanelResult& ws, bool dockHandled, bool popupOnArrival) {
+  UiClaim c;
+  c.consumed = dockHandled || ws.newPanelHandled || ws.uiConsumedClick || ws.narHandled || ft.helpHandled || ft.inputHandled ||
+               ws.eiHandled || ft.mcpAction != editor::mcp_panel::Action::None;
+  c.ownsPointer = c.consumed || ft.testMapAction != editor::testmap::Action::None ||
+                  ft.exportAction != editor::exportui::Action::None ||
+                  ft.nodeResult.kind != editor::nodeui::Result::Kind::None || popupOnArrival;
+  return c;
+}
+
+// Roteia o evento pelos paineis modais, dock, ferramentas emolduradas, workspace e viewports Scene/Game.
+inline PanelRouteResult routePanelAndViewEvents(MainRuntime& rt, const SDL_Event& e, const PointerEventInfo& ptr) {
+  auto& ed = rt.ed;
+  const PopupArrivalInfo pop = detectPopupArrival(rt, ptr.pointerEvt);
   SDL_Event offEvt = e;
   if (offEvt.type == SDL_EVENT_MOUSE_MOTION) offEvt.motion.x = offEvt.motion.y = -1.0e6f;
-  const auto gate = [&](ToolEngine::SpriteUi::UIHandle h, auto&& fn, auto&& onBlocked) -> bool {
-    if (!pointerEvt) return fn(e);
-    const editor::panel_router::Route r = gPanelRouter.route(h, ptrPhase, ptrX, ptrY, ptrId);
-    if (r == editor::panel_router::Route::Deliver) {
-      const bool used = fn(e);
-      if (used && ptrPhase == editor::panel_router::Phase::Down) gPanelRouter.beginPress(h, ptrId);
-      return used;
-    }
-    onBlocked();
-    if (r == editor::panel_router::Route::HoverOff) (void)fn(offEvt);
-    return false;
+  const auto gate = [&](ToolEngine::SpriteUi::UIHandle h, auto&& fn, auto&& onBlocked) {
+    return gatePanelEvent(e, offEvt, ptr, h, fn, onBlocked);
   };
   const auto gateSimple = [&](ToolEngine::SpriteUi::UIHandle h, auto&& fn) { return gate(h, fn, [] {}); };
-  const bool popupOnArrival = pointerEvt && ((gModal && gModal->isOpen()) || (p.menu && p.menu->popupOpen()) ||
-                                             (p.hierarchy && p.hierarchy->hasOpenMenu()) || inspPopupOpen || setPopupOpen);
-  if (handleModalMenuAndPopupEvents(rt, e, offEvt, pointerEvt, inspPopupOpen, setPopupOpen)) return;
+  if (handleModalMenuAndPopupEvents(rt, e, offEvt, ptr.pointerEvt, pop.inspPopupOpen, pop.setPopupOpen))
+    return {true, true, false};
   const bool dockHandled = !gameOnly(rt) && gDock && gDock->onEvent(e);
   [[maybe_unused]] const bool spriteUiHandled = rt.spriteUiDiagnostics.handleEvent(e, ed.showSpriteUiDiagnostics);
   const FramedToolState ft = handleFramedToolEvents(rt, e, dockHandled, gateSimple);
   const bool shortcutKey = e.type == SDL_EVENT_KEY_DOWN && (e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) != 0;
-  bool newPanelHandled = false, narHandled = false, uiConsumedClick = false, setHandled = false, scrHandled = false, eiHandled = false;
-  handleWorkspaceAndNodePanels(rt, e, dockHandled, shortcutKey, gate, gateSimple, newPanelHandled, narHandled, uiConsumedClick, setHandled, scrHandled, eiHandled);
-  if (e.type == SDL_EVENT_MOUSE_WHEEL && (dockHandled || newPanelHandled || narHandled || uiConsumedClick || ft.helpHandled || ft.inputHandled || eiHandled || ft.mcpAction != editor::mcp_panel::Action::None))
-    editor::frameInput().wheel -= e.wheel.y;
-  const bool uiOwnsPointer = dockHandled || newPanelHandled || uiConsumedClick || narHandled || ft.helpHandled || ft.inputHandled || eiHandled ||
-                             ft.testMapAction != editor::testmap::Action::None || ft.exportAction != editor::exportui::Action::None ||
-                             ft.nodeResult.kind != editor::nodeui::Result::Kind::None || ft.mcpAction != editor::mcp_panel::Action::None || popupOnArrival;
-  const bool viewMaySee = pointerEvt ? trackMainPointer(e, uiOwnsPointer) : (!dockHandled && !newPanelHandled && !uiConsumedClick);
-  if (clickOrWheel && !viewMaySee && !popupOnArrival && !setHandled && !scrHandled && !newPanelHandled) wake.pending = false;
-  const bool sceneFrameHandled = viewMaySee && forwardViewEvent(e, dockShown(editor::dock_host::Kind::Scene, ed.showScene), dockShown(editor::dock_host::Kind::Game, ed.showGame));
-  handlePostViewAndGlobalEvents(rt, e, sceneFrameHandled);
+  const WorkspacePanelResult ws = handleWorkspaceAndNodePanels(rt, e, dockHandled, shortcutKey, gate, gateSimple);
+  const UiClaim claim = claimOf(ft, ws, dockHandled, pop.popupOnArrival);
+  if (e.type == SDL_EVENT_MOUSE_WHEEL && claim.consumed) editor::frameInput().wheel -= e.wheel.y;
+  PanelRouteResult res;
+  const bool viewMaySee = resolveViewDelivery(e, ptr.pointerEvt, claim.ownsPointer, dockHandled, pop.popupOnArrival, ws, res.keepWake);
+  res.sceneFrameHandled = viewMaySee && forwardViewEvent(e, dockShown(editor::dock_host::Kind::Scene, ed.showScene),
+                                                         dockShown(editor::dock_host::Kind::Game, ed.showGame));
+  return res;
+}
+
+inline void dispatchEditorEvent(MainRuntime& rt, const SDL_Event& e, int& nEvents) {
+  auto& ed = rt.ed;
+  rt.trailingAt = static_cast<double>(SDL_GetTicksNS()) * 1e-9 + 0.45;
+  if (handleEarlyEventBypass(rt, e)) return;
+  const bool hoverOnly = e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state == 0 && !ed.view.freeFly;
+  struct WakeOnExit { int& n; bool pending; ~WakeOnExit() { if (pending) ++n; } } wake{nEvents, !hoverOnly};
+  const PointerEventInfo ptr = classifyPointerEvent(e);
+  struct PressEnd { bool up; editor::panel_router::PointerId id; ~PressEnd() { if (up) gPanelRouter.endPress(id); } } pressEnd{ptr.released, ptr.id};
+  const PanelRouteResult route = routePanelAndViewEvents(rt, e, ptr);
+  if (!route.keepWake) wake.pending = false;
+  if (route.handled) return;
+  handlePostViewAndGlobalEvents(rt, e, route.sceneFrameHandled);
+}
+
+// Deixa as DLLs dos scripts da cena compilando em segundo plano, para o primeiro Play nao esperar por elas.
+inline void buildSceneScripts(editor::Editor& ed) {
+  ed.scene.world().eachRead<editor::ScriptComp>([&](tool::Entity, const editor::ScriptComp& sc) {
+    if (sc.path[0] == '\0') return;
+    std::string src;
+    if (!editor::readTextFile(ed.project.resolve(sc.path), src, 1u << 20)) {
+      tool::debug().report("TOOL-W208", tool::Severity::Warning, "script nao lido, sem compilacao antecipada: " + std::string(sc.path));
+      return;
+    }
+    // Falso so quer dizer "fila ocupada" ou "ja compilado em cache": nao e erro, nada a avisar.
+    ed.scriptHost.requestBackgroundBuild(src, std::filesystem::path(sc.path).filename().string());
+  });
 }
 
 inline void stepMainUpdate(MainRuntime& rt, Uint64 frameStart, editor::ZoneTimer& zone, int nEvents) {
@@ -419,6 +602,12 @@ inline void stepMainUpdate(MainRuntime& rt, Uint64 frameStart, editor::ZoneTimer
   }
   { tool::CpuPassScope cs(ed.gpuDev.get(), "upd:console"); editor::consoleTick(ed); }
   if (!rt.cfg.consoleScript.empty() && editor::consoleScriptDone(ed)) rt.quit = true;
+  // Inicializa gamepad sob demanda (Play, Input Map ou player): evita ~200-300 ms sincronos no 1o quadro da abertura.
+  if (!rt.gamepadStarted && editor::gamepadStartNeeded(ed.playing, ed.showInputMap, rt.cfg.playerMode)) {
+    tool::CpuPassScope uiCpu(ed.gpuDev.get(), "cpu:initGamepad");
+    rt.gamepadStarted = true;
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) tool::logWarn(std::string("SDL gamepad: ") + SDL_GetError());
+  }
   { tool::CpuPassScope cs(ed.gpuDev.get(), "upd:play tick"); ed.tick(rt.cfg.bo.benchDt > 0.0 ? rt.cfg.bo.benchDt : rt.frameClock.dt()); }
   zone.restart(editor::Zone::Present);
   ed.beginRenderStatsFrame();
@@ -429,20 +618,16 @@ inline void stepMainUpdate(MainRuntime& rt, Uint64 frameStart, editor::ZoneTimer
   }
   { tool::CpuPassScope cs(ed.gpuDev.get(), "upd:imports"); editor::processImports(ed); syncTextureCompression(ed); }
   {
+    tool::CpuPassScope cs(ed.gpuDev.get(), "upd:projectWatch");
     static editor::ProjectWatch projectWatch;
-    if (projectWatch.poll(ed.project.root)) {
+    const editor::WatchEvent watch = projectWatch.poll(ed.project.root);
+    // Abrir ou trocar de projeto ja recarrega as listas (boot/switchProject): so os scripts faltam.
+    if (watch == editor::WatchEvent::Changed) {
       ed.lib.clearFailedTextures();
       editor::touchAssets();
-      if (!ed.playing) {
-        ed.scene.world().eachRead<editor::ScriptComp>([&](tool::Entity, const editor::ScriptComp& sc) {
-          if (sc.path[0] == '\0') return;
-          std::string src;
-          if (editor::readTextFile(ed.project.resolve(sc.path), src, 1u << 20))
-            (void)ed.scriptHost.requestBackgroundBuild(src, std::filesystem::path(sc.path).filename().string());
-        });
-      }
       ed.requestFrame();
     }
+    if (watch != editor::WatchEvent::None && !ed.playing) buildSceneScripts(ed);
   }
   editor::openPendingProject(ed, modalConfirm());
   editor::stepQuit(ed, rt.quitState, rt.quit, !rt.cfg.headless && !rt.cfg.playerMode, modalConfirm());

@@ -116,3 +116,35 @@ TEST(mod_duplicate_load_rejected) {
   CHECK(t.load(man("a", 0), Trust::Community));
   CHECK(!t.load(man("a", 0), Trust::Community));
 }
+
+TEST(mod_function_chain_skips_mod_disabled_mid_call) {
+  Quiet q; ModTool t;
+  t.defineFunction("f", [](const Args&) { return Json(1); });
+  t.load(man("outer", kPermScript), Trust::Community); t.load(man("bad", kPermScript), Trust::Community);
+  int badCalls = 0;
+  t.modFunction("bad", "f", [&](const Args&, const FunctionImpl&) -> Json { ++badCalls; throw std::runtime_error("x"); }, 1);
+  t.modFunction("outer", "f", [](const Args& a, const FunctionImpl& next) {
+    for (int i = 0; i < ModTool::kMaxFaults; ++i) next(a);   // desliga "bad" no meio da chamada
+    return next(a);
+  }, 2);
+  CHECK(t.call("f", Json::object()).asNumber() == 1);
+  CHECK(!t.enabled("bad"));
+  CHECK(badCalls == ModTool::kMaxFaults);
+}
+
+TEST(mod_function_chain_survives_register_and_unload_mid_call) {
+  Quiet q; ModTool t;
+  t.defineFunction("f", [](const Args&) { return Json(1); });
+  t.load(man("outer", kPermScript), Trust::Community); t.load(man("mid", kPermScript), Trust::Community);
+  t.load(man("last", kPermScript), Trust::Community);
+  int midCalls = 0, lastCalls = 0;
+  t.modFunction("last", "f", [&](const Args& a, const FunctionImpl& next) { ++lastCalls; return next(a); }, 1);
+  t.modFunction("mid", "f", [&](const Args& a, const FunctionImpl& next) { ++midCalls; return next(a); }, 2);
+  t.modFunction("outer", "f", [&](const Args& a, const FunctionImpl& next) {
+    for (int i = 0; i < 32; ++i) t.modFunction("outer", "f", [](const Args& b, const FunctionImpl& n) { return n(b); }, -1);   // realoca o vetor
+    t.unload("mid");
+    return next(a);
+  }, 3);
+  CHECK(t.call("f", Json::object()).asNumber() == 1);
+  CHECK(midCalls == 0 && lastCalls == 1);
+}

@@ -4,7 +4,7 @@
 - **Juiz:** Juiz-1 (`28ffb3ac-909c-4778-838b-8f4af13bd5b0`)
 - **Plano:** [docs/planos/28_PLANO_PILARES_LEI4_FECHAMENTO.md](../planos/28_PLANO_PILARES_LEI4_FECHAMENTO.md)
 - **Data:** 26/12/2026
-- **Situação:** Aguardando sentença do Juiz-1 (**ZERO edição de código C++ nesta rodada**).
+- **Situação:** Plano **aprovado** em 26/12. Dos seis pontos, só a CI existe (`.github/workflows/ci.yml`), e ela falha pelo `BUG-408`.
 
 ---
 

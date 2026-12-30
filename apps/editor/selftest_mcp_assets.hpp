@@ -90,6 +90,20 @@ inline void runMcpAssetChecks(Editor& ed, const std::string& samplesDir, Check&&
   check(refused("asset.spawn_model Assets/McpTeste/ruim.glb", "error") && refused("asset.spawn_model Assets/McpTeste/textura_xadrez.png", "bad_arg") && w.liveCount() == live, "MCP asset: a broken model leaves no empty object");
   check(refused("asset.delete Assets/../project.json", "denied") && refused("asset.delete ../fora.glb", "denied") && refused("asset.info C:/Windows/win.ini", "denied") &&
         refused("asset.list ..", "denied") && refused("asset.delete Assets/McpTeste", "not_found") && fs::exists(dir), "MCP asset: paths outside Assets and folders are refused");
+  // Objeto dormente (streaming por regiao) segue como usuario do arquivo e tem o caminho trocado ao renomear.
+  check(run("asset.spawn_model Assets/McpTeste/piramide.gltf 4 5 6"), "MCP asset: spawn for the dormant check");
+  // O modelo nasce com um pai sem malha: quem usa o arquivo e a parte com MeshRenderer.
+  tool::Entity dorm{};
+  w.eachRead<MeshRenderer>([&](tool::Entity e, const MeshRenderer& m) { if (std::string(m.modelPath()) == "Assets/McpTeste/piramide.gltf") dorm = e; });
+  check(w.alive(dorm), "MCP asset: the spawned model has a mesh part");
+  w.setDormant(dorm, true);
+  check(run("asset.info Assets/McpTeste/piramide.gltf", Perm::Read) && run.data["usedByCount"].asNumber() == 1.0, "MCP asset: a dormant object counts as a user");
+  check(renameAsset(ed, "Assets/McpTeste/piramide.gltf", "piramide2.gltf").empty(), "MCP asset: rename of a file used by a dormant object");
+  const MeshRenderer* mr = w.get<MeshRenderer>(dorm);
+  check(mr && std::string(mr->modelPath()).find("piramide2.gltf") != std::string::npos, "MCP asset: the dormant object follows the new name");
+  check(run("asset.info Assets/McpTeste/piramide2.gltf", Perm::Read) && run.data["usedByCount"].asNumber() == 1.0, "MCP asset: the use list still finds the dormant object");
+  check(renameAsset(ed, "Assets/McpTeste/piramide2.gltf", "piramide.gltf").empty(), "MCP asset: rename back");
+  w.setDormant(dorm, false);
   check(run("play") && refused("asset.spawn_model Assets/McpTeste/piramide.gltf", "denied") && refused("asset.delete Assets/McpTeste/piramide.gltf", "denied") && refused("asset.reload Assets/McpTeste/piramide.gltf", "denied") && run("stop"),
         "MCP asset: refused during Play");
   ed.lib.clear();

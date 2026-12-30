@@ -237,7 +237,7 @@ struct RightRows {
 
 class SpriteEditorPanel {
 public:
-  SpriteEditorPanel(const sui::TextAtlasSet& text, sui::SpriteUiSdlRenderer& sdl) : painter_{text}, sdl_{sdl} {}
+  SpriteEditorPanel(const sui::TextAtlasSet& text, sui::SpriteUiSdlRenderer& sdl) : text_{text}, painter_{text}, sdl_{sdl} {}
   SpriteEditorPanel(const SpriteEditorPanel&) = delete;
   SpriteEditorPanel& operator=(const SpriteEditorPanel&) = delete;
 
@@ -638,7 +638,8 @@ private:
     const vm::Pixel hc{help.position.x + help.size.x * 0.5f, help.position.y + help.size.y * 0.5f};
     const editor::palette::Rgb hb = editor::window_help_icon::BubbleRgb(help);
     out.circleFilled(hc, help.size.x * 0.5f, view::rgbaF(hb.r, hb.g, hb.b, 1.f));
-    out.textMiddle(hc, "?", kFont, pf_.colors.text, true);
+    const SU::Vec2 qo = editor::window_help_icon::GlyphOrigin(help, *text_.line("?", kFont));
+    out.text({qo.x, qo.y}, "?", kFont, pf_.colors.text);
     const float tx = frame_.titleTextX();
     const float ty = head.position.y + (head.size.y - kTitleFont) * 0.5f;
     out.text({tx, ty}, editor::T("Sprite Editor"), kTitleFont, pf_.colors.text);
@@ -742,6 +743,7 @@ private:
   int renameTarget_ = 0;
   std::string renameBuf_;
 
+  const sui::TextAtlasSet& text_;
   view::ShapePainter painter_;
   sui::SpriteUiSdlRenderer& sdl_;
   SR::RenderExtractor extractor_;

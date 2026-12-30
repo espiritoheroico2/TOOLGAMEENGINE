@@ -1,5 +1,6 @@
 // Autoteste do editor (selftest.hpp), parte: sombras, sondas, luz volumetrica, vetores de movimento e FSR.
 #include "selftest_context.hpp"
+#include "selftest_rhi.hpp"
 #include "mesh_edit.hpp"
 #include "selftest_mesh.hpp"
 #include "selftest_p3a.hpp"
@@ -74,6 +75,23 @@ void testHierarchyReorderLockHelper(SelfTestContext& t) {
   check(ed.undo() && ed.redo(), "046 Reorder: desbloqueado desfaz e refaz no historico");
   ed.destroy(b);
   ed.destroy(a);
+}
+
+// Mundo ECS sem budget: a particula com useEcs continua viva pela CPU, em vez de sumir.
+void testParticleEcsFallsBackToCpu(SelfTestContext& t) {
+  const auto& check = t.check; Editor& ed = t.ed;
+  auto normalWorld = std::move(ed.fxEcsWorld);
+  ed.fxEcsWorld = std::make_unique<tool::particles_ecs::ParticleWorld>(1u);   // so cabe 1 particula: nega o emissor de 256
+  tool::Entity fx = ed.make("EcsFallbackTest");
+  ParticleFxComp pfc{}; pfc.useEcs = true; pfc.maxParticles = 256; pfc.fx.emitter.rate = 600.f;
+  ed.scene.world().add<ParticleFxComp>(fx, pfc);
+  for (int s = 0; s < 4; ++s) ed.updateFx(1.f / 60.f);
+  const auto it = ed.fxRt.find(fx.index);
+  check(it != ed.fxRt.end() && !it->second.usingEcs && it->second.sys && it->second.sys->alive() > 0,
+        "particles_ecs: with the ECS budget full, useEcs falls back to the CPU system");
+  ed.destroy(fx);
+  ed.updateFx(1.f / 60.f);
+  ed.fxEcsWorld = std::move(normalWorld);
 }
 
 // 1A + 1A-3: LightProbe e espelho planar + ParticleFxComp::useEcs.
@@ -363,10 +381,10 @@ void testVolumetricBackend(SelfTestContext& t, tool::rhi::Backend bk) {
   const std::string tag = bk == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
   constexpr tool::u32 N = 128;
   tool::rhi::DeviceInfo di; di.backend = bk; di.width = N; di.height = N;
-  auto dev = tool::rhi::createDiligentDevice(di);
+  auto dev = editor::createSelftestGpuDevice(di);
   if (!dev) { std::printf("  skip: volumetrica (%s sem dispositivo)\n", tag.c_str()); return; }
   tool::GpuRenderer gr;
-  if (!gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", N, N)) { std::printf("  skip: volumetrica (%s init)\n", tag.c_str()); return; }
+  if (!gr.init(*dev, editor::createSelftestLightPrismDevice(*dev), "assets/shaders", N, N)) { std::printf("  skip: volumetrica (%s init)\n", tag.c_str()); return; }
   const tool::Mesh cube = tool::Mesh::cube();
   tool::Camera cam; cam.eye = {3.f, 6.f, 9.f}; cam.target = {3.f, 3.5f, 0.f};
   const tool::Mat4 vm = tool::Mat4::lookAt(cam.eye, cam.target, cam.up), pm = cam.projection(static_cast<float>(N), static_cast<float>(N), false), vpm = pm * vm;
@@ -443,9 +461,9 @@ void testLightCsmAndProbeGiJson(SelfTestContext& t) {
   const auto& check = t.check;
   constexpr tool::u32 N = 128;
   tool::rhi::DeviceInfo di; di.backend = tool::rhi::Backend::D3D12; di.width = N; di.height = N;
-  auto dev = tool::rhi::createDiligentDevice(di);
+  auto dev = editor::createSelftestGpuDevice(di);
   tool::GpuRenderer gr;
-  if (!dev || !gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", N, N)) std::printf("  skip: cache CSM por cascata (sem dispositivo)\n");
+  if (!dev || !gr.init(*dev, editor::createSelftestLightPrismDevice(*dev), "assets/shaders", N, N)) std::printf("  skip: cache CSM por cascata (sem dispositivo)\n");
   else {
     const tool::Mesh cube = tool::Mesh::cube();
     tool::Light sun; sun.type = tool::LightType::Directional; sun.direction = {0.3f, -1.f, 0.2f}; sun.intensity = 3.f; sun.castShadow = true;
@@ -542,7 +560,7 @@ void testDdgiCore(const SelfTestCheck& check, tool::rhi::IDevice& dev, tool::Gpu
   std::error_code ec; fs::remove_all(dir, ec); fs::copy("assets/shaders", dir, fs::copy_options::recursive, ec);
   const bool missing = !ec && fs::remove(dir / "lightprism/Rt/Ddgi2/DdgiTrace.compute.hlsl", ec);
   const std::size_t warned = tool::debug().count(tool::Severity::Warning);
-  tool::GpuRenderer broken; const bool up = broken.init(dev, tool::rhi::createLightPrismDevice(dev), dir.string(), N, N);
+  tool::GpuRenderer broken; const bool up = broken.init(dev, editor::createSelftestLightPrismDevice(dev), dir.string(), N, N);
   check(missing && up && !broken.probeGiAvailable() && tool::debug().count(tool::Severity::Warning) > warned,
         ("DDGI (" + tag + "): broken shader falls back to uniform ambient with a warning").c_str());
   fs::remove_all(dir, ec);
@@ -609,10 +627,10 @@ void testDdgiAndGtaoBackend(SelfTestContext& t, tool::rhi::Backend bk) {
   const std::string tag = bk == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
   constexpr tool::u32 N = 128;
   tool::rhi::DeviceInfo di; di.backend = bk; di.width = N; di.height = N;
-  auto dev = tool::rhi::createDiligentDevice(di);
+  auto dev = editor::createSelftestGpuDevice(di);
   if (!dev) { std::printf("  skip: GI/GTAO (%s sem dispositivo)\n", tag.c_str()); return; }
   tool::GpuRenderer gr;
-  if (!gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", N, N)) { std::printf("  skip: GI/GTAO (%s init)\n", tag.c_str()); return; }
+  if (!gr.init(*dev, editor::createSelftestLightPrismDevice(*dev), "assets/shaders", N, N)) { std::printf("  skip: GI/GTAO (%s init)\n", tag.c_str()); return; }
   t.check(gr.probeGiAvailable(), ("DDGI (" + tag + "): pipelines compile").c_str());
   testDdgiCore(t.check, *dev, gr, tag, N);
   testGtaoAndSsao(t.check, gr, tag, N);
@@ -786,10 +804,10 @@ void testMotionGpuSkyAndCpu(SelfTestContext& t, tool::rhi::IDevice& dev, tool::G
 void testMotionGpuBackend(SelfTestContext& t, tool::rhi::Backend bk) {
   const char* tag = bk == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
   tool::rhi::DeviceInfo di; di.backend = bk; di.width = 64; di.height = 64;
-  auto dev = tool::rhi::createDiligentDevice(di);
+  auto dev = editor::createSelftestGpuDevice(di);
   if (!dev) { std::printf("  skip: vetores de movimento (%s sem dispositivo)\n", tag); return; }
   tool::GpuRenderer gr;
-  if (!gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", 64, 64)) { std::printf("  skip: vetores de movimento (%s init)\n", tag); return; }
+  if (!gr.init(*dev, editor::createSelftestLightPrismDevice(*dev), "assets/shaders", 64, 64)) { std::printf("  skip: vetores de movimento (%s init)\n", tag); return; }
   const std::string T = std::string(" (") + tag + ")";
   testMotionGpuCamAndEm(t, *dev, gr, T);
   testMotionGpuSkyAndCpu(t, *dev, gr, T);
@@ -822,9 +840,9 @@ void testFsr4RealVulkan(SelfTestContext& t, tool::rhi::IDevice& dev, tool::GpuRe
   const auto& check = t.check;
   if (bk != tool::rhi::Backend::Vulkan) { std::printf("  skip: FSR 4 real (%s: o upscaler FFX so tem backend Vulkan; D3D12 usa FSR 1)\n", tag); return; }
   FsrSupport fs; fs.probe(dev);
-  check(!tool::fidelityfx::hasContext(), "FSR 4: a consulta nao cria o contexto (custa cerca de 1 GB)");
+  check(!editor::selftestFidelityFxHasContext(), "FSR 4: a consulta nao cria o contexto (custa cerca de 1 GB)");
   if (!fs.fsr4Ready()) { std::printf("  skip: FSR 4 real (%s)\n", fs.status().c_str()); return; }
-  gr.setFsr4Backend(fs.backend(dev)); frame(camA, false, nullptr);
+  gr.setFsr4Backend(editor::selftestFsr4Backend(fs, dev)); frame(camA, false, nullptr);
   std::vector<tool::u8> ref, up; tool::u32 rw = 0, rh = 0, uw = 0, uh = 0;
   const bool rr = gr.readback(ref, rw, rh) && rw == outW && rh == outW;
   for (int i = 0; i < 6; ++i) {
@@ -844,7 +862,7 @@ void testFsr4RealVulkan(SelfTestContext& t, tool::rhi::IDevice& dev, tool::GpuRe
     check(lit > 1000u && blackBad * 100u <= lit && alphaBad == 0u, "FSR 4 real (Vulkan): sem NaN (nenhum pixel preto onde ha luz) e alfa 255");
     check(sr > 0 && static_cast<double>(su) > 0.6 * static_cast<double>(sr) && static_cast<double>(su) < 1.6 * static_cast<double>(sr), "FSR 4 real (Vulkan): brilho medio parecido com o do FSR 1 (espaco de cor correto)");
   }
-  fs.want(false); check(!tool::fidelityfx::hasContext() && fs.fsr4Ready(), "FSR 4: desligar devolve a memoria e mantem o suporte"); fs.release();
+  fs.want(false); check(!editor::selftestFidelityFxHasContext() && fs.fsr4Ready(), "FSR 4: desligar devolve a memoria e mantem o suporte"); fs.release();
 }
 
 // FSR 4: encanamento com stub (jitter, velocidade, resets, fallback) e chamada do FFX real em Vulkan.
@@ -913,10 +931,10 @@ void testFsr4StubAndReal(SelfTestContext& t, tool::rhi::IDevice& dev, tool::GpuR
 void testFsr4Backend(SelfTestContext& t, tool::rhi::Backend bk) {
   const char* tag = bk == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
   tool::rhi::DeviceInfo di; di.backend = bk; di.width = 64; di.height = 64;
-  auto dev = tool::rhi::createDiligentDevice(di);
+  auto dev = editor::createSelftestGpuDevice(di);
   if (!dev) { std::printf("  skip: FSR 4 (%s sem dispositivo)\n", tag); return; }
   tool::GpuRenderer gr;
-  if (!gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", 64, 64)) { std::printf("  skip: FSR 4 (%s init)\n", tag); return; }
+  if (!gr.init(*dev, editor::createSelftestLightPrismDevice(*dev), "assets/shaders", 64, 64)) { std::printf("  skip: FSR 4 (%s init)\n", tag); return; }
   testFsr4StubAndReal(t, *dev, gr, bk, tag);
   gr.shutdown();
 }
@@ -927,6 +945,7 @@ void selfTestLight(SelfTestContext& t) {
   const SelfTestCheck& check = t.check;
   Editor& ed = t.ed;
   testLightProtoMirror(t);
+  testParticleEcsFallsBackToCpu(t);
   testLightProtoProbes(t);
   testLightProtoSprite(t);
   testLightProtoPointShadowCrowdAndFlows(t);

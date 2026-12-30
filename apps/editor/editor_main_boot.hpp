@@ -179,7 +179,10 @@ inline void initMainSettingsAndLogger(int argc, char** argv, MainRuntime& rt, st
   if (rt.cfg.startApi < 0) rt.cfg.startApi = std::max(savedApi, 0);
   ed.apiRequested = autoApi ? -1 : rt.cfg.startApi;
   ed.lib.setAsyncTextures(!rt.cfg.noWindow);
-  if ((rt.cfg.startApi > 0 || autoApi) && !rt.uiGpuWanted) applyStartGraphicsApi(rt, autoApi, rt.cfg.startApi);
+  if ((rt.cfg.startApi > 0 || autoApi) && !rt.uiGpuWanted) {
+    applyStartGraphicsApi(rt, autoApi, rt.cfg.startApi);
+    if (ed.gpuDev) ed.gpuDev->setPresentVsync(ed.vsync && !rt.cfg.headless);
+  }
   tool::logInfo("Graphics API: " + ed.apiStatus);
   if (ed.gpuDev) tool::logInfo(std::string("GPU ray tracing: ") + (ed.gpuDev->supportsRayTracing() ? "available" : "not available") + " t=" + std::to_string(procMs()) + " ms");
 }
@@ -254,6 +257,7 @@ inline void drawLoadSpinner(MainRuntime& rt, editor::load_spinner::Throttle& thr
 
 inline void loadInitialProjectContent(MainRuntime& rt, const std::string& lastScene, bool autoApi) {
   auto& ed = rt.ed;
+  if (!rt.splash.done()) rt.splashOverlay.startPreload();
   const std::string loadTitle = rt.window ? std::string(SDL_GetWindowTitle(rt.window)) : std::string();
   auto loadClock = std::chrono::steady_clock::now();
   editor::load_spinner::Throttle spinnerThrottle;
@@ -270,14 +274,15 @@ inline void loadInitialProjectContent(MainRuntime& rt, const std::string& lastSc
   if ((rt.cfg.startApi > 0 || autoApi) && rt.uiGpuWanted) {
     loadStep("graphics device and shaders");
     applyStartGraphicsApi(rt, autoApi, rt.cfg.startApi);
+    if (ed.gpuDev) ed.gpuDev->setPresentVsync(ed.vsync && !rt.cfg.headless);
     tool::logInfo("Graphics API: " + ed.apiStatus + (ed.uiGpuActive ? " (editor UI drawn by the GPU device)" : ""));
   }
   loadStep("project settings");
-  ed.project.ensure(); ed.projSettings.load(ed.project); syncTextureCompression(ed);
+  { tool::CpuPassScope cs(ed.gpuDev.get(), "boot:projectSettings"); ed.project.ensure(); ed.projSettings.load(ed.project); syncTextureCompression(ed); }
   if (!ed.projSettings.projectName.empty()) SDL_SetWindowTitle(rt.window, ("ToolEngine Editor - " + ed.projSettings.projectName).c_str());
   if (!ed.inputMap.load(ed.project)) ed.inputMap = editor::InputMap::defaults();
   ed.applyInputMap();
-  ed.refreshScenes();
+  { tool::CpuPassScope cs(ed.gpuDev.get(), "boot:refreshScenes"); ed.refreshScenes(); }
   loadStep("scene and models");
   std::string bootFirst = !ed.sceneList.empty() ? ed.sceneList.front() : lastScene;
   if (!ed.projSettings.sceneOrder.empty()) {
@@ -285,8 +290,21 @@ inline void loadInitialProjectContent(MainRuntime& rt, const std::string& lastSc
     if (std::find(ed.sceneList.begin(), ed.sceneList.end(), firstOrd) != ed.sceneList.end()) bootFirst = firstOrd;
     else if (std::find(ed.sceneList.begin(), ed.sceneList.end(), std::string("Main")) != ed.sceneList.end()) bootFirst = "Main";
   }
-  ed.openFirstScene(!rt.cfg.startScene.empty() ? rt.cfg.startScene : bootFirst);
-  ed.applyProjectModeDefaults();
+  {
+    tool::CpuPassScope cs(ed.gpuDev.get(), "boot:openFirstScene");
+    ed.openFirstScene(!rt.cfg.startScene.empty() ? rt.cfg.startScene : bootFirst);
+    ed.applyProjectModeDefaults();
+    // Cria os mapas de sombra do sol em paralelo com o resto da abertura (BUG-387). Sem sol na cena eles nunca sao usados.
+    std::vector<tool::Light> lights;
+    tool::Vec3 ambient{};
+    int sun = -1;
+    ed.collectLights(lights, ambient, &sun);
+    if (sun >= 0 && ed.apiActive != 0 && ed.sceneInfo.render.lighting.shadows && !ed.view.sceneView2D) {
+      const tool::u32 shRes = static_cast<tool::u32>(std::clamp(
+          static_cast<int>(tool::makeQuality(ed.sceneInfo.render.lighting).shadowMapResolution), 128, 4096));
+      ed.gpu.prewarmShadowTargets(shRes);
+    }
+  }
   loadStep(nullptr);
   tool::logInfo("Startup: abertura pronta t=" + std::to_string(procMs()) + " ms");
   ed.loadProgress = nullptr;

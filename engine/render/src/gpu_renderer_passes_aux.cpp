@@ -3,6 +3,54 @@
 
 namespace tool {
 
+namespace {
+struct ScopedVolFixedDt {
+  double prev;
+  explicit ScopedVolFixedDt(f32 dt) : prev(render::detail::volumetricFixedDtOverride(dt >= 0.f ? static_cast<double>(dt) : -1.0)) {}
+  ~ScopedVolFixedDt() { render::detail::volumetricFixedDtOverride(prev); }
+};
+
+// BUG-013/014/015: filtra castShadow, evita dupla oclusao (HasShadowMap) e escolhe as 32 mais importantes.
+void collectRtLocalLights(const LightFrame& fr, const Vec3& eye, std::vector<RtLocalLight>& out) {
+  struct Cand { f32 score; u32 order; RtLocalLight light; };
+  std::vector<Cand> cands;
+  cands.reserve(fr.points.size() + fr.spots.size());
+  auto scoreOf = [&](const auto& lg) {
+    const f32 dx = lg.position.x - eye.x, dy = lg.position.y - eye.y, dz = lg.position.z - eye.z;
+    return lg.intensity / std::max(dx * dx + dy * dy + dz * dz, 1.0f);
+  };
+  for (const auto& pl : fr.points) {
+    if (pl.intensity <= 0.f || pl.radius <= 0.f) continue;
+    if (!(pl.flags & LightPrism::LightFlag_CastShadows) || (pl.flags & LightPrism::LightFlag_HasShadowMap)) continue;
+    RtLocalLight l{};
+    l.posRadius[0] = pl.position.x; l.posRadius[1] = pl.position.y; l.posRadius[2] = pl.position.z; l.posRadius[3] = pl.radius;
+    l.colorIntensity[0] = pl.color.x; l.colorIntensity[1] = pl.color.y; l.colorIntensity[2] = pl.color.z; l.colorIntensity[3] = pl.intensity;
+    cands.push_back({scoreOf(pl), static_cast<u32>(cands.size()), l});
+  }
+  for (const auto& sl : fr.spots) {
+    if (sl.intensity <= 0.f || sl.radius <= 0.f) continue;
+    if (!(sl.flags & LightPrism::LightFlag_CastShadows) || (sl.flags & LightPrism::LightFlag_HasShadowMap)) continue;
+    RtLocalLight l{};
+    l.posRadius[0] = sl.position.x; l.posRadius[1] = sl.position.y; l.posRadius[2] = sl.position.z; l.posRadius[3] = sl.radius;
+    l.colorIntensity[0] = sl.color.x; l.colorIntensity[1] = sl.color.y; l.colorIntensity[2] = sl.color.z; l.colorIntensity[3] = sl.intensity;
+    l.dirScale[0] = sl.direction.x; l.dirScale[1] = sl.direction.y; l.dirScale[2] = sl.direction.z; l.dirScale[3] = std::max(1e-4f, sl.spotScale);
+    l.spotOffsetPad[0] = sl.spotOffset;
+    cands.push_back({scoreOf(sl), static_cast<u32>(cands.size()), l});
+  }
+  if (cands.size() > 32) {
+    // Desempate pela ordem de entrada: evita escolha instavel de luzes com mesmo score.
+    std::partial_sort(cands.begin(), cands.begin() + 32, cands.end(),
+                      [](const Cand& a, const Cand& b) { return a.score != b.score ? a.score > b.score : a.order < b.order; });
+    cands.resize(32);
+  }
+  for (const Cand& c : cands) out.push_back(c.light);
+}
+}  // namespace
+
+f32 GpuRenderer::effectiveFixedDt() const {
+  return static_cast<f32>(render::detail::resolveFixedDtSeconds(fixedDtSec_ >= 0.f ? static_cast<double>(fixedDtSec_) : -1.0));
+}
+
 void GpuRenderer::buildShadowQueue(ShadowQueue& queue, const render::Frustum& frustum, bool csm,
                      const std::vector<const Draw*>& casters, bool appendInstances, f32 texelWorld) {
   shadowItemsScratch_.clear();
@@ -20,7 +68,7 @@ void GpuRenderer::buildShadowQueue(ShadowQueue& queue, const render::Frustum& fr
     shadowDrawsScratch_.push_back(casters[i]);
   }
   planQueuedBatches(shadowDrawsScratch_, shadowItemsScratch_, queue.plan, [csm](const Draw* d) {
-    return BatchItem{reinterpret_cast<u64>(d->mesh), (csm && d->mat.doubleSided) ? 1u : 0u};
+    return BatchItem{meshSortKey(d->mesh), (csm && d->mat.doubleSided) ? 1u : 0u};
   }, 4096);
   queue.orderedDraws.reserve(queue.plan.order.size());
   for (u32 index : queue.plan.order) {
@@ -305,7 +353,7 @@ void GpuRenderer::updateCsmCache(const LightFrame& fr, bool reuse, u64 casterKey
   const int res = on ? std::clamp(static_cast<int>(fr.csm.gpu.shadowMapSize), 128, 4096) : shRes_;
   const bool sameLayout = on && res == static_cast<int>(shW_) && count == shadowCount_;
   shadowOn_ = on; shadowCount_ = count;
-  if (on) ensureShadowTargets(static_cast<u32>(res));
+  if (on) { CpuPassScope cs(dev_, shW_ == static_cast<u32>(res) ? "csm:targets same" : "csm:targets new"); ensureShadowTargets(static_cast<u32>(res)); }
   if (!on || !reuse || !sameLayout || !shadowValid_ || !csmKeyValid_ || casterKey == 0 || casterKey != csmCasterKey_) {
     csmCache_.Invalidate(); csmKeyValid_ = false;
   }
@@ -328,6 +376,8 @@ void GpuRenderer::updateCsmCache(const LightFrame& fr, bool reuse, u64 casterKey
   }
   if (on) { shadowView_ = viewId; csmCasterKey_ = casterKey; csmKeyValid_ = reuse && casterKey != 0; }
   shadowSkip_ = on && !anyRender;
+  csmGpu._pad0 = 0.f; csmGpu._pad1 = 0.f;
+  CpuPassScope csUp(dev_, "csm:upload");
   dev_->updateBuffer(pipes_.csmCb, &csmGpu, sizeof(LightPrism::CsmGPU));
 }
 
@@ -381,39 +431,7 @@ void GpuRenderer::updateRtAndFxState(const LightFrame& fr, const LightPrism::Ibl
   rtLayerMask_ = fr.rtLayerMask; sunTo_ = fr.sunToward; sunMaxDist_ = fr.rtShadowDistance; renderPath_ = fr.renderPath;
 
   rtLightsCpu_.clear();
-  if (rtLocalShadows_) {
-    // BUG-013/014/015: filtra castShadow, evita dupla oclusao (HasShadowMap) e escolhe as 32 mais importantes.
-    struct Cand { f32 score; RtLocalLight light; };
-    std::vector<Cand> cands;
-    cands.reserve(fr.points.size() + fr.spots.size());
-    auto scoreOf = [&](const auto& lg) {
-      const f32 dx = lg.position.x - cam_.eye.x, dy = lg.position.y - cam_.eye.y, dz = lg.position.z - cam_.eye.z;
-      return lg.intensity / std::max(dx * dx + dy * dy + dz * dz, 1.0f);
-    };
-    for (const auto& pl : fr.points) {
-      if (pl.intensity <= 0.f || pl.radius <= 0.f) continue;
-      if (!(pl.flags & LightPrism::LightFlag_CastShadows) || (pl.flags & LightPrism::LightFlag_HasShadowMap)) continue;
-      RtLocalLight l{};
-      l.posRadius[0] = pl.position.x; l.posRadius[1] = pl.position.y; l.posRadius[2] = pl.position.z; l.posRadius[3] = pl.radius;
-      l.colorIntensity[0] = pl.color.x; l.colorIntensity[1] = pl.color.y; l.colorIntensity[2] = pl.color.z; l.colorIntensity[3] = pl.intensity;
-      cands.push_back({scoreOf(pl), l});
-    }
-    for (const auto& sl : fr.spots) {
-      if (sl.intensity <= 0.f || sl.radius <= 0.f) continue;
-      if (!(sl.flags & LightPrism::LightFlag_CastShadows) || (sl.flags & LightPrism::LightFlag_HasShadowMap)) continue;
-      RtLocalLight l{};
-      l.posRadius[0] = sl.position.x; l.posRadius[1] = sl.position.y; l.posRadius[2] = sl.position.z; l.posRadius[3] = sl.radius;
-      l.colorIntensity[0] = sl.color.x; l.colorIntensity[1] = sl.color.y; l.colorIntensity[2] = sl.color.z; l.colorIntensity[3] = sl.intensity;
-      l.dirScale[0] = sl.direction.x; l.dirScale[1] = sl.direction.y; l.dirScale[2] = sl.direction.z; l.dirScale[3] = std::max(1e-4f, sl.spotScale);
-      l.spotOffsetPad[0] = sl.spotOffset;
-      cands.push_back({scoreOf(sl), l});
-    }
-    if (cands.size() > 32) {
-      std::partial_sort(cands.begin(), cands.begin() + 32, cands.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
-      cands.resize(32);
-    }
-    for (const Cand& c : cands) rtLightsCpu_.push_back(c.light);
-  }
+  if (rtLocalShadows_) collectRtLocalLights(fr, cam_.eye, rtLightsCpu_);
   rtLocalLightCount_ = static_cast<u32>(rtLightsCpu_.size());
   if (rtLightsCpu_.empty()) rtLightsCpu_.push_back(RtLocalLight{});
   if ((rtRefl_ || rtGi_ || rtAo_ || rtLocalShadows_ || rtSun_) && ensureBuffer(rtLightsBuf_, rtLightsCap_, rtLightsCpu_.size(), sizeof(RtLocalLight))) {
@@ -432,6 +450,7 @@ void GpuRenderer::updateRtAndFxState(const LightFrame& fr, const LightPrism::Ibl
   volOn_ = false;
   if (volWanted && !cam_.ortho && !gbuf_.isNull() && (volumetric_.ready() || volPending_)) {
     ensureVolumetricPass();
+    const ScopedVolFixedDt volClock(fixedDtSec_);
     volOn_ = volumetric_.ready() && volumetric_.update(*dev_, {fr, view, proj, cam_.eye, sunTo_, w_, h_, shadowCount_, pointCount_});
   }
   sunBeams_ = fr.volSunOn || !fr.volWindows.empty();
@@ -447,11 +466,12 @@ void GpuRenderer::updateRtAndFxState(const LightFrame& fr, const LightPrism::Ibl
 bool GpuRenderer::setLighting(LightRig& rig, const Mat4& view, const Mat4& proj, bool reuse, u64 casterKey, int viewId) {
   if (!dev_ || !lp_) return false;
   CpuPassScope cpuLighting(dev_, "cpu:lighting");
-  if (!uploadClusterLighting(rig, view, proj)) return false;
+  { CpuPassScope cs(dev_, "lit:cluster"); if (!uploadClusterLighting(rig, view, proj)) return false; }
   const LightFrame& fr = rig.frame();
-  updateCsmCache(fr, reuse, casterKey, viewId);
-  const LightPrism::Ibl::Sh9 ambientSh = uploadPointShadowsAndIbl(fr);
-  updateRtAndFxState(fr, ambientSh, view, proj);
+  { CpuPassScope cs(dev_, "lit:csm"); updateCsmCache(fr, reuse, casterKey, viewId); }
+  LightPrism::Ibl::Sh9 ambientSh;
+  { CpuPassScope cs(dev_, "lit:point+ibl"); ambientSh = uploadPointShadowsAndIbl(fr); }
+  { CpuPassScope cs(dev_, "lit:rt+fx"); updateRtAndFxState(fr, ambientSh, view, proj); }
   lastError_.clear();
   return true;
 }
@@ -705,9 +725,15 @@ void GpuRenderer::runMotionVectors(const Mat4& view, const Mat4& proj, const Mat
   Camera camU = cam_; camU.jitterX = camU.jitterY = 0.f;
   const Mat4 vpU = camU.projection(static_cast<f32>(w_), static_cast<f32>(h_), reversedZ_) * view;
   MotionGPU cb{}; cb.viewProj = vp; cb.unjitViewProj = vpU;
-  const auto nowT = std::chrono::steady_clock::now();
-  const f32 mvDt = mvHistT_[vi].time_since_epoch().count() ? std::chrono::duration<f32>(nowT - mvHistT_[vi]).count() : 1.f / 60.f;
-  mvHistT_[vi] = nowT;
+  const f32 fixedDt = effectiveFixedDt();
+  f32 mvDt = 1.f / 60.f;
+  if (fixedDt >= 0.f) {
+    mvDt = fixedDt > 0.f ? fixedDt : (1.f / 60.f);
+  } else {
+    const auto nowT = std::chrono::steady_clock::now();
+    mvDt = mvHistT_[vi].time_since_epoch().count() ? std::chrono::duration<f32>(nowT - mvHistT_[vi]).count() : 1.f / 60.f;
+    mvHistT_[vi] = nowT;
+  }
   cb.prevViewProj = mvHist_[vi].step(vpU, cam_.eye, normalize(cam_.target - cam_.eye), 25.f, mvDt);
   fsr4Reset_ = !mvHist_[vi].hadPrev;
   cb.invView = render::rigidInverse(view);

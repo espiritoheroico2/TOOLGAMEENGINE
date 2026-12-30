@@ -1,6 +1,6 @@
 # 21 — Jogos 2D, Canvas e camadas da Hierarchy
 
-> Criado em 24/12/2026 a pedido do João, no [modelo de plano](MODELO_DE_PLANO.md). **Segunda versão:** a primeira foi reprovada pelo Juiz ([processo 027](../processos/027_PLANO_JOGOS_2D.md)). O passo a passo está na [execução](21_EXECUCAO.md). A ordem entre planos fica no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
+> Criado em 24/12/2026 a pedido do João, no [modelo de plano](MODELO_DE_PLANO.md). **Segunda versão:** a primeira foi reprovada pelo Juiz ([processo 027](../finalizados/027_PLANO_JOGOS_2D.md)). O passo a passo está na execução (em `C:\Notused`). A ordem entre planos fica no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
 
 ## 1. Objetivo
 
@@ -16,7 +16,7 @@ Provas tiradas do exemplo de plataforma, montado e jogado do começo ao fim em 2
 | Várias animações no mesmo objeto | O Sprite Editor já grava vários clipes por imagem. Mas o script não troca de clipe, e o Inspector pede o nome digitado | `SpriteRenderer::animClip`; `ToolScriptCtx` sem nenhuma função de sprite; `inspector_panel_object.cpp`, linha "Animation clip" |
 | Arquivo único de animações, lido pela engine | `<imagem>.sprite.json` ao lado de cada PNG, preso a uma imagem. O código fica no editor, não numa biblioteca | `sprite_anim.hpp`, `spriteAssetFor` |
 | Rotação bloqueada, 2D e 3D, por eixo | Só uma caixa "Freeze rotation" para os três eixos. No 2D ela não funcionava em contato: corrigido, com o teste `newtoon_2d_frozen_rotation_survives_contacts` (BUG-315) | `PhysicsComp::freezeRotation`, `InvInertiaWorldSym` |
-| Ver melhor as divisões da folha | A grade vem do objeto, não dos recortes: um arquivo com 8 recortes num objeto 1x1 não mostra divisão nenhuma | Parecer [Flow 007](../flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md) |
+| Ver melhor as divisões da folha | A grade vem do objeto, não dos recortes: um arquivo com 8 recortes num objeto 1x1 não mostra divisão nenhuma | Parecer [Flow 007](../finalizados/flow/007_SPRITE_EDITOR_E_MESH_EDITOR.md) |
 | Texto e imagem tortos no Canvas | O texto é desenhado a partir do topo da caixa, sem opção de alinhar: no HUD do exemplo ficou uns 8 px abaixo do ícone. O botão centraliza pelo tamanho da letra, não pela medida da fonte | `drawCanvas` em `view_overlays.hpp`, `UiKind::Text` e `label` |
 | Abas de camada na Hierarchy | Não existem. As Render Layers do projeto são outra coisa: mandam em LOD, reflexo e câmera | `render_layers.hpp`, `RenderLayerComp`, `CameraComp::layerMask` |
 | Botão que destaca a camada | Não existe. Há isolamento de um objeto na Scene | `isolatedRoot`, `hiddenInView` |

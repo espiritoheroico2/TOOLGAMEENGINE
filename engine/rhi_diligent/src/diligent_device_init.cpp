@@ -1,6 +1,8 @@
 #include "diligent_device_internal.hpp"
 #include <cstdlib>
 
+#include "tool/rhi/env_u32_policy.hpp"
+
 namespace tool::rhi {
 
 namespace {
@@ -17,20 +19,61 @@ void fillWindow(dl::NativeWindow& w, const DeviceInfo& info) {
 #endif
 }
 
+// Le inteiro de variavel de ambiente com clamp [lo, hi] para testes A/B (aceita 0 apenas se lo == 0).
+// Valor invalido ou fora do intervalo avisa (TOOL-W207): sem aviso, o teste A/B parece usar o valor pedido.
+u32 readEnvU32(const char* name, u32 def, u32 lo, u32 hi) {
+  const char* env = std::getenv(name);
+  const EnvU32Decision d = decideEnvU32(env, def, lo, hi);
+  if (d.kind == EnvU32Result::Invalid)
+    debug().report("TOOL-W207", Severity::Warning,
+                   std::string("variavel ") + name + "='" + env + "' invalida; usando " + std::to_string(def));
+  else if (d.kind == EnvU32Result::Clamped)
+    debug().report("TOOL-W207", Severity::Warning,
+                   std::string("variavel ") + name + "=" + env + " fora de [" + std::to_string(lo) + ", " +
+                       std::to_string(hi) + "]; usando " + std::to_string(d.value));
+  return d.value;
+}
+
+#if TOOL_HAS_VULKAN
+// Reduz os tamanhos de pool de descritores Vulkan mantendo minimo seguro (o Diligent cria pools extras sob demanda).
+void scaleVulkanDescPool(dl::VulkanDescriptorPoolSize& p, u32 div) {
+  if (div <= 1u) return;
+  auto cut = [div](dl::Uint32& v) { v = std::max<dl::Uint32>(16u, v / div); };
+  cut(p.MaxDescriptorSets);
+  cut(p.NumSeparateSamplerDescriptors);
+  cut(p.NumCombinedSamplerDescriptors);
+  cut(p.NumSampledImageDescriptors);
+  cut(p.NumStorageImageDescriptors);
+  cut(p.NumUniformBufferDescriptors);
+  cut(p.NumStorageBufferDescriptors);
+  cut(p.NumUniformTexelBufferDescriptors);
+  cut(p.NumStorageTexelBufferDescriptors);
+  cut(p.NumInputAttachmentDescriptors);
+  cut(p.NumAccelStructDescriptors);
+}
+#endif
+
 std::string initVulkanDevice(DiligentDevice& dev, const DeviceInfo& info, const dl::SwapChainDesc& scd,
                              const dl::NativeWindow& win, bool wantSwap) {
 #if TOOL_HAS_VULKAN
   auto* f = dl::GetEngineFactoryVk();
   dl::EngineVkCreateInfo ci;
-  // Permite A/B em runtime da heap dinamica Vulkan (default 64 MB, clamp [8, 256] MB).
-  u32 dynamicHeapMB = info.dynamicHeapMB;
-  if (const char* env = std::getenv("TOOL_DYNAMIC_HEAP_MB"); env && env[0] != '\0') {
-    char* end = nullptr;
-    const long parsed = std::strtol(env, &end, 10);
-    if (end != env && parsed > 0) dynamicHeapMB = static_cast<u32>(std::clamp<long>(parsed, 8L, 256L));
-  }
+  // Permite A/B em runtime da heap dinamica e dos pools/paginas Vulkan (default 32 MB vindo de rhi.hpp).
+  const u32 dynamicHeapMB = readEnvU32("TOOL_DYNAMIC_HEAP_MB", info.dynamicHeapMB, 8u, 256u);
+  const u32 hostPageMB = readEnvU32("TOOL_VK_HOST_PAGE_MB", 4u, 1u, 64u);
+  const u32 hostReserveMB = readEnvU32("TOOL_VK_HOST_RESERVE_MB", 8u, 0u, 256u);
+  const u32 devReserveMB = readEnvU32("TOOL_VK_DEV_RESERVE_MB", 64u, 0u, 512u);
+  const u32 uploadPageKB = readEnvU32("TOOL_VK_UPLOAD_PAGE_KB", 1024u, 256u, 16384u);
+  const u32 descPoolDiv = readEnvU32("TOOL_VK_DESC_POOL_DIV", 2u, 1u, 8u);
   ci.DynamicHeapSize = dynamicHeapMB << 20;
   ci.DynamicHeapPageSize = 1u << 20;
+  // Paginas host-visible menores (16->4 MiB) e reserva reduzida (256->8 MiB) permitem ShrinkMemory() liberar RAM pos-boot.
+  ci.HostVisibleMemoryPageSize = hostPageMB << 20;
+  ci.HostVisibleMemoryReserveSize = hostReserveMB << 20;
+  ci.DeviceLocalMemoryReserveSize = devReserveMB << 20;
+  ci.UploadHeapPageSize = uploadPageKB << 10;
+  scaleVulkanDescPool(ci.MainDescriptorPoolSize, descPoolDiv > 1u ? descPoolDiv * 2u : 1u);
+  scaleVulkanDescPool(ci.DynamicDescriptorPoolSize, descPoolDiv);
   ci.RobustBufferAccess = info.robustBufferAccess;
   ci.EnableValidation = info.validation;
   requestTextureFeatures(ci);
@@ -164,12 +207,15 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
   auto dev = std::make_unique<DiligentDevice>();
   dev->kind = info.backend;
   dev->presentToWindow_ = info.presentToWindow;
+  dev->maxFramesInFlight_ = readEnvU32("TOOL_FRAMES_IN_FLIGHT", static_cast<u32>(dev->maxFramesInFlight_),
+                                       2u, static_cast<u32>(DiligentDevice::kMaxFramesInFlight));
   dl::SwapChainDesc scd;
   scd.Width = info.width; scd.Height = info.height;
   scd.ColorBufferFormat = info.srgbSwapchain ? dl::TEX_FORMAT_RGBA8_UNORM_SRGB : dl::TEX_FORMAT_RGBA8_UNORM;
   scd.DepthBufferFormat = dl::TEX_FORMAT_D32_FLOAT;
+  // 4 imagens no Vulkan (como no D3D12) reduzem bloqueios de vkAcquireNextImageKHR em MAILBOX/DWM (A/B via TOOL_VK_SWAPCHAIN_BUFFERS).
   if (info.backend == Backend::D3D12) scd.BufferCount = 4;
-  else if (info.backend == Backend::Vulkan) scd.BufferCount = 3;
+  else if (info.backend == Backend::Vulkan) scd.BufferCount = readEnvU32("TOOL_VK_SWAPCHAIN_BUFFERS", 4u, 2u, 6u);
   dl::NativeWindow win; fillWindow(win, info);
   const bool wantSwap = info.nativeWindow != nullptr;
 

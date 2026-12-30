@@ -17,6 +17,7 @@ struct Clip { float x = 0.f, y = 0.f, w = 0.f; };
 struct Data {
   std::vector<Clip> verts;
   std::vector<std::uint32_t> idx;
+  std::vector<std::uint8_t> hidden;
   float x0 = 0.f, y0 = 0.f, width = 0.f, height = 0.f;
 };
 
@@ -28,6 +29,8 @@ inline int triangleAt(const Data& d, float px, float py) {
   int best = -1;
   float bestInvW = 0.f;   // 1/w: maior = mais perto; atras da camera e negativo
   for (std::size_t t = 0; t + 2 < d.idx.size(); t += 3) {
+    const std::size_t tri = t / 3;
+    if (tri < d.hidden.size() && d.hidden[tri] != 0) continue;   // oculto nao bloqueia a face visivel de tras
     if (d.idx[t] >= d.verts.size() || d.idx[t + 1] >= d.verts.size() || d.idx[t + 2] >= d.verts.size()) continue;
     // Vertices relativos ao ponto: x - nx*w e y - ny*w zeram sobre o raio do clique.
     const Clip& a = d.verts[d.idx[t]];

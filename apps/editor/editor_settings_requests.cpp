@@ -272,7 +272,7 @@ bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bool on, 
       ed.settingsDirty = true;
       return true;
     // Sol (so existe com um GlobalLight na cena)
-    case kLitSunR: case kLitSunG: case kLitSunB: case kLitSunA: case kLitSunIntensity:
+    case kLitSunR: case kLitSunG: case kLitSunB: case kLitSunIntensity:
     case kLitSunAzimuth: case kLitSunElevation:
     case kLitAmbR: case kLitAmbG: case kLitAmbB: case kLitSunShadow: {
       editor::GlobalLight* g = settingsSunLight(ed);
@@ -281,7 +281,6 @@ bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bool on, 
         case kLitSunR: g->color[0] = value; break;
         case kLitSunG: g->color[1] = value; break;
         case kLitSunB: g->color[2] = value; break;
-        case kLitSunA: g->color[3] = std::clamp(value, 0.f, 1.f); break;
         case kLitSunIntensity: g->intensity = value; break;
         case kLitSunAzimuth: g->azimuth = value; break;
         case kLitSunElevation: g->elevation = value; break;

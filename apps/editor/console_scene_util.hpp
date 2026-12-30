@@ -126,6 +126,7 @@ inline void commitSceneEdit(Editor& ed) {
 
 inline bool sceneDirty(Editor& ed) {
   if (ed.settingsDirty) return true;
+  if (ed.playing) return ed.undoStack.canUndo();   // no Play nao captura: captureState mexe no mundo vivo (flushPool)
   if (ed.undoStack.current().data.empty()) return false;
   return ed.undoStack.canUndo() || ed.undoStack.current().data != ed.captureState().data;
 }

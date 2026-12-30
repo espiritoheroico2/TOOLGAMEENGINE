@@ -39,7 +39,7 @@ A lei 3 pede no máximo 2 páginas por feature. Para ter mais detalhe sem quebra
 
 ## Donos dos assuntos repetidos
 
-Achados na [revisão de 23/12](../processos/REVISAO_PLANOS_2026-12-23.md).
+Achados na [revisão de 23/12](../finalizados/REVISAO_PLANOS_2026-12-23.md).
 
 | Assunto | Aparecia em | Dono |
 |---|---|---|

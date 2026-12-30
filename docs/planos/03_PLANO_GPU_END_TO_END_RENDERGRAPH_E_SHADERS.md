@@ -16,7 +16,7 @@ Mexer em um passe de desenho sem recompilar nem arriscar os outros. O quadro int
 | Sombras, prepasso, espelho, opacos, ray tracing e sunvis ficam dentro de `end()` e vizinhos | Não há teste por passe |
 | `end()` decide o prepasso com uma condição de dez termos escrita à mão | Um consumidor novo esquecido lê imagem velha |
 | `upload()` guarda a malha pela chave `const Mesh*` | Malha nova no mesmo endereço pode reaproveitar dado velho (não reproduzido) |
-| O [plano 12](12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) registra que faltam os avisos X3571, X3577, X4000 e X4714 | Ruído de compilação esconde aviso novo |
+| O [plano 12](../finalizados/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) registra que faltam os avisos X3571, X3577, X4000 e X4714 | Ruído de compilação esconde aviso novo |
 
 ## 3. Estado real
 
