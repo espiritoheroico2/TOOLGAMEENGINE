@@ -11,7 +11,7 @@ inline void checkDetailLevel(PhysicsLinkScene s, const SelfTestCheck& check) {
   tool::World& w = ed.scene.world();
   const tool::Entity cam = ed.make("DetailCam");
   w.add<CameraComp>(cam, CameraComp{});
-  ed.setPrincipal(cam);
+  ed.setPrincipal(cam, true);
   const tool::Entity mob = ed.make("DetailMob");
   const tool::Entity part = ed.make("DetailPart");
   w.add<MeshRenderer>(part, MeshRenderer{});

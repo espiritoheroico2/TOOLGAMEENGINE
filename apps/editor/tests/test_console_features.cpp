@@ -20,7 +20,8 @@ struct World {
   bool skybox = true, sss = false, vsync = false, renderScaleSet = false;
   int fpsMode = 4;
   float renderScale = 1.f;
-  editor::console_features::Ctx ctx() { return {&rs, &skybox, &sss, &fpsMode, &vsync, &renderScale, &renderScaleSet}; }
+  editor::GameSwitches game;
+  editor::console_features::Ctx ctx() { return {&rs, &skybox, &sss, &fpsMode, &vsync, &renderScale, &renderScaleSet, &game}; }
 };
 }  // namespace
 
@@ -54,6 +55,9 @@ int main() {
       (void)before;
     }
     Check(all, "toda feature com on/off: ligar e desligar muda o estado como dito");
+    cf::Ctx stopped = w.ctx();
+    stopped.game = nullptr;   // fora do Play
+    Check(!cf::set(stopped, "physics", "off").empty() && w.game.physics && cf::find("physics")->get(stopped) == "n/a", "parte do jogo e recusada fora do Play, sem mudar nada");
     Check(cf::set(c, "rt", "off").empty() && !w.rs.lighting.rayTracing && cf::find("rt")->get(c) == "off", "rt off desliga lighting.rayTracing");
     Check(cf::set(c, "rt", "on").empty() && w.rs.lighting.rayTracing && cf::find("rt")->get(c) == "on", "rt on liga");
     Check(cf::set(c, "gi.probes", "true").empty() && w.rs.lighting.probeGi && cf::set(c, "gi.probes", "0").empty() && !w.rs.lighting.probeGi, "bool aceita true/0");

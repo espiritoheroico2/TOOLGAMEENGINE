@@ -159,7 +159,7 @@ inline void checkRagdollPair(PhysicsLinkScene base, const SelfTestCheck& check) 
   Editor& ed = s.ed;
   s.floor();
   RagdollComp comp;                                    // lista vazia: os nomes das partes se repetem entre os dois
-  comp.onHit = true; comp.hitForce = 60.f;
+  comp.startLoose = false; comp.onHit = true; comp.hitForce = 60.f;
   const tool::Entity left = s.doll(comp, 0.f, 0.5f, true), right = s.doll(comp, 10.f, 0.5f, true);
   const tool::Entity rock = s.solid("PairRock", 1, 10.f, 1.1f, 3.f, 0.4f, 0.4f, 0.4f, 20.f);
   ed.scene.world().get<PhysicsComp>(rock)->useGravity = false;
@@ -181,7 +181,7 @@ inline void checkRagdollHit(PhysicsLinkScene base, const SelfTestCheck& check) {
   Editor& ed = s.ed;
   s.floor();
   RagdollComp comp = DollScene::listed(false);
-  comp.onHit = true; comp.hitForce = 60.f;
+  comp.startLoose = false; comp.onHit = true; comp.hitForce = 60.f;
   (void)s.doll(comp, 0.f, 0.5f, false);
   for (const char* n : {"Pebble", "Rock"}) {
     const bool rock = n[0] == 'R';

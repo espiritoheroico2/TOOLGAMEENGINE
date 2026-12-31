@@ -18,7 +18,7 @@ namespace {
 constexpr double kMaxHoldSec = 60.0;
 
 // Numero opcional de um comando: vazio = fica como esta.
-bool readNumber(const Parsed& p, const std::vector<std::string>& names, const char* name, double lo, double hi, double& out) {
+bool readNumber(const Parsed& p, std::initializer_list<const char*> names, const char* name, double lo, double hi, double& out) {
   const std::string* s = console_detail::arg(p, names, name);
   if (!s) return true;
   char* end = nullptr;
@@ -28,7 +28,7 @@ bool readNumber(const Parsed& p, const std::vector<std::string>& names, const ch
   return true;
 }
 
-std::string countsJson(const Editor& ed) {
+std::string countsJson(Editor& ed) {
   const auto& st = ed.play.world.stats;
   const auto& d = ed.play.detail;
   std::string j = "{";
@@ -46,7 +46,7 @@ std::string countsJson(const Editor& ed) {
 using console_cmd::fail; using console_cmd::okText;
 
 Result pressKey(Editor& ed, const Parsed& p) {
-  const std::vector<std::string> names{"key", "seconds"};
+  const std::initializer_list<const char*> names{"key", "seconds"};
   const std::string* key = console_detail::arg(p, names, "key");
   double sec = 0.1;
   if (!key || key->empty()) return fail("missing_arg", "uso: input.key <tecla> [segundos]");
@@ -60,7 +60,7 @@ Result pressKey(Editor& ed, const Parsed& p) {
 }
 
 Result pressMouse(Editor& ed, const Parsed& p) {
-  const std::vector<std::string> names{"button", "seconds", "dx", "dy"};
+  const std::initializer_list<const char*> names{"button", "seconds", "dx", "dy"};
   double sec = 0.1, dx = 0.0, dy = 0.0;
   if (!readNumber(p, names, "seconds", 0.0, kMaxHoldSec, sec)) return fail("bad_arg", "seconds: numero de 0 a 60");
   if (!readNumber(p, names, "dx", -1e4, 1e4, dx) || !readNumber(p, names, "dy", -1e4, 1e4, dy)) return fail("bad_arg", "dx, dy: numero de -10000 a 10000");

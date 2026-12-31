@@ -145,7 +145,12 @@ static void refVariables() {
   check(applyScriptVars(rsrc, rv).find("let target = \"Player\";") != std::string::npos, "dropped reference reaches the script as a string");
 }
 
-int main() {
+int main(int argc, char** argv) {
+  // --write-scene <arquivo>: grava a cena de referencia de hoje. Confira a diferenca antes de por em tests/data.
+  if (argc == 3 && std::string(argv[1]) == "--write-scene") {
+    std::ofstream(argv[2], std::ios::binary) << scene_components_cases::sceneText();
+    return 0;
+  }
   using namespace editor;
   const std::string src = luaLikeSource();
   luaLikeDeclarations(src);

@@ -14,7 +14,8 @@ void selfTestRtEmissive(Editor& ed, const Check& check) {
   tool::LightingSettings& ls = ed.sceneInfo.render.lighting;
   ls.probeGi = false; ls.rayTracing = true; ls.rtGi = true; ls.rtBackend = 2;
   const tool::Entity lamp = ed.makeMesh("RtLampada", 0, 0.f, 1.f, 0.f), mover = ed.makeMesh("RtMovel", 0, 2.f, 1.f, 0.f);
-  ed.scene.world().get<MeshRenderer>(lamp)->emissiveIntensity = 4.f;
+  const auto glow = [&](tool::Entity e, float k) { MeshRenderer* m = ed.scene.world().get<MeshRenderer>(e); m->emissionOn = k > 0.f; m->emissiveIntensity = k; };
+  glow(lamp, 4.f);
   tool::Camera cam; cam.eye = {3.f, 2.5f, 4.5f}; cam.target = {0.f, 0.5f, 0.f};
   const auto frame = [&] { (void)ed.renderView(cam, 64, 64, Zone::GameRender, nullptr); };
   const auto has = [&](tool::Entity e) { for (const tool::Entity i : ed.rtEmissive_.items) if (i == e) return true; return false; };
@@ -25,9 +26,9 @@ void selfTestRtEmissive(Editor& ed, const Check& check) {
   check(ed.rtEmissive_.scans == scans && ed.lpEmSentSig_ == sent, "RT emissores: mover um objeto comum nao varre a cena nem reenvia a luz");
   ed.scene.world().get<Transform>(lamp)->pos[0] += 1.f; frame();
   check(ed.rtEmissive_.scans == scans && ed.lpEmSentSig_ != sent, "RT emissores: mover a lampada reenvia a luz sem varrer a cena");
-  ed.scene.world().get<MeshRenderer>(mover)->emissiveIntensity = 2.f; frame();
+  glow(mover, 2.f); frame();
   check(has(mover), "RT emissores: um objeto que passa a brilhar entra na lista");
-  ed.scene.world().get<MeshRenderer>(lamp)->emissiveIntensity = 0.f; frame();
+  glow(lamp, 0.f); frame();
   check(!has(lamp), "RT emissores: a lampada apagada sai da lista");
   // Material de Shader Graph: o brilho muda com o tempo sem subir versao nenhuma, entao fica na lista mesmo apagado.
   material_asset::MaterialAsset graphMat; graphMat.name = "SelfTestRtGraph"; graphMat.shaderGraph = "SelfTestRtGraph.tshader";

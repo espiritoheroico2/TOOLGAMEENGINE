@@ -439,7 +439,7 @@ void ConsoleHost::registerPerfCommands() {
 }
 
 static std::vector<console_cmd::Arg> sweepArgs(std::vector<console_cmd::Arg> args) {
-  args.push_back(Arg{"mode", false, "add = cada uma sozinha sobre o minimo (padrao); off = a cena como esta, desligando uma por vez (no Play, tambem physics, ragdoll, scripts, audio, particles, detail)"});
+  args.push_back(console_cmd::Arg{"mode", false, "add = cada uma sozinha sobre o minimo (padrao); off = a cena como esta, desligando uma por vez (no Play, tambem physics, ragdoll, scripts, audio, particles, detail)"});
   return args;
 }
 

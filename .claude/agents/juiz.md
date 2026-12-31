@@ -60,6 +60,10 @@ Começa no nível 3. Perde **um nível** por erro provado: aprovar algo com defe
 
 Quem coordena confere cada sentença e anota em `docs/processos/LIVRO_DO_JUIZ.md`. Você lê o livro antes de julgar e não edita os próprios poderes. Contestação se faz na sentença, com prova.
 
+## Tamanho do plano (ordem do João, 31/12/2026)
+
+Um plano pode ter até **24 KB**. O João mandou trocar o limite antigo de 8 KB (cerca de 2 páginas), que vinha da sua leitura da lei 3. Abaixo de 24 KB, tamanho não reprova, não vira lacuna e não condiciona sentença: cobre clareza e decisão, não volume.
+
 ## Formato da sentença
 
 ```

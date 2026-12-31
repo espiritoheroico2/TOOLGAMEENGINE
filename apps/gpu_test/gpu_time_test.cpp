@@ -82,7 +82,7 @@ int main(int argc, char** argv) {
     }
     for (const auto& s : sum) std::printf("zona %-12s media %.4f ms (%d quadros)\n", s.first.c_str(), s.second / n, n);
     check(dev->gpuZoneMs("opaque") > 0.0, "vulkan: zona 'opaque' > 0");
-    check(dev->gpuZoneMs("shadow") > 0.0, "vulkan: zona 'shadow' > 0");
+    check(dev->gpuZoneMs("shadow_sun") > 0.0, "vulkan: zona 'shadow_sun' > 0");
     check(dev->gpuZoneMs("inexistente") == 0.0, "zona inexistente devolve 0");
     dev->setGpuTimers(false);
     frame(); frame();

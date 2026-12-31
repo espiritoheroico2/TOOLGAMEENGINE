@@ -812,7 +812,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       case R::VehicleEngineAdvanced: w.remove<ed_::VehicleEngineAdvancedComp>(sel); break;
       case R::VehicleControllerAdvanced: w.remove<ed_::VehicleControllerAdvancedComp>(sel); break;
       case R::Wheel: w.remove<ed_::WheelComp>(sel); break;
-      case R::Projectile: case R::DetailLevel: setGameplayResource(w, sel, r, false); break;
+      case R::Projectile: case R::DetailLevel: setGameplayResource(w, sel, static_cast<R>(id), false); break;
       case R::Ragdoll: w.remove<ed_::RagdollComp>(sel); break;
       case R::ToolsAll: w.remove<ed_::ToolsComp>(sel); break;
       case R::Mesh: w.remove<ed_::MeshRenderer>(sel); break;

@@ -16,7 +16,9 @@ struct ProjectileScene {
   tool::Entity mold, gun;
 
   // Molde "Shot", canhao "Gun" na origem e parede fina "Wall" a 10 m, na frente (-Z).
+  // Comeca com a cena vazia: com dois "Shot", o canhao atiraria o molde do caso anterior.
   static ProjectileScene make(PhysicsLinkScene s, const std::function<void(tool::scene::ProjectileComp&)>& tune = {}) {
+    clearScene(s.ed.scene, true);
     ProjectileScene p{s, s.ed.makeMesh("Shot", 1, 0.f, 50.f, 0.f), s.ed.make("Gun")};
     tool::scene::ProjectileComp c;
     std::snprintf(c.hitEvent, sizeof c.hitEvent, "%s", "damage");
