@@ -34,6 +34,9 @@ No Console, clique numa linha que comeca com `[Nome]` para selecionar o objeto. 
 | TOOL-S018 | `addComponent` ou `removeComponent` com um componente que script não pode trocar durante o Play. |
 | TOOL-S019 | `lockMouse()`: o sistema não deixou prender o mouse na janela. O jogo segue com o cursor solto. |
 | TOOL-S020 | `layer("nome")`: o projeto não tem uma camada de renderização com esse nome. Crie a camada no Inspector. |
+| TOOL-S050 | `Projectile`: a direção do molde é zero ou não é número. O tiro não saiu. |
+| TOOL-S051 | `Projectile`: já existem tantos tiros vivos quanto `Max alive`, e `Recycle oldest` está desligado. O tiro novo foi recusado. |
+| TOOL-S052 | `Projectile`: o molde tem script, que não roda nos tiros. Use o evento do acerto no objeto atingido. |
 | TOOL-W171 | O texto `{nome}` do Canvas usa uma variavel que nao existe. Na tela aparece 0. Sai uma vez por texto e por Play (`fx.hpp`). |
 | TOOL-E012 | Arquivo `.toolsprite` recusado: JSON invalido, indice de folha ou recorte que nao existe, ou limite estourado. O aviso traz o caminho e o motivo (`sprite_library.hpp`). |
 | TOOL-E013 | `sprite.play` ou "Clipe de animacao" com um nome que o arquivo nao tem. Sai uma vez por nome, com a lista dos que existem; o objeto continua como estava (`sprite_play.cpp`). |

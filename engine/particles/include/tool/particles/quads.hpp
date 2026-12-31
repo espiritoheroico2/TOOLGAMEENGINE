@@ -71,7 +71,7 @@ inline u32 mulRgba(u32 a, u32 b) {
 //   [30:18] kind/flags (13 bits):
 //           - billboard: bit0=blackbody, [4:1]=noiseErosion(4b), [8:5]=litStrength(4b), bit9=isLiquid, [12:10]=material&7
 //           - residuo:   [2:0]=ResidueKind(3b), [6:3]=roughness(4b)
-//   [31]    livre
+//   [31]    no de rastro em fita (ribbon.hpp): size = largura, rot = distancia na fita, temp = 1 se liga ao quad seguinte
 inline u32 packQuadMaterial(u8 shaderMode, u8 noiseSeed, u8 stretchOrWet, u16 flags13) {
   return (static_cast<u32>(shaderMode) & 3u) |
          ((static_cast<u32>(noiseSeed) & 0xFFu) << 2) |

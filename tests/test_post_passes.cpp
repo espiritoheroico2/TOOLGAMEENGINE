@@ -19,13 +19,13 @@ const std::array<f32, 4> kBlackOpaque{0.f, 0.f, 0.f, 1.f};
 
 template <class Pass> void initPass(Pass& pass, PassRig& r) { pass.init(r.dev, "hlsl", r.vs, kColor, r.make()); }
 
-std::array<f32, 40> uploaded(const PassRig& r) {
-  std::array<f32, 40> v{};
+std::array<f32, 48> uploaded(const PassRig& r) {
+  std::array<f32, 48> v{};
   if (r.dev.uploads.size() == 1 && r.dev.uploads[0].bytes.size() == sizeof v) std::memcpy(v.data(), r.dev.uploads[0].bytes.data(), sizeof v);
   return v;
 }
 
-std::array<f32, 40> runPostFxAndRead(const PostFx& fx) {
+std::array<f32, 48> runPostFxAndRead(const PostFx& fx) {
   PassRig r; PostFxPass pass; initPass(pass, r);
   pass.run(r.dev, r.tex(kColor), r.tri, 8, 4, fx);
   CHECK(r.dev.formatMismatches() == 0 && r.dev.storageUploadsInPass() == 0);
@@ -106,7 +106,7 @@ TEST(postfx_pass_draws_once_into_its_own_target) {
   CHECK(r.dev.formatMismatches() == 0 && r.dev.storageUploadsInPass() == 0);
 }
 
-TEST(postfx_pass_uploads_the_40_values) {
+TEST(postfx_pass_uploads_every_value) {
   PostFx fx;
   fx.exposure = 1.f;
   auto v = runPostFxAndRead(fx);
@@ -119,11 +119,13 @@ TEST(postfx_pass_uploads_the_40_values) {
   fx.grain = 0.8f; fx.grainSize = 3; fx.grainSeed = 42; fx.filterColor[0] = 0.9f; fx.filterColor[1] = 0.8f; fx.filterColor[2] = 0.7f;
   fx.filterStrength = 0.35f; fx.bw = 0.45f; fx.crossStyle = 2; fx.crossSize = 9.f; fx.crossThickness = 4.f; fx.crossGap = 5.f;
   fx.crossColor[0] = 0.15f; fx.crossColor[1] = 0.25f; fx.crossColor[2] = 0.55f; fx.crossAlpha = 0.65f;
+  fx.grade.lift[0] = 0.01f; fx.grade.lift[1] = 0.02f; fx.grade.lift[2] = 0.03f; fx.grade.gamma[0] = 0.5f; fx.grade.gamma[1] = 2.f; fx.grade.gamma[2] = 0.25f;
+  fx.grade.gain[0] = 1.5f; fx.grade.gain[1] = 1.25f; fx.grade.gain[2] = 0.75f;
   v = runPostFxAndRead(fx);
-  const std::array<f32, 40> want{8.f, 4.f, 0.125f, 0.25f,      2.f, 1.1f, 0.5f, 0.4f,         0.1f, 0.2f, 0.3f, 0.6f,
+  const std::array<f32, 48> want{8.f, 4.f, 0.125f, 0.25f,      2.f, 1.1f, 0.5f, 0.4f,         0.1f, 0.2f, 0.3f, 0.6f,
                                  0.25f, 1.f / 1.2f, 0.7f * 0.8f, 0.f,  3.f, 0.8f, 3.f, 42.f,  0.9f, 0.8f, 0.7f, 0.35f,
                                  0.45f, 2.f, 9.f, 4.f,          5.f, 0.65f, 0.f, 0.f,         0.15f, 0.25f, 0.55f, 0.f,
-                                 0.f, 0.f, 0.f, 0.f};
+                                 0.01f, 0.02f, 0.03f, 1.f,      1.5f, 1.25f, 0.75f, 0.f,     2.f, 0.5f, 4.f, 0.f};
   CHECK(v == want);
 }
 

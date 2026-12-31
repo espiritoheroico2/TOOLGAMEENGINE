@@ -18,6 +18,7 @@ if BOT_DIR not in sys.path:
 import bot_arch
 import bot_audit
 import bot_code
+import bot_lab
 import bot_read
 from bot_files import CPP_EXTS, HDR_EXTS, code_roots, debt, functions, is_test, iter_files, type_pattern
 import bot_ui
@@ -245,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     p_ctx = sub.add_parser("context", help="Mapa cirurgico de definicoes, chamadores, testes e docs")
     p_ctx.add_argument("term")
     p_ctx.add_argument("--limit", type=int, default=20)
-    for mod in (bot_code, bot_audit, bot_ui, bot_arch, bot_web, bot_read):
+    for mod in (bot_code, bot_audit, bot_ui, bot_arch, bot_web, bot_read, bot_lab):
         mod.register(sub)
     args = parser.parse_args(argv)
     if hasattr(args, "func"):

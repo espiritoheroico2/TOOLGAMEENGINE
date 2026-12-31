@@ -206,9 +206,7 @@ void InspectorPanel::particlesFx() {
              [&fx](std::size_t i) { fx.emitter.shape = static_cast<tool::particles::EmitShape>(i); });
         numberRow(T("Spawn rate (per second)"), &fx.emitter.rate, 1, {0.f, 200000.f});
         numberRow(T("Trail (per meter moved)"), &fx.emitter.perMeter, 1, {0.f, 1000.f});
-        tipKey_ = "Particle shape";   // "Shape" tambem existe no Mesh Renderer
-        drop(T("Shape"), tr({"Dot", "Square", "Triangle", "Star", "Ring", "Streak (motion)", "Smoke"}),
-             static_cast<std::size_t>(std::min<tool::u32>(fx.form, 6u)), [&fx](std::size_t i) { fx.form = static_cast<tool::u32>(i); });
+        fxMeshRows(fx);
         numberRow(T("Shape radius"), &fx.emitter.radius, 2, {0.f, 1000.f});
         vecRow(T("Box half-size"), fx.emitter.boxHalf, 2, {0.f, 1000.f});
         checkField(T("Loop emitter"), &fx.emitter.loop);
@@ -424,7 +422,7 @@ const char* InspectorPanel::resourceLabel(int id) {
         "Canvas (game UI)", "Voxel chunk (blocks)", "Tools (all)", "Global Light", "Particle FX", "SolidBody (static rigid)", "Indirect Light Probe",
         "Sprite", "Rigidbody 2D", "Light Window (sun beam)", "Animator (.toolanim)", "Rig (.toolrig)",
         "Joint", "Vehicle Engine", "Wheel", "Ragdoll",
-        "Vehicle Controller", "Vehicle Engine Advanced", "Vehicle Controller Advanced"};
+        "Vehicle Controller", "Vehicle Engine Advanced", "Vehicle Controller Advanced", "Projectile", "Level of Detail"};
     const std::size_t i = static_cast<std::size_t>(id);
     return i < std::size(names) ? names[i] : "";
 }

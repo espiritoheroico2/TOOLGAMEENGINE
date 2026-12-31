@@ -24,6 +24,7 @@
 #include "tool/render/frustum_cull.hpp"
 #include "tool/render/instance_batch.hpp"
 #include "tool/render/mesh_simplify.hpp"
+#include "tool/render/shadow_changes.hpp"
 #include "tool/render/soft_renderer.hpp"
 
 #include <algorithm>
@@ -49,9 +50,10 @@ inline constexpr u32 kEmMaxLods = 4;        // LOD0 + 3 simplificados (50%, 20%,
 // Flags de um proxy (coluna `flags`).
 enum EmProxyFlags : u32 {
   kProxyVisible = 1u << 0,      // a GPU pode desenhar o proxy (apagado = selecionado/oculto: a CPU o desenha, ou ninguem)
-  kProxyCastShadow = 1u << 1,   // projeta sombra (EM3 vai usar; hoje a sombra segue o caminho da CPU)
+  kProxyCastShadow = 1u << 1,   // projeta sombra
   kProxyStatic = 1u << 2,       // so informativo: nao se move
-  kProxySelected = 1u << 3      // informativo (o editor tira o proxy do desenho da GPU ao selecionar)
+  kProxySelected = 1u << 3,     // informativo (o editor tira o proxy do desenho da GPU ao selecionar)
+  kProxyNoRayTracing = 1u << 4  // fora da cena de ray tracing (nivel de detalhe longe)
 };
 
 // Tipos de sujeira de um proxy.
@@ -249,6 +251,7 @@ public:
         if (r.version == j.version && r.lodCount == 1 && !lods.empty()) {   // a malha nao foi refeita/liberada enquanto o job rodava
           for (const Mesh& lm : lods) r.lod[r.lodCount++] = appendLod(r.combined, lm, j.withUv);
           ++r.version; r.combined.revision = r.version;
+          if (r.refs > 0) shadowChanges_.recordAll();   // a sombra passa a poder usar os LODs novos
           meshesChanged_ = true; ++layoutVersion_;   // lodCount mudou: as faixas dos grupos mudam junto
         }
       }
@@ -267,6 +270,7 @@ public:
       EmMeshRecord& r = meshes_[it->second];
       if (r.srcRevision == m.revision && r.srcVerts == m.pos.size() && r.srcIdx == m.idx.size()) return it->second;
       buildMesh(it->second, m, generateLods);
+      if (r.refs > 0) shadowChanges_.recordAll();
       meshesChanged_ = true; ++layoutVersion_;
       return it->second;
     }
@@ -366,6 +370,7 @@ public:
     ++meshes_[d.mesh].refs;
     growCap(g);
     markDirty(dense, kDirtyFull);
+    noteShadow(dense);
     ++stats_.added;
     return {slot, slotGen_[slot]};
   }
@@ -382,6 +387,7 @@ public:
   bool remove(ProxyHandle h) {
     if (!alive(h)) return false;
     const u32 d = slotDense_[h.index], last = static_cast<u32>(slotOf_.size()) - 1;
+    noteShadow(d);
     const EmGroupId remG = group_[d];
     if (--groups_[remG].count != 1u) {
       groups_[remG].singleDense = kEmNone;
@@ -426,7 +432,9 @@ public:
         prevWorld_[d] = world_[d]; movedAt_[d] = motionTick_; movedList_.push_back(d);
       }
     }
+    noteShadow(d);
     world_[d] = n;
+    noteShadow(d);
     markDirty(d, kDirtyXform);
     return true;
   }
@@ -435,7 +443,7 @@ public:
     if (!alive(h)) return false;
     const u32 d = slotDense_[h.index];
     if (params_[d] == p && flags_[d] == flags) return false;
-    params_[d] = p; flags_[d] = flags;
+    params_[d] = p; changeFlags(d, flags);
     markDirty(d, kDirtyFull);
     return true;
   }
@@ -443,7 +451,7 @@ public:
     if (!alive(h)) return false;
     const u32 d = slotDense_[h.index];
     if (flags_[d] == flags) return false;
-    flags_[d] = flags; markDirty(d, kDirtyFull);
+    changeFlags(d, flags); markDirty(d, kDirtyFull);
     return true;
   }
   // Troca malha e/ou material (muda de grupo).
@@ -455,7 +463,9 @@ public:
     if (--groups_[oldG].count == 0u) deactivateGroup(oldG);
     groups_[oldG].singleDense = kEmNone;
     --meshes_[mesh_[d]].refs;
+    noteShadow(d);
     mesh_[d] = mesh; mat_[d] = material;
+    noteShadow(d);
     const EmGroupId g = groupFor(mesh, material);
     group_[d] = g;
     if (++groups_[g].count == 1u) { groups_[g].singleDense = d; activateGroup(g); }
@@ -503,6 +513,8 @@ public:
   // Esfera no mundo, CALCULADA SOB DEMANDA (a mesma conta do culling da GPU, que a recalcula da matriz a cada quadro: nao ha coluna
   // guardada, assim mover um objeto nao paga a conta na CPU). Util para testes e consultas na CPU.
   SphereBounds sphereAt(u32 dense) const { const Mat4 w = toMat4(world_[dense]); return transformSphere(w.m, meshes_[mesh_[dense]].bounds); }
+  // Diario de quem faz sombra: o GpuRenderer pergunta por volume e fecha o quadro com endFrame().
+  ShadowChanges& shadowChanges() { return shadowChanges_; }
   bool singleGroupSphere(u32 g, SphereBounds& out) const {
     if (g >= groups_.size()) return false;
     const EmGroup& gr = groups_[g];
@@ -607,6 +619,19 @@ public:
   EmStats& statsMutable() { return stats_; }
 
 private:
+  // Anota onde o proxy faz sombra agora. Chamado antes e depois de cada mudanca: a sombra antiga tambem tem de sair do mapa.
+  void noteShadow(u32 d) {
+    constexpr u32 kCasts = kProxyVisible | kProxyCastShadow;
+    if ((flags_[d] & kCasts) == kCasts && !shadowChanges_.full()) shadowChanges_.record(sphereAt(d));
+  }
+  void changeFlags(u32 d, u32 flags) {
+    if (flags_[d] == flags) return;
+    noteShadow(d);
+    flags_[d] = flags;
+    noteShadow(d);
+  }
+  ShadowChanges shadowChanges_;
+
   // Crescimento geometrico (1.5x): reserve(size() + 1) no MSVC evita crescimento exponencial e causa O(N^2).
   template <class V>
   static void ensureCap(V& v, size_t need) {

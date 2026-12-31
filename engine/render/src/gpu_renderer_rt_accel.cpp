@@ -344,7 +344,7 @@ void GpuRenderer::buildEmSunAccel(u64 uid, u64 cSer, u64 lSer, bool needNonCaste
     const u32 nEm = em_->size();
     for (u32 p = 0; p < nEm; ++p) {
       const u32 fl = em_->flagsAt(p);
-      if ((fl & render::kProxyVisible) == 0u) continue;
+      if ((fl & (render::kProxyVisible | render::kProxyNoRayTracing)) != render::kProxyVisible) continue;
       if (!needNonCasters && (fl & render::kProxyCastShadow) == 0u) continue;
       const u32 lid = (fl >> 8u) & 63u;
       if ((rtLayerMask_ & (1ull << lid)) == 0ull) continue;

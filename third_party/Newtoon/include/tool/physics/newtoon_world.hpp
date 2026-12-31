@@ -501,6 +501,7 @@ class PhysicsWorld {
   void IntegratePositions(const StepIO& io);
   void ApplyCcd(const StepIO& io);
   bool BroadPhase(const StepIO& io);
+  static bool IdleAnimatedPair(const StepIO& io, Entity a, Entity b) noexcept;
   void QueryBroadChunk(const StepIO& io, size_t c, BroadShared& shared);
   void CompactBroadPairs(size_t numChunks);
   void SleepBodiesAlone(const StepIO& io);

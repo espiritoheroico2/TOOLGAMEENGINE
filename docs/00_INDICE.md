@@ -1,6 +1,6 @@
 # Índice da documentação
 
-Atualizado em 2026-12-30. O que já foi feito está no [`CHANGELOG`](referencia/CHANGELOG.md), no [`BOOK.md`](../BOOK.md) e no [`Engine_Book.docx`](livro/Engine_Book.docx). Processos e planos concluídos ficam em [`finalizados/`](finalizados/README.md), com os pareceres do Flow e do Painter em subpastas. O que não tem mais uso fica fora do projeto, em `C:\Notused\`.
+Atualizado em 2026-12-31. Os processos vão até o 123 e os pareceres do Flow até o 044. O que já foi feito está no [`CHANGELOG`](referencia/CHANGELOG.md), no [`BOOK.md`](../BOOK.md) e no [`Engine_Book.docx`](livro/Engine_Book.docx). Processos e planos concluídos ficam em [`finalizados/`](finalizados/README.md), com os pareceres do Flow e do Painter em subpastas. O que não tem mais uso fica fora do projeto, em `C:\Notused\`.
 
 ## Regras
 
@@ -42,6 +42,9 @@ Atualizado em 2026-12-30. O que já foi feito está no [`CHANGELOG`](referencia/
 | [`planos/28_PLANO_PILARES_LEI4_FECHAMENTO.md`](planos/28_PLANO_PILARES_LEI4_FECHAMENTO.md) | Os seis pontos que sustentam a engine |
 | [`planos/30_PLANO_EXPORTACAO_ANDROID.md`](planos/30_PLANO_EXPORTACAO_ANDROID.md) | Exportação para Android; pausado |
 | [`processos/104_FECHAMENTO_DOS_BUGS_ABERTOS.md`](processos/104_FECHAMENTO_DOS_BUGS_ABERTOS.md) | Fila de correções e de recursos a finalizar |
+| [`processos/106_PAINTER_MESH_EDITOR_SELECAO_E_VISIBILIDADE.md`](processos/106_PAINTER_MESH_EDITOR_SELECAO_E_VISIBILIDADE.md) a [`112_SINTAXE_FACIL_E_TROCA_DE_CENAS.md`](processos/112_SINTAXE_FACIL_E_TROCA_DE_CENAS.md) | Processos abertos: seleção do Mesh Editor, cabeçalho e seleção múltipla do Painter, dívida com as leis, próxima leva e troca de cenas |
+| [`processos/113_SINTAXE_INTUITIVA.md`](processos/113_SINTAXE_INTUITIVA.md) a [`123_QUADRO_HDR_PARTICULAS_E_SOMBRA_POR_VOLUME.md`](processos/123_QUADRO_HDR_PARTICULAS_E_SOMBRA_POR_VOLUME.md) | Processos 113 a 123: sintaxe intuitiva, transform de filhos e mesh join, componente Projectile, IA, limites de recursos, áreas da sintaxe, FPS como referência, auditorias externas, recursos da Light Prism, sombras e quadro HDR |
+| [`arch/020_SINTAXE_INTUITIVA_ARQUITETURA.md`](arch/020_SINTAXE_INTUITIVA_ARQUITETURA.md) a [`arch/024_PARTICULAS_VOLUMETRICAS_E_NUVENS.md`](arch/024_PARTICULAS_VOLUMETRICAS_E_NUVENS.md) | Arquitetura do Architech: sintaxe intuitiva, IA, limites de recursos, quadro de render graph e partículas volumétricas com nuvens |
 
 ## Revisores
 

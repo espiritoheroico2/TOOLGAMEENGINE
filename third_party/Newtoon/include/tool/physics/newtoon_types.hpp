@@ -215,6 +215,9 @@ struct Rigidbody {
   bool isSleeping = false;
   bool grounded = false;
   uint8_t lockedAxes = 0;   // kLock*: eixos do mundo em que o corpo nao anda ou nao gira
+  // Cinematico que e parte de um personagem animado (0 = nao e). Ele nao gera par com o que e parado nem com outra
+  // parte do mesmo grupo: nenhum dos dois se move com o contato. Raio, trigger e corpo dinamico continuam a acertar.
+  uint32_t animatedGroup = 0;
 
   // Eixo 0 = X, 1 = Y, 2 = Z. `freezeRotation` vale pelos tres de rotacao.
   bool RotationLocked(int axis) const noexcept { return freezeRotation || (lockedAxes & (kLockRotationX << axis)) != 0; }

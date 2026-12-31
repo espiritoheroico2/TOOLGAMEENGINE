@@ -328,6 +328,15 @@ void TestUniqueEntityName() {
     w.add<editor::Name>(b, editor::Name{"Cube(1)"});
     CHECK(editor::uniqueEntityName(w, "Cube") == "Cube(2)");
     CHECK(editor::uniqueEntityName(w, "Cube(1)") == "Cube(2)");
+    // Em lote: a cena e lida uma vez, e cada nome entregue ja conta para o proximo.
+    editor::NameIndex names(w);
+    CHECK(names.take("Cube") == "Cube(2)");
+    CHECK(names.take("Cube(1)") == "Cube(3)");
+    CHECK(names.take("Luz") == "Luz");
+    CHECK(names.take("Luz") == "Luz(1)");
+    const std::string longo(sizeof(editor::Name::text) + 10, 'x');
+    CHECK(names.take(longo).size() == sizeof(editor::Name::text) - 1);
+    CHECK(names.take(longo).ends_with("(1)"));
 }
 
 int main() {

@@ -5,7 +5,9 @@
 #include "inspector_panel.hpp"
 #include "selftest_context.hpp"
 #include "selftest_physics_bodies.hpp"
+#include "selftest_projectile.hpp"
 #include "selftest_physics_ragdoll.hpp"
+#include "selftest_detail.hpp"
 #include "selftest_physics_scene.hpp"
 #include "selftest_physics_vehicle.hpp"
 #include "selftest_vehicle_tuning.hpp"
@@ -102,8 +104,8 @@ inline void selfTestPhysicsLinks(SelfTestContext& t) {
   for (const Part part : {Part{checkJointsInPlay}, Part{checkVehicleInPlay}, Part{checkVehiclePresetsInPlay}, Part{checkBoatInPlay}, Part{checkMotorcycleInPlay},
                           Part{checkAirplaneInPlay}, Part{checkHelicopterInPlay}, Part{checkVehicleControllerInPlay}, Part{checkVehicleAdvancedInPlay}, Part{checkVehicleTuningFiles},
                           Part{checkVehicleCenterOfMassInPlay}, Part{checkVehicleJointInPlay}, Part{checkRagdollFalls}, Part{checkRagdollAnimated},
-                          Part{checkRagdollAnimator}, Part{checkRagdollHit}, Part{checkRagdollMover}, Part{checkRagdollPivots}, Part{checkRagdollDetail}, Part{checkPhysicsLinkFiles},
-                          Part{checkBodyActivation}, Part{checkBodyCopies}, Part{checkBodySizeAndVoxels}, Part{checkPlayAnimAndVars}, Part{checkMultiCameraPlay}, Part{checkAnimAndRigEnabledInPlay}}) {
+                          Part{checkRagdollAnimator}, Part{checkRagdollHit}, Part{checkRagdollPair}, Part{checkActiveTree}, Part{checkRagdollMover}, Part{checkRagdollPivots}, Part{checkRagdollDetail}, Part{checkDetailLevel}, Part{checkGameSwitches}, Part{checkPhysicsLinkFiles},
+                          Part{checkBodyActivation}, Part{checkBodyCopies}, Part{checkBodySizeAndVoxels}, Part{checkPlayAnimAndVars}, Part{checkMultiCameraPlay}, Part{checkAnimAndRigEnabledInPlay}, Part{checkProjectileHits}, Part{checkProjectileLaunch}, Part{checkProjectileFile}}) {
     fresh();
     part(PhysicsLinkScene{ed}, t.check);
   }

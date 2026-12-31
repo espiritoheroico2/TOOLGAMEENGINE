@@ -122,8 +122,9 @@ if(TOOL_WITH_DILIGENT)
   #   opengl:  Flush() solta o pipeline junto com os recursos (sem isso o primeiro pipeline do quadro seguinte ficava sem recursos).
   #   vulkan:  perda de dispositivo informada (GetDeviceStatus), barreira da imagem da janela e RobustBufferAccess. A RHI usa essa
   #            API: sem o patch ela nem compila.
+  #   tlas:    atualizar a cena de ray tracing usa a posicao da instancia, sem calcular o hash de cada nome duas vezes por quadro.
   find_package(Git REQUIRED)
-  foreach(tool_patch_name present opengl vulkan)
+  foreach(tool_patch_name present opengl vulkan tlas)
     set(tool_patch "${CMAKE_SOURCE_DIR}/cmake/patches/diligentcore-v2.5.6-${tool_patch_name}.patch")
     execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${tool_patch}"
       WORKING_DIRECTORY "${diligentcore_SOURCE_DIR}" RESULT_VARIABLE tool_patch_result OUTPUT_QUIET ERROR_QUIET)   # 0 = ja aplicado

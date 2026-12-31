@@ -101,7 +101,7 @@ static void bindGameReads(Editor& ed) {
     std::string ref;
     if (id == tool::kInvalidIndex) return ref;
     w.eachEntity([&](tool::Entity e) {
-      if (ref.empty() && !w.isDormant(e) && w.tagMask(e).test(id) && index-- == 0) ref = scriptRefOf(e.index, e.generation);
+      if (ref.empty() && w.tagMask(e).test(id) && !w.isDormant(e) && index-- == 0) ref = scriptRefOf(e.index, e.generation);
     });
     return ref;
   };
@@ -303,7 +303,7 @@ void Editor::scriptCall(ScriptHost::Inst& in, int what, float dt, const std::str
 }
 
 void Editor::tickScripts(float dt) {
-  if (!scriptHost.isOpen()) return;
+  if (!scriptHost.isOpen() || !play.test.on.scripts) return;
   auto& w = scene.world();
   scriptHost.setTime(playSec);   // tempo de jogo: zera a cada Play
   fillScriptInput();
@@ -315,20 +315,25 @@ void Editor::tickScripts(float dt) {
     scriptDelayed.erase(scriptDelayed.begin() + static_cast<std::ptrdiff_t>(i));
     if (w.alive(t)) destroy(t);
   }
-  for (auto& up : scriptHost.instances()) scriptCall(*up, 2, dt, std::string());
+  for (auto& up : scriptHost.instances()) {
+    tool::Entity e; e.index = up->entity; e.generation = up->gen;
+    float step = dt;
+    if (play.detail.scriptTurn(e, step)) scriptCall(*up, 2, step, std::string());
+  }
   applyScriptCmds();
   scriptHost.found.clear();   // o guardado vale so ate aplicar os comandos deste quadro
 }
 
-tool::Entity Editor::spawnCopy(const std::string& name, const std::string& newName, const float* pos) {
+tool::Entity Editor::spawnCopy(const std::string& name, const std::string& newName, const float* pos, tool::Entity shooter) {
   auto& w = scene.world();
   const tool::Entity t = findByName(name);
   if (!w.alive(t)) return tool::Entity{};
+  if (playing && w.has<tool::scene::ProjectileComp>(t)) { fireProjectile(*this, t, shooter, pos); return tool::Entity{}; }
   // "name" pode ser a referencia do proprio objeto: o Narrative recebe o nome do modelo.
   const Name* tn = std::as_const(w).get<Name>(t);
   const std::string templateName = tn ? std::string(tn->text) : name;
   const tool::Entity c = duplicate(t, true);   // a copia usa o mesmo arquivo de script e roda em contexto proprio
-  if (w.has<Inactive>(c)) w.remove<Inactive>(c);   // o molde pode ficar desativado, escondido na cena
+  setHiddenTree(c, false);   // o molde pode ficar desativado, escondido na cena
   if (!newName.empty()) if (Name* nm = w.get<Name>(c)) ser::copyStr(nm->text, sizeof nm->text, newName);
   if (const Name* nm = std::as_const(w).get<Name>(c)) scriptHost.found[nm->text] = {c.index, c.generation};   // comandos seguintes: a copia, nao um xara antigo
   if (pos) if (Transform* tr = w.get<Transform>(c)) std::memcpy(tr->pos, pos, sizeof tr->pos);
@@ -484,7 +489,7 @@ void applySingleScriptCmd(Editor& ed, const ScriptHost::Cmd& c) {
   switch (c.kind) {
     case K::Send: ed.sendEvent(c.a, c.b); break;
     case K::SetActive: ed.setActiveByName(c.a, c.flag); break;
-    case K::Instantiate: ed.spawnCopy(c.a, c.b, c.flag ? c.v : nullptr); break;
+    case K::Instantiate: ed.spawnCopy(c.a, c.b, c.flag ? c.v : nullptr, {c.by, c.byGen}); break;
     case K::Destroy:
       if (const tool::Entity t = ed.findByName(c.a); w.alive(t)) {
         if (c.delay > 0.f) ed.scriptDelayed.push_back({t, c.delay});   // o objeto, nao o nome: outro igual pode nascer na espera

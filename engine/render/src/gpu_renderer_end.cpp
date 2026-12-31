@@ -117,43 +117,19 @@ void GpuRenderer::updateEmAndRtPlan(EndFrameCtx& ctx) {
 }
 
 bool GpuRenderer::buildShadowQueuesForEnd(EndFrameCtx& ctx) {
+  ctx.emShadows = emFrame_ && emShadowReady_;
+  ctx.shadowCulling = shadowCullingKey(ctx);
   shadowCasterBounds_.resize(shadowCasters_.size());
-  if (!shadowCasters_.empty() && ((shadowOn_ && !shadowSkip_) || pointOn_)) {
+  if (!shadowCasters_.empty() && ((shadowOn_ && (!shadowSkip_ || csmCheckDraws_)) || pointOn_)) {
     tool::parallelFor(shadowCasters_.size(), 512, [&](size_t b, size_t e) {
       for (size_t i = b; i < e; ++i)
         shadowCasterBounds_[i] = render::transformSphere(shadowCasters_[i]->world.m, shadowCasters_[i]->mesh->bounds);
     });
   }
-  ctx.emShadows = emFrame_ && emShadowReady_;
-  for (u32 k = 0; k < shadowCount_ && shadowOn_ && !shadowSkip_; ++k) {
-    if (!cascadeRender_[k]) continue;
-    ctx.csmFrustums[k] = render::frustumFromViewProj(cascadeVp_[k].m, dev_->backend() != rhi::Backend::GLES);
-    buildShadowQueue(csmQueues_[k], ctx.csmFrustums[k], true, shadowCasters_, true, cascadeTexel_[k]);
-  }
-  for (u32 i = 0; i < pointCount_ && pointOn_; ++i) {
-    for (u32 f = 0; f < pointFaces_[i]; ++f) {
-      ctx.pointFrustums[i][f] = render::frustumFromViewProj(pointVp_[i][f].m, dev_->backend() != rhi::Backend::GLES);
-      ShadowQueue& queue = pointQueues_[i * kMaxPointShadowFaces + f];
-      buildShadowQueue(queue, ctx.pointFrustums[i][f], false, shadowCasters_, false);
-      PointFaceSignature sig = pointShadowFaceSignature(pointLights_[i], f, queue);
-      if (ctx.emShadows) {
-        sig.casters = (sig.casters ^ scene_.contentSerial()) * 1099511628211ull;
-        sig.casters = (sig.casters ^ scene_.layoutSerial()) * 1099511628211ull;
-      }
-      ctx.pointFaceSignatures[i][f] = sig;
-      PointFaceCache& cache = pointFaceCache_[i][f];
-      ctx.pointFaceDirty[i][f] = !cache.valid || !(cache.signature == sig);
-      if (ctx.pointFaceDirty[i][f]) {
-        if (!cache.valid) {
-          if (cache.targetResetPending) { ++stats_.shadowCache.pointFacesTargetReset; cache.targetResetPending = false; }
-          else if (!cache.renderFailed) ++stats_.shadowCache.pointFacesFirstUse;
-        } else if (cache.signature.light != sig.light) ++stats_.shadowCache.pointFacesLightChanged;
-        else ++stats_.shadowCache.pointFacesCastersChanged;
-        cache.valid = false;
-        appendShadowInstances(queue);
-      } else ++stats_.shadowCache.pointFacesReused;
-    }
-  }
+  buildCascadeQueues(ctx);
+  for (u32 i = 0; i < pointCount_ && pointOn_; ++i)
+    for (u32 f = 0; f < pointFaces_[i]; ++f) buildPointFaceQueue(ctx, i, f);
+  if (em_) em_->shadowChanges().endFrame();
   if (!shadowInstances_.empty() && ensureBuffer(shadowInstBuf_, shadowInstCap_, shadowInstances_.size(), sizeof(ShadowInstanceGPU)))
     dev_->updateBuffer(shadowInstBuf_, shadowInstances_.data(), shadowInstances_.size() * sizeof(ShadowInstanceGPU));
   const size_t maxInstNeeded = std::max({

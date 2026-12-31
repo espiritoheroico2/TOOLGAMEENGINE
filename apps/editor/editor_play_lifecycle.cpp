@@ -172,7 +172,8 @@ bool Editor::assignSpriteImage(const std::string& rel) {
 
 void Editor::tickPlay(double dt) {
   if (paused) { if (!stepOnce) return; stepOnce = false; dt = 1.0 / 60.0; }
-  playSec += dt; readPlayInput();   // antes dos scripts: eles e os Tools veem o mesmo quadro
+  playSec += dt; stepGameSwitches(*this); readPlayInput();   // antes dos scripts: eles e os Tools veem o mesmo quadro
+  stepDetail(*this);
   { ZoneTimer aiTimer(prof, Zone::AiTick); wbAi.step(scene.world(), dt); }   // IA dos agentes: so aqui (Play e fora de pausa); Step = dt 1/60 = 1 tick
   float hoursPerSec = 0.f;
   scene.world().eachRead<GlobalLight>([&](tool::Entity, const GlobalLight& g) { if (hoursPerSec == 0.f && g.dynamic && g.secondsPerHour > 0.f) hoursPerSec = 1.f / g.secondsPerHour; });

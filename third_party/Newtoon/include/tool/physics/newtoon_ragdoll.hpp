@@ -114,8 +114,10 @@ class RagdollController {
   std::vector<RagdollPart> parts;
   RagdollWake wake;
 
-  // Procura nos eventos do ultimo Simulate a pancada mais forte acima do minimo.
-  bool Struck(const EventRingBuffer& events, const std::vector<Rigidbody>& bodies, RagdollStrike& out) const {
+  // Procura nos eventos do ultimo Simulate a pancada mais forte acima do minimo. `events`: a fila do mundo ou, com muitos
+  // bonecos, so os eventos deste (quem chama separa uma vez; a fila inteira para cada boneco cresce com o quadrado).
+  template <class Events>
+  bool Struck(const Events& events, const std::vector<Rigidbody>& bodies, RagdollStrike& out) const {
     if (active_ || !wake.onHit) return false;
     float best = -1.f;
     for (const CollisionEvent& ev : events) {

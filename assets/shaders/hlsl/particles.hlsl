@@ -13,7 +13,7 @@
 //   [30:18] kind/flags (13 bits):
 //           billboard -> bit0=blackbody, [4:1]=noiseErosion(4b), [8:5]=litStrength(4b), bit9=isLiquid, [12:10]=mat
 //           residuo   -> [2:0]=ResidueKind(0..4), [6:3]=roughness(4b)
-//   [31]    livre
+//   [31]    no de rastro em fita: size = largura, rot = distancia ao longo da fita, temp = 1 se liga ao quad seguinte
 //
 // Codificacao de normal para residuos (shaderMode == 3):
 //   QuadInstance::temp carrega 28 bits octaedricos (14+14) com prefixo 0x40000000 (float finito garantido, sem NaN/Inf).
@@ -63,8 +63,47 @@ float3 DecodeOctaNormal(float packedFloat) {
   return normalize(n);
 }
 
+float3 UnitOrZero(float3 v) { return v / max(length(v), 1e-6); }
+
+// Trecho da fita entre o no `idx` e o seguinte. A lateral de cada no usa os dois trechos que o tocam, para nao abrir fresta.
+VSOut RibbonVertex(uint idx, float2 corner) {
+  bool linked = Quads[idx].temp > 0.5;
+  uint idB = linked ? idx + 1u : idx;
+  bool atEnd = corner.x > 0.0;
+  QuadInstance q = Quads[atEnd ? idB : idx];
+  float3 along = UnitOrZero(Quads[idB].center - Quads[idx].center);
+  if (atEnd) {
+    if (linked && Quads[idB].temp > 0.5) along += UnitOrZero(Quads[idB + 1u].center - q.center);
+  } else if (idx > 0u) {
+    QuadInstance before = Quads[idx - 1u];
+    if ((before.material >> 31) != 0u && before.temp > 0.5) along += UnitOrZero(q.center - before.center);
+  }
+  float3 toCam = (flags.y == 0u) ? camPos - q.center : float3(0.0, 0.0, 1.0);
+  float3 side = cross(along, toCam);
+  float sideLen = length(side);
+  side = sideLen > 1e-6 ? side / sideLen : view[0].xyz;
+  // Mais fina que um pixel: mantem a largura minima e baixa o alfa, senao a fita pisca ao longe.
+  float minWidth = (flags.y == 0u) ? length(toCam) * 0.0015 : 0.0;
+  float width = max(q.size, max(minWidth, 1e-5));
+  float3 wp = q.center + side * (corner.y * width * 0.5);
+
+  VSOut o;
+  o.clip = mul(viewProj, float4(wp, 1.0));
+  o.uv = float2(0.0, corner.y);
+  o.col = float4((q.color & 255u), (q.color >> 8) & 255u, (q.color >> 16) & 255u, (q.color >> 24) & 255u) / 255.0;
+  o.col.a *= saturate(q.size / width);
+  o.depth = -mul(view, float4(q.center, 1.0)).z;
+  o.mat = q.material;
+  o.temp = 0.0;
+  o.worldPos = wp;
+  o.worldNormal = UnitOrZero(toCam);
+  o.rotUv = float2(q.rot, corner.y);
+  return o;
+}
+
 VSOut VSMain(VSIn i) {
   QuadInstance q = Quads[flags.x + i.iid];
+  if ((q.material >> 31) != 0u) return RibbonVertex(flags.x + i.iid, i.corner.xy);
   uint mode = q.material & 3u;
   float3 R = float3(1.0, 0.0, 0.0);
   float3 U = float3(0.0, 1.0, 0.0);
@@ -176,6 +215,19 @@ float3 Blackbody(float t) {
   return lerp(r3, r4, (k - 0.66) / 0.34);
 }
 
+// Fita: macia nas bordas e rasgada por um ruido preso ao caminho (rotUv.x = distancia na fita).
+void EvalRibbon(VSOut i, float2 seedOff, float noiseErosion, float litStrength, out float3 outCol, out float outAlpha) {
+  float edge = 1.0 - i.uv.y * i.uv.y;
+  float n = Fbm2(float2(i.rotUv.x * 9.0, i.uv.y * 0.8) + seedOff);
+  float body = saturate(edge * edge - noiseErosion * (1.0 - n) * 0.9) / max(0.25, 1.0 - noiseErosion * 0.45);
+  float3 sunDir, sunCol, ambCol;
+  float sunInt;
+  GetLighting(sunDir, sunInt, sunCol, ambCol);
+  outCol = SrgbToLinear(i.col.rgb);
+  outCol = lerp(outCol, outCol * (sunCol * sunInt * 0.5 + ambCol), saturate(litStrength));
+  outAlpha = saturate(body) * i.col.a * SoftFade(i.clip, i.depth);
+}
+
 void EvalBillboard(VSOut i, out float3 outCol, out float outAlpha) {
   uint mode = i.mat & 3u;
   uint seed8 = (i.mat >> 2) & 255u;
@@ -187,6 +239,12 @@ void EvalBillboard(VSOut i, out float3 outCol, out float outAlpha) {
 
   float2 seedOff = float2(float(seed8 & 15u) * 7.31, float((seed8 >> 4) & 15u) * 11.17);
   float3 baseLin = SrgbToLinear(i.col.rgb);
+  outCol = baseLin;
+  outAlpha = 0.0;
+  if ((i.mat >> 31) != 0u) {
+    EvalRibbon(i, seedOff, noiseErosion, litStrength, outCol, outAlpha);
+    return;
+  }
   float r2 = dot(i.uv, i.uv);
 
   if (mode == 1u) {

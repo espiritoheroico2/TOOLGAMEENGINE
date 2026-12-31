@@ -44,6 +44,8 @@ constexpr Group kGroups[] = {
     {"vehicleControllerAdvanced", "VehicleControllerAdvanced", copyComp<VehicleControllerAdvancedComp>},
     {"wheel", "Wheel", copyComp<WheelComp>},
     {"ragdoll", "Ragdoll", copyComp<RagdollComp>},
+    {"projectile", "Projectile", copyComp<tool::scene::ProjectileComp>},
+    {"detailLevel", "DetailLevel", copyComp<tool::scene::DetailLevelComp>},
     {"audio", "Audio", copyComp<AudioSource>},
     {"particlesFx", "Particles", copyComp<ParticleFxComp>},
     {"canvas", "Canvas", copyComp<CanvasComp>},

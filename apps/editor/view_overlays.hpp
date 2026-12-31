@@ -434,7 +434,7 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
 // camera (ancora e tamanho do layout, com cache); os elementos sao fracoes do canvas.
 inline void buildUi(Editor& ed, tool::Entity camEnt, sui::Box area, bool interactive, int hoverIdx, std::span<const int> pressed, gp::Cell& cell) {
   tool::World& w = ed.scene.world();
-  const auto* cn = w.get<Name>(camEnt);
+  const auto* cn = std::as_const(w).get<Name>(camEnt);
   w.each<CanvasComp>([&](tool::Entity ce, CanvasComp& cv) {
     if (!cv.visible || w.has<Inactive>(ce)) return;   // olho da hierarquia desligado: o canvas some do jogo
     if (cv.camera[0]) {

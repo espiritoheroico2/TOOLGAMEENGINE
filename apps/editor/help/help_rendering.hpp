@@ -17,7 +17,13 @@ Settings > Shadows controls the sun shadows, how many point or spot lights cast 
 # Advanced: global illumination and volumetric light
 Settings > Advanced Light > "Global illumination without ray tracing" makes light bounce between surfaces, using a grid of probes (points that measure light) around the camera. It needs Direct3D 12 or Vulkan. "Minimum ambient light" keeps closed rooms from going black (0 = physical). With it on, ray-traced illumination is not added. Volumetric light (visible beams) is in the same section, with "Dust speed" (0 freezes the dust).
 # Advanced: ray tracing and post-processing
-Settings > Raytracing has ray-traced shadows, ambient occlusion and reflections. It needs a graphics card that supports it. Settings > Post Processing adjusts tone mapping, bloom (glow), fog, contrast, saturation and other image effects. A camera can have its own values.)H",
+Settings > Raytracing has ray-traced shadows, ambient occlusion and reflections. It needs a graphics card that supports it. Settings > Post Processing adjusts tone mapping, bloom (glow), fog, contrast, saturation and other image effects. A camera can have its own values.
+# Advanced: color grading
+Turn on "Enable post-processing" and use, from top to bottom:
+1. Temperature: left is colder (blue), right is warmer (orange). Green / magenta fixes a color cast.
+2. Shadows, Midtones and Highlights change the dark, middle and bright areas, one slider per color. For a night scene, raise Shadows B a little.
+3. Black and white, color filter, chromatic aberration and film grain finish the look.
+Everything at its default value costs nothing and leaves the image as it was. In Inspector > Camera, "Add to the scene's global effect" sums the camera's values with the scene's.)H",
 R"H(# O básico
 Sem luz não se vê nada. O sistema de iluminação da engine se chama Light Prism.
 1. Uma cena nova já tem uma Luz Global: o sol. Gire-a e as sombras mudam de direção.
@@ -28,7 +34,13 @@ Configurações > Sombras controla as sombras do sol, quantas luzes pontuais ou 
 # Avançado: iluminação global e luz volumétrica
 Configurações > Advanced Light > "Iluminação global sem ray tracing" faz a luz rebater entre superfícies, com uma grade de sondas (pontos que medem a luz) em volta da câmera. Precisa de Direct3D 12 ou Vulkan. "Luz ambiente mínima" evita que salas fechadas fiquem pretas (0 = físico). Com ela ligada, a iluminação por ray tracing não é somada. A luz volumétrica (feixes visíveis) fica na mesma seção, com "Velocidade da poeira" (0 congela a poeira).
 # Avançado: ray tracing e pós-processamento
-Configurações > Raytracing tem sombras, oclusão ambiente e reflexos por ray tracing. Precisa de uma placa de vídeo com suporte. Configurações > Post Processing ajusta tone mapping, bloom (brilho), neblina, contraste, saturação e outros efeitos de imagem. Uma câmera pode ter valores próprios.)H",
+Configurações > Raytracing tem sombras, oclusão ambiente e reflexos por ray tracing. Precisa de uma placa de vídeo com suporte. Configurações > Post Processing ajusta tone mapping, bloom (brilho), neblina, contraste, saturação e outros efeitos de imagem. Uma câmera pode ter valores próprios.
+# Avançado: correção de cor
+Ligue "Ativar pós-processamento" e use, de cima para baixo:
+1. Temperatura: à esquerda fica fria (azul), à direita fica quente (laranja). Verde / magenta corrige uma cor que sobra na imagem.
+2. Sombras, Meios-tons e Luzes mudam as áreas escuras, médias e claras, com um controle por cor. Para uma cena noturna, suba um pouco Sombras B.
+3. Preto e branco, filtro de cor, aberração cromática e granulado de filme dão o acabamento.
+Com tudo no valor padrão, não custa nada e a imagem fica como estava. Em Inspector > Câmera, o modo de somar junta os valores da câmera com os da cena.)H",
 "Iluminacion, sombras y posprocesado",
 R"H(# Lo básico
 Sin luz no se ve nada. El sistema de iluminación de la engine se llama Light Prism.
@@ -40,7 +52,12 @@ Settings > Shadows controla las sombras del sol, cuántas luces Point o Spot pro
 # Avanzado: iluminación global y luz volumétrica
 Settings > Advanced Light > "Global illumination without ray tracing" hace que la luz rebote entre superficies, con una cuadrícula de sondas alrededor de la cámara. Necesita Direct3D 12 o Vulkan. "Minimum ambient light" evita que las salas cerradas queden negras (0 = físico). Con ella activa, no se suma la iluminación por ray tracing. La luz volumétrica está en la misma sección, con "Dust speed" (0 congela el polvo).
 # Avanzado: ray tracing y posprocesado
-Settings > Raytracing tiene sombras, oclusión ambiental y reflejos por ray tracing. Necesita una tarjeta gráfica compatible. Settings > Post Processing ajusta tone mapping, bloom, niebla, contraste, saturación y otros efectos. Una cámara puede tener sus propios valores.)H"},
+Settings > Raytracing tiene sombras, oclusión ambiental y reflejos por ray tracing. Necesita una tarjeta gráfica compatible. Settings > Post Processing ajusta tone mapping, bloom, niebla, contraste, saturación y otros efectos. Una cámara puede tener sus propios valores.
+# Avanzado: corrección de color
+Activa el posprocesado y usa, de arriba abajo:
+1. Temperatura: a la izquierda es fría (azul), a la derecha es cálida (naranja). Verde / magenta corrige un tono dominante.
+2. Sombras, Medios tonos y Luces cambian las zonas oscuras, medias y claras, con un control por color. 3. Blanco y negro, filtro de color, aberración cromática y grano de película dan el acabado.
+Con todo en su valor predeterminado no cuesta nada y la imagen queda igual.)H"},
 
   {"materials", "Rendering", "Materials and shaders", "Materiais e shaders",
 R"H(# The basics

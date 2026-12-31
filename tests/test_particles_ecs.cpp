@@ -11,6 +11,7 @@
 #include "test.hpp"
 #include "tool/particles_ecs/material.hpp"
 #include "tool/particles_ecs/mesh.hpp"
+#include "tool/particles_ecs/mesh_pose.hpp"
 #include "tool/core/log.hpp"
 #include "tool/core/parallel.hpp"
 #include "tool/particles_ecs/fields.hpp"
@@ -601,4 +602,36 @@ TEST(particles_ecs_json_clamps_and_nonfinite_color) {
   matJ.set("color", col);
   const Material m = json_io::materialFromJson(matJ);
   CHECK(m.color[0] == 0.5f && std::isfinite(m.color[1]) && std::isfinite(m.color[2]) && m.color[3] == 1.0f);
+}
+
+// Corpo em malha: eixos ortogonais, com o tamanho certo, e -Z na velocidade (inclusive quase na vertical).
+TEST(particle_mesh_axes_follow_the_velocity) {
+  using namespace tool::particles_ecs;
+  const float size[3] = {2.f, 2.f, 2.f}, stretch[3] = {0.f, 1.f, 0.f}, vx[3] = {3.f, 0.f, 0.f}, vy[3] = {0.f, -5.f, 0.f}, vz[3] = {0.f, 0.f, 0.f};
+  DrawBatch b; b.count = 3; b.size = size; b.stretch = stretch; b.vx = vx; b.vy = vy; b.vz = vz;
+  const auto len = [](const float (&a)[3]) { return std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); };
+  const auto dot = [](const float (&a)[3], const float (&c)[3]) { return a[0] * c[0] + a[1] * c[1] + a[2] * c[2]; };
+  const MeshAxes side = meshAxes(b, 0, {MeshTurn::Velocity, 0.f});
+  CHECK(std::fabs(side.z[0] + 2.f) < 1e-4f && std::fabs(side.y[1] - 2.f) < 1e-4f);
+  const MeshAxes down = meshAxes(b, 1, {MeshTurn::Velocity, 0.f});
+  CHECK(std::fabs(down.z[1] - 3.f) < 1e-4f);   // o rastro alonga na direcao do movimento
+  CHECK(std::fabs(len(down.x) - 2.f) < 1e-4f && std::fabs(len(down.y) - 2.f) < 1e-4f);
+  for (const MeshAxes& a : {side, down}) CHECK(std::fabs(dot(a.x, a.y)) + std::fabs(dot(a.y, a.z)) + std::fabs(dot(a.x, a.z)) < 1e-4f);
+  const MeshAxes still = meshAxes(b, 2, {MeshTurn::Velocity, 0.f});   // parada: sem rotacao e sem NaN
+  CHECK(still.x[0] == 2.f && still.y[1] == 2.f && still.z[2] == 2.f);
+}
+
+TEST(particle_mesh_tumble_spins_each_one_on_its_own_axis) {
+  using namespace tool::particles_ecs;
+  const float size[2] = {1.f, 1.f}, life[2] = {1.5f, 1.7f};
+  float age[2] = {0.f, 0.f};
+  DrawBatch b; b.count = 2; b.size = size; b.age = age; b.life = life;
+  const MeshPose pose{MeshTurn::Tumble, 3.f};
+  const MeshAxes a0 = meshAxes(b, 0, pose), b0 = meshAxes(b, 1, pose);
+  CHECK(std::fabs(a0.x[0] - b0.x[0]) + std::fabs(a0.x[1] - b0.x[1]) > 1e-3f);
+  age[0] = 0.25f;
+  const MeshAxes a1 = meshAxes(b, 0, pose);
+  CHECK(std::fabs(a0.x[0] - a1.x[0]) + std::fabs(a0.x[1] - a1.x[1]) + std::fabs(a0.y[2] - a1.y[2]) > 1e-3f);
+  CHECK(std::fabs(a1.x[0] * a1.x[0] + a1.x[1] * a1.x[1] + a1.x[2] * a1.x[2] - 1.f) < 1e-4f);
+  CHECK(std::fabs(a1.x[0] * a1.y[0] + a1.x[1] * a1.y[1] + a1.x[2] * a1.y[2]) < 1e-4f);
 }

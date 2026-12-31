@@ -1,5 +1,5 @@
-// EXPERIMENTAL (processo 114, parte A): matriz local guardada para filhos que nao se mexem em relacao ao pai.
-// Desligado por padrao; TOOL_HIER_FAST=1 liga. Dono: Editor. So beginWorldMatFrame escreve, na linha principal.
+// Processo 114, parte A: matriz local guardada para filhos que nao se mexem em relacao ao pai.
+// Ligado por padrao desde o 124 (horda); TOOL_HIER_FAST=0 desliga. O ultimo bit pode variar do caminho antigo. Dono: Editor. So beginWorldMatFrame escreve, na linha principal.
 #pragma once
 
 #include <cstddef>

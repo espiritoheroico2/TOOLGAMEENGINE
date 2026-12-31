@@ -93,6 +93,7 @@ std::vector<Case> cases() {
       one("post_aberracao", [](Case& c) { c.fx = post([](PostFx& f) { f.chromatic = 1.f; f.chromaticOffset = 8.f; }); }),
       one("post_granulado", [](Case& c) { c.fx = post([](PostFx& f) { f.grain = 0.6f; f.grainSize = 2; f.grainSeed = 1234; }); }),
       one("post_filtro", [](Case& c) { c.fx = post([](PostFx& f) { f.filterColor[0] = 0.3f; f.filterColor[1] = 0.8f; f.filterStrength = 0.8f; }); }),
+      one("post_correcao_de_cor", [](Case& c) { c.fx = post([](PostFx& f) { f.grade.temperature = 0.6f; f.grade.lift[2] = 0.1f; f.grade.gamma[1] = 1.4f; }); }),
       one("post_preto_branco", [](Case& c) { c.fx = post([](PostFx& f) { f.bw = 1.f; }); }),
       one("post_mira", [](Case& c) { c.fx = post([](PostFx& f) { f.crossStyle = 4; f.crossSize = 16.f; f.crossColor[2] = 0.f; }); }),
       one("ssao", [](Case& c) { c.ao = Ao::Ssao; }),

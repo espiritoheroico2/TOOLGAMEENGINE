@@ -236,11 +236,12 @@ static bool emCollectCandidates(Editor& ed, const tool::World& cw) {
 
 static std::uint64_t emMrSigOf(const Editor& ed, const tool::World& cw, std::uint32_t i, std::uint32_t gen, const MeshRenderer& mr) {
   const tool::Entity e{i, gen};
+  const std::uint64_t detailSig = ed.play.detail.off(e) * 0xD6E8FEB86659FD93ull;   // ao parar o Play o nivel some e a instancia volta
   const std::uint32_t lid = ed.entityRenderLayer(e);
   const std::uint64_t layerSig =
       (static_cast<std::uint64_t>(lid) | (static_cast<std::uint64_t>(ed.projSettings.renderLayers.reflectionBitsOf(lid)) << 8) |
        (((ed.projSettings.renderLayers.inFrontMask() >> (lid & 63u)) & 1ull) << 16)) * 1099511628211ull;
-  std::uint64_t h = em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ layerSig;
+  std::uint64_t h = em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ layerSig ^ detailSig;
   if (cw.hasByIndex<PlanarMirrorComp>(i)) h ^= 0x517CC1B727220A95ull;
   if (const auto* fx = cw.getByIndex<MeshImportFix>(i)) h ^= em_detail::hashBytes(fx, sizeof(MeshImportFix)) * 0x9E3779B97F4A7C15ull;
   tool::Material::LocalSss ls{};
@@ -461,11 +462,27 @@ static std::uint8_t emResolveRenderableSpec(
           tool::render::isAffineFinite(emW)) ? 1 : 2;
 }
 
+// Nivel de detalhe longe: a instancia sai da sombra e do ray tracing, sem tocar no componente.
+static std::uint32_t emDetailFlags(const Editor& ed, tool::Entity e, tool::Material& mat, std::vector<EmSubPartSpec>& extra) {
+  const std::uint8_t off = ed.play.detail.off(e);
+  if ((off & kDetailNoShadow) != 0) {
+    mat.castShadow = false;
+    for (EmSubPartSpec& p : extra) p.mat.castShadow = false;
+  }
+  return (off & kDetailNoRayTracing) != 0 ? static_cast<std::uint32_t>(tool::render::kProxyNoRayTracing) : 0u;
+}
+
+// Escondido pelo nivel de detalhe: a malha simples do pai esta no lugar desta. Estado proprio, para nao virar "novo".
+static std::uint8_t emDetailState(const Editor& ed, tool::Entity e, std::uint8_t state) {
+  constexpr std::uint8_t kHiddenByDetail = 5;
+  return (state == 1 || state == 2) && (ed.play.detail.off(e) & kDetailNoDraw) != 0 ? kHiddenByDetail : state;
+}
+
 static void emSyncEntityMultiParts(
     Editor& ed,
     tool::render::EntityManager& emr,
     tool::Entity e,
-    std::uint32_t lid,
+    std::uint32_t lid, std::uint32_t detailFlags,
     const tool::Mat4& emW,
     const std::vector<EmSubPartSpec>& extraSpecs)
 {
@@ -484,7 +501,7 @@ static void emSyncEntityMultiParts(
     const tool::render::EmMaterialId ematId = emr.registerMaterial(tool::render::makeMaterialKey(extraSpecs[ei].mat));
     tool::render::ProxyParams eparams = tool::render::makeProxyParams(extraSpecs[ei].mat);
     tool::render::setProxyReflectionBits(eparams, ed.projSettings.renderLayers.reflectionBitsOf(lid));
-    const std::uint32_t eflags = tool::render::kProxyVisible | (extraSpecs[ei].mat.castShadow ? tool::render::kProxyCastShadow : 0u) | (lid << 8);
+    const std::uint32_t eflags = tool::render::kProxyVisible | (extraSpecs[ei].mat.castShadow ? tool::render::kProxyCastShadow : 0u) | detailFlags | (lid << 8);
     if (emr.alive(vec[ei])) {
       emr.setMeshMaterial(vec[ei], extraSpecs[ei].mesh, ematId); emr.setParams(vec[ei], eparams, eflags); emr.setWorld(vec[ei], emW);
     } else {
@@ -531,13 +548,15 @@ static void emApplyWorkEntity(
   tool::render::EmMeshId meshId = tool::render::kEmNone;
   extraSpecs.clear();
   std::uint8_t state = emResolveRenderableSpec(ed, cw, emr, e, mr, emW, oddFlip, mvCount, memo, timers, mat, meshId, extraSpecs);
+  state = emDetailState(ed, e, state);
   en.casts = 0;
   if (state == 1) {
+    const std::uint32_t detailFlags = emDetailFlags(ed, e, mat, extraSpecs);
     const tool::render::EmMaterialId matId = emr.registerMaterial(tool::render::makeMaterialKey(mat));
     const std::uint32_t lid = ed.entityRenderLayer(e) & 63u;
     tool::render::ProxyParams params = tool::render::makeProxyParams(mat);
     tool::render::setProxyReflectionBits(params, ed.projSettings.renderLayers.reflectionBitsOf(lid));
-    const std::uint32_t flags = tool::render::kProxyVisible | (mat.castShadow ? tool::render::kProxyCastShadow : 0u) | (lid << 8);
+    const std::uint32_t flags = tool::render::kProxyVisible | (mat.castShadow ? tool::render::kProxyCastShadow : 0u) | detailFlags | (lid << 8);
     if (emr.alive(en.h)) {
       emr.setMeshMaterial(en.h, meshId, matId); emr.setParams(en.h, params, flags); emr.setWorld(en.h, emW); ++ed.emSync_.refreshed;
     } else {
@@ -548,7 +567,7 @@ static void emApplyWorkEntity(
       if (en.h.isNull()) state = 2;
     }
     en.casts = mat.castShadow ? 1 : 0;
-    if (state == 1) emSyncEntityMultiParts(ed, emr, e, lid, emW, extraSpecs);
+    if (state == 1) emSyncEntityMultiParts(ed, emr, e, lid, detailFlags, emW, extraSpecs);
   }
   if (state != 1) {
     if (!en.h.isNull()) { emr.remove(en.h); en.h = tool::kNullHandle; ++ed.emSync_.removed; }

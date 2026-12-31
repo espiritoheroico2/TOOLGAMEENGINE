@@ -413,6 +413,7 @@ void stepPlayPhysics3D(Editor& ed, const std::vector<tool::Entity>& cams, float 
   // corpos estaticos puros (incluindo colunas de VoxelChunk) nao mudam de pose por quadro.
   for (size_t i = 0; i < play.ents.size(); ++i) {
     if (play.dead[i] || !play.rb[i].isKinematic || !w.alive(play.ents[i])) continue;
+    if (physics_links::heldPart(play, i)) continue;   // stepPhysicsLinks ja levou
     const Transform* t = cw.getByIndex<Transform>(play.ents[i].index);
     if (!t) continue;
     Newtoon::Transform want{{t->pos[0], t->pos[1], t->pos[2]}, eulerToQuat(t->rot)};
@@ -454,21 +455,16 @@ void stepPlayPhysics3D(Editor& ed, const std::vector<tool::Entity>& cams, float 
   play.world.ClearEvents();
 }
 
-void stepPlayProjectiles(tool::World& w, PlayRuntime& play, float dt) {
-  play.projectilePool.step(dt, [](std::uint32_t, const float[3]) { return false; });
-  w.each<tool::scene::ProjectileComp, Transform>([&](tool::Entity e, tool::scene::ProjectileComp& pr, Transform& t) {
-    if (!pr.active || w.has<Inactive>(e)) return;
-    t.pos[0] += pr.velocity[0] * dt;
-    t.pos[1] += pr.velocity[1] * dt;
-    t.pos[2] += pr.velocity[2] * dt;
-    pr.life += dt;
-    if (pr.life >= pr.maxLife) pr.active = 0;
-  });
-}
 }  // namespace
 
 void Editor::readPlayInput() {
   if (!injectInput) sampler.sample(rawInput, !uiTyping);   // injectInput: os testes escrevem rawInput direto
+  for (const HeldInput& h : play.test.held) {
+    if (h.mouse) rawInput.mouse[h.code] = true;
+    else if (h.code < static_cast<int>(std::size(rawInput.keys))) rawInput.keys[h.code] = true;
+  }
+  rawInput.mouseDelta.x += std::exchange(play.test.mouseDx, 0.f);
+  rawInput.mouseDelta.y += std::exchange(play.test.mouseDy, 0.f);
   screenInput.step(inputMap, input);
   input.update(scene_flow::covering(*this) ? tool::RawInput{} : rawInput);   // no meio de uma troca de cena ninguem joga
   inputRead = true;
@@ -485,6 +481,7 @@ void Editor::stepPlay(float dt) {
   // 3) fisica (2D primeiro: corpos RigidBody2DComp; depois o mundo 3D e sincronia 4)
   // dt da simulacao limitado a ~33 ms (2 passos de 60 Hz): o excedente de um quadro de 55 ms e descartado, nao acumulado.
   dt = std::min(dt, 1.f / 30.f);
+  if (!play.test.on.physics) return;   // o console desligou a fisica: tudo para onde esta
   stepPhysics2D(w, play.phys2d, dt);
   std::vector<BodyContact> contacts;
   if (play.phys2d.built) {
@@ -492,7 +489,7 @@ void Editor::stepPlay(float dt) {
     play.phys2d.world->ClearEvents();
   }
   stepPlayPhysics3D(*this, cams, dt, contacts);
-  stepPlayProjectiles(w, play, dt);
+  stepProjectiles(*this, dt);
   // 5) contatos dos dois mundos -> Tool OnCollision e scripts. Aqui, com os mundos parados: um script pode apagar objetos.
   queueNarrativeContacts(*this, contacts);   // antes: os nomes ainda existem
   runCollisionTools(*this, contacts);

@@ -153,6 +153,29 @@ inline void checkRagdollAnimator(PhysicsLinkScene base, const SelfTestCheck& che
   ed.stopPlay();
 }
 
+// Dois bonecos: a pancada em um nao mexe com o outro, e o que ficou de pe continua acompanhando a cena.
+inline void checkRagdollPair(PhysicsLinkScene base, const SelfTestCheck& check) {
+  DollScene s(base);
+  Editor& ed = s.ed;
+  s.floor();
+  RagdollComp comp;                                    // lista vazia: os nomes das partes se repetem entre os dois
+  comp.onHit = true; comp.hitForce = 60.f;
+  const tool::Entity left = s.doll(comp, 0.f, 0.5f, true), right = s.doll(comp, 10.f, 0.5f, true);
+  const tool::Entity rock = s.solid("PairRock", 1, 10.f, 1.1f, 3.f, 0.4f, 0.4f, 0.4f, 20.f);
+  ed.scene.world().get<PhysicsComp>(rock)->useGravity = false;
+  ed.startPlay();
+  const float fast[3] = {0.f, 0.f, -8.f};
+  check(ed.play.links.ragdolls.size() == 2 && setBodyVelocity(ed.play, rock, fast), "two ragdolls enter the physics");
+  ed.scene.world().get<Transform>(left)->pos[0] = -1.f;
+  s.run(60);
+  check(ragdollLoose(ed, right) && !ragdollLoose(ed, left), "only the ragdoll that was hit falls");
+  const auto& held = ed.play.links.ragdolls[0];
+  const int body = ed.play.resolveBody(held.parts[0]);
+  check(held.root == left && body >= 0 && std::fabs(ed.play.tf[static_cast<size_t>(body)].position.x + 1.f) < 0.05f,
+        "the bodies of the standing ragdoll follow the scene");
+  ed.stopPlay();
+}
+
 inline void checkRagdollHit(PhysicsLinkScene base, const SelfTestCheck& check) {
   DollScene s(base);
   Editor& ed = s.ed;

@@ -90,6 +90,7 @@ enum FormId : int {
   kLitPostEnabled = 800, kLitPostExposure, kLitPostContrast, kLitPostSaturation, kLitPostTintR, kLitPostTintG,
   kLitPostTintB, kLitPostTintStrength, kLitPostVignette, kLitPostVignetteSize, kLitPostSharpen, kLitPostReset,
   kLitTonemapMode,
+  kLitPostField = 3950, kLitPostFieldEnd = kLitPostField + 30,   // um id por linha de kPostFxFields (postfx_fields.hpp)
   kBg2dR = 880, kBg2dG, kBg2dB,              // cor de fundo da cena 2D (sceneInfo.background), so aparece em cena 2D
   kSndFormat = 890, kSndStereo, kSndMode, kSndNewName, kSndAdd,
   kSndMaxVoices, kSndHrtf, kSndDoppler, kSndReverb, kSndReverbWet, kSndReverbRoom, kSndLimiter, kSndDebugSources,

@@ -61,6 +61,7 @@ using PlayCompTuple = std::tuple<
     CompVec<VoxelChunk>,
     CompVec<tool::scene::ProjectileComp>,
     CompVec<tool::scene::EffectBoxComp>,
+    CompVec<tool::scene::DetailLevelComp>,
     CompVec<NarrativeManagerComp>,
     CompVec<CanvasComp>,
     CompVec<ParticleFxComp>,

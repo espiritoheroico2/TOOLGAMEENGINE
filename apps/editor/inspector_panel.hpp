@@ -130,6 +130,7 @@ struct Context {
     AudioSource* audio = nullptr;
     std::string audioSilent;            // por que a fonte 3D nao seria ouvida agora ("" = seria)
     tool::scene::ProjectileComp* projectile = nullptr;
+    tool::scene::DetailLevelComp* detail = nullptr;
     tool::scene::EffectBoxComp* effectBox = nullptr;
     NarrativeManagerComp* narrativeMgr = nullptr;
     AnimatorComp* animator = nullptr;   // Animator Graph do objeto (nullptr: nao tem)
@@ -704,6 +705,10 @@ class InspectorPanel {
     // Secao Audio Source: arquivo, volume, loop, 3D, distancias e botoes de ouvir/parar.
     void audio();
     void projectileSection();
+    void detailSection();
+    void gameplaySections();
+    void fxMeshRows(tool::particles::Effect& fx);
+    void ribbonRows(tool::particles::RibbonDesc& r);
     void effectBoxSection();
     void narrativeManagerSection();
 

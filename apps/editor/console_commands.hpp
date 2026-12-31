@@ -820,12 +820,13 @@ class ConsoleHost {
     std::uint64_t lastIdx = 0;
     RenderSettings saved;             // copia inteira: restaurar e uma atribuicao
     bool savedSss = false, savedSky = false, savedDirty = false;
+    GameSwitches savedGame;
     std::vector<Snap> results;
   };
   static constexpr std::uint64_t kScriptOrigin = 1ull << 40;
 
   console_features::Ctx featCtx() {
-    return {&ed_.sceneInfo.render, &ed_.sceneInfo.sky.enabled, &ed_.sssCurve.enabled, &ed_.fpsMode, &ed_.vsync, &ed_.renderScale, &ed_.renderScaleSet};
+    return {&ed_.sceneInfo.render, &ed_.sceneInfo.sky.enabled, &ed_.sssCurve.enabled, &ed_.fpsMode, &ed_.vsync, &ed_.renderScale, &ed_.renderScaleSet, ed_.playing ? &ed_.play.test.on : nullptr};
   }
   void featApplied() { ed_.settingsDirty = true; ed_.fpsDirty = true; ed_.requestViews(); ed_.requestFrame(); }
 
@@ -875,9 +876,7 @@ class ConsoleHost {
 
   // Restaura tudo (uma atribuicao do RenderSettings) e responde. `err` com ok=false aborta com o erro.
   void finishSweep(const console_cmd::Result& err) {
-    ed_.sceneInfo.render = sweep_.saved;
-    ed_.sceneInfo.sky.enabled = sweep_.savedSky;
-    ed_.sssCurve.enabled = sweep_.savedSss;
+    restoreSweepBase();
     ed_.settingsDirty = sweep_.savedDirty;   // em memoria: nada e gravado, e a cena nao fica marcada como alterada por causa do sweep
     ed_.requestViews();
     endTimers();
@@ -894,7 +893,7 @@ class ConsoleHost {
     std::string t = "perf.sweep: " + std::to_string(sweep_.frames) + " quadros por passo, aquecimento " + std::to_string(sweep_.warm) + "\nfeature             avg ms  delta ms   p99 ms   gpu ms\n";
     std::string j = "{\"frames\":" + std::to_string(sweep_.frames) + ",\"warmup\":" + std::to_string(sweep_.warm) + ",\"steps\":[";
     for (std::size_t i = 0; i < R.size(); ++i) {
-      const std::string name = sweep_.steps[i].empty() ? std::string("baseline(minimal)") : "+" + sweep_.steps[i];
+      const std::string name = console_features::stepLabel(sweep_.steps[i]);
       const double delta = R[i].avgMs - R[0].avgMs;
       char b[160];
       std::snprintf(b, sizeof b, "%-18s %8.2f %9.2f %8.2f %8s\n", name.c_str(), R[i].avgMs, delta, R[i].p99Ms, R[i].gpuOk ? console_detail::jn(R[i].gpuMs, 2).c_str() : "n/a");
@@ -906,10 +905,19 @@ class ConsoleHost {
     exec_.resolveKey("bench", console_cmd::okText(sweep_.json ? j : t.substr(0, t.size() - 1), j));
   }
 
+  // Cada passo parte da cena como estava, e nao do que o passo anterior deixou.
+  void restoreSweepBase() {
+    ed_.sceneInfo.render = sweep_.saved;
+    ed_.sceneInfo.sky.enabled = sweep_.savedSky;
+    ed_.sssCurve.enabled = sweep_.savedSss;
+    ed_.play.test.on = sweep_.savedGame;
+  }
+
   void stepSweep() {
     if (!sweep_.active || bench_.active) return;
     if (sweep_.phase == 0) {
       if (!sweep_.single) {
+        restoreSweepBase();
         auto c = featCtx();
         const std::string e = console_features::applySweepStep(c, sweep_.steps[sweep_.idx]);
         if (!e.empty()) { finishSweep(console_cmd::fail("error", "perf.sweep: " + e)); return; }
@@ -939,6 +947,7 @@ class ConsoleHost {
     sweep_.warm = a.warmup >= 0 ? a.warmup : (single ? 3 : 30);   // snapshot: so deixa os timers de GPU comecarem; sweep: deixa o efeito novo iniciar (BVH, sondas)
     sweep_.saved = ed_.sceneInfo.render;
     sweep_.savedSss = ed_.sssCurve.enabled;
+    sweep_.savedGame = ed_.play.test.on;
     sweep_.savedSky = ed_.sceneInfo.sky.enabled;
     sweep_.savedDirty = ed_.settingsDirty;
     sweep_.active = true;
@@ -1040,6 +1049,7 @@ class ConsoleHost {
   void registerControlCommands();
   void registerPerfCommands();
   void registerRenderFeatureCommands();
+  void registerGameCommands();
   void registerEcsPhysicsCommands();
   void registerScriptCommands();   // console_script_cmds.cpp
   void registerDiagCommands();     // console_diag_cmds.cpp

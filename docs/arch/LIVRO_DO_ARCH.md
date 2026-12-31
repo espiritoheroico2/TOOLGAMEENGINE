@@ -29,3 +29,7 @@ Registro oficial das análises arquiteturais, cordas traçadas, diagramas UML e 
 | 2026-12-30 | Consolidado de Diagramas UML da Engine, Editor e `SpriteUI` (Mermaid) | `docs/arch/DIAGRAMAS_UML_ARCHITECH.md` | Ativo |
 | 2026-12-30 | Descobertas Arquiteturais e Lacunas de Recursos/Inovações (documento vivo) | `docs/arch/DESCOBERTAS.md` | Vivo |
 | 2026-12-30 | Sintaxe intuitiva (processo `113`): camadas, ABI 14–18, segurança, catálogo script/Narrative/MCP e etapas | `docs/arch/020_SINTAXE_INTUITIVA_ARQUITETURA.md` | Proposta v2, sem código; aguarda Painter, Seeker, Juiz e João |
+| 2026-12-31 | Novo cargo: guardião dos documentos (índice, README, BOOK, Engine Book e arquivamento) | `.claude/agents/arch.md` | Ativo; primeira tarefa: revisar a atualização de 31/12 |
+| 2026-12-31 | Multidão a partir de um molde (1 objeto, N cópias; nome único, script, LOD de agente) | `docs/arch/025_MULTIDAO_A_PARTIR_DE_UM_MOLDE.md` | Proposta, sem código; etapas E0–E7 |
+| 2026-12-31 | Horda modular e nível de detalhe (nível de importância por entidade, componentes que decidem por nível, junção de malha de longe, ordem de uma build) | `docs/arch/027_HORDA_MODULAR_E_NIVEL_DE_DETALHE.md` | Proposta, sem código; 3 correções ao DESCOBERTAS; medição pendente (lote L0) |
+| 2026-12-31 | Rastro em fita (ribbon) para fumaça de cano, luz e rastros: modo do efeito, pass próprio, presets, etapas R0–R7 | `docs/arch/026_RASTRO_EM_FITA.md` | Proposta, sem código; não medido |

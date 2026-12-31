@@ -346,7 +346,7 @@ bool Editor::verifyVersionsByValue() {
 
 // Assinatura dos casters de sombra POR VERSAO: epochs de Transform/Parent/MeshRenderer/Inactive + estrutural + isolamento + malhas
 // internas + modelos carregados (+ voxel chunks, poucos). O(1) em relacao ao numero de objetos; sem laco com worldMat.
-// Limite conhecido: o LOD da esfera por distancia da camera nao entra (para o sol a camera ja esta na assinatura).
+// Limite conhecido: a camera nao entra. Se so ela anda, a esfera distante pode ficar com a sombra do outro LOD ate algo mudar.
 std::uint64_t Editor::casterSignatureEpoch() {
   if (!worldMatBuilt_) beginWorldMatFrame();
   const tool::World& cw = scene.world();
@@ -358,7 +358,9 @@ std::uint64_t Editor::casterSignatureEpoch() {
   for (const tool::Mesh* m : {&cube, &sphere, &sphereFar, &plane, &cylinder, &cone, &capsule, &wheel, &triPrism, &hexPrism}) {
     mixu(m->revision); mixu(m->pos.size()); mixu(m->idx.size());
   }
-  mixu(lib.meshCount());   // modelo carregado/descartado muda o conjunto de casters desenhaveis
+  mixu(cw.epochOf<RenderLayerComp>()); mixu(cw.epochOf<PlanarMirrorComp>()); mixu(cw.epochOf<MeshImportFix>()); mixu(cw.epochOf<PartOverrides>());
+  mixu(renderLayerMask_); mixu(projSettings.renderLayers.reflectionSignature());   // camada fora da vista nao projeta sombra nela
+  mixu(lib.serial()); mixu(lib.meshCount()); mixu(materials.serial());   // serial: modelo recarregado tem a mesma contagem
   scene.world().eachRead<VoxelChunk, Transform>([&](tool::Entity ce, const VoxelChunk& vc, const Transform&) {
     if ((scene.world().has<Inactive>(ce) || hiddenInView(ce))) return;
     mixu(ce.index); mixu(ce.generation); mixu(vc.revision); mixu(std::bit_cast<std::uint32_t>(vc.cell));
@@ -388,19 +390,41 @@ bool Editor::isDescendant(tool::Entity e, tool::Entity anc) {
   return false;
 }
 
+namespace {
+// Subarvore com o estado de antes; o pai vem sempre antes dos filhos (up = posicao do pai).
+struct HiddenTree { std::vector<tool::Entity> sub; std::vector<int> up; std::vector<char> off; };
+
+void hideTree(tool::World& w, const HiddenTree& t) {
+  const bool wasOff = t.off[0] != 0;
+  for (std::size_t i = 0; i < t.sub.size(); ++i) {
+    if (!t.off[i]) { w.add<Inactive>(t.sub[i], Inactive{i == 0}); continue; }
+    const bool alone = i == 0 || (!wasOff && !t.off[static_cast<std::size_t>(t.up[i])]);
+    if (alone) w.get<Inactive>(t.sub[i])->self = true;
+  }
+}
+
+void showTree(tool::World& w, const HiddenTree& t) {
+  std::vector<char> keep(t.sub.size(), 0);   // apagado sozinho, ou debaixo de um que esta
+  for (std::size_t i = 0; i < t.sub.size(); ++i) {
+    if (!t.off[i]) continue;
+    if (i > 0) keep[i] = keep[static_cast<std::size_t>(t.up[i])] || std::as_const(w).get<Inactive>(t.sub[i])->self;
+    if (!keep[i]) w.remove<Inactive>(t.sub[i]);
+  }
+}
+}  // namespace
+
 // Olho/Active: o flag Inactive e lido em dezenas de pontos de render/fisica (e nas chaves de cache),
-// entao propaga para a subarvore em vez de consultar ancestrais. Ao ocultar so marca quem ainda nao estava.
-// shortcut: reexibir o pai reexibe tambem filhos que ja estavam ocultos sozinhos; upgrade = consulta de ancestrais.
+// entao propaga para a subarvore em vez de consultar ancestrais. Quem ja estava apagado sozinho continua ao religar o pai.
 void Editor::setHiddenTree(tool::Entity e, bool hide) {
   auto& w = scene.world();
   if (!w.alive(e)) return;
-  std::vector<tool::Entity> sub;
-  w.eachAlive([&](tool::Entity c) { if (isDescendant(c, e)) sub.push_back(c); });   // inclui o proprio e e os dormentes
-  for (const tool::Entity c : sub) {
-    const bool has = w.has<Inactive>(c);
-    if (hide && !has) w.add<Inactive>(c, Inactive{});
-    else if (!hide && has) w.remove<Inactive>(c);
-  }
+  const Inactive* mine = std::as_const(w).get<Inactive>(e);
+  if (hide ? mine && mine->self : !mine) return;
+  HiddenTree t;
+  collectSubtree(e, t.sub, &t.up);
+  for (tool::Entity c : t.sub) t.off.push_back(w.has<Inactive>(c));
+  if (hide) hideTree(w, t);
+  else showTree(w, t);
 }
 
 bool Editor::setParent(tool::Entity child, tool::Entity parent, bool keepWorld) {

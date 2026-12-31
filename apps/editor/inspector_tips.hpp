@@ -5,11 +5,46 @@
 // o pacote de idioma (assets/lang/*.json) traz a versao em pt-BR e es com a mesma frase como chave.
 // Controles com rotulo repetido em varios lugares usam um id proprio (ex.: "Clear chunk", "Particle shape").
 
+#include "postfx_fields.hpp"
+
 #include <string>
 #include <string_view>
 #include <unordered_map>
 
 namespace editor::inspector_tips {
+
+struct Tip { const char* id; const char* text; };
+
+inline constexpr Tip kNewTips[] = {
+    {"Particle body", "What each particle is drawn as: a flat image, a cube, a sphere or any model of the project. Ribbon draws one continuous strip behind the object instead of particles."},
+    {"Ribbon life (s)", "How long each part of the strip stays before it fades out."},
+    {"Ribbon width", "Width of the strip next to the object, in meters."},
+    {"Ribbon end width", "Width of the strip at its oldest end. Bigger than the start looks like smoke; zero makes a tip."},
+    {"Ribbon rise (m/s)", "How fast the strip goes up by itself, like hot smoke."},
+    {"Ribbon wave (m/s)", "How much the strip bends sideways as it gets old."},
+    {"Ribbon points", "Folds in the strip. More points make smoother curves and cost a little more."},
+    {"Particle model", "Model used as the body. Start size 1 keeps its original size. Models with few triangles are best."},
+    {"Max bodies", "Most models drawn at once for this object. The rest is not drawn, and the Console warns."},
+    {"Body rotation", "None keeps it straight. Faces where it goes points -Z along the movement. The last one spins each particle on its own axis."},
+    {"Body spin (deg/s)", "How fast each particle spins."},
+    {"Level of Detail", "Spends less on this object and its children when the camera is far. Use it on enemies and props of a crowd, not on the player. Click to open or close."},
+    {"Projectile", "Turns this object into a shot template: spawning it fires a light shot instead of copying the object. Click to open or close."},
+    {"Launch on create", "The shot leaves as soon as it is created. Off: it is born still."},
+    {"Launch force (m/s)", "Speed of the shot when it leaves."},
+    {"Shot direction", "Where the shot leaves, on the axes of the object that shoots. -Z is forward."},
+    {"Max distance (0 = no limit)", "The shot disappears when it is farther than this from where it left."},
+    {"Destroy on collide", "The shot disappears when it hits something. Off: it stops at the hit point until its life ends."},
+    {"Hit event", "Event sent to the object that was hit. Empty sends nothing."},
+    {"Max alive", "How many shots of this template can exist at the same time."},
+    {"Recycle oldest", "When the limit is reached, the oldest shot gives its place to the new one. Off: the new shot is refused."},
+};
+
+// Dicas que moram fora da tabela grande: projetil, corpo da particula e pos-processamento (a lista dele guarda a propria dica).
+inline const char* extraTip(std::string_view id) {
+    for (const Tip& t : kNewTips) if (id == t.id) return t.text;
+    for (const PostFxField& f : kPostFxFields) if (id == f.label) return f.tip;
+    return nullptr;
+}
 
 // Devolve a dica (em ingles) do controle `id`, ou nullptr se nao houver. O ponteiro vale para sempre (literal).
 inline const char* Lookup(std::string_view id) {
@@ -393,7 +428,7 @@ inline const char* Lookup(std::string_view id) {
         {"Existing tag", "Gives this object a tag that already exists in the scene."},
     };
     const auto it = table.find(id);
-    return it == table.end() ? nullptr : it->second;
+    return it == table.end() ? extraTip(id) : it->second;
 }
 
 } // namespace editor::inspector_tips

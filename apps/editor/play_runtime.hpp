@@ -3,6 +3,8 @@
 #pragma once
 #include "components.hpp"
 #include "physics_links.hpp"
+#include "play_detail.hpp"
+#include "play_projectiles.hpp"
 #include "play_snapshot.hpp"
 #include "project.hpp"
 #include "tool/core/native_script_api.hpp"
@@ -164,7 +166,9 @@ struct PlayRuntime {
   std::vector<Newtoon::Vec3> com;                  // centro de massa visto da origem do objeto; vazio = todos no centro
   size_t culledCount = 0;
   PhysicsLinks links;                              // juntas, veiculos e ragdolls
-  tool::scene::ProjectilePool projectilePool;      // pool O(1) de projeteis em Play
+  PlayProjectiles projectiles;                     // tiros do componente Projectile
+  DetailRuntime detail;                            // nivel de detalhe de cada objeto
+  GameTest test;                                   // partes desligadas e teclas apertadas pelo console
   std::vector<tool::Entity> destroyQueue;
   std::vector<tool::VoiceId> soundShots;           // sons de arquivo pedidos por script ou Narrative (nao tem objeto)
   std::vector<CastTrace> castTraces;               // consultas com .debug() deste quadro, desenhadas na Scene

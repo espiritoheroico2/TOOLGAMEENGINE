@@ -8,14 +8,14 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 
 | Medida | Valor |
 |---|---:|
-| **Bugs identificados** | **446** |
-| **Bugs corrigidos** | **435** (97,5%) |
-| Corrigidos em parte | 1 |
+| **Bugs identificados** | **449** |
+| **Bugs corrigidos** | **435** (96,9%) |
+| Corrigidos em parte | 4 |
 | Abertos | 10 |
 | Antigos, a reconferir | 0 |
 | Suspeitas sem prova (fora da conta) | 12 |
-| **Taxa de ocorrência por dia de trabalho** | **9,7** (46 dias com commit) |
-| **Taxa de ocorrência a cada 100 commits** | **132,7** (336 commits) |
+| **Taxa de ocorrência por dia de trabalho** | **9,8** (46 dias com commit) |
+| **Taxa de ocorrência a cada 100 commits** | **133,2** (337 commits) |
 
 ### Por área
 
@@ -25,7 +25,7 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Render | 88 | 84 | 0 | 4 | 0 | 95,5% |
 | Scripts e Narrative | 58 | 55 | 1 | 2 | 0 | 94,8% |
 | Cena e arquivos | 45 | 45 | 0 | 0 | 0 | 100,0% |
-| Física | 43 | 42 | 0 | 1 | 0 | 97,7% |
+| Física | 44 | 42 | 1 | 1 | 0 | 95,5% |
 | Testes e build | 34 | 33 | 0 | 1 | 0 | 97,1% |
 | Light Prism e RT | 27 | 27 | 0 | 0 | 0 | 100,0% |
 | Partículas | 11 | 11 | 0 | 0 | 0 | 100,0% |
@@ -33,6 +33,7 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Sprite Editor | 6 | 6 | 0 | 0 | 0 | 100,0% |
 | Editor | 4 | 4 | 0 | 0 | 0 | 100,0% |
 | Importação | 3 | 3 | 0 | 0 | 0 | 100,0% |
+| Cena | 2 | 0 | 2 | 0 | 0 | 0,0% |
 | Interface | 2 | 2 | 0 | 0 | 0 | 100,0% |
 | Jogos 2D | 2 | 2 | 0 | 0 | 0 | 100,0% |
 | Som | 2 | 2 | 0 | 0 | 0 | 100,0% |
@@ -48,7 +49,7 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Período | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
 | Versões 0.4 a 1.0 | 91 | 91 | 0 | 0 | 0 | 100,0% |
-| 2026-12 | 355 | 344 | 1 | 10 | 0 | 96,9% |
+| 2026-12 | 358 | 344 | 4 | 10 | 0 | 96,1% |
 
 <!-- numeros: fim -->
 
@@ -92,6 +93,9 @@ python tools/docs/bugcout.py
 | BUG-443 | 2026-12-31 | Editor e UI | Dado arrastado para a Hierarchy que não fosse um id fechava o editor (`std::stoull`). Conserto escrito, falta provar. | Aberto | [Processo 121](../processos/121_EMERGENCIA_AUDITORIAS_EXTERNAS.md) |
 | BUG-445 | 2026-12-31 | Render | Com GI por DXR ligado, qualquer objeto em movimento fazia a engine varrer a cena inteira a cada quadro: 5 ms com 10 mil objetos. Achado no FPS de teste. Conserto escrito, com autoteste; falta provar. | Aberto | [Processo 121](../processos/121_EMERGENCIA_AUDITORIAS_EXTERNAS.md) |
 | BUG-446 | 2026-12-31 | Render | A assinatura das sombras locais refazia a conta de todos os objetos para cada luz: 4 ms com 10 mil objetos. Provado em 31/12: de 4,4 para 1,7 ms na cena Rua; autotestes de assinatura passam. | Corrigido | [Processo 121](../processos/121_EMERGENCIA_AUDITORIAS_EXTERNAS.md) |
+| BUG-447 | 2026-12-31 | Cena | Desligar um objeto por script ou pelo Narrative não desligava os filhos: 400 zumbis "desligados" continuavam na física e no desenho. Teste novo `checkActiveTree`; falta rodar no editor compilado. | Parcial | [Plano 025](../arch/025_MULTIDAO_A_PARTIR_DE_UM_MOLDE.md) |
+| BUG-448 | 2026-12-31 | Física | O ragdoll procurava cada corpo na lista inteira e refazia a pose de mundo várias vezes por quadro. Com 400 zumbis de pé custava metade da CPU. Teste novo `checkRagdollPair`; falta medir depois do conserto. | Parcial | [Plano 025](../arch/025_MULTIDAO_A_PARTIR_DE_UM_MOLDE.md) |
+| BUG-449 | 2026-12-31 | Cena | Criar um objeto com nome repetido lia todos os nomes da cena a cada tentativa: o custo crescia com o quadrado do número de cópias. | Parcial | [Plano 025](../arch/025_MULTIDAO_A_PARTIR_DE_UM_MOLDE.md) |
 
 ## 5. Antigos, a reconferir
 

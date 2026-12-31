@@ -283,7 +283,7 @@ void Editor::narrativeAction(const std::string& name, const std::string& arg) {
     const size_t bar = arg.find('|'); const std::string v = bar == std::string::npos ? "" : arg.substr(bar + 1);
     const tool::Entity t = resolveNarrativeTarget(*this, arg.substr(0, bar));
     const bool on = (v == "1" || v == "true");
-    if (w.alive(t)) { if (on && w.has<Inactive>(t)) w.remove<Inactive>(t); else if (!on && !w.has<Inactive>(t)) w.add<Inactive>(t, Inactive{}); }
+    setHiddenTree(t, !on);
   } else if (name == "playSprite") {   // "Heroi|correndo" ou "#0|correndo"
     const size_t bar = arg.find('|');
     const tool::Entity t = resolveNarrativeTarget(*this, arg.substr(0, bar));
@@ -330,9 +330,7 @@ void Editor::sendEvent(const std::string& to, const std::string& ev) {
 
 // Inspector "Active" e acao "setActive": objeto desativado nao desenha, nao simula, nao tem luz nem sombra.
 void Editor::setActiveByName(const std::string& n, bool on) {
-  auto& w = scene.world(); const tool::Entity e = findByName(n); if (!w.alive(e)) return;
-  if (on) { if (w.has<Inactive>(e)) w.remove<Inactive>(e); }
-  else if (!w.has<Inactive>(e)) w.add<Inactive>(e, Inactive{});
+  setHiddenTree(findByName(n), !on);   // vale para os filhos, como no Inspector
 }
 
 // Abre os assets da lista da cena. De cada modelo, so as texturas dos nos que algum objeto usa.

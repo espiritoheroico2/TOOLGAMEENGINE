@@ -2,6 +2,7 @@
 // Todas as funcoes <= 80 linhas (Lei 34); comportamento identico ao corpo original de editor_state.hpp.
 #include "editor_state.hpp"
 #include "chunk_cull_radius.hpp"
+#include "shadow_light_key.hpp"
 #include "tool/render/effect_fog.hpp"
 #include <bit>
 #include <algorithm>
@@ -17,6 +18,7 @@
 namespace editor {
 
 struct RenderSceneAccess {
+static std::uint64_t& layerMask(Editor& ed) { return ed.renderLayerMask_; }
 struct RenderSceneCtx {
   Editor& ed;
   const tool::Camera& cam;
@@ -603,7 +605,7 @@ struct RenderSceneCtx {
 
   static void submitGpuPostAndSss(RenderSceneCtx& ctx) {
   Editor& ed = ctx.ed;
-  { tool::CpuPassScope cs(ed.gpuDev.get(), "cpu:fx"); ed.submitFx(ctx.cam); }
+  { tool::CpuPassScope cs(ed.gpuDev.get(), "cpu:fx"); ed.submitFx(ctx.cam); submitProjectiles(ed); }
   if (!ed.meshStudioView) ed.skyOnGpu_[ctx.vi] = false;
   if (ed.skyActive() && !ctx.cam.ortho && ed.gpu.skyboxAvailable() && !devFlags().skyCpu) {
     tool::CpuPassScope skyCpu(ed.gpuDev.get(), "cpu:sky");
@@ -735,6 +737,13 @@ struct RenderSceneCtx {
   return false;
 }
 
+  // Envia as luzes. As duas chaves separam "a luz mudou" (refaz todas as sombras) de "algum objeto mudou" (o renderizador confere onde).
+  static bool sendLighting(Editor& ed, const RenderSceneCtx& ctx) {
+    ed.gpu.setShadowFull(devFlags().shadowFull);
+    if (!ctx.shadows) return ed.gpu.setLighting(ed.lightRig, ctx.view, ctx.proj, false, 0u, ctx.vi);
+    return ed.gpu.setLighting(ed.lightRig, ctx.view, ctx.proj, true, ed.shadowContentKey(ctx.cam, ctx.lights), ctx.vi,
+                              shadowLightKey(ed.sceneInfo.render.lighting, ctx.lights));
+  }
   static bool renderSceneGpuPath(RenderSceneCtx& ctx, const tool::u8*& outPixels) {
   Editor& ed = ctx.ed;
   ZoneTimer gpuTimer(ed.prof, Zone::GpuRender);
@@ -774,7 +783,7 @@ struct RenderSceneCtx {
   if (ed.meshStudioView) ed.gpu.suspendProbeGi();
   else ed.giSync(ctx.cam, ctx.vi, ctx.sunIdx >= 0 ? &ctx.lights[static_cast<std::size_t>(ctx.sunIdx)] : nullptr, ctx.ambient);
   tool::CpuPassScope recCpu(ed.gpuDev.get(), "cpu:lighting to end");
-  if (!ed.gpu.setLighting(ed.lightRig, ctx.view, ctx.proj, ctx.shadows, ctx.shadows ? ed.shadowContentKey(ctx.cam, ctx.lights) : 0u, ctx.vi)) {
+  if (!sendLighting(ed, ctx)) {
     ed.fallbackToCpu("Software (CPU) - " + ed.gpu.lastError());
     return false;
   }
@@ -869,6 +878,8 @@ struct RenderSceneCtx {
 }
 
 };  // struct RenderSceneAccess
+
+std::uint64_t& viewLayerMask(Editor& ed) { return RenderSceneAccess::layerMask(ed); }
 
 const tool::u8* Editor::renderScene(const tool::Camera& cam, int w, int h, int vi, std::size_t gameGridSlot) {
   renderIsolated_ = vi == 0;

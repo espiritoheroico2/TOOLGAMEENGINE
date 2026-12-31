@@ -251,6 +251,16 @@ bool applyTagsFormRequest(editor::Editor& ed, int id, int index, const std::stri
   return false;
 }
 
+// Linha da lista unica do pos-processamento (postfx_fields.hpp).
+static bool applyPostFxField(editor::Editor& ed, int id, float value) {
+  const std::size_t i = static_cast<std::size_t>(id - kLitPostField);
+  if (id < kLitPostField || i >= editor::kPostFxFields.size()) return false;
+  const editor::PostFxField& f = editor::kPostFxFields[i];
+  f.at(ed.sceneInfo.render.post) = std::clamp(value, f.lo, f.hi);
+  ed.settingsDirty = true; ed.requestFrame();
+  return true;
+}
+
 bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bool on, int index) {
   auto& r = ed.sceneInfo.render;
   auto& L = r.lighting;
@@ -500,7 +510,7 @@ bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bool on, 
     }
     return true;
   }
-  return false;
+  return applyPostFxField(ed, id, value);
 }
 
 void syncAudioRuntime(editor::Editor& ed) {

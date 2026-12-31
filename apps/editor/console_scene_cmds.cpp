@@ -87,6 +87,8 @@ inline const std::vector<CompDesc>& compTable() {
     {"VehicleControllerAdvanced", true, hasComp<VehicleControllerAdvancedComp>, addCompDefault<VehicleControllerAdvancedComp>, remComp<VehicleControllerAdvancedComp>},
     {"Wheel", true, hasComp<WheelComp>, addCompDefault<WheelComp>, remComp<WheelComp>},
     {"Ragdoll", true, hasComp<RagdollComp>, addCompDefault<RagdollComp>, remComp<RagdollComp>},
+    {"Projectile", true, hasComp<tool::scene::ProjectileComp>, addCompDefault<tool::scene::ProjectileComp>, remComp<tool::scene::ProjectileComp>},
+    {"DetailLevel", true, hasComp<tool::scene::DetailLevelComp>, addCompDefault<tool::scene::DetailLevelComp>, remComp<tool::scene::DetailLevelComp>},
     {"Script", true, hasComp<ScriptComp>, addCompDefault<ScriptComp>, remComp<ScriptComp>},
     {"Audio", true, hasComp<AudioSource>, addCompDefault<AudioSource>, remComp<AudioSource>},
     {"Particles", true, hasComp<ParticleFxComp>, addCompDefault<ParticleFxComp>, remComp<ParticleFxComp>},

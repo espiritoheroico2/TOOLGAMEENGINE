@@ -78,7 +78,7 @@ float InspectorPanel::prepare(const Context& ctx, const Hooks& hooks, float widt
     if (ctx.global) global();
     if (ctx.camera) camera();
     if (ctx.audio) audio();
-    if (ctx.projectile) projectileSection();
+    gameplaySections();
     if (ctx.effectBox) effectBoxSection();
     if (ctx.narrativeMgr) narrativeManagerSection();
     if (ctx.animator) animatorSection();

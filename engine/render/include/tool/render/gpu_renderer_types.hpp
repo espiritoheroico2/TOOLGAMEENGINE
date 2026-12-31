@@ -209,7 +209,7 @@ struct GpuDraw { const render::GpuMesh* mesh; Mat4 world; Material mat; rhi::Tex
 struct SssMaskDraw { const render::GpuMesh* mesh = nullptr; Mat4 world{}; Vec3 scatterColor{1.f, 0.35f, 0.2f}; f32 radius = 0.012f; bool doubleSided = false; };
 struct ShadowQueue { BatchPlan plan; std::vector<const GpuDraw*> orderedDraws; size_t instanceBase = 0; };
 struct PointFaceSignature { u64 light = 0, casters = 0; bool operator==(const PointFaceSignature&) const = default; };
-struct PointFaceCache { PointFaceSignature signature{}; bool valid = false, targetResetPending = false, renderFailed = false; };
+struct PointFaceCache { PointFaceSignature signature{}; render::ShadowMapMark mark{}; bool valid = false, targetResetPending = false, renderFailed = false; };
 struct GpuTarget { render::LazyTarget aoRaw, ao, bloomA, bloomB, out, glow, ssr, sssMask, sssTmp; rhi::TextureId color, depth, gbuf, motion, fsrDepth, defGbuf0, defGbuf1, defGbuf2, defDepth; u64 lastUse = 0; };
 struct GpuImports { rhi::BufferId points, spots, globals, sun, grid, cells, indices; };
 

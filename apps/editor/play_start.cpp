@@ -8,6 +8,7 @@
 namespace editor {
 
 void startSceneSystems(Editor& ed) {
+  hideProjectileMolds(ed);
   collectPhysicsLinks(ed);   // solta do pai corpos e rodas (a fisica trabalha em espaco de mundo); Stop restaura
   { tool::CpuPassScope cs(ed.gpuDev.get(), "play:physics"); ed.startPhysics(); }
   ed.startSpriteAnims();

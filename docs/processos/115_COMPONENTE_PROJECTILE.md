@@ -452,3 +452,12 @@ NONA SENTENÇA: **APROVADO no plano**. Sem código, sem build, sem execução.
 - Vale sempre, mesmo com `Destroy on collide` desligado, e não gera evento de acerto. Etapa P1.
 - Custo: uma comparação de distância ao quadrado por tiro, no laço que já existe.
 - **Teste antes:** "a shot past max distance goes back to the pool".
+
+---
+
+## Etapa P1 programada (31/12/2026, sem build ainda)
+
+- **Feito:** `apps/editor/play_projectiles.cpp` (disparo, acerto, evento, desenho), `ProjectilePool::advance` na biblioteca, campos `direction`, `maxDistance`, `launchOnCreate`, `destroyOnCollide` e `hitEvent`, entrada em Resources, Inspector, console, dicas em três idiomas. `spawnCopy` e o bloco Spawn do Narrative disparam quando o molde tem Projectile.
+- **Diferenças do plano:** as consultas rodam em série, e não em paralelo (medir antes, lei 74). `fireProjectile` na API dos scripts fica para depois, porque muda a versão da API. `Recycle oldest` continua desligado por padrão. Sem posição, o tiro sai de quem disparou. Quem disparou é ignorado o tempo todo. O tiro não aparece no ray tracing nem no desenho por CPU.
+- **Falta (P2):** gravidade, ricochete, atravessar, empurrão, efeito no acerto, atraso para destruir e filtros por camada, tag e objeto. **Falta (P3):** cena dos canhões e medição.
+- **Testes:** 8 em `tests/test_projectile_pool.cpp` (4 já existiam), e `apps/editor/selftest_projectile.hpp`, suíte `play`. **Ainda não rodados.**

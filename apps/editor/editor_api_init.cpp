@@ -160,6 +160,7 @@ std::size_t Editor::fxRuntimeAlive(const FxRuntime& rt) const {
     return 0;
   }
   if (rt.fluidSim) return rt.fluidSim->alive();   // fluido: as particulas vivas da simulacao SPH
+  if (rt.ribbon.alive()) return rt.ribbon.count();
   return rt.sys ? rt.sys->alive() : 0;
 }
 

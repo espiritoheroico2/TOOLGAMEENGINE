@@ -152,10 +152,11 @@ tool::Entity ObjectFactory::duplicate(Editor& ed, tool::Entity e, bool shareScri
   std::vector<tool::Entity> clones(order.size());
   tool::TagMask principal;
   for (const tool::TagId id : ed.tagIdsFor("Principal")) principal.set(id);
+  NameIndex names(w);   // lido antes de copiar: o nome do original ja conta como usado
   for (std::size_t i = 0; i < order.size(); ++i) {
     clones[i] = cloneEntity(w, order[i], principal);
     if (auto* nm = w.get<Name>(clones[i])) {
-      const std::string u = uniqueEntityName(w, nm->text);
+      const std::string u = names.take(nm->text);
       std::snprintf(nm->text, sizeof nm->text, "%s", u.c_str());
     }
   }

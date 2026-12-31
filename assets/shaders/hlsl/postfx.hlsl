@@ -14,7 +14,9 @@ cbuffer PostFxCB : register(b4) {
   float4 BwCross;    // x = mistura preto e branco (0..1), y = estilo da mira (0 = off .. 4), z = tamanho da mira (px), w = espessura da mira (px)
   float4 CrossA;     // x = vao da mira (px), y = opacidade da mira, zw = reservado
   float4 CrossCol;   // xyz = cor da mira (0..1), w = reservado
-  float4 Pad;        // reservado (completa 160 bytes)
+  float4 Lift;       // xyz = sombras, w = 1 com a correcao de cor ligada
+  float4 Gain;       // xyz = luzes x balanco de branco
+  float4 InvGamma;   // xyz = 1 / meios-tons (completa 192 bytes)
 };
 
 Texture2D<float4> Src : register(t0);
@@ -60,6 +62,7 @@ float3 SampleSrgb(int2 p, int2 maxP) {
 float3 GradePx(int2 p, int2 maxP) {
   float3 v = SampleSrgb(p, maxP);
   v = saturate((v * Grade.x - 0.5) * Grade.y + 0.5);
+  if (Lift.w > 0.0) v = pow(saturate(v * Gain.xyz + Lift.xyz * (1.0 - v)), InvGamma.xyz);   // mesma curva de color_grade.hpp
   float luma = dot(v, float3(0.299, 0.587, 0.114));
   float tintK = Grade.w;
   float3 tc = 1.0 - tintK + TintVig.xyz * tintK;

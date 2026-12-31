@@ -163,7 +163,7 @@ void collectPointCasters(Editor& ed, std::vector<PointCaster>& out) {
   out.clear();
   const auto& cw = std::as_const(ed.scene.world());
   cw.eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
-    if (!mr.castShadow || cw.has<Inactive>(e)) return;
+    if (!mr.castShadow || cw.has<Inactive>(e) || (ed.play.detail.off(e) & (kDetailNoShadow | kDetailNoDraw)) != 0) return;
     const tool::Mesh* m = ed.meshOf(mr);
     if (!m || m->pos.empty()) return;
     const Editor::Bounds b = ed.meshBounds(*m);

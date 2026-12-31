@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "test.hpp"
+#include "tool/particles/ribbon.hpp"
 #include "tool/particles/fluid_mechanics.hpp"
 #include "tool/particles/legacy.hpp"
 #include "tool/particles/presets.hpp"
@@ -1022,4 +1023,74 @@ TEST(particles_blood_spreads_and_dries) {
   CHECK(wet[0].size > at0[0].size * 1.5f);
   CHECK((dry[0].color & 0xFFu) < (wet[0].color & 0xFFu));
   CHECK(((dry[0].material >> 10) & 0xFFu) < ((wet[0].material >> 10) & 0xFFu));
+}
+
+TEST(particle_mesh_body_survives_saving) {
+  using namespace tool::particles;
+  Effect fx; fx.name = "pedras";
+  CHECK(effectToJson(fx).dump().find("mesh") == std::string::npos);   // efeito antigo: arquivo igual
+  fx.mesh = MeshKind::Model; fx.meshFile = "Assets/pedra.glb"; fx.meshTurn = MeshTurn::Tumble; fx.meshSpin = 90.f; fx.meshMax = 300;
+  const auto back = effectFromJson(effectToJson(fx));
+  CHECK(back && back->mesh == MeshKind::Model && back->meshFile == fx.meshFile && back->meshTurn == MeshTurn::Tumble);
+  CHECK(back && back->meshSpin == 90.f && back->meshMax == 300u);
+  tool::Json bad = effectToJson(fx);
+  bad.set("meshTurn", "diagonal");
+  CHECK(!effectFromJson(bad));
+}
+
+TEST(ribbon_follows_the_object_and_fades_when_it_stops) {
+  const Effect fx = *effectFromText(presetJson("trail_muzzle"));
+  RibbonTrail r;
+  std::vector<QuadInstance> q;
+  r.build(fx, q);
+  CHECK(q.empty());
+  float x = 0.f;
+  for (int i = 0; i < 60; ++i) { const float p[3] = {x += 0.05f, 1.f, 0.f}; r.update(fx.ribbon, p, true, 1.f / 60.f); }
+  r.build(fx, q);
+  CHECK(q.size() > 10 && q.size() == r.count());
+  CHECK(q.back().cx == x && q.back().temp == 0.f && q.front().temp == 1.f);   // termina no objeto; so o ultimo no fica solto
+  CHECK(q.front().cx < q.back().cx && q.front().cy > 1.05f);                   // o trecho velho ficou para tras e subiu
+  CHECK(q.front().size > q.back().size && (q.front().color >> 24) < (q.back().color >> 24));
+  for (const QuadInstance& n : q) CHECK((n.material & kRibbonBit) != 0u && (n.material & 3u) == 0u);
+  const float end[3] = {x, 1.f, 0.f};
+  r.update(fx.ribbon, end, false, 1.f / 60.f);
+  CHECK(r.alive());
+  for (int i = 0; i < 120; ++i) r.update(fx.ribbon, end, false, 1.f / 60.f);
+  CHECK(!r.alive() && r.count() == 0);
+}
+
+TEST(ribbon_smokes_standing_still_within_its_limit) {
+  RibbonDesc d; d.life = 1.f; d.rise = 0.5f; d.points = 16;
+  for (const float dt : {1.f / 30.f, 1.f / 240.f}) {
+    RibbonTrail r;
+    const float p[3] = {0.f, 0.f, 0.f};
+    for (float t = 0.f; t < 3.f; t += dt) { r.update(d, p, true, dt); CHECK(r.count() <= 17); }
+    Effect fx; fx.mesh = MeshKind::Ribbon; fx.ribbon = d;
+    std::vector<QuadInstance> q;
+    r.build(fx, q);
+    CHECK(q.size() >= 12 && q.front().cy > 0.4f);
+  }
+}
+
+TEST(ribbon_does_not_cross_the_map_on_teleport_or_restart) {
+  RibbonDesc d; d.life = 2.f;
+  RibbonTrail r;
+  const float a[3] = {0.f, 0.f, 0.f}, away[3] = {100.f, 0.f, 0.f}, close[3] = {5.f, 0.f, 0.f};
+  const auto run = [&](const float* p, bool on) { for (int i = 0; i < 10; ++i) r.update(d, p, on, 1.f / 60.f); };
+  run(a, true); run(away, true); run(away, false); run(close, true);
+  Effect fx; fx.mesh = MeshKind::Ribbon; fx.ribbon = d;
+  std::vector<QuadInstance> q;
+  r.build(fx, q);
+  for (size_t i = 0; i + 1 < q.size(); ++i) CHECK(q[i].temp == 0.f || std::fabs(q[i].cx - q[i + 1].cx) < 1.f);
+  CHECK(q.size() > 4 && q.back().cx == 5.f);
+}
+
+TEST(ribbon_survives_saving_and_clamps_bad_values) {
+  Effect fx; fx.name = "fita"; fx.mesh = MeshKind::Ribbon;
+  fx.ribbon = {2.5f, 0.02f, 0.4f, 0.3f, 0.1f, 64};
+  const auto back = effectFromJson(effectToJson(fx));
+  CHECK(back && back->mesh == MeshKind::Ribbon && back->ribbon.life == 2.5f && back->ribbon.width == 0.02f);
+  CHECK(back && back->ribbon.widthEnd == 0.4f && back->ribbon.rise == 0.3f && back->ribbon.wave == 0.1f && back->ribbon.points == 64);
+  const auto bad = effectFromText(R"({"mesh":"ribbon","ribbon":{"life":0,"points":99999}})");
+  CHECK(bad && bad->ribbon.life == 0.05f && bad->ribbon.points == kMaxRibbonPoints);
 }

@@ -578,6 +578,13 @@ inline bool PhysicsWorld::BroadPhase(const StepIO& io) {
   return true;
 }
 
+inline bool PhysicsWorld::IdleAnimatedPair(const StepIO& io, Entity a, Entity b) noexcept {
+  const Rigidbody &x = io.rb[a], &y = io.rb[b];
+  if ((x.animatedGroup | y.animatedGroup) == 0 || x.IsDynamic() || y.IsDynamic()) return false;
+  if (io.col[a].isTrigger || io.col[b].isTrigger) return false;
+  return x.animatedGroup == y.animatedGroup || x.IsStatic() || y.IsStatic();
+}
+
 inline void PhysicsWorld::QueryBroadChunk(const StepIO& io, size_t c, BroadShared& shared) {
   std::pair<Entity, Entity>* dst = broadLinear_.data() + c * broadChunkCap_;
   size_t cnt = 0;
@@ -586,7 +593,7 @@ inline void PhysicsWorld::QueryBroadChunk(const StepIO& io, size_t c, BroadShare
     const Entity i = activeIndices_[idx];
     if (!valid_[i]) continue;
     auto emitPair = [&](Entity j) {
-      if (JointBlocksPair(i, j)) return;
+      if (IdleAnimatedPair(io, i, j) || JointBlocksPair(i, j)) return;
       if (shared.emitted.fetch_add(1, std::memory_order_relaxed) >= shared.budget) {
         shared.hitCap.store(true, std::memory_order_relaxed);
         return;

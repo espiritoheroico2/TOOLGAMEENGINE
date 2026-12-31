@@ -1,4 +1,6 @@
 // Autoteste do editor (selftest.hpp), parte: sombras, sondas, luz volumetrica, vetores de movimento e FSR.
+#include "selftest_ribbon.hpp"
+#include "selftest_shadow_changes.hpp"
 #include "selftest_context.hpp"
 #include "selftest_rhi.hpp"
 #include "mesh_edit.hpp"
@@ -144,6 +146,7 @@ void testLightProtoMirror(SelfTestContext& t) {
     check(ed.emLive_, "mirror: EntityManager stays active even when PlanarMirrorComp exists in scene");
   ed.destroy(ecsFxLoaded); ed.destroy(ecsFx); ed.destroy(boxOnFloor); ed.destroy(me);
   ed.updateFx(1.f / 60.f);
+  selfTestRibbon(ed, check);
 }
 
 // 1A-2 + 1B: Indirect Light Probe e captura de 6 faces no atlas.
@@ -487,6 +490,14 @@ void testLightCsmAndProbeGiJson(SelfTestContext& t) {
     check(f4.csmCascadesRendered == f1.csmCascadesRendered && f4.csmCascadesDeferred == 0, "CSM cache: a changed caster key renders every cascade, no deferral");
     const auto a = frame(c0, 8, 1), b = frame(c1, 8, 0), c = frame(c0, 8, 1);
     check(a.csmCascadesDeferred + b.csmCascadesDeferred + c.csmCascadesDeferred == 0, "CSM cache: no deferral when two views alternate");
+  }
+  for (const auto api : {tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan}) {
+    tool::rhi::DeviceInfo sdi; sdi.backend = api; sdi.width = sdi.height = 96;
+    auto sdev = editor::createSelftestGpuDevice(sdi);
+    tool::GpuRenderer sgr;
+    const char* tag = api == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
+    if (!sdev || !sgr.init(*sdev, editor::createSelftestLightPrismDevice(*sdev), "assets/shaders", 96, 96)) std::printf("  skip: sombra por volume (%s)\n", tag);
+    else editor::selfTestShadowChanges(sgr, t.ed.plane, t.ed.cube, tag, check);
   }
   tool::LightingSettings gl; gl.probeGi = true; gl.probeGiMinAmbient = 0.35f; gl.probeGiIntensity = 1.5f; gl.probeGiSpacing = 1.25f;
   const auto g2 = loadLightingSettings(saveLightingSettings(gl));
@@ -958,6 +969,7 @@ void selfTestLight(SelfTestContext& t) {
   testLightRtAndPresets(t);
   for (auto bk : {tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan}) testVolumetricBackend(t, bk);
   testLightCsmAndProbeGiJson(t);
+  checkShadowKeyInputs(t.ed, t.check);
   for (auto bk : {tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan}) testDdgiAndGtaoBackend(t, bk);
   testMotionCpu(t);
   for (auto bk : {tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan}) testMotionGpuBackend(t, bk);

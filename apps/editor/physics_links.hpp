@@ -6,6 +6,8 @@
 #include "tool/physics/newtoon.hpp"
 
 #include <string>
+#include <cstdint>
+#include <unordered_set>
 #include <vector>
 
 namespace editor {
@@ -47,6 +49,7 @@ struct PhysicsLinks {
     Newtoon::RagdollController control;
     std::vector<Newtoon::Transform> last;     // pose animada do quadro anterior e o movimento que ela tinha
     std::vector<Newtoon::Vec3> vel, spin;
+    std::vector<int> body;                    // corpo de cada parte neste quadro, ou -1
     bool solid = false;                       // as partes animadas ocupam lugar na fisica
     int mover = -1;                           // corpo da raiz que carrega o personagem animado
     Newtoon::Rigidbody moverBody;
@@ -56,6 +59,8 @@ struct PhysicsLinks {
   std::vector<JointLink> joints;
   std::vector<VehicleLink> vehicles;
   std::vector<RagdollLink> ragdolls;
+  std::unordered_set<std::uint64_t> dollMembers;   // membros de todos os bonecos: pertence ou nao, sem percorrer a lista
+  std::vector<int> heldBody;                  // por corpo, neste quadro: boneco animado dono dele, ou -1
   std::vector<tool::Entity> triedDolls;       // ja lidos neste Play, mesmo os recusados (o aviso sai uma vez)
 };
 

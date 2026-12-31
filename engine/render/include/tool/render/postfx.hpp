@@ -12,6 +12,7 @@
 #pragma once
 #include "tool/core/parallel.hpp"
 #include "tool/math/math.hpp"
+#include "tool/render/color_grade.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -58,9 +59,10 @@ struct PostFx {
   float crossGap = 3.f;          // mira: vao entre o centro e o inicio dos bracos da cruz, em pixels (0..256)
   float crossColor[3] = {1.f, 1.f, 1.f};  // mira: cor RGB (0..1 por canal, no espaco da imagem final)
   float crossAlpha = 1.f;        // mira: opacidade 0..1
+  ColorGrade grade;              // balanco de branco, sombras, meios-tons e luzes (color_grade.hpp)
   // true se algum dos efeitos novos esta ligado (usa os valores brutos; NaN conta como desligado)
   bool newFxActive() const {
-    return (chromatic > 1e-3f && chromaticOffset > 1e-3f) || grain > 1e-3f || filterStrength > 1e-3f || bw > 1e-3f || (crossStyle > 0 && crossAlpha > 1e-3f);
+    return (chromatic > 1e-3f && chromaticOffset > 1e-3f) || grain > 1e-3f || filterStrength > 1e-3f || bw > 1e-3f || (crossStyle > 0 && crossAlpha > 1e-3f) || grade.active();
   }
   bool active() const {
     return enabled && (std::abs(exposure) > 1e-3f || std::abs(contrast - 1.f) > 1e-3f || std::abs(saturation - 1.f) > 1e-3f || tintStrength > 1e-3f || vignette > 1e-3f || sharpen > 1e-3f || newFxActive());
@@ -83,6 +85,7 @@ struct PostFx {
     r.crossThickness = cf(crossThickness, 1.f, 32.f);                    // espessura da mira: 1..32 px
     r.crossGap = cf(crossGap, 0.f, 256.f);                               // vao da mira: 0..256 px
     r.crossAlpha = cf(crossAlpha, 0.f, 1.f);                             // opacidade da mira: 0..1
+    r.grade = grade.clamped();
     return r;                                                            // devolve a copia segura
   }
 };
@@ -127,6 +130,7 @@ inline PostFx combinePostFx(const PostFx& global, const PostFx& local) {
   }
   r.vignette = std::max(global.vignette, local.vignette); r.vignetteSize = std::min(global.vignetteSize, local.vignetteSize);
   r.sharpen = std::min(1.f, global.sharpen + local.sharpen);
+  r.grade = global.grade.plus(local.grade);
   // efeitos de camera: aberracao, granulado e P&B ficam com o maior; filtro e mira: o local vence se estiver ligado
   r.chromatic = std::max(global.chromatic, local.chromatic);                       // aberracao: forca maior
   r.chromaticOffset = std::max(global.chromaticOffset, local.chromaticOffset);     // aberracao: deslocamento maior
@@ -144,18 +148,24 @@ inline PostFx combinePostFx(const PostFx& global, const PostFx& local) {
   return r;
 }
 
+// Por canal: exposicao, contraste e correcao de cor. Mesma ordem do postfx.hlsl.
+inline void fillPostFxLut(const PostFx& fx, u8 (&lut)[3][256]) {
+  const bool doGrade = fx.grade.active();
+  const ColorGrade::Curve curves[3] = {fx.grade.curve(0), fx.grade.curve(1), fx.grade.curve(2)};
+  const float gain = std::exp2(fx.exposure);
+  for (int i = 0; i < 256; ++i) {
+    const float v = std::clamp((static_cast<float>(i) / 255.f * gain - 0.5f) * fx.contrast + 0.5f, 0.f, 1.f);
+    for (int c = 0; c < 3; ++c) lut[c][i] = static_cast<u8>((doGrade ? curves[c](v) : v) * 255.f + 0.5f);
+  }
+}
+
 // Tudo em inteiros (ponto fixo) e numa unica passada: LUT (exposicao+contraste) -> matriz 3x3 (saturacao*tint) -> vinheta por tabela.
 // As faixas de linhas rodam no pool de threads persistente (tool::parallelFor). A nitidez usa so 3 linhas de buffer por faixa (sem copiar a imagem).
 inline void applyPostFx(u8* rgba, int w, int h, const PostFx& fxIn) {
   const PostFx fx = fxIn.clamped();   // campos novos limitados a faixas seguras (NaN vira desligado)
   if (!rgba || w < 2 || h < 2 || !fx.active()) return;
-  u8 lut[256];
-  const float gain = std::exp2(fx.exposure);
-  for (int i = 0; i < 256; ++i) {
-    float v = static_cast<float>(i) / 255.f * gain;
-    v = (v - 0.5f) * fx.contrast + 0.5f;
-    lut[i] = static_cast<u8>(std::clamp(v, 0.f, 1.f) * 255.f + 0.5f);
-  }
+  u8 lut[3][256];
+  fillPostFxLut(fx, lut);
   const bool doSat = std::abs(fx.saturation - 1.f) > 1e-3f, doTint = fx.tintStrength > 1e-3f, doVig = fx.vignette > 1e-3f;
   const bool doFilter = fx.filterStrength > 1e-3f, doBw = fx.bw > 1e-3f;                                 // filtro de cor e preto e branco ligados?
   const bool doChroma = fx.chromatic > 1e-3f && fx.chromaticOffset > 1e-3f;                              // aberracao cromatica ligada?
@@ -198,14 +208,14 @@ inline void applyPostFx(u8* rgba, int w, int h, const PostFx& fxIn) {
       const float ny = (static_cast<float>(y) + 0.5f) / static_cast<float>(h) * 2.f - 1.f; const int dy2 = doVig ? static_cast<int>(ny * ny * 65536.f) : 0;
       u8* p = rgba + y * static_cast<size_t>(w) * 4;
       for (int x = 0; x < w; ++x, p += 4) {
-        int r = lut[p[0]], g = lut[p[1]], b = lut[p[2]];
+        int r = lut[0][p[0]], g = lut[1][p[1]], b = lut[2][p[2]];
         if (doChroma) {
           const float nx = (static_cast<float>(x) + 0.5f) / static_cast<float>(w) * 2.f - 1.f;          // posicao normalizada -1..1 (x)
           const int ox = static_cast<int>(std::floor(nx * chromaShift + 0.5f)), oy = static_cast<int>(std::floor(ny * chromaShift + 0.5f));   // deslocamento em pixels, para fora do centro
           const int xr = std::clamp(x + ox, 0, w - 1), yr = std::clamp(static_cast<int>(y) + oy, 0, h - 1);   // pixel de onde o vermelho vem
           const int xb = std::clamp(x - ox, 0, w - 1), yb = std::clamp(static_cast<int>(y) - oy, 0, h - 1);   // pixel de onde o azul vem (lado oposto)
-          r = lut[chromaSrc[(static_cast<size_t>(yr) * static_cast<size_t>(w) + static_cast<size_t>(xr)) * 4 + 0]];   // vermelho deslocado para fora
-          b = lut[chromaSrc[(static_cast<size_t>(yb) * static_cast<size_t>(w) + static_cast<size_t>(xb)) * 4 + 2]];   // azul deslocado para dentro
+          r = lut[0][chromaSrc[(static_cast<size_t>(yr) * static_cast<size_t>(w) + static_cast<size_t>(xr)) * 4 + 0]];   // vermelho deslocado para fora
+          b = lut[2][chromaSrc[(static_cast<size_t>(yb) * static_cast<size_t>(w) + static_cast<size_t>(xb)) * 4 + 2]];   // azul deslocado para dentro
         }
         if (doMat) {
           const int nr = (M[0][0] * r + M[0][1] * g + M[0][2] * b) >> 12, ng = (M[1][0] * r + M[1][1] * g + M[1][2] * b) >> 12, nb = (M[2][0] * r + M[2][1] * g + M[2][2] * b) >> 12;

@@ -61,7 +61,7 @@ enum class Resource : std::uint8_t {
     Animator,       // Animator Graph
     Rig,            // Rig (.toolrig)
     Joint, VehicleEngine, Wheel, Ragdoll,
-    VehicleController, VehicleEngineAdvanced, VehicleControllerAdvanced
+    VehicleController, VehicleEngineAdvanced, VehicleControllerAdvanced, Projectile, DetailLevel
 };
 
 // Estado de aberto e fechado de cada secao.

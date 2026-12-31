@@ -43,6 +43,52 @@ ON_START {
 ```
 )H";
 
+inline constexpr const char* kHowtoRibbonEn = R"H(
+# Trail that follows an object (ribbon)
+1. Add Particles to an object and choose the preset trail_muzzle (thin smoke) or trail_light (light).
+2. To make your own: in Particle body, choose Ribbon (follows the object).
+3. Put it on the tip of the gun, on a sword or on a shot. It draws one strip along the path.
+- Ribbon life, width and end width change its shape. Rise and wave make it look like smoke.
+- In the script, particles("Hot Barrel") starts it and particles("Hot Barrel", false) stops it. What is in the air fades by itself.)H";
+
+inline constexpr const char* kHowtoHordeEn = R"H(# Level of Detail component
+- Add Component > Level of Detail, on the root of the enemy. It covers the object and its children.
+- Medium and Far are distances from the camera. In each one the script runs every N frames and receives the skipped time in dt.
+- Far can also stop sounds, shadows and ray tracing.
+- Do not use it on the player: a key pressed between two turns of the script can be missed.
+# A single mesh for enemies far away
+- Give the enemy one more child, with a mesh that has the whole body in one piece.
+- Add Level of Detail to that child and mark "Simple mesh: show only when the parent is far".
+- Far away it replaces all the other meshes. When the ragdoll falls, the parts come back.
+# Find what is expensive (console, during Play)
+- perf.sweep mode=off measures the scene and then turns off one part at a time.
+- feature.off physics (or ragdoll, scripts, audio, particles, detail) freezes one part. Stop brings it back.
+- perf.counts shows bodies, contacts, voices, scripts and how many objects are in each level.
+- input.key W 2 and input.mouse left 1 play without a keyboard.)H";
+
+inline constexpr const char* kHowtoHordePt = R"H(# Componente Nível de detalhe
+- Add Component > Nível de detalhe, na raiz do inimigo. Vale para o objeto e os filhos.
+- Médio e Longe são distâncias da câmera. Em cada um o script roda a cada N quadros e recebe no dt o tempo pulado.
+- Longe também pode parar sons, sombras e ray tracing.
+- Não use no jogador: uma tecla apertada entre duas vezes do script pode se perder.
+# Uma malha só para inimigos distantes
+- Dê ao inimigo mais um filho, com uma malha que tenha o corpo inteiro numa peça.
+- Ponha Nível de detalhe nesse filho e marque "Malha simples: mostrar só com o pai longe".
+- De longe ela entra no lugar de todas as outras. Quando o ragdoll cai, as peças voltam.
+# Ache o que está caro (console, com o Play ligado)
+- perf.sweep mode=off mede a cena e depois desliga uma parte por vez.
+- feature.off physics (ou ragdoll, scripts, audio, particles, detail) congela uma parte. O Stop religa.
+- perf.counts mostra corpos, contatos, vozes, scripts e quantos objetos há em cada nível.
+- input.key W 2 e input.mouse left 1 jogam sem teclado.)H";
+
+inline constexpr const char* kHowtoRibbonPt = R"H(
+# Rastro que segue um objeto (fita)
+1. Ponha Partículas num objeto e escolha o preset trail_muzzle (fumaça fina) ou trail_light (luz).
+2. Para fazer o seu: em Corpo da partícula, escolha Fita (segue o objeto).
+3. Ponha na boca da arma, numa espada ou num tiro. Ela desenha uma faixa pelo caminho.
+- Vida, largura e largura no fim mudam o formato. Subida e ondulação deixam com cara de fumaça.
+- No script, particles("Cano Quente") liga e particles("Cano Quente", false) desliga. O que está no ar some sozinho.)H";
+
 inline std::vector<HelpTopic> helpHowtoTopics() {
   return {
   {"howto_cutscene", "Scripts", "Recipe: a cutscene with the Narrative", "Receita: uma cutscene com o Narrative",
@@ -82,7 +128,7 @@ The Canvas is always above everything. The front layer only applies in the Game 
 - zoom goes from 1 to 40 and is undone on Stop. Divide the mouse speed by the zoom.
 - Turn off the volumetric light of the shot light, and keep its intensity low.
 - Ready particle presets: muzzle_flash, gun_smoke, bullet_impact, impact_dust, blood_hit and trail_muzzle.
-- A preset that fires once restarts on each particles("name").)H"}),
+- A preset that fires once restarts on each particles("name").)H", kHowtoRibbonEn}),
 joinHelp({R"H(# A arma não entra na parede
 1. Ponha a arma e as mãos como filhas da Main Camera.
 2. No Entity Manager, crie uma camada chamada "Weapons" e ligue "Na frente do cenário (arma, mãos)".
@@ -93,7 +139,7 @@ O Canvas fica sempre acima de tudo. A camada da frente só vale na vista do jogo
 - O zoom vai de 1 a 40 e é desfeito no Stop. Divida a velocidade do mouse pelo zoom.
 - Desligue a luz volumétrica da luz do tiro e deixe a intensidade baixa.
 - Presets prontos de partícula: muzzle_flash, gun_smoke, bullet_impact, impact_dust, blood_hit e trail_muzzle.
-- Um preset de um disparo só recomeça a cada particles("nome").)H"})},
+- Um preset de um disparo só recomeça a cada particles("nome").)H", kHowtoRibbonPt})},
 
   {"howto_many", "Scripts", "Recipe: many enemies and performance", "Receita: muitos inimigos e desempenho",
 joinHelp({R"H(# Choose how many in the Inspector)H", kHowtoManyCode, R"H(
@@ -104,7 +150,8 @@ joinHelp({R"H(# Choose how many in the Inspector)H", kHowtoManyCode, R"H(
 - Far from the player, update every 2 or 3 frames instead of every frame.
 - One ray per enemy per frame is fine for dozens. For hundreds, take turns.
 - Objects turned off do not run scripts and have no physics body.
-- Measure with the Profiler before and after each change.)H"}),
+- Measure with the Profiler before and after each change.
+)H", kHowtoHordeEn}),
 joinHelp({R"H(# Escolha a quantidade no Inspetor)H", kHowtoManyCode, R"H(
 # Nomes
 - O nome é um texto exato: espaços e maiúsculas contam. O limite é de 39 letras.
@@ -113,7 +160,8 @@ joinHelp({R"H(# Escolha a quantidade no Inspetor)H", kHowtoManyCode, R"H(
 - Longe do jogador, atualize a cada 2 ou 3 quadros, não em todos.
 - Um raio por inimigo por quadro serve para dezenas. Com centenas, faça rodízio.
 - Objeto desligado não roda script e não tem corpo de física.
-- Meça com o Profiler antes e depois de cada mudança.)H"})},
+- Meça com o Profiler antes e depois de cada mudança.
+)H", kHowtoHordePt})},
   };
 }
 

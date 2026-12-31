@@ -1,6 +1,7 @@
 // scene_json.hpp - leitura e escrita de valores dos componentes em JSON (vetores, faixas seguras, pos-processamento e luz
 // volumetrica). Usado por saveEntity e loadEntity.
 #pragma once
+#include "postfx_fields.hpp"
 #include "free_values.hpp"
 #include "tool/core/json.hpp"
 #include "tool/render/lighting.hpp"
@@ -33,6 +34,7 @@ inline tool::Json postFx(const tool::PostFx& p) {
   o.set("enabled", p.enabled); o.set("exposure", static_cast<double>(p.exposure)); o.set("contrast", static_cast<double>(p.contrast)); o.set("saturation", static_cast<double>(p.saturation));
   o.set("tint", vec(p.tint, 4)); o.set("tintStrength", static_cast<double>(p.tintStrength)); o.set("vignette", static_cast<double>(p.vignette));
   o.set("vignetteSize", static_cast<double>(p.vignetteSize)); o.set("sharpen", static_cast<double>(p.sharpen)); o.set("additive", p.additive);
+  editor::writePostFxFields(o, p);
   return o;
 }
 // JSON -> pos-processamento, com cada valor preso numa faixa segura.
@@ -42,6 +44,7 @@ inline tool::PostFx readPostFx(const tool::Json& o) {
   p.saturation = clampNum(o, "saturation", 1.f, 0.f, 3.f); readVec(o["tint"], p.tint, 4); for (float& t : p.tint) t = std::clamp(t, 0.f, 1.f);
   p.tintStrength = clampNum(o, "tintStrength", 0.f, 0.f, 1.f); p.vignette = clampNum(o, "vignette", 0.f, 0.f, 1.f);
   p.vignetteSize = clampNum(o, "vignetteSize", 0.75f, 0.1f, 1.5f); p.sharpen = clampNum(o, "sharpen", 0.f, 0.f, 1.f); p.additive = flag(o, "additive", true);
+  editor::readPostFxFields(o, p);
   return p;
 }
 

@@ -87,11 +87,15 @@ inline void loadRig(tool::World& w, tool::Entity e, const tool::Json& j) {
 }
 
 inline void saveFlags(tool::World& w, tool::Entity e, tool::Json& j) {
-  if (w.has<Inactive>(e)) j.set("inactive", true);
+  if (const Inactive* off = std::as_const(w).get<Inactive>(e)) {
+    j.set("inactive", true);
+    const Parent* up = std::as_const(w).get<Parent>(e);
+    if (off->self && up && w.has<Inactive>(up->e)) j.set("inactiveSelf", true);   // so aqui o arquivo nao diz sozinho
+  }
   if (w.has<Locked>(e)) j.set("locked", true);
 }
 inline void loadFlags(tool::World& w, tool::Entity e, const tool::Json& j) {
-  if (j["inactive"].isBool() && j["inactive"].asBool()) w.add<Inactive>(e, Inactive{});
+  if (j["inactive"].isBool() && j["inactive"].asBool()) w.add<Inactive>(e, Inactive{ser::flag(j, "inactiveSelf", false)});
   if (j["locked"].isBool() && j["locked"].asBool()) w.add<Locked>(e, Locked{});
 }
 
@@ -167,6 +171,13 @@ inline void saveProjectile(tool::World& w, tool::Entity e, tool::Json& j) {
     tool::Json o = tool::Json::object();
     o.set("speed", static_cast<double>(pr->speed));
     o.set("maxLife", static_cast<double>(pr->maxLife));
+    o.set("maxDistance", static_cast<double>(pr->maxDistance));
+    tool::Json dir = tool::Json::array();
+    for (const float v : pr->direction) dir.push(static_cast<double>(v));
+    o.set("direction", dir);
+    o.set("launchOnCreate", pr->launchOnCreate);
+    o.set("destroyOnCollide", pr->destroyOnCollide);
+    if (pr->hitEvent[0]) o.set("hitEvent", std::string(pr->hitEvent));
     o.set("radius", static_cast<double>(pr->radius));
     o.set("maxCapacity", static_cast<double>(pr->maxCapacity));
     o.set("recycleOldest", pr->recycleOldest);
@@ -181,9 +192,49 @@ inline void loadProjectile(tool::World& w, tool::Entity e, const tool::Json& j) 
   pr.speed = ser::clampNum(o, "speed", 20.f, 0.f, 5000.f);
   pr.maxLife = ser::clampNum(o, "maxLife", 2.f, 0.05f, 300.f);
   pr.radius = ser::clampNum(o, "radius", 0.15f, 0.01f, 50.f);
+  pr.maxDistance = ser::clampNum(o, "maxDistance", 500.f, 0.f, 1e6f);
+  if (o.has("direction")) ser::readVec(o["direction"], pr.direction, 3);
+  pr.launchOnCreate = ser::flag(o, "launchOnCreate", true);
+  pr.destroyOnCollide = ser::flag(o, "destroyOnCollide", true);
+  if (o.has("hitEvent")) ser::copyStr(pr.hitEvent, sizeof pr.hitEvent, o["hitEvent"].asString());
   pr.maxCapacity = static_cast<std::uint32_t>(std::clamp(static_cast<int>(ser::num(o, "maxCapacity", 256.f)), 1, 16384));
   pr.recycleOldest = ser::flag(o, "recycleOldest", false);
   w.add<tool::scene::ProjectileComp>(e, pr);
+}
+
+inline void saveDetailLevel(tool::World& w, tool::Entity e, tool::Json& j) {
+  const auto* d = std::as_const(w).get<tool::scene::DetailLevelComp>(e);
+  if (!d) return;
+  tool::Json o = tool::Json::object();
+  o.set("enabled", d->enabled);
+  o.set("mediumDistance", static_cast<double>(d->mediumDistance));
+  o.set("farDistance", static_cast<double>(d->farDistance));
+  o.set("scriptMedium", static_cast<double>(d->scriptMedium));
+  o.set("scriptFar", static_cast<double>(d->scriptFar));
+  o.set("soundFar", d->soundFar);
+  o.set("shadowFar", d->shadowFar);
+  o.set("rayTracingFar", d->rayTracingFar);
+  o.set("onlyFar", d->onlyFar);
+  j.set("detailLevel", o);
+}
+
+inline void loadDetailLevel(tool::World& w, tool::Entity e, const tool::Json& j) {
+  if (!j.has("detailLevel") || !j["detailLevel"].isObject()) return;
+  const auto& o = j["detailLevel"];
+  tool::scene::DetailLevelComp d;
+  const auto frames = [&](const char* key, int def) {
+    return static_cast<int>(ser::clampNum(o, key, static_cast<float>(def), 1.f, static_cast<float>(tool::scene::kMaxScriptEvery)));
+  };
+  d.enabled = ser::flag(o, "enabled", true);
+  d.mediumDistance = ser::clampNum(o, "mediumDistance", d.mediumDistance, 0.f, 1e5f);
+  d.farDistance = ser::clampNum(o, "farDistance", d.farDistance, 0.f, 1e5f);
+  d.scriptMedium = frames("scriptMedium", d.scriptMedium);
+  d.scriptFar = frames("scriptFar", d.scriptFar);
+  d.soundFar = ser::flag(o, "soundFar", false);
+  d.shadowFar = ser::flag(o, "shadowFar", false);
+  d.rayTracingFar = ser::flag(o, "rayTracingFar", false);
+  d.onlyFar = ser::flag(o, "onlyFar", false);
+  w.add<tool::scene::DetailLevelComp>(e, d);
 }
 
 inline void saveEntityManager(tool::World& w, tool::Entity e, tool::Json& j) {

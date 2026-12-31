@@ -164,14 +164,14 @@ inline constexpr const char* kPresetMuzzleFlash = R"JSON({
 inline constexpr const char* kPresetGunSmoke = R"JSON({
   "name": "gun_smoke", "shader": "alpha", "emissive": 0, "soft": 0.15,
   "shaderMode": 0, "noiseErosion": 0.55, "litStrength": 0.6,
-  "emitter": { "rate": 0, "shape": "sphere", "radius": 0.01, "seed": 102, "duration": 0.1, "loop": false, "bursts": [ { "time": 0, "count": 5 } ] },
+  "emitter": { "rate": 0, "shape": "sphere", "radius": 0.01, "seed": 102, "duration": 0.1, "loop": false, "bursts": [ { "time": 0, "count": 2 } ] },
   "init": { "life": [0.35, 0.8], "speed": [0.3, 1.3], "direction": [0, 0, -1], "coneAngle": 22, "velocity": "cone",
             "size": [0.03, 0.06], "color": [0.6, 0.6, 0.62, 1], "temperature": 1, "rotation": [0, 360] },
   "modules": [
     { "type": "buoyancy", "value": 0.7, "cooling": 0.8 },
     { "type": "drag", "value": 2.5 },
-    { "type": "sizeOverLife", "from": 1, "to": 5 },
-    { "type": "alphaOverLife", "from": 0.22, "to": 0 }
+    { "type": "sizeOverLife", "from": 1, "to": 3 },
+    { "type": "alphaOverLife", "from": 0.1, "to": 0 }
   ]
 })JSON";
 inline constexpr const char* kPresetBulletImpact = R"JSON({
@@ -250,28 +250,18 @@ inline constexpr const char* kPresetTrailSmoke = R"JSON({
   ]
 })JSON";
 inline constexpr const char* kPresetTrailLight = R"JSON({
-  "name": "trail_light", "shader": "bloom", "emissive": 3, "soft": 0,
+  "name": "trail_light", "shader": "bloom", "emissive": 1.6, "soft": 0, "mesh": "ribbon",
+  "ribbon": { "life": 0.45, "width": 0.12, "widthEnd": 0, "rise": 0, "wave": 0, "points": 40 },
   "shaderMode": 0, "noiseErosion": 0, "litStrength": 0,
-  "emitter": { "rate": 0, "perMeter": 45, "shape": "point", "seed": 108, "loop": true },
-  "init": { "life": [0.3, 0.3], "speed": [0, 0], "direction": [0, 1, 0], "coneAngle": 0, "velocity": "cone",
-            "size": [0.09, 0.09], "color": [0.35, 0.75, 1, 1], "temperature": 1, "rotation": [0, 0] },
-  "modules": [
-    { "type": "sizeOverLife", "from": 1, "to": 0.1 },
-    { "type": "alphaOverLife", "from": 0.8, "to": 0 }
-  ]
+  "emitter": { "rate": 0, "shape": "point", "seed": 108, "loop": true },
+  "init": { "color": [0.35, 0.75, 1, 0.9] }
 })JSON";
 inline constexpr const char* kPresetTrailMuzzle = R"JSON({
-  "name": "trail_muzzle", "shader": "alpha", "emissive": 0, "soft": 0.05,
-  "shaderMode": 0, "noiseErosion": 0.35, "litStrength": 0.6,
-  "emitter": { "rate": 45, "perMeter": 60, "shape": "point", "seed": 109, "loop": true },
-  "init": { "life": [0.8, 1.5], "speed": [0.02, 0.06], "direction": [0, 1, 0], "coneAngle": 20, "velocity": "cone",
-            "size": [0.01, 0.016], "color": [0.7, 0.7, 0.74, 1], "temperature": 1, "rotation": [0, 360] },
-  "modules": [
-    { "type": "buoyancy", "value": 0.5, "cooling": 0.5 },
-    { "type": "drag", "value": 1.2 },
-    { "type": "sizeOverLife", "from": 1, "to": 5 },
-    { "type": "alphaOverLife", "from": 0.22, "to": 0 }
-  ]
+  "name": "trail_muzzle", "shader": "alpha", "emissive": 0, "soft": 0.02, "mesh": "ribbon",
+  "ribbon": { "life": 1.6, "width": 0.004, "widthEnd": 0.035, "rise": 0.22, "wave": 0.07, "points": 48 },
+  "shaderMode": 0, "noiseErosion": 0.55, "litStrength": 0.5,
+  "emitter": { "rate": 0, "shape": "point", "seed": 109, "loop": true },
+  "init": { "color": [0.72, 0.72, 0.76, 0.3] }
 })JSON";
 
 // Texto JSON do preset pelo nome, ou nullptr se nao existir.

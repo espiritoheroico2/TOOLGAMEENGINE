@@ -8,6 +8,7 @@
 
 #include "console_cmd.hpp"
 #include "console_settings.hpp"
+#include "game_switches.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -30,6 +31,7 @@ struct Ctx {
   bool* vsync = nullptr;         // Editor::vsync (isolado do limite de FPS)
   float* renderScale = nullptr;
   bool* renderScaleSet = nullptr;
+  GameSwitches* game = nullptr;  // partes do jogo; nulo fora do Play
 };
 
 struct Feature {
@@ -37,6 +39,7 @@ struct Feature {
   std::string onValue, offValue;   // vazio = so aceita valor (feature.set); toggle tambem recusa
   std::function<std::string(const Ctx&)> get;
   std::function<std::string(Ctx&, std::string_view)> set;   // "" = aplicou, senao a mensagem de erro (nada alterado)
+  bool game = false;   // parte do jogo: vale so no Play e nao mexe na cena
 };
 
 namespace detail {
@@ -64,6 +67,28 @@ inline std::string fmtFloat(double v) {
   char b[32];
   std::snprintf(b, sizeof b, "%.6g", v);
   return b;
+}
+
+// Partes do jogo que o console desliga durante o Play (processo 124).
+inline void addGameParts(std::vector<Feature>& t) {
+  const auto part = [&](const char* name, const char* help, bool GameSwitches::*field) {
+    const std::string n = name;
+    t.push_back({n, help, "on", "off", [field](const Ctx& c) { return c.game ? std::string(onOff(c.game->*field)) : std::string("n/a"); },
+        [n, field](Ctx& c, std::string_view v) -> std::string {
+          bool b = false;
+          if (!c.game) return n + ": so com o Play ligado";
+          if (!parseBool(v, b)) return n + ": esperado on/off (ou true/false, 1/0)";
+          c.game->*field = b;
+          return {};
+        }});
+    t.back().game = true;
+  };
+  part("physics", "Play: fisica 2D e 3D e projeteis (desligada, tudo fica parado onde esta)", &GameSwitches::physics);
+  part("ragdoll", "Play: bonecos (desligado, as partes param onde estao)", &GameSwitches::ragdoll);
+  part("scripts", "Play: update dos scripts", &GameSwitches::scripts);
+  part("audio", "Play: sons dos objetos e dos scripts", &GameSwitches::audio);
+  part("particles", "Play: particulas e rastros", &GameSwitches::particles);
+  part("detail", "Play: componente Level of Detail (desligado, todos ficam como de perto)", &GameSwitches::detail);
 }
 
 inline std::vector<Feature> build() {
@@ -231,7 +256,7 @@ inline std::vector<Feature> build() {
 }  // namespace detail
 
 inline const std::vector<Feature>& table() {
-  static const std::vector<Feature> t = detail::build();
+  static const std::vector<Feature> t = [] { auto all = detail::build(); detail::addGameParts(all); return all; }();
   return t;
 }
 
@@ -325,7 +350,32 @@ inline std::vector<std::string> sweepSteps() {
   return {"", "rt.gi", "rt.ao", "rt.reflections", "rt.shadows", "gi.probes", "gtao", "volumetric", "shadows", "bloom"};
 }
 
+// Passos do perf.sweep mode=off: "=" = a cena como esta; "-x" = a mesma cena sem x.
+inline std::vector<std::string> offSteps(bool playing) {
+  std::vector<std::string> steps{"="};
+  if (playing) for (const char* n : {"physics", "ragdoll", "scripts", "audio", "particles", "detail"}) steps.push_back(std::string("-") + n);
+  for (const char* n : {"rt", "gi.probes", "volumetric", "shadows", "pointShadows", "gtao", "bloom"}) steps.push_back(std::string("-") + n);
+  return steps;
+}
+
+// Passos do perf.snapshot (um so) ou do perf.sweep; `mode` desconhecido vai para `err`.
+inline std::vector<std::string> stepsFor(bool sweep, const std::string* mode, bool playing, std::string& err) {
+  if (!sweep) return {"="};
+  if (!mode || *mode == "add") return sweepSteps();
+  if (*mode == "off") return offSteps(playing);
+  if (err.empty()) err = "mode: add (padrao) ou off";
+  return {};
+}
+
+inline std::string stepLabel(const std::string& step) {
+  if (step.empty()) return "baseline(minimal)";
+  if (step == "=") return "scene as it is";
+  return step[0] == '-' ? step : "+" + step;
+}
+
 inline std::string applySweepStep(Ctx& c, std::string_view step) {
+  if (step == "=") return {};
+  if (!step.empty() && step[0] == '-') return set(c, step.substr(1), "off");
   std::string e = detail::minimal(c);
   if (!e.empty() || step.empty()) return e;
   if (step.rfind("rt.", 0) == 0) e = set(c, "rt", "on");   // sub-efeito de RT so vale com o mestre ligado

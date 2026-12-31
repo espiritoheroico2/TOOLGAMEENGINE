@@ -10,15 +10,16 @@
 namespace tool::scene {
 
 struct ProjectileComp {
-  float velocity[3]{0.f, 0.f, 0.f};
-  float life = 0.f;
-  float maxLife = 2.f;
+  float direction[3]{0.f, 0.f, -1.f};   // nos eixos de quem atira; o tamanho nao importa
   float speed = 20.f;
+  float maxLife = 2.f;
+  float maxDistance = 500.f;            // do ponto do disparo; 0 = sem limite (maxLife vale sempre)
   float radius = 0.15f;
-  std::uint32_t poolId = 0;
   std::uint32_t maxCapacity = 256;
-  std::uint32_t active = 0;
   bool recycleOldest = false;
+  bool launchOnCreate = true;           // falso: nasce parado
+  bool destroyOnCollide = true;         // falso: para no ponto do acerto ate o fim do maxLife
+  char hitEvent[32]{};                  // evento entregue a quem leva o tiro
 };
 
 class ProjectilePool {
@@ -26,11 +27,14 @@ class ProjectilePool {
   struct Slot {
     float pos[3]{0.f, 0.f, 0.f};
     float vel[3]{0.f, 0.f, 0.f};
+    float dir[3]{0.f, 0.f, -1.f};   // para onde aponta, mesmo parado
+    float origin[3]{0.f, 0.f, 0.f};
     float life = 0.f;
     float maxLife = 2.f;
     float radius = 0.15f;
     std::uint32_t generation = 1;
     bool active = false;
+    [[nodiscard]] bool moving() const noexcept { return vel[0] != 0.f || vel[1] != 0.f || vel[2] != 0.f; }
   };
 
   struct Handle {
@@ -62,6 +66,8 @@ class ProjectilePool {
   }
 
   Handle spawn(const float origin[3], const float dir[3], float speed, float maxLife, float radius = 0.15f) {
+    const float len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    if (!(len > 1e-6f) || !std::isfinite(len + speed + origin[0] + origin[1] + origin[2])) return {};   // sem direcao nao ha tiro
     std::uint32_t idx = ~0u;
     if (!freeList_.empty()) {
       idx = freeList_.back();
@@ -83,14 +89,12 @@ class ProjectilePool {
       return {};
     }
 
-    const float dx = dir[0], dy = dir[1], dz = dir[2];
-    const float len = std::sqrt(dx * dx + dy * dy + dz * dz);
-    const float inv = len > 1e-6f ? (1.f / len) : 0.f;
     Slot& s = slots_[idx];
-    s.pos[0] = origin[0]; s.pos[1] = origin[1]; s.pos[2] = origin[2];
-    s.vel[0] = (inv > 0.f ? dx * inv : 0.f) * speed;
-    s.vel[1] = (inv > 0.f ? dy * inv : 0.f) * speed;
-    s.vel[2] = (inv > 0.f ? dz * inv : 1.f) * speed;
+    for (int k = 0; k < 3; ++k) {
+      s.pos[k] = s.origin[k] = origin[k];
+      s.dir[k] = dir[k] / len;
+      s.vel[k] = s.dir[k] * speed;
+    }
     s.life = 0.f;
     s.maxLife = std::max(0.01f, maxLife);
     s.radius = std::max(0.01f, radius);
@@ -113,12 +117,27 @@ class ProjectilePool {
       s.pos[1] += s.vel[1] * dt;
       s.pos[2] += s.vel[2] * dt;
       s.life += dt;
-      if (s.life >= s.maxLife || onHit(i, s.pos)) {
-        s.active = false;
-        ++s.generation;
-        if (activeCount_ > 0) --activeCount_;
-        freeList_.push_back(i);
+      if (s.life >= s.maxLife || onHit(i, s.pos)) release(i);
+    }
+  }
+
+  // Anda varrendo o caminho: sweep(slot, passo) olha de s.pos a s.pos + passo, antes de mover, e pode mudar o slot.
+  // Verdadeiro = o tiro acabou. Se zerar s.vel, o tiro fica parado onde sweep o deixou.
+  template <class Sweep>
+  void advance(float dt, float maxDistance, Sweep&& sweep) {
+    if (!(dt > 0.f) || !std::isfinite(dt) || activeCount_ == 0) return;
+    const float limit = maxDistance > 0.f ? maxDistance * maxDistance : 0.f;
+    for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(slots_.size()); ++i) {
+      Slot& s = slots_[i];
+      if (!s.active) continue;
+      const float step[3] = {s.vel[0] * dt, s.vel[1] * dt, s.vel[2] * dt};
+      if (s.moving()) {
+        if (sweep(s, step)) { release(i); continue; }
+        if (s.moving()) for (int k = 0; k < 3; ++k) s.pos[k] += step[k];
       }
+      s.life += dt;
+      const float d[3] = {s.pos[0] - s.origin[0], s.pos[1] - s.origin[1], s.pos[2] - s.origin[2]};
+      if (s.life >= s.maxLife || (limit > 0.f && d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > limit)) release(i);
     }
   }
 
@@ -128,6 +147,13 @@ class ProjectilePool {
   [[nodiscard]] const std::vector<Slot>& slots() const noexcept { return slots_; }
 
  private:
+  void release(std::uint32_t i) {
+    slots_[i].active = false;
+    ++slots_[i].generation;
+    if (activeCount_ > 0) --activeCount_;
+    freeList_.push_back(i);
+  }
+
   std::uint32_t maxCapacity_ = 256;
   bool recycleOldest_ = false;
   std::uint32_t oldestCursor_ = 0;

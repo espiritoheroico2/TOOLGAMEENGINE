@@ -28,6 +28,7 @@
 #include "shader_graph.hpp"   // grafo de nos: shader por particula e material
 #include "sss_prismatic.hpp"
 #include "tool/core/parallel.hpp"
+#include "tool/scene/detail_level.hpp"
 #include "tool/scene/effect_box.hpp"
 #include "tool/scene/projectile_pool.hpp"
 #include "tool/math/math.hpp"
@@ -336,7 +337,7 @@ constexpr int kMaxTools = 8;
 struct ToolsComp { int count = 0; ToolItem items[kMaxTools]; };
 
 // Marca: objeto desativado (nao simula nem desenha).
-struct Inactive {};
+struct Inactive { bool self = false; };   // self: apagado por conta propria; religar o pai nao acende
 // Marca: objeto travado (nao pode ser selecionado/movido no editor).
 struct Locked {};
 // Marca: objeto do World Builder (cidade). Nao e salvo, nao entra no undo e sobrevive ao undo/Stop (clearScene keepTransient).
@@ -677,6 +678,7 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
   scene_io::saveScriptVars(w, e, j);
   scene_io::saveVoxels(w, e, j);
   scene_io::saveProjectile(w, e, j);
+  scene_io::saveDetailLevel(w, e, j);
   scene_io::saveEffectBox(w, e, j);
   scene_io::saveNarrativeManager(w, e, j);
   saveCanvasJson(w, e, j);
@@ -719,6 +721,7 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
   scene_io::loadScriptVars(w, e, j);
   scene_io::loadVoxels(w, e, j);
   scene_io::loadProjectile(w, e, j);
+  scene_io::loadDetailLevel(w, e, j);
   scene_io::loadEffectBox(w, e, j);
   scene_io::loadNarrativeManager(w, e, j);
   loadCanvasJson(w, e, j);

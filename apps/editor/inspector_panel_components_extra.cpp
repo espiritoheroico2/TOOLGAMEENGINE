@@ -188,16 +188,73 @@ void InspectorPanel::audio() {
     endSection();
 }
 
+void InspectorPanel::fxMeshRows(tool::particles::Effect& fx) {
+    using tool::particles::MeshKind;
+    using tool::particles::MeshTurn;
+    tipKey_ = "Particle shape";   // "Shape" tambem existe no Mesh Renderer
+    drop(T("Shape"), tr({"Dot", "Square", "Triangle", "Star", "Ring", "Streak (motion)", "Smoke"}),
+         static_cast<std::size_t>(std::min<tool::u32>(fx.form, 6u)), [&fx](std::size_t i) { fx.form = static_cast<tool::u32>(i); });
+    drop(T("Particle body"), tr({"Sprite (faces the camera)", "Cube", "Sphere", "Project model", "Ribbon (follows the object)"}), static_cast<std::size_t>(fx.mesh),
+         [&fx](std::size_t i) { fx.mesh = static_cast<MeshKind>(i); });
+    if (fx.mesh == MeshKind::Ribbon) { ribbonRows(fx.ribbon); return; }
+    if (fx.mesh == MeshKind::Sprite) return;
+    if (fx.mesh == MeshKind::Model) {
+        assetRowStr(T("Particle model"), editor::AssetKind::Model, fx.meshFile.c_str(), [&fx](const std::string& s) { fx.meshFile = s; });
+        intRow(T("Max bodies"), &fx.meshMax, 1, 65536);
+    }
+    drop(T("Body rotation"), tr({"None", "Faces where it goes", "Spins on a random axis"}), static_cast<std::size_t>(fx.meshTurn),
+         [&fx](std::size_t i) { fx.meshTurn = static_cast<MeshTurn>(i); });
+    if (fx.meshTurn == MeshTurn::Tumble) numberRow(T("Body spin (deg/s)"), &fx.meshSpin, 0, {-7200.f, 7200.f});
+}
+
+void InspectorPanel::ribbonRows(tool::particles::RibbonDesc& r) {
+    numberRow(T("Ribbon life (s)"), &r.life, 2, {0.05f, 60.f});
+    numberRow(T("Ribbon width"), &r.width, 3, {0.f, 50.f});
+    numberRow(T("Ribbon end width"), &r.widthEnd, 3, {0.f, 50.f});
+    numberRow(T("Ribbon rise (m/s)"), &r.rise, 2, {-50.f, 50.f});
+    numberRow(T("Ribbon wave (m/s)"), &r.wave, 2, {0.f, 50.f});
+    intRow(T("Ribbon points"), &r.points, tool::particles::kMinRibbonPoints, tool::particles::kMaxRibbonPoints);
+}
+
 void InspectorPanel::projectileSection() {
     tool::scene::ProjectileComp& pr = *ctx_.projectile;
     if (!beginSection(im::Section::Tools, T("Projectile"))) return;
-    numberRow(T("Speed"), &pr.speed, 2, {0.f, 5000.f});
+    checkField(T("Launch on create"), &pr.launchOnCreate);
+    numberRow(T("Launch force (m/s)"), &pr.speed, 2, {0.f, 5000.f});
+    vecRow(T("Shot direction"), pr.direction, 2, {-1000.f, 1000.f});
     numberRow(T("Max life (s)"), &pr.maxLife, 2, {0.05f, 300.f});
+    numberRow(T("Max distance (0 = no limit)"), &pr.maxDistance, 0, {0.f, 1e6f});
     numberRow(T("Radius"), &pr.radius, 2, {0.01f, 50.f});
+    checkField(T("Destroy on collide"), &pr.destroyOnCollide);
+    textRow(T("Hit event"), pr.hitEvent, sizeof pr.hitEvent);
     int cap = static_cast<int>(pr.maxCapacity);
-    intRow(T("Pool capacity"), &cap, 1, 16384);
+    intRow(T("Max alive"), &cap, 1, 16384);
     pr.maxCapacity = static_cast<std::uint32_t>(std::clamp(cap, 1, 16384));
     checkField(T("Recycle oldest"), &pr.recycleOldest);
+    button(ctrlX_, T("Remove Projectile"), [this] { hooks_.removeResource(static_cast<int>(im::Resource::Projectile)); }, Metrics::kRemoveW);
+    nextRow();
+    endSection();
+}
+
+void InspectorPanel::gameplaySections() {
+    if (ctx_.projectile) projectileSection();
+    if (ctx_.detail) detailSection();
+}
+
+void InspectorPanel::detailSection() {
+    tool::scene::DetailLevelComp& d = *ctx_.detail;
+    if (!beginSection(im::Section::Tools, T("Level of Detail"))) return;
+    checkField(T("Enabled"), &d.enabled);
+    numberRow(T("Medium from (m)"), &d.mediumDistance, 1, {0.f, 1e5f});
+    numberRow(T("Far from (m)"), &d.farDistance, 1, {0.f, 1e5f});
+    intRow(T("Medium: script every N frames"), &d.scriptMedium, 1, tool::scene::kMaxScriptEvery);
+    intRow(T("Far: script every N frames"), &d.scriptFar, 1, tool::scene::kMaxScriptEvery);
+    checkField(T("Far: play sounds"), &d.soundFar);
+    checkField(T("Far: cast shadows"), &d.shadowFar);
+    checkField(T("Far: ray tracing"), &d.rayTracingFar);
+    checkField(T("Simple mesh: show only when the parent is far"), &d.onlyFar);
+    button(ctrlX_, T("Remove Level of Detail"), [this] { hooks_.removeResource(static_cast<int>(im::Resource::DetailLevel)); }, Metrics::kRemoveW);
+    nextRow();
     endSection();
 }
 

@@ -36,7 +36,7 @@
 #include "tool/render/probe_atlas.hpp"
 #include "tool/render/planar_mirror.hpp"
 #include "tool/render/size_lru.hpp"
-#include "tool/particles_ecs/world.hpp"
+#include "tool/particles_ecs/mesh_pose.hpp"
 #include "tool/rhi/rhi.hpp"
 #include "tool/render/gpu_pipeline_store.hpp"
 
@@ -89,11 +89,14 @@ public:
 
   // reuse = permite cache de sombra por cascata; casterKey = assinatura dos casters SEM a camera (0 = desconhecida);
   // viewId = vista que chama (Scene/Game dividem os alvos de sombra; adiar so na mesma vista).
+  // lightKey = assinatura so da luz e das opcoes de sombra; diferente de 0, casterKey novo nao refaz tudo: end() confere cascata a cascata.
   bool uploadClusterLighting(LightRig& rig, const Mat4& view, const Mat4& proj);
-  void updateCsmCache(const LightFrame& fr, bool reuse, u64 casterKey, int viewId);
+  void updateCsmCache(const LightFrame& fr, bool reuse, u64 casterKey, int viewId, u64 lightKey);
   LightPrism::Ibl::Sh9 uploadPointShadowsAndIbl(const LightFrame& fr);
   void updateRtAndFxState(const LightFrame& fr, const LightPrism::Ibl::Sh9& ambientSh, const Mat4& view, const Mat4& proj);
-  bool setLighting(LightRig& rig, const Mat4& view, const Mat4& proj, bool reuse = false, u64 casterKey = 0, int viewId = -1);
+  bool setLighting(LightRig& rig, const Mat4& view, const Mat4& proj, bool reuse = false, u64 casterKey = 0, int viewId = -1, u64 lightKey = 0);
+  // Refaz todos os mapas de sombra todo quadro (comparacao com o cache).
+  void setShadowFull(bool on) { shadowFull_ = on; }
 
   const std::string& lastError() const { return lastError_; }
   bool shadowPassSkipped() const { return shadowSkip_; }
@@ -276,37 +279,13 @@ public:
     if (s.on && mirrorReady_ && mirrors_.size() < kMaxMirrors) mirrors_.push_back({&g, world, s, drawIdx});
   }
 
+  // Particulas em malha: uma instancia de `shape` por particula. Passou de `maxCount`, corta e avisa (TOOL-W178).
+  void drawParticleEcsMeshes(const particles_ecs::DrawBatch& b, const Mesh& shape, const Material& base, bool lit, bool bloom,
+                             f32 emissiveGain, const particles_ecs::MeshPose& pose = {}, std::size_t maxCount = 65536);
+
   // Varias instancias da mesma malha de uma vez (lote). A malha e a textura sao resolvidas uma vez; cada instancia
   // recebe a sua matriz (worlds), a sua cor (albedo) e, se emissive nao for nullptr, a sua emissao. O resto do material
   // vem de `base`. Mesmo resultado de chamar draw() para cada instancia, com menos trabalho por instancia.
-  // Consome um DrawBatch SoA de tool::particles_ecs como instancias 3D (Cube/Sphere/malha customizada) via drawMany,
-  // reaproveitando buffers temporarios e aplicando alongamento vertical quando Stretch > 0.
-  void drawParticleEcsMeshes(const particles_ecs::DrawBatch& b, const Mesh& shape, const Material& base,
-                             bool lit, bool bloom, f32 emissiveGain, std::size_t maxCount = 65536) {
-    if (!open_ || b.count == 0) return;
-    const std::size_t n = std::min<std::size_t>(b.count, maxCount);
-    ecsPartWorlds_.resize(n);
-    ecsPartAlbedo_.resize(n);
-    ecsPartEmissive_.resize(n);
-    for (std::size_t i = 0; i < n; ++i) {
-      Mat4 w{};
-      const f32 sz = b.size[i];
-      const f32 sy = b.stretch ? std::max(sz, sz + b.stretch[i]) : sz;
-      w.m[0][0] = sz; w.m[1][1] = sy; w.m[2][2] = sz;
-      w.m[3][0] = b.px[i]; w.m[3][1] = b.py[i]; w.m[3][2] = b.pz[i];
-      ecsPartWorlds_[i] = w;
-      const u32 col = b.color[i];
-      const Vec3 alb{static_cast<f32>(col & 0xffu) / 255.f,
-                     static_cast<f32>((col >> 8) & 0xffu) / 255.f,
-                     static_cast<f32>((col >> 16) & 0xffu) / 255.f};
-      ecsPartAlbedo_[i] = alb;
-      if (!lit) ecsPartEmissive_[i] = alb;
-      else if (bloom) ecsPartEmissive_[i] = {alb.x * emissiveGain, alb.y * emissiveGain, alb.z * emissiveGain};
-      else ecsPartEmissive_[i] = {0.f, 0.f, 0.f};
-    }
-    drawMany(shape, ecsPartWorlds_.data(), ecsPartAlbedo_.data(), ecsPartEmissive_.data(), n, base);
-  }
-
   void drawMany(const Mesh& m, const Mat4* worlds, const Vec3* albedo, const Vec3* emissive, std::size_t n, const Material& base) {
     if (!open_ || n == 0) return;
     GpuMesh& g = upload(m);
@@ -904,6 +883,7 @@ private:
   std::vector<render::EmissionPass::Batch> emiBatches_;
   std::vector<Mat4> ecsPartWorlds_;
   std::vector<Vec3> ecsPartAlbedo_, ecsPartEmissive_;
+  bool particleMeshCapWarned_ = false;
   std::vector<PrepassInstanceGPU> prepassCpu_;
   std::array<ShadowQueue, LightPrism::kMaxCsmCascades> csmQueues_;
   std::array<ShadowQueue, kMaxPointShadowLights * kMaxPointShadowFaces> pointQueues_;
@@ -1025,6 +1005,9 @@ private:
   f32 cascadeTexel_[LightPrism::kMaxCsmCascades]{};
   bool cascadeRender_[LightPrism::kMaxCsmCascades]{}, csmKeyValid_ = false;
   int shadowView_ = -1;
+  u64 csmLightKey_ = 0;
+  render::ShadowMapMark cascadeMark_[LightPrism::kMaxCsmCascades]{};
+  bool csmFine_ = false, csmCheckDraws_ = false, shadowFull_ = false;
   std::string lastError_;
   Camera cam_; Vec3 clear_; f32 clearAlpha_ = 1.f; f32 cam_zNear_ = 0.1f, cam_zFar_ = 100.f;
   std::vector<Draw> draws_;
@@ -1136,6 +1119,11 @@ private:
   bool buildFrustumQueues(EndFrameCtx& ctx);
   void updateEmAndRtPlan(EndFrameCtx& ctx);
   bool buildShadowQueuesForEnd(EndFrameCtx& ctx);
+  void buildCascadeQueues(EndFrameCtx& ctx);
+  bool cascadeNeedsRedraw(const EndFrameCtx& ctx, u32 k) const;
+  bool acceptCsmKeys(bool cacheOn, u64 casterKey, int viewId, u64 lightKey);
+  void buildPointFaceQueue(EndFrameCtx& ctx, u32 light, u32 face);
+  u64 shadowCullingKey(const EndFrameCtx& ctx) const;
   void renderCsmShadowPass(const EndFrameCtx& ctx);
   void renderPointShadowPass(const EndFrameCtx& ctx);
   void prepareMainFrameAndCull(EndFrameCtx& ctx);

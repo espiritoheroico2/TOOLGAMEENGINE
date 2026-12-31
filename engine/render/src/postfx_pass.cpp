@@ -7,7 +7,7 @@
 namespace tool::render {
 namespace {
 
-constexpr size_t kCbBytes = 160;   // 10 x float4: grade + aberracao, filtro, P&B e mira
+constexpr size_t kCbBytes = 192;   // 12 x float4: grade + aberracao, filtro, P&B, mira e correcao de cor
 
 }  // namespace
 
@@ -37,6 +37,7 @@ rhi::TextureId PostFxPass::run(rhi::IDevice& dev, rhi::TextureId source, const F
   const f32 v0 = fx.vignetteSize * fx.vignetteSize;
   const bool doChroma = fx.chromatic > 1e-3f && fx.chromaticOffset > 1e-3f;   // aberracao ligada?
   const bool doCross = fx.crossStyle > 0 && fx.crossAlpha > 1e-3f;            // mira ligada?
+  const ColorGrade::Curve cr = fx.grade.curve(0), cg = fx.grade.curve(1), cb3 = fx.grade.curve(2);
   const f32 cb[] = {
     static_cast<f32>(width), static_cast<f32>(height), 1.f / static_cast<f32>(width), 1.f / static_cast<f32>(height),
     std::exp2(fx.exposure), fx.contrast, doSat ? fx.saturation : 1.f, doTint ? fx.tintStrength : 0.f,
@@ -47,7 +48,9 @@ rhi::TextureId PostFxPass::run(rhi::IDevice& dev, rhi::TextureId source, const F
     fx.bw > 1e-3f ? fx.bw : 0.f, doCross ? static_cast<f32>(fx.crossStyle) : 0.f, fx.crossSize, fx.crossThickness,   // BwCross: P&B, estilo, tamanho, espessura
     fx.crossGap, doCross ? fx.crossAlpha : 0.f, 0.f, 0.f,                                                          // CrossA: vao, opacidade
     fx.crossColor[0], fx.crossColor[1], fx.crossColor[2], 0.f,                                                     // CrossCol: cor da mira
-    0.f, 0.f, 0.f, 0.f};                                                                                          // Pad: reservado
+    cr.lift, cg.lift, cb3.lift, static_cast<f32>(fx.grade.active()),                                                   // Lift: sombras, w = correcao ligada
+    cr.gain, cg.gain, cb3.gain, 0.f,                                                                              // Gain: luzes x balanco de branco
+    cr.invGamma, cg.invGamma, cb3.invGamma, 0.f};                                                                 // InvGamma: 1 / meios-tons
   static_assert(sizeof cb == kCbBytes, "layout do PostFxCB (postfx.hlsl)");
   dev.updateBuffer(cb_, cb, sizeof cb);
   drawFullscreen(dev, tri, out, {0.f, 0.f, 0.f, 1.f}, pipe_, {cb_}, {source}, kNullHandle, stat);

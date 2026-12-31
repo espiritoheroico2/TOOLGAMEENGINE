@@ -31,6 +31,7 @@ struct GpuRenderer::EndFrameCtx {
   std::array<std::array<render::Frustum, kMaxPointShadowFaces>, kMaxPointShadowLights> pointFrustums{};
   std::array<std::array<bool, kMaxPointShadowFaces>, kMaxPointShadowLights> pointFaceDirty{};
   std::array<std::array<PointFaceSignature, kMaxPointShadowFaces>, kMaxPointShadowLights> pointFaceSignatures{};
+  u64 shadowCulling = 0;   // assinatura do culling de sombra da GPU neste quadro (0 = sem Entity Manager)
 
   render::ScreenPlan planScreen(bool rt, bool ssr, bool hasFull) const {
     return render::planScreenPasses({rt, useHybrid, useLp, rtFx, ssr, hasFull});

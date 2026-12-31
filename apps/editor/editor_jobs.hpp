@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+#include "tool/particles/ribbon.hpp"
+
 namespace editor {
 
 // Particulas (biblioteca tool::particles, componente ParticleFxComp): sistema CPU por entidade + quads do ultimo quadro.
@@ -18,6 +20,7 @@ struct FxRuntime {
   // Fluido (ParticleFxComp::fluid): simulacao SPH da entidade; quando existe, substitui o sistema de efeito.
   std::unique_ptr<fluid::Sim> fluidSim;
   tool::particles_ecs::EmitterHandle ecsHandle{};   // handle no ParticleWorld quando ParticleFxComp::useEcs = true
+  tool::particles::RibbonTrail ribbon;               // rastro em fita (MeshKind::Ribbon): substitui o sistema de efeito
   bool usingEcs = false;
   bool frozen = false;                       // Pause do Inspector: as particulas param no ar (desligar por script nao congela)
   tool::u32 cap = 0;                         // capacidade do pool com que o sistema foi criado

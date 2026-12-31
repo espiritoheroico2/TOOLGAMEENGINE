@@ -16,6 +16,7 @@ void ConsoleHost::registerCommands() {
   registerControlCommands();
   registerPerfCommands();
   registerRenderFeatureCommands();
+  registerGameCommands();
   registerEcsPhysicsCommands();
 
   scene_cmds::registerSceneCommands(reg_, ed_);
@@ -83,7 +84,7 @@ void ConsoleHost::registerReadCommands() {
     add(w.has<AudioSource>(found), "Audio"); add(w.has<ParticleFxComp>(found), "Particles"); add(w.has<ToolsComp>(found), "Tools");
     add(w.has<JointComp>(found), "Joint"); add(w.has<VehicleEngineComp>(found), "VehicleEngine"); add(w.has<WheelComp>(found), "Wheel");
     add(w.has<VehicleControllerComp>(found), "VehicleController"); add(w.has<VehicleEngineAdvancedComp>(found), "VehicleEngineAdvanced"); add(w.has<VehicleControllerAdvancedComp>(found), "VehicleControllerAdvanced");
-    add(w.has<RagdollComp>(found), "Ragdoll"); add(w.has<Inactive>(found), "Inactive");
+    add(w.has<RagdollComp>(found), "Ragdoll"); add(w.has<tool::scene::ProjectileComp>(found), "Projectile"); add(w.has<tool::scene::DetailLevelComp>(found), "DetailLevel"); add(w.has<Inactive>(found), "Inactive");
     add(lockSource(w, found) == LockSource::Own, "Locked"); add(lockSource(w, found) == LockSource::Parent, "Locked (parent)");
     comps += "]";
     auto v3 = [&](const float* a) { return "[" + jn(a[0]) + "," + jn(a[1]) + "," + jn(a[2]) + "]"; };
@@ -437,6 +438,11 @@ void ConsoleHost::registerPerfCommands() {
   }});
 }
 
+static std::vector<console_cmd::Arg> sweepArgs(std::vector<console_cmd::Arg> args) {
+  args.push_back(Arg{"mode", false, "add = cada uma sozinha sobre o minimo (padrao); off = a cena como esta, desligando uma por vez (no Play, tambem physics, ragdoll, scripts, audio, particles, detail)"});
+  return args;
+}
+
 void ConsoleHost::registerRenderFeatureCommands() {
   using namespace console_cmd;
   using namespace console_detail;
@@ -451,7 +457,7 @@ void ConsoleHost::registerRenderFeatureCommands() {
   auto featReply = [this](const std::string& name) -> Result {
     auto c = featCtx();
     const console_features::Feature* f = console_features::find(name);
-    featApplied();
+    if (!f->game) featApplied();
     return okText(f->name + " = " + f->get(c), "{\"feature\":" + q(f->name) + ",\"value\":" + q(f->get(c)) + "}");
   };
   const char* const kOnOff[2] = {"feature.on", "feature.off"};
@@ -505,12 +511,12 @@ void ConsoleHost::registerRenderFeatureCommands() {
 
   const std::vector<Arg> snapArgs = {Arg{"frames", false, "10..3600 (padrao 120)"}, Arg{"warmup", false, "quadros de aquecimento 0..600"}, Arg{"json", false, "ou --json: resposta em JSON no texto"}};
   auto snapStart = [this](const Parsed& p, bool sweep) -> Result {
-    console_features::SnapArgs a;
-    const std::string err = console_features::parseSnapArgs(p, a);
+    console_features::SnapArgs a; std::string err = console_features::parseSnapArgs(p, a);
+    const std::vector<std::string> steps = console_features::stepsFor(sweep, arg(p, {}, "mode"), ed_.playing, err);
     if (!err.empty()) return fail("bad_arg", err);
     if (ed_.prof.paused) return fail("bad_arg", "o Profiler esta pausado; despause antes");
     if (bench_.active || sweep_.active || soak_.active) return fail("busy", "medicao ja em andamento");
-    beginSweep(sweep ? console_features::sweepSteps() : std::vector<std::string>{"="}, !sweep, a);
+    beginSweep(steps, !sweep, a);
     Result r = okText(std::string(sweep ? "perf.sweep" : "perf.snapshot") + ": medindo " + std::to_string(a.frames) + " quadros" + (sweep ? " por passo" : ""), "null");
     r.deferKey = "bench";
     return r;
@@ -518,7 +524,7 @@ void ConsoleHost::registerRenderFeatureCommands() {
   reg_.add(Command{"perf.snapshot", "perf", "media de N quadros com a cena como esta: fps, avg/p99, CPU work, 8 zonas de CPU e de GPU, draw calls, objetos desenhados/culled, tris da BVH de RT, VRAM, RT de dois niveis (blasBuilds/tlasBuilds/tlasRefits/rtInst), CSM por quadro (csmRendered/Reused/Deferred), fisica em Play (physSteps/physStretch/physSimRatio) (--json)",
                    Perm::Edit, snapArgs, [snapStart](const Parsed& p) -> Result { return snapStart(p, false); }});
   reg_.add(Command{"perf.sweep", "perf", "perf.snapshot com cada feature pesada sozinha sobre o minimal (rt.gi, rt.ao, rt.reflections, rt.shadows, gi.probes, gtao, volumetric, shadows, bloom); restaura tudo; tabela de avg/delta/p99",
-                   Perm::Edit, snapArgs, [snapStart](const Parsed& p) -> Result { return snapStart(p, true); }});
+                   Perm::Edit, sweepArgs(snapArgs), [snapStart](const Parsed& p) -> Result { return snapStart(p, true); }});
 
   reg_.add(Command{"gpu.memory", "perf", "memoria de GPU por recurso vivo (alvos, texturas, malhas), com o trecho que criou; so o tamanho pedido, sem driver nem swapchain", Perm::Read,
                    {Arg{"max", false, "linhas (padrao 30, 1..1000)"}}, [this](const Parsed& p) -> Result {

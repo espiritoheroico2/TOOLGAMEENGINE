@@ -30,6 +30,8 @@ Zonas `shadow_sun` e `shadow_local`, e contadores de faces refeitas no `perf.sna
 
 ### Etapa S1: sujar só a sombra atingida (a imagem não muda)
 
+> **O código saiu diferente (31/12/2026).** Quem anota as mudanças é o `EntityManager`, em `engine/render`, com a esfera antiga e a nova de cada objeto que faz sombra, e não os dois produtores do editor descritos abaixo. Motivo e julgamento no [processo 123](123_QUADRO_HDR_PARTICULAS_E_SOMBRA_POR_VOLUME.md). O texto a seguir é o plano original.
+
 Há dois produtores, os dois com ou sem Entity Manager:
 
 - **Movimento:** o cache de matrizes do editor (`wmMarkDirty`, `editor_hier.cpp:156`).

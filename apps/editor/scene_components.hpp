@@ -30,7 +30,7 @@ inline constexpr auto kSceneComponents = std::make_tuple(
     SceneComponent<ScriptVars>{"scriptVars"}, SceneComponent<AudioSource>{"audio"}, SceneComponent<AnimatorComp>{"animator"},
     SceneComponent<RigComp>{"rigComp"}, SceneComponent<Inactive>{"inactive"}, SceneComponent<Locked>{"locked"},
     SceneComponent<VoxelChunk>{"voxels"}, SceneComponent<tool::scene::ProjectileComp>{"projectile"},
-    SceneComponent<tool::scene::EffectBoxComp>{"effectBox"}, SceneComponent<CanvasComp>{"canvas"}, SceneComponent<ParticleFxComp>{"particlesFx"},
+    SceneComponent<tool::scene::EffectBoxComp>{"effectBox"}, SceneComponent<tool::scene::DetailLevelComp>{"detailLevel"}, SceneComponent<CanvasComp>{"canvas"}, SceneComponent<ParticleFxComp>{"particlesFx"},
     SceneComponent<Parent>{"parent", false},                  // quem duplica religa o pai
     SceneComponent<EntityManagerTag>{"entityManager", false},  // um por cena
     SceneComponent<NarrativeManagerComp>{"narrativeManager", false},

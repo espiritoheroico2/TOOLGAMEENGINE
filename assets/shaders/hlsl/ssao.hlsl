@@ -1,5 +1,5 @@
 // SSAO em espaco de tela, portado do compute da Light Prism (shaders/PostProcess/Ssao.compute.hlsl) para pixel shader,
-// porque o RHI da engine nao tem compute. Mesmo algoritmo, mesmas constantes (SsaoGPU, 576 bytes):
+// para rodar igual em todos os backends num passe de tela cheia. Mesmo algoritmo, mesmas constantes (SsaoGPU, 576 bytes):
 //   SsaoMain : AO bruto (GBuf -> RawAo)        SsaoBlur : bilateral 4x4 (RawAo + GBuf -> Ao)
 // GBuf (RGBA16F, do prepass): xy = normal de view em octaedro, z = material (aqui nao usado), w = distancia linear de view (0 = sem geometria).
 // Diferenca: a profundidade ja vem linear do prepasso (a Light Prism linearizava o depth buffer reverso-Z).

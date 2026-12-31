@@ -361,11 +361,10 @@ public:
   }
   // Leitura sincrona (espera a GPU) do conteudo de um buffer para a CPU. Para testes e depuracao; devolve false em falha/sem suporte.
   virtual bool readBuffer(BufferId, std::vector<u8>&) { return false; }
-  // Capacidades: compute shader + UAV, e draw indireto. Falso por padrao (Null, GL sem compute).
+  // Capacidades: compute shader + UAV, e draw indireto. Falso por padrao; o backend responde pelo que o driver oferece (GL 4.3 tem compute).
   virtual bool supportsCompute() const { return false; }
   virtual bool supportsIndirect() const { return false; }
-  // Ray tracing por GPU (ray query / aceleracao de cena). Falso por padrao: o RHI ainda nao expoe RT por GPU
-  // (isso entra na fase F1 do plano de ray tracing). Serve so para o editor mostrar o estado real.
+  // Ray tracing por GPU (ray query / aceleracao de cena). Falso por padrao; Vulkan e D3D12 respondem pelo driver.
   virtual bool supportsRayTracing() const { return false; }
   // Resumo das capacidades do dispositivo (backends concretos sobrescrevem com o suporte real).
   virtual RenderCapabilities capabilities() const {

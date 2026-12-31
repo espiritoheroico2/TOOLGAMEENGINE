@@ -24,6 +24,12 @@ struct DrawBatch {
   const f32* size = nullptr;      // tamanho atual (escala uniforme)
   const f32* stretch = nullptr;   // comprimento do rastro (0 quando o emissor nao tem o modulo Stretch)
   const u32* color = nullptr;     // cor RGBA8 atual
+  // So para malhas que giram; nulos = sem rotacao.
+  const f32* vx = nullptr;        // velocidade
+  const f32* vy = nullptr;
+  const f32* vz = nullptr;
+  const f32* age = nullptr;       // idade em segundos
+  const f32* life = nullptr;      // vida total: nao muda, entao serve de sorteio fixo por particula
 };
 
 // Contadores agregados do mundo.

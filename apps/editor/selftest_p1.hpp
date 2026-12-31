@@ -233,7 +233,7 @@ inline void runP1Checks(Editor& ed, Check&& check) {
       { tool::PostFx f = base(); f.grain = 0.6f; f.grainSize = 2; f.grainSeed = 1234; cases.push_back({"grain hash", f, 3}); }
       { tool::PostFx f = base(); f.chromatic = 1.f; f.chromaticOffset = 6.f; cases.push_back({"chromatic", f, 3}); }
       { tool::PostFx f = base(); f.filterColor[0] = 1.f; f.filterColor[1] = 0.6f; f.filterColor[2] = 0.3f; f.filterStrength = 0.7f; cases.push_back({"colour filter", f, 3}); }
-      { tool::PostFx f = base(); f.bw = 0.8f; cases.push_back({"black and white", f, 3}); }
+      { tool::PostFx f = base(); f.grade.temperature = 0.6f; f.grade.greenMagenta = -0.4f; f.grade.lift[2] = 0.1f; f.grade.gamma[1] = 1.4f; f.grade.gain[0] = 1.2f; cases.push_back({"colour grading", f, 3}); } { tool::PostFx f = base(); f.bw = 0.8f; cases.push_back({"black and white", f, 3}); }
       { tool::PostFx f = base(); f.crossStyle = 4; f.crossSize = 12.f; f.crossThickness = 3.f; f.crossGap = 4.f; f.crossColor[0] = 0.f; f.crossColor[1] = 1.f; f.crossColor[2] = 0.f; f.crossAlpha = 0.8f; cases.push_back({"crosshair", f, 3}); }
       { tool::PostFx f = base(); f.exposure = 0.5f; f.vignette = 0.5f; f.sharpen = 0.5f; f.chromatic = 0.7f; f.chromaticOffset = 5.f; f.grain = 0.4f; f.grainSize = 3; f.grainSeed = 99;
         f.filterColor[0] = 0.9f; f.filterColor[1] = 0.8f; f.filterColor[2] = 1.f; f.filterStrength = 0.5f; f.bw = 0.3f; f.crossStyle = 3; f.crossSize = 10.f; f.crossAlpha = 1.f; cases.push_back({"all effects together", f, 6}); }   // sharpen + aberracao + vinheta somam arredondamentos de byte

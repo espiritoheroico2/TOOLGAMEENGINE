@@ -209,7 +209,7 @@ bool GpuRenderer::renderTransparentPass(const EndFrameCtx& ctx) {
   if (!transCpu_.empty()) {
     if (!ensureBuffer(transInstBuf_, transInstCap_, transCpu_.size(), sizeof(InstanceGPU))) {
       lastError_ = "storage buffer de instancias transparentes indisponivel";
-      transparentTimer.stop(); releaseImports(); return false;
+      return false;
     }
     dev_->updateBuffer(transInstBuf_, transCpu_.data(), transCpu_.size() * sizeof(InstanceGPU));
   }
@@ -246,10 +246,10 @@ void GpuRenderer::applyTransientAliases(const render::FramePlan& frame) {
   for (u32 s = 0; s < alias.physicalCount; ++s) {
     u32 idx = 0;
     const render::ImageSpec* ref = nullptr;
-    for (u32 b = 0; b < 18; ++b) if (alias.slotOf[b] == s) { ref = &specs[b]; break; }
+    for (u32 b = 0; b < render::RenderGraph::kMaxImages; ++b) if (alias.slotOf[b] == s) { ref = &specs[b]; break; }
     if (!ref) continue;
     for (u32 p = 0; p < s; ++p) {
-      for (u32 b = 0; b < 18; ++b) if (alias.slotOf[b] == p) { if (specs[b] == *ref) ++idx; break; }
+      for (u32 b = 0; b < render::RenderGraph::kMaxImages; ++b) if (alias.slotOf[b] == p) { if (specs[b] == *ref) ++idx; break; }
     }
     localIdx[s] = idx;
   }
@@ -295,7 +295,7 @@ void GpuRenderer::runPostOpaqueEffects(EndFrameCtx& ctx) {
       lastError_ = "storage buffer de emissao indisponivel";
   }
   if (skyWanted_ && skyReady_) { GpuZoneScope gpuZone(dev_, "skybox"); renderSkybox(); }
-  if (!renderTransparentPass(ctx)) return;
+  if (!renderTransparentPass(ctx)) passFailed(render::RenderPassId::Transparent);   // o resto do quadro segue
   if (runs(render::FramePass::Sss, want.sss)) {
     GpuZoneScope gpuZone(dev_, "sss");
     ensureSssPass();

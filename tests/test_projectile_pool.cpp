@@ -67,3 +67,54 @@ TEST(projectile_old_handle_dies_on_recycle_and_clear) {
   CHECK(after.index == first.index);
   CHECK(after.generation != first.generation && after.generation != recycled.generation);
 }
+
+TEST(projectile_zero_direction_is_refused) {
+  tool::scene::ProjectilePool pool(4, true);
+  const float origin[3]{0.f, 0.f, 0.f}, none[3]{0.f, 0.f, 0.f}, bad[3]{NAN, 0.f, 0.f}, ok[3]{0.f, 0.f, -1.f};
+  CHECK(!pool.spawn(origin, none, 5.f, 2.f).valid());
+  CHECK(!pool.spawn(origin, bad, 5.f, 2.f).valid());
+  CHECK(!pool.spawn(origin, ok, INFINITY, 2.f).valid());
+  CHECK(pool.activeCount() == 0);
+}
+
+// O caminho inteiro do quadro passa por sweep: tiro de 500 m/s nao pula uma parede fina.
+TEST(projectile_advance_sweeps_the_whole_step) {
+  tool::scene::ProjectilePool pool(4, false);
+  const float origin[3]{0.f, 0.f, 0.f}, dir[3]{0.f, 0.f, -2.f};
+  CHECK(pool.spawn(origin, dir, 500.f, 5.f).valid());
+  float seen = 0.f;
+  pool.advance(1.f / 60.f, 0.f, [&](const tool::scene::ProjectilePool::Slot& s, const float (&step)[3]) {
+    seen = step[2];
+    return s.pos[2] >= -5.f && s.pos[2] + step[2] <= -5.f;
+  });
+  CHECK(std::fabs(seen + 500.f / 60.f) < 1e-3f);
+  CHECK(pool.activeCount() == 0);
+}
+
+TEST(projectile_past_max_distance_goes_back_to_the_pool) {
+  tool::scene::ProjectilePool pool(4, false);
+  const float origin[3]{3.f, 0.f, 0.f}, dir[3]{1.f, 0.f, 0.f};
+  const auto miss = [](tool::scene::ProjectilePool::Slot&, const float (&)[3]) { return false; };
+  CHECK(pool.spawn(origin, dir, 10.f, 100.f).valid());
+  pool.advance(0.9f, 10.f, miss);
+  CHECK(pool.activeCount() == 1);
+  pool.advance(0.2f, 10.f, miss);
+  CHECK(pool.activeCount() == 0);
+}
+
+TEST(projectile_stopped_by_sweep_waits_for_its_life) {
+  tool::scene::ProjectilePool pool(4, false);
+  const float origin[3]{0.f, 0.f, 0.f}, dir[3]{1.f, 0.f, 0.f};
+  CHECK(pool.spawn(origin, dir, 10.f, 1.f).valid());
+  int asked = 0;
+  const auto stop = [&](tool::scene::ProjectilePool::Slot& s, const float (&)[3]) {
+    ++asked;
+    s.pos[0] = 0.5f;
+    s.vel[0] = s.vel[1] = s.vel[2] = 0.f;
+    return false;
+  };
+  for (int i = 0; i < 3; ++i) pool.advance(0.25f, 0.f, stop);
+  CHECK(asked == 1 && pool.activeCount() == 1 && pool.slots()[0].pos[0] == 0.5f);
+  pool.advance(0.3f, 0.f, stop);
+  CHECK(pool.activeCount() == 0);
+}

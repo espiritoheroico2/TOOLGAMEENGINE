@@ -627,6 +627,7 @@ void InspectorPanel::postFx(tool::PostFx& p) {
             slider(T("Vignette"), &p.vignette, {0.f, 1.f});
             if (p.vignette > 0.f) slider(T("Vignette size"), &p.vignetteSize, {0.2f, 1.4f});
             slider(T("Sharpen"), &p.sharpen, {0.f, 1.f});
+            for (const editor::PostFxField& f : editor::kPostFxFields) slider(T(f.label), &f.at(p), {f.lo, f.hi});
             button(ctrlX_, T("Reset effect"), [&p] {
                 const bool add = p.additive;
                 p = tool::PostFx{};

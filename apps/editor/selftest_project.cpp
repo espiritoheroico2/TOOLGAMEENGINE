@@ -26,6 +26,7 @@
 #include "export.hpp"
 #include "spriteui_diagnostics.hpp"
 #include "selftest_duplicate.hpp"
+#include "selftest_postfx_fields.hpp"
 #include "selftest_mcp_scene.hpp"
 #include "selftest_scene_file.hpp"
 #include "selftest_sound.hpp"
@@ -617,9 +618,8 @@ void selfTestProject(SelfTestContext& t) {
     const LightComp* lao = ed.scene.world().get<LightComp>(loadEntity(ed.scene, oldLight));
     check(lao && lao->colorAlpha == 1.f, "old light without alpha loads with alpha 1");
     tool::PostFx tp; tp.tint[3] = 0.3f;
+    checkPostFxFieldsSaved(check);
     check(std::abs(ser::readPostFx(ser::postFx(tp)).tint[3] - 0.3f) < 1e-4f, "post-process tint alpha survives save and load");
-    tool::Json oldPost = ser::postFx(tp); { tool::Json tint = tool::Json::array(); tint.push(1.0); tint.push(1.0); tint.push(1.0); oldPost.set("tint", tint); }
-    check(ser::readPostFx(oldPost).tint[3] == 1.f, "old post-process tint without alpha loads with alpha 1");
   }
   { // luz pontual com sombra: o flag tem que sobreviver ao salvar/carregar (antes o editor o zerava)
     tool::Entity le = ed.make("ShadowLightTest", true);

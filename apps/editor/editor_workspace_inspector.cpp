@@ -83,6 +83,25 @@ std::uint64_t inspectorSignature(Editor& ed, float width, float scrollY) {
   return s.value();
 }
 
+// Fisica, veiculos e projetil: `either(tem, recurso)` poe o recurso na lista de remover ou de adicionar.
+template <class Either>
+static void listPhysicsResources(const tool::World& w, tool::Entity e, const Either& either) {
+  namespace ed_ = editor;
+  using R = editor::inspector_model::Resource;
+  either(w.has<ed_::PhysicsComp>(e), R::Physics);
+  either(w.has<ed_::SolidBodyComp>(e), R::SolidBody);
+  either(w.has<ed_::RigidBody2DComp>(e), R::RigidBody2D);
+  either(w.has<ed_::JointComp>(e), R::Joint);
+  either(w.has<ed_::VehicleEngineComp>(e), R::VehicleEngine);
+  either(w.has<ed_::VehicleControllerComp>(e), R::VehicleController);
+  either(w.has<ed_::VehicleEngineAdvancedComp>(e), R::VehicleEngineAdvanced);
+  either(w.has<ed_::VehicleControllerAdvancedComp>(e), R::VehicleControllerAdvanced);
+  either(w.has<tool::scene::ProjectileComp>(e), R::Projectile);
+  either(w.has<tool::scene::DetailLevelComp>(e), R::DetailLevel);
+  either(w.has<ed_::WheelComp>(e), R::Wheel);
+  either(w.has<ed_::RagdollComp>(e), R::Ragdoll);
+}
+
 editor::inspector_panel::Context inspectorContext(Editor& ed) {
   editor::inspector_panel::Context c;
   syncUiElemSelection(ed);
@@ -157,6 +176,7 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   c.splitVertical = ed.sceneInfo.splitVertical;
   c.audio = w.get<ed_::AudioSource>(e); c.audioSilent = editor::silentReason(ed, e, c.audio);
   c.projectile = w.get<tool::scene::ProjectileComp>(e);
+  c.detail = w.get<tool::scene::DetailLevelComp>(e);
   c.effectBox = w.get<tool::scene::EffectBoxComp>(e);
   c.narrativeMgr = w.get<ed_::NarrativeManagerComp>(e);
   if ((c.animator = w.get<ed_::AnimatorComp>(e))) {
@@ -198,35 +218,27 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   using R = editor::inspector_model::Resource;
   const auto addR = [&c](R r) { c.addable.push_back(static_cast<int>(r)); };
   const auto remR = [&c](R r) { c.removable.push_back(static_cast<int>(r)); };
-  if (!w.has<ed_::PhysicsComp>(e)) addR(R::Physics); else remR(R::Physics);
-  if (!w.has<ed_::SolidBodyComp>(e)) addR(R::SolidBody); else remR(R::SolidBody);
-  if (!w.has<ed_::RigidBody2DComp>(e)) addR(R::RigidBody2D); else remR(R::RigidBody2D);
-  if (!w.has<ed_::JointComp>(e)) addR(R::Joint); else remR(R::Joint);
-  if (!w.has<ed_::VehicleEngineComp>(e)) addR(R::VehicleEngine); else remR(R::VehicleEngine);
-  if (!w.has<ed_::VehicleControllerComp>(e)) addR(R::VehicleController); else remR(R::VehicleController);
-  if (!w.has<ed_::VehicleEngineAdvancedComp>(e)) addR(R::VehicleEngineAdvanced); else remR(R::VehicleEngineAdvanced);
-  if (!w.has<ed_::VehicleControllerAdvancedComp>(e)) addR(R::VehicleControllerAdvanced); else remR(R::VehicleControllerAdvanced);
-  if (!w.has<ed_::WheelComp>(e)) addR(R::Wheel); else remR(R::Wheel);
-  if (!w.has<ed_::RagdollComp>(e)) addR(R::Ragdoll); else remR(R::Ragdoll);
+  const auto either = [&](bool has, R r) { has ? remR(r) : addR(r); };
+  listPhysicsResources(w, e, either);
   for (int k = 0; k < static_cast<int>(ed_::ToolKind::Count); ++k) addR(static_cast<R>(static_cast<int>(R::ToolJump) + k));
   if (w.has<ed_::ToolsComp>(e)) remR(R::ToolsAll);
   // Sprite: o MeshRenderer dele e derivado (ver syncSpriteMesh), entao nao e oferecido para adicionar ou remover.
   if (w.has<ed_::SpriteRenderer>(e)) { /* sem Mesh */ }
   else if (!w.has<ed_::MeshRenderer>(e)) addR(R::Mesh);
   else remR(R::Mesh);
-  if (!w.has<ed_::SpriteRenderer>(e)) addR(R::SpriteRenderer); else remR(R::SpriteRenderer);
-  if (!w.has<ed_::LightComp>(e)) addR(R::PointLight); else remR(R::PointLight);
-  if (!w.has<ed_::LightProbeComp>(e)) addR(R::LightProbe); else remR(R::LightProbe);
-  if (!w.has<ed_::LightWindowComp>(e)) addR(R::LightWindow); else remR(R::LightWindow);
-  if (!w.has<ed_::GlobalLight>(e)) addR(R::GlobalLight); else remR(R::GlobalLight);
-  if (!w.has<ed_::CameraComp>(e)) addR(R::Camera); else remR(R::Camera);
-  if (!w.has<ed_::AudioSource>(e)) addR(R::Audio); else remR(R::Audio);
-  if (!w.has<ed_::AnimatorComp>(e)) addR(R::Animator); else remR(R::Animator);
-  if (!w.has<ed_::RigComp>(e)) addR(R::Rig); else remR(R::Rig);
-  if (!w.has<ed_::ParticleFxComp>(e)) addR(R::ParticlesFx); else remR(R::ParticlesFx);
-  if (!w.has<ed_::ScriptComp>(e)) addR(R::Script); else remR(R::Script);
-  if (!w.has<ed_::CanvasComp>(e)) addR(R::Canvas); else remR(R::Canvas);
-  if (!w.has<ed_::VoxelChunk>(e)) addR(R::Voxel); else remR(R::Voxel);
+  either(w.has<ed_::SpriteRenderer>(e), R::SpriteRenderer);
+  either(w.has<ed_::LightComp>(e), R::PointLight);
+  either(w.has<ed_::LightProbeComp>(e), R::LightProbe);
+  either(w.has<ed_::LightWindowComp>(e), R::LightWindow);
+  either(w.has<ed_::GlobalLight>(e), R::GlobalLight);
+  either(w.has<ed_::CameraComp>(e), R::Camera);
+  either(w.has<ed_::AudioSource>(e), R::Audio);
+  either(w.has<ed_::AnimatorComp>(e), R::Animator);
+  either(w.has<ed_::RigComp>(e), R::Rig);
+  either(w.has<ed_::ParticleFxComp>(e), R::ParticlesFx);
+  either(w.has<ed_::ScriptComp>(e), R::Script);
+  either(w.has<ed_::CanvasComp>(e), R::Canvas);
+  either(w.has<ed_::VoxelChunk>(e), R::Voxel);
   for (CopyResource r : {CopyResource::PointLight, CopyResource::LightProbe, CopyResource::LightWindow, CopyResource::Camera, CopyResource::ParticlesFx}) {
     if (hasCopyable(w, e, r)) c.copyable.push_back(static_cast<int>(r));
   }
@@ -427,6 +439,27 @@ void bindMaterialHooks(Editor& ed, editor::inspector_panel::Hooks& h) {
 }
 
 }  // namespace
+
+// Eles ajustam um motor: sem ele nao fazem nada.
+static void addVehicleTuning(editor::Editor& ed, tool::Entity sel, editor::inspector_model::Resource r) {
+  using R = editor::inspector_model::Resource;
+  auto& w = ed.scene.world();
+  if (!w.has<editor::VehicleEngineComp>(sel)) editor::addVehicleEngine(ed, sel);
+  if (r == R::VehicleController) w.add<editor::VehicleControllerComp>(sel, editor::VehicleControllerComp{});
+  else if (r == R::VehicleEngineAdvanced) w.add<editor::VehicleEngineAdvancedComp>(sel, editor::VehicleEngineAdvancedComp{});
+  else w.add<editor::VehicleControllerAdvancedComp>(sel, editor::VehicleControllerAdvancedComp{});
+}
+
+static bool isGameplayResource(editor::inspector_model::Resource r) {
+  return r == editor::inspector_model::Resource::Projectile || r == editor::inspector_model::Resource::DetailLevel;
+}
+
+// Componentes de jogo sem regra propria ao entrar ou sair.
+static void setGameplayResource(tool::World& w, tool::Entity e, editor::inspector_model::Resource r, bool on) {
+  const auto set = [&]<class T>(T fresh) { if (on) w.add<T>(e, fresh); else w.remove<T>(e); };
+  if (r == editor::inspector_model::Resource::Projectile) set(tool::scene::ProjectileComp{});
+  else set(tool::scene::DetailLevelComp{});
+}
 
 editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
   editor::inspector_panel::Hooks h;
@@ -702,12 +735,11 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     } else if (r == R::VehicleEngine) {
       ed_::addVehicleEngine(ed, sel);
     } else if (r == R::VehicleController || r == R::VehicleEngineAdvanced || r == R::VehicleControllerAdvanced) {
-      if (!w.has<ed_::VehicleEngineComp>(sel)) ed_::addVehicleEngine(ed, sel);   // eles ajustam um motor: sem ele nao fazem nada
-      if (r == R::VehicleController) w.add<ed_::VehicleControllerComp>(sel, ed_::VehicleControllerComp{});
-      else if (r == R::VehicleEngineAdvanced) w.add<ed_::VehicleEngineAdvancedComp>(sel, ed_::VehicleEngineAdvancedComp{});
-      else w.add<ed_::VehicleControllerAdvancedComp>(sel, ed_::VehicleControllerAdvancedComp{});
+      addVehicleTuning(ed, sel, r);
     } else if (r == R::Wheel) {
       w.add<ed_::WheelComp>(sel, ed_::WheelComp{});
+    } else if (isGameplayResource(r)) {
+      setGameplayResource(w, sel, r, true);
     } else if (r == R::Ragdoll) {
       w.add<ed_::RagdollComp>(sel, ed_::RagdollComp{});
     } else if (r == R::Mesh) {
@@ -780,6 +812,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       case R::VehicleEngineAdvanced: w.remove<ed_::VehicleEngineAdvancedComp>(sel); break;
       case R::VehicleControllerAdvanced: w.remove<ed_::VehicleControllerAdvancedComp>(sel); break;
       case R::Wheel: w.remove<ed_::WheelComp>(sel); break;
+      case R::Projectile: case R::DetailLevel: setGameplayResource(w, sel, r, false); break;
       case R::Ragdoll: w.remove<ed_::RagdollComp>(sel); break;
       case R::ToolsAll: w.remove<ed_::ToolsComp>(sel); break;
       case R::Mesh: w.remove<ed_::MeshRenderer>(sel); break;

@@ -1,0 +1,121 @@
+diff --git a/Graphics/GraphicsEngine/include/TopLevelASBase.hpp b/Graphics/GraphicsEngine/include/TopLevelASBase.hpp
+index bc72955..a7e8468 100644
+--- a/Graphics/GraphicsEngine/include/TopLevelASBase.hpp
++++ b/Graphics/GraphicsEngine/include/TopLevelASBase.hpp
+@@ -30,7 +30,10 @@
+ /// \file
+ /// Implementation of the Diligent::TopLevelASBase template class
+ 
++#include <cstring>
+ #include <unordered_map>
++#include <utility>
++#include <vector>
+ #include <atomic>
+ 
+ #include "TopLevelAS.h"
+@@ -133,9 +136,10 @@ public:
+ #ifdef DILIGENT_DEVELOPMENT
+                 Desc.dvpVersion = Desc.pBLAS->DvpGetVersion();
+ #endif
+-                bool IsUniqueName = this->m_Instances.emplace(NameCopy, Desc).second;
+-                if (!IsUniqueName)
++                const auto Inserted = this->m_Instances.emplace(NameCopy, Desc);
++                if (!Inserted.second)
+                     LOG_ERROR_AND_THROW("Instance name must be unique!");
++                this->m_InstanceOrder.push_back(&*Inserted.first);
+             }
+ 
+             VERIFY_EXPR(this->m_StringPool.GetRemainingSize() == 0);
+@@ -178,15 +182,15 @@ public:
+         for (Uint32 i = 0; i < InstanceCount; ++i)
+         {
+             const auto& Inst = pInstances[i];
+-            auto        Iter = this->m_Instances.find(Inst.InstanceName);
++            auto* const pFound = FindInstance(Inst.InstanceName, i);
+ 
+-            if (Iter == this->m_Instances.end())
++            if (pFound == nullptr)
+             {
+                 UNEXPECTED("Failed to find instance with name '", Inst.InstanceName, "' in instances from the previous build");
+                 return false;
+             }
+ 
+-            auto&      Desc      = Iter->second;
++            auto&      Desc      = *pFound;
+             const auto PrevIndex = Desc.ContributionToHitGroupIndex;
+             const auto pPrevBLAS = Desc.pBLAS;
+ 
+@@ -240,6 +244,21 @@ public:
+ #endif
+     }
+ 
++    /// Same as GetInstanceDesc(), but first tries the position the instance had in the last full build.
++    /// Callers that keep the order between updates avoid hashing every name.
++    TLASInstanceDesc GetInstanceDescAt(const char* Name, Uint32 Position) const
++    {
++        const InstanceDesc* const pInst = FindInstance(Name, Position);
++        if (pInst == nullptr)
++            return GetInstanceDesc(Name); // reports the error
++
++        TLASInstanceDesc Result            = {};
++        Result.ContributionToHitGroupIndex = pInst->ContributionToHitGroupIndex;
++        Result.InstanceIndex               = pInst->InstanceIndex;
++        Result.pBLAS                       = pInst->pBLAS;
++        return Result;
++    }
++
+     /// Implementation of ITopLevelAS::GetInstanceDesc().
+     virtual TLASInstanceDesc DILIGENT_CALL_TYPE GetInstanceDesc(const char* Name) const override final
+     {
+@@ -346,6 +365,7 @@ public:
+ private:
+     void ClearInstanceData()
+     {
++        this->m_InstanceOrder.clear();
+         this->m_Instances.clear();
+         this->m_StringPool.Clear();
+ 
+@@ -389,6 +409,17 @@ protected:
+ 
+     std::unordered_map<HashMapStringKey, InstanceDesc> m_Instances;
+ 
++    // Nodes of m_Instances in build order (node addresses are stable). Empty after a copy: lookups fall back to the map.
++    std::vector<std::pair<const HashMapStringKey, InstanceDesc>*> m_InstanceOrder;
++
++    InstanceDesc* FindInstance(const char* Name, Uint32 Position) const
++    {
++        if (Position < m_InstanceOrder.size() && std::strcmp(m_InstanceOrder[Position]->first.GetStr(), Name) == 0)
++            return &m_InstanceOrder[Position]->second;
++        const auto Iter = m_Instances.find(Name);
++        return Iter != m_Instances.end() ? const_cast<InstanceDesc*>(&Iter->second) : nullptr;
++    }
++
+     StringPool m_StringPool;
+ 
+ #ifdef DILIGENT_DEVELOPMENT
+diff --git a/Graphics/GraphicsEngineD3D12/src/DeviceContextD3D12Impl.cpp b/Graphics/GraphicsEngineD3D12/src/DeviceContextD3D12Impl.cpp
+index 54a71bd..41274a9 100644
+--- a/Graphics/GraphicsEngineD3D12/src/DeviceContextD3D12Impl.cpp
++++ b/Graphics/GraphicsEngineD3D12/src/DeviceContextD3D12Impl.cpp
+@@ -2838,7 +2838,7 @@ void DeviceContextD3D12Impl::BuildTLAS(const BuildTLASAttribs& Attribs)
+         for (Uint32 i = 0; i < Attribs.InstanceCount; ++i)
+         {
+             const auto& Inst     = Attribs.pInstances[i];
+-            const auto  InstDesc = pTLASD3D12->GetInstanceDesc(Inst.InstanceName);
++            const auto  InstDesc = pTLASD3D12->GetInstanceDescAt(Inst.InstanceName, i);
+ 
+             if (InstDesc.InstanceIndex >= Attribs.InstanceCount)
+             {
+diff --git a/Graphics/GraphicsEngineVulkan/src/DeviceContextVkImpl.cpp b/Graphics/GraphicsEngineVulkan/src/DeviceContextVkImpl.cpp
+index 01b8490..63612ec 100644
+--- a/Graphics/GraphicsEngineVulkan/src/DeviceContextVkImpl.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/DeviceContextVkImpl.cpp
+@@ -3596,7 +3596,7 @@ void DeviceContextVkImpl::BuildTLAS(const BuildTLASAttribs& Attribs)
+         for (Uint32 i = 0; i < Attribs.InstanceCount; ++i)
+         {
+             const auto& Inst     = Attribs.pInstances[i];
+-            const auto  InstDesc = pTLASVk->GetInstanceDesc(Inst.InstanceName);
++            const auto  InstDesc = pTLASVk->GetInstanceDescAt(Inst.InstanceName, i);
+ 
+             if (InstDesc.InstanceIndex >= Attribs.InstanceCount)
+             {

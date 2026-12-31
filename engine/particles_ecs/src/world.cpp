@@ -191,6 +191,8 @@ void ParticleWorld::collectDraws(const std::function<void(const DrawBatch&)>& si
     b.size = e.pool.size.data();
     b.stretch = e.pool.stretch.data();
     b.color = e.pool.color.data();
+    b.vx = e.pool.vx.data(); b.vy = e.pool.vy.data(); b.vz = e.pool.vz.data();
+    b.age = e.pool.age.data(); b.life = e.pool.life.data();
     sink(b);
   }
 }

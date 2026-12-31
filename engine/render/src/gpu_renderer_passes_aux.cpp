@@ -62,7 +62,8 @@ void GpuRenderer::buildShadowQueue(ShadowQueue& queue, const render::Frustum& fr
   const size_t n = casters.size();
   shadowDrawsScratch_.reserve(n);
   for (size_t i = 0; i < n; ++i) {
-    if (!render::sphereInFrustumSides(frustum, shadowCasterBounds_[i])) continue;
+    // Cascata: caster atras do plano proximo ainda projeta. Luz local: fora do alcance a GPU recorta, entao nem entra na fila.
+    if (!(csm ? render::sphereInFrustumSides(frustum, shadowCasterBounds_[i]) : render::sphereInFrustum(frustum, shadowCasterBounds_[i]))) continue;
     // CSM: caster menor que 1 texel da cascata nao deixa sombra visivel (so vale com bounds validos)
     if (csm && texelWorld > 0.f && shadowCasterBounds_[i].valid && shadowCasterBounds_[i].radius * 2.f < texelWorld) continue;
     shadowDrawsScratch_.push_back(casters[i]);
@@ -347,14 +348,26 @@ bool GpuRenderer::uploadClusterLighting(LightRig& rig, const Mat4& view, const M
   return true;
 }
 
-void GpuRenderer::updateCsmCache(const LightFrame& fr, bool reuse, u64 casterKey, int viewId) {
+// Guarda as chaves do quadro e diz se os mapas guardados ainda podem valer.
+bool GpuRenderer::acceptCsmKeys(bool cacheOn, u64 casterKey, int viewId, u64 lightKey) {
+  const bool sameCasters = casterKey == csmCasterKey_, sameView = viewId == shadowView_;
+  csmFine_ = cacheOn && lightKey != 0 && casterKey != 0;
+  csmCheckDraws_ = csmFine_ && !(sameCasters && sameView);
+  const bool same = csmFine_ ? lightKey == csmLightKey_ : casterKey != 0 && sameCasters;
+  const bool holds = cacheOn && csmKeyValid_ && same;
+  shadowView_ = viewId; csmCasterKey_ = casterKey; csmLightKey_ = lightKey;
+  return holds;
+}
+
+void GpuRenderer::updateCsmCache(const LightFrame& fr, bool reuse, u64 casterKey, int viewId, u64 lightKey) {
   const bool on = fr.shadows();
   const u32 count = on ? std::min<u32>(fr.csm.gpu.cascadeCount, LightPrism::kMaxCsmCascades) : 0u;
   const int res = on ? std::clamp(static_cast<int>(fr.csm.gpu.shadowMapSize), 128, 4096) : shRes_;
   const bool sameLayout = on && res == static_cast<int>(shW_) && count == shadowCount_;
   shadowOn_ = on; shadowCount_ = count;
   if (on) { CpuPassScope cs(dev_, shW_ == static_cast<u32>(res) ? "csm:targets same" : "csm:targets new"); ensureShadowTargets(static_cast<u32>(res)); }
-  if (!on || !reuse || !sameLayout || !shadowValid_ || !csmKeyValid_ || casterKey == 0 || casterKey != csmCasterKey_) {
+  const bool keysHold = acceptCsmKeys(on && reuse && !shadowFull_, casterKey, viewId, lightKey);
+  if (!keysHold || !sameLayout || !shadowValid_) {
     csmCache_.Invalidate(); csmKeyValid_ = false;
   }
   const u32 csmMask = on ? csmCache_.Update(fr.csm.gpu, false, 4) : 0u;
@@ -374,7 +387,7 @@ void GpuRenderer::updateCsmCache(const LightFrame& fr, bool reuse, u64 casterKey
       c.viewProj = cascadeRendered_[k].viewProj; c.texelWorldSize = cascadeRendered_[k].texelWorldSize; c.depthRange = cascadeRendered_[k].depthRange;
     }
   }
-  if (on) { shadowView_ = viewId; csmCasterKey_ = casterKey; csmKeyValid_ = reuse && casterKey != 0; }
+  if (on) csmKeyValid_ = reuse && casterKey != 0;
   shadowSkip_ = on && !anyRender;
   csmGpu._pad0 = 0.f; csmGpu._pad1 = 0.f;
   CpuPassScope csUp(dev_, "csm:upload");
@@ -463,12 +476,12 @@ void GpuRenderer::updateRtAndFxState(const LightFrame& fr, const LightPrism::Ibl
   else if (ssaoOn_) aoPass_.updateSsao(*dev_, fr.ssao, proj, w_, h_);
 }
 
-bool GpuRenderer::setLighting(LightRig& rig, const Mat4& view, const Mat4& proj, bool reuse, u64 casterKey, int viewId) {
+bool GpuRenderer::setLighting(LightRig& rig, const Mat4& view, const Mat4& proj, bool reuse, u64 casterKey, int viewId, u64 lightKey) {
   if (!dev_ || !lp_) return false;
   CpuPassScope cpuLighting(dev_, "cpu:lighting");
   { CpuPassScope cs(dev_, "lit:cluster"); if (!uploadClusterLighting(rig, view, proj)) return false; }
   const LightFrame& fr = rig.frame();
-  { CpuPassScope cs(dev_, "lit:csm"); updateCsmCache(fr, reuse, casterKey, viewId); }
+  { CpuPassScope cs(dev_, "lit:csm"); updateCsmCache(fr, reuse, casterKey, viewId, lightKey); }
   LightPrism::Ibl::Sh9 ambientSh;
   { CpuPassScope cs(dev_, "lit:point+ibl"); ambientSh = uploadPointShadowsAndIbl(fr); }
   { CpuPassScope cs(dev_, "lit:rt+fx"); updateRtAndFxState(fr, ambientSh, view, proj); }

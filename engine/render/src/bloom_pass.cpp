@@ -72,7 +72,7 @@ rhi::TextureId BloomPass::run(rhi::IDevice& dev, const Images& img, const Triang
   declare(graph, {bit[kSource], bit[kGlow], bit[kHaloA], bit[kHaloB], bit[kOut]});
   const RenderGraph::Plan plan = graph.compile(bit[kSource] | bit[kGlow], bit[kOut]);
   if (!plan.ok()) {
-    if (!warned_) debug().report("TOOL-E149", Severity::Error, std::string("bloom desligado: o passe '") + kSteps[plan.errorPass].name + "' le a imagem que escreve, ou uma imagem que ninguem escreveu");
+    if (!warned_) debug().report("TOOL-E165", Severity::Error, std::string("bloom desligado: o passe '") + kSteps[plan.errorPass].name + "' le a imagem que escreve, ou uma imagem que ninguem escreveu");
     warned_ = true;
     return kNullHandle;
   }

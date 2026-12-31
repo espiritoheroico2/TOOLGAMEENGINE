@@ -106,3 +106,37 @@ TEST(newtoon_move_kinematic_teleports_when_the_jump_is_too_fast) {
   for (int i = 0; i < 10; ++i) w.Simulate(t, r, c, 1.f / 60.f);
   CHECK(std::fabs(t[box].position.x - 25.f) < 1e-3f);        // nada no caminho foi empurrado
 }
+
+// Partes de um personagem animado: nao custam par entre si nem com o chao, mas raio, corpo solto e trigger acertam.
+TEST(newtoon_animated_group_skips_only_the_useless_pairs) {
+  std::vector<Transform> t; std::vector<Rigidbody> r; std::vector<Collider> c;
+  PhysicsWorld w;
+  (void)addBody(t, r, c, {0, -0.5f, 0}, {20, 0.5f, 20}, 0.f, false);              // chao
+  const Entity arm = addBody(t, r, c, {0, 0.4f, 0}, {0.5f, 0.5f, 0.5f}, 1.f, true);
+  const Entity chest = addBody(t, r, c, {0.6f, 0.4f, 0}, {0.5f, 0.5f, 0.5f}, 1.f, true);
+  const Entity other = addBody(t, r, c, {5, 0.4f, 0}, {0.5f, 0.5f, 0.5f}, 1.f, true);
+  const auto step = [&] { for (const Entity e : {arm, chest, other}) r[e].velocity = {0.01f, 0, 0}; w.Simulate(t, r, c, 1.f / 60.f); };
+  step();
+  CHECK(w.stats.pairs >= 4);                                                       // sem grupo: chao x 3 e braco x tronco
+  r[arm].animatedGroup = r[chest].animatedGroup = 7;
+  r[other].animatedGroup = 8;
+  step();
+  CHECK(w.stats.pairs == 0);
+  CHECK(w.Raycast({0, 5, 0}, {0, -1, 0}, 10.f).entity == arm);
+  t[other].position = {-0.7f, 0.4f, 0};                                            // outro personagem encosta: ainda e par
+  w.NotifyBodyChanged(other);
+  step();
+  CHECK(w.stats.pairs >= 1);
+  const Entity ball = addBody(t, r, c, {0.6f, 1.2f, 0}, {0.4f, 0.4f, 0.4f}, 1.f, false);
+  for (int i = 0; i < 60; ++i) step();
+  CHECK(t[ball].position.y > 0.8f);                                                // parou em cima do tronco
+  const Entity zone = addBody(t, r, c, {0.f, 0.4f, 0}, {1, 1, 1}, 0.f, false);     // zona parada
+  c[zone].isTrigger = true;
+  bool entered = false;
+  for (int i = 0; i < 3; ++i) {
+    step();
+    const auto& events = w.GetCollisionEvents();
+    for (size_t k = 0; k < events.size(); ++k) entered |= events[k].trigger && std::min(events[k].entityA, events[k].entityB) == arm;
+  }
+  CHECK(entered);                                                                  // trigger continua avisando
+}

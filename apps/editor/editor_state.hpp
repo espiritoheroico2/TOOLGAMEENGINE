@@ -395,7 +395,7 @@ struct Editor {
   void scriptCall(ScriptHost::Inst& in, int what, float dt, const std::string& ev);   // what: 1 evento, 2 update
   // copia um objeto (sem gravar arquivos de script novos). newName: nome da copia ("" = mantem o nome);
   // pos: posicao local da copia (nullptr = mantem a do original).
-  tool::Entity spawnCopy(const std::string& name, const std::string& newName = std::string(), const float* pos = nullptr);
+  tool::Entity spawnCopy(const std::string& name, const std::string& newName = std::string(), const float* pos = nullptr, tool::Entity shooter = {});   // molde com Projectile: dispara e nao devolve objeto
   void stopScripts() { scriptHost.close(); scriptDelayed.clear(); if (scriptWatchdog) scriptWatchdog->stop(); }
   // Teste de ECS (ecs_test.hpp): cria/atualiza o objeto ECScall com N esferas e da Play.
   bool pushRuntimeBody(tool::Entity e);   // corpo fisico para um objeto criado durante o Play (sem Rebuild)
@@ -1090,7 +1090,7 @@ struct Editor {
                              const tool::PostFx* fx = nullptr, std::size_t gameGridSlot = 0, std::uint64_t layerMask = ~0ull);
 
 private:
-  friend struct RenderSceneAccess;
+  friend struct RenderSceneAccess; friend void submitProjectiles(Editor& ed);   // o desenho dos tiros usa o mesmo material da cena
   struct EmSyncDetail;
   // Isolamento vale so na vista Scene (vi == 0): o Game continua mostrando a cena toda. Ativo durante renderScene.
   bool renderIsolated_ = false;

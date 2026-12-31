@@ -72,6 +72,7 @@ public:
   enum class CmdKind { Send, SetActive, Instantiate, Destroy, AddComp, RemoveComp, SetPos, SetRot, SetScale, MoveBy, SetCanvasVisible, SetParticlesPlaying, SetSoundPlaying, SetColor, SetMat, SetVel, AddImpulse, Motor, Drive, Ragdoll, Fly, SpritePlay, SpriteSet, SetLayer, SetLens };
   struct Cmd {
     CmdKind kind; std::string a, b; bool flag = false; float delay = 0.f; float v[4] = {0.f, 0.f, 0.f, 0.f};
+    uint32_t by = ~0u, byGen = 0;   // Instantiate: quem pediu a copia
   };
   struct InputState {
     std::vector<std::string> held, pressed; float mouseDx = 0.f, mouseDy = 0.f;
@@ -750,6 +751,7 @@ private:
     // O nome da copia sai do nome digitado, nao da referencia.
     std::string copyName = newName ? std::string(newName) : (std::string(src) + "#" + std::to_string(++in->host->spawnSeq));
     Cmd c{CmdKind::Instantiate, own(in, src), std::move(copyName)};
+    c.by = in->entity; c.byGen = in->gen;
     if (pos3) { c.flag = true; c.v[0] = pos3[0]; c.v[1] = pos3[1]; c.v[2] = pos3[2]; }
     in->host->born_.insert(c.b);   // comando seguinte neste quadro ja pode falar com a copia
     in->host->cmds.push_back(std::move(c));

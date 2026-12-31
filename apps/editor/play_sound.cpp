@@ -39,12 +39,26 @@ void Editor::updateListener() {
   audio.setBusVolume(tool::kBusMaster, (channels.empty() ? 1.f : channels[tool::kBusMaster].volume) * earVol);
 }
 
+namespace {
+// Som curto que ninguem ouviria: fora do alcance, ou de um objeto longe demais no nivel de detalhe.
+bool unheard(Editor& ed, tool::Entity e, const AudioSource& a) {
+  if (!ed.playing) return false;
+  if (!ed.play.test.on.audio) return true;
+  if (!a.spatial || a.loop) return false;
+  if ((ed.play.detail.off(e) & kDetailNoSound) != 0) return true;
+  const tool::Vec3 d = ed.worldPos(e) - resolveListenerCamera(ed).first.eye;
+  return d.x * d.x + d.y * d.y + d.z * d.z > a.maxDistance * a.maxDistance;
+}
+}  // namespace
+
 void Editor::playSource(tool::Entity e) {
-  auto* a = scene.world().get<AudioSource>(e);
-  if (!a) return;
-  const auto* nm = scene.world().get<Name>(e);
+  // Leitura const: pedir Name para escrita marcaria os nomes como mudados e o indice dos scripts seria refeito a cada som.
+  const tool::World& cw = scene.world();
+  const auto* a = cw.get<AudioSource>(e);
+  if (!a || unheard(*this, e, *a)) return;
+  const auto* nm = cw.get<Name>(e);
   const std::string nome = (nm && nm->text[0]) ? nm->text : "AudioSource";
-  auto* t = scene.world().get<Transform>(e);
+  const auto* t = cw.get<Transform>(e);
   if (!t) { tool::debug().report("TOOL-W111", tool::Severity::Warning, nome + ": missing Transform"); return; }
   if (!a->clip[0]) { tool::debug().report("TOOL-W111", tool::Severity::Warning, nome + ": no sound clip"); return; }
   const tool::AudioClipPtr s = lib.sound(a->clip);
@@ -55,9 +69,10 @@ void Editor::playSource(tool::Entity e) {
   tool::PlayParams p; p.gain = a->volume; p.loop = a->loop; p.spatial = a->spatial;
   p.space.position = audioVec(pos); p.space.minDistance = a->minDistance; p.space.maxDistance = a->maxDistance;
   audio.stop(a->voice);
-  a->voice = audio.play(s, p);
-  if (!a->voice) { tool::debug().report("TOOL-W111", tool::Severity::Warning, nome + ": mixer refused voice"); return; }
-  playingSources.push_back({e, a->voice});
+  const tool::VoiceId voice = audio.play(s, p);
+  if (auto* out = scene.world().get<AudioSource>(e)) out->voice = voice;
+  if (!voice) { tool::debug().report("TOOL-W111", tool::Severity::Warning, nome + ": mixer refused voice"); return; }
+  playingSources.push_back({e, voice});
 }
 
 std::string silentReason(Editor& ed, tool::Entity e, const AudioSource* a) {
@@ -69,6 +84,7 @@ void soundCommand(Editor& ed, const std::string& what, bool play) {
   auto& w = ed.scene.world();
   if (what.rfind("Assets/", 0) == 0) {
     if (!play) { tool::debug().report("TOOL-W111", tool::Severity::Warning, "sound: only an object's sound can be stopped, not the file '" + what + "'"); return; }
+    if (ed.playing && !ed.play.test.on.audio) return;
     const tool::AudioClipPtr clip = ed.lib.sound(what);
     const tool::VoiceId voice = clip ? ed.audio.play(clip) : tool::VoiceId{};
     if (!voice) { tool::debug().report("TOOL-W111", tool::Severity::Warning, "sound: could not play '" + what + "'"); return; }

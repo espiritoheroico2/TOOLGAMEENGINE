@@ -5,6 +5,7 @@
 #include "editor_hier.hpp"
 #include "editor_play.hpp"
 #include "editor_state.hpp"
+#include "tool/core/parallel.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -20,6 +21,8 @@ using Member = PhysicsLinks::RagdollMemberLink;
 using Doll = PhysicsLinks::RagdollLink;
 
 namespace {
+
+std::uint64_t memberKey(tool::Entity e) { return (static_cast<std::uint64_t>(e.generation) << 32) | e.index; }
 
 struct MemberList {
   std::vector<tool::Entity> tree, members;           // members na ordem da hierarquia
@@ -377,13 +380,17 @@ void collectRagdoll(Editor& ed, tool::Entity root) {
     r.parent.push_back(above[i] < 0 ? -1 : partOf[static_cast<size_t>(above[i])]);
   }
   for (tool::Entity e : found.tree) if (w.has<AnimatorComp>(e)) r.animated.push_back(e);
+  for (const Member& m : r.members) ed.play.links.dollMembers.insert(memberKey(m.e));
   ed.play.links.ragdolls.push_back(std::move(r));
 }
 
 bool isRagdollMember(const PlayRuntime& play, tool::Entity e) {
-  for (const Doll& r : play.links.ragdolls)
-    for (const Member& m : r.members) if (m.e == e) return true;
-  return false;
+  return play.links.dollMembers.count(memberKey(e)) != 0;
+}
+
+bool heldPart(const PlayRuntime& play, size_t body) {
+  const int d = body < play.links.heldBody.size() ? play.links.heldBody[body] : -1;
+  return d >= 0 && play.links.ragdolls[static_cast<size_t>(d)].mover != static_cast<int>(body);
 }
 
 void addRagdollBodies(Editor& ed, const Doll& r) {
@@ -440,6 +447,8 @@ void buildRagdoll(Editor& ed, Doll& r) {
     b.inverseMass = 0.f;
     b.inverseInertiaLocal = {};
     play.col[p.body].enabled = r.solid;
+    // Parte com script ou Tool pode querer saber do chao e das outras partes: essa continua avisando.
+    if (!w.has<ScriptComp>(r.parts[i]) && !w.has<ToolsComp>(r.parts[i])) b.animatedGroup = r.root.index + 1u;
     play.world.NotifyBodyChanged(p.body);
     r.control.parts.push_back(p);
   }
@@ -460,34 +469,91 @@ int ragdollParentBody(const PlayRuntime& play, tool::Entity e) {
   return -1;
 }
 
-// Antes da fisica: guarda o movimento que a animacao deu a cada parte, para a queda continuar dele.
-void stepRagdolls(Editor& ed, float dt) {
-  for (Doll& r : ed.play.links.ragdolls) {
-    if (r.control.Active() || r.control.parts.empty()) continue;
-    const bool known = r.last.size() == r.parts.size();
-    r.last.resize(r.parts.size()); r.vel.resize(r.parts.size()); r.spin.resize(r.parts.size());
-    for (size_t i = 0; i < r.parts.size(); ++i) {
-      if (!ed.scene.world().alive(r.parts[i])) continue;
-      const Newtoon::Transform now = bodyPose(ed, r.parts[i], static_cast<size_t>(std::max(0, ed.play.resolveBody(r.parts[i]))));
-      if (known) motionBetween(r.last[i], now, dt, r.vel[i], r.spin[i]);
-      r.last[i] = now;
-    }
+namespace {
+bool heldDoll(const Doll& r) { return !r.control.Active() && !r.control.parts.empty(); }
+
+// Pose de mundo das partes e o movimento que tiveram, para a queda continuar dele. Le a cena e escreve so em `r`.
+void readHeldPose(Editor& ed, Doll& r, float dt) {
+  const bool known = r.last.size() == r.parts.size();
+  r.last.resize(r.parts.size()); r.vel.resize(r.parts.size()); r.spin.resize(r.parts.size());
+  r.body.assign(r.parts.size(), -1);
+  for (size_t i = 0; i < r.parts.size(); ++i) {
+    if (!ed.scene.world().alive(r.parts[i])) continue;
+    r.body[i] = ed.play.resolveBody(r.parts[i]);
+    const Newtoon::Transform now = bodyPose(ed, r.parts[i], static_cast<size_t>(std::max(0, r.body[i])));
+    if (known) motionBetween(r.last[i], now, dt, r.vel[i], r.spin[i]);
+    r.last[i] = now;
   }
 }
+
+void moveHeldBodies(PlayRuntime& play, const Doll& r, int doll, float dt) {
+  auto& owner = play.links.heldBody;
+  if (r.mover >= 0 && static_cast<size_t>(r.mover) < owner.size()) owner[static_cast<size_t>(r.mover)] = doll;
+  for (size_t i = 0; i < r.body.size(); ++i) {
+    if (r.body[i] < 0) continue;
+    const size_t b = static_cast<size_t>(r.body[i]);
+    owner[b] = doll;
+    if (!play.rb[b].isKinematic) continue;
+    if (play.col[b].enabled) play.world.MoveKinematic(play.tf, play.rb, static_cast<Newtoon::Entity>(b), r.last[i].position, r.last[i].rotation, dt);
+    else play.tf[b] = r.last[i];
+  }
+}
+}  // namespace
+
+// Antes da fisica: cada parte animada leva o corpo junto. A pose de mundo e a conta cara: sai uma vez por parte, em
+// paralelo. So a entrega aos corpos e em serie.
+void stepRagdolls(Editor& ed, float dt) {
+  PlayRuntime& play = ed.play;
+  if (!play.test.on.ragdoll) return;
+  auto& dolls = play.links.ragdolls;
+  play.links.heldBody.assign(play.ents.size(), -1);
+  tool::parallelFor(dolls.size(), 8, [&](std::size_t from, std::size_t to) {
+    for (std::size_t d = from; d < to; ++d) if (heldDoll(dolls[d])) readHeldPose(ed, dolls[d], dt);
+  });
+  for (size_t d = 0; d < dolls.size(); ++d) if (heldDoll(dolls[d])) moveHeldBodies(play, dolls[d], static_cast<int>(d), dt);
+}
+
+namespace {
+struct DollHit { int doll; Newtoon::CollisionEvent ev; };
+
+// Pancadas novas do quadro, separadas por boneco animado, numa leitura so. Encostar e continuar encostado nao e pancada:
+// numa horda isso e quase toda a fila.
+std::vector<DollHit> dollHits(const PlayRuntime& play) {
+  std::vector<DollHit> out;
+  const auto dollOf = [&](Newtoon::Entity body) { return body < play.links.heldBody.size() ? play.links.heldBody[body] : -1; };
+  for (const Newtoon::CollisionEvent& ev : play.world.GetCollisionEvents()) {
+    if (ev.type != Newtoon::CollisionType::Enter || ev.trigger) continue;
+    const int a = dollOf(ev.entityA), b = dollOf(ev.entityB);
+    if (a == b) continue;
+    if (a >= 0) out.push_back({a, ev});
+    if (b >= 0) out.push_back({b, ev});
+  }
+  std::stable_sort(out.begin(), out.end(), [](const DollHit& x, const DollHit& y) { return x.doll < y.doll; });
+  return out;
+}
+
+void followFallenDoll(Editor& ed, Doll& r) {
+  dropDeadParts(ed.play, r);
+  Vec3 place;
+  if (!(r.parts[0] == r.root) && standingPlace(ed, r, place)) moveRoot(ed, r.root, place);
+}
+}  // namespace
 
 // Depois da fisica: o objeto do boneco acompanha o corpo caido (camera, luz e nome continuam nele) e as pancadas soltam.
 void syncRagdolls(Editor& ed) {
   PlayRuntime& play = ed.play;
-  for (Doll& r : play.links.ragdolls) {
+  if (!play.test.on.ragdoll) return;
+  const std::vector<DollHit> hits = dollHits(play);
+  std::vector<Newtoon::CollisionEvent> mine;
+  size_t next = 0;
+  for (size_t d = 0; d < play.links.ragdolls.size(); ++d) {
+    mine.clear();
+    for (; next < hits.size() && hits[next].doll == static_cast<int>(d); ++next) mine.push_back(hits[next].ev);
+    Doll& r = play.links.ragdolls[d];
     if (!ed.scene.world().alive(r.root)) continue;
-    if (r.control.Active()) {
-      dropDeadParts(play, r);
-      Vec3 place;
-      if (!(r.parts[0] == r.root) && standingPlace(ed, r, place)) moveRoot(ed, r.root, place);
-      continue;
-    }
+    if (r.control.Active()) { followFallenDoll(ed, r); continue; }
     Newtoon::RagdollStrike hit;
-    if (r.control.Struck(play.world.GetCollisionEvents(), play.rb, hit) && setRagdoll(ed, r.root, true)) r.control.Push(play.rb, hit);
+    if (!mine.empty() && r.control.Struck(mine, play.rb, hit) && setRagdoll(ed, r.root, true)) r.control.Push(play.rb, hit);
   }
 }
 

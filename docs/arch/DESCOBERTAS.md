@@ -75,6 +75,36 @@ Documento **vivo** mantido pelo agente **Architech (`arch`)** para registrar ime
 - **Impacto:** custo em hierarquias profundas que se movem (acessórios em personagem). Não medido.
 - **Status:** Item separado de desempenho, sem solução desenhada.
 
+### `[2026-12-31]` Nome único de cópia é O(N x k) por peça
+- **Evidência:** `apps/editor/object_factory.hpp:29-50` (`uniqueEntityName` percorre `w.eachAlive` para cada candidato `Nome(k)`); chamado em `apps/editor/object_factory.cpp:156-159` por peça do molde.
+- **Impacto:** 400 zumbis x 25 peças pode custar ~2x10^10 comparações (estimativa, não medida). Cresce com o quadrado do número de cópias.
+- **Status:** Corrigido no código: o clone usa `NameIndex` (`object_factory.hpp:29`, `object_factory.cpp:156-159`, nomes lidos uma vez). Falta medir o tempo de criação de 400 cópias (plano `025` E0). Registro corrigido em 31/12 (`027`, seção 4 item 12).
+
+### `[2026-12-31]` Script da cópia é relido do disco
+- **Evidência:** `apps/editor/editor_scripts.cpp:27-41` (`scriptEntryFor` chama `readScript`); `apps/editor/editor_scripts.cpp:341-344` registra uma instância por cópia.
+- **Impacto:** uma leitura de arquivo por zumbi criado; uma chamada de script por instância por quadro (`editor_scripts.cpp:318`).
+- **Status:** Aberto, plano `025` etapa E2.
+
+### `[2026-12-31]` Entity Manager já tem proxy sem entidade ECS (Tier CrowdMass)
+- **Evidência:** `apps/editor/ecs_test.cpp:444-470` (`startCrowdTest`); `apps/editor/editor_state.hpp:651` (`emCrowd_`); `engine/render/include/tool/render/entity_manager.hpp:330-333` (`ProxyDesc` com `owner`).
+- **Impacto:** base pronta para a faixa "longe" de multidão, mas hoje vive em código de teste do editor, fora da biblioteca dona. Não cobre esqueleto, ragdoll nem script.
+- **Status:** Aberto, plano `025` etapas E3 e E4.
+
+### `[2026-12-31]` Cópia completa não tem limite de criação por quadro
+- **Evidência:** `apps/editor/editor_scripts.cpp:323-346` (`spawnCopy` sem teto); compare com `engine/scene/include/tool/scene/projectile_pool.hpp:20` (`maxCapacity`).
+- **Impacto:** onda grande de criação no mesmo quadro sem aviso nem teto.
+- **Status:** Aberto, plano `025` etapa E5 (teto `maxComplete` e aviso `TOOL-xxx`).
+
+### `[2026-12-31]` `SimulationLodConfig` do Newtoon nunca é ligado
+- **Evidência:** `third_party/Newtoon/include/tool/physics/newtoon_types.hpp:436-445` (padrão `enabled = false`); `git grep simLod` em `apps/` e `engine/` sem resultado; uso só em `newtoon_world_step.hpp:181,444-482`.
+- **Impacto:** a taxa de simulação por distância existe e está testada só na biblioteca. O editor usa só `simRadius` (`editor_play.cpp:428-429`).
+- **Status:** Aberto, decisão no plano `027` (lote L7) e no plano `14` (linha 322).
+
+### `[2026-12-31]` TLAS do sol é refeito quando zumbis se movem
+- **Evidência:** `engine/render/src/gpu_renderer_rt_accel.cpp:472-478` (cache por `scene_.contentSerial()`); `engine/render/include/tool/render/gpu_scene.hpp:144-148` (`contentSerial` sobe a cada escrita de transformação).
+- **Impacto:** causa provável dos 13% de `buildSunAccel` medidos no Vulkan (não provada nesta sessão).
+- **Status:** Aberto, plano `027` (lote L0 para medir e L2 para corrigir).
+
 ### Relacionados, já no BUGCOUT
 - BUG-422 (`Emit` ignora `target`) e BUG-423 (evento descartado sem aviso): ver `docs/referencia/BUGCOUT.md`.
 
@@ -96,3 +126,4 @@ Documento **vivo** mantido pelo agente **Architech (`arch`)** para registrar ime
 | **L-06** | **RenderGraph v2: Barreiras Automáticas + Consolidação de Command Lists** | Processo `101` adicionou aliasing de RTs, mas `engine/render/src/` ainda dispara 32 `beginCommands()`/`submit()` separados com transições implícitas do Diligent. | Evoluir `RenderGraph` para emitir grupos de `StateTransitionDesc` explícitos entre passes e reduzir submits por quadro, melhorando p99 em Vulkan/D3D12. | `P2` |
 | **L-07** | **CI Multi-Backend + ASan + Regressão Visual (Golden Images)** | `.github/workflows/ci.yml` roda 9 checks Python + build CPU (`dev` + `tool_editor` após `103`), mas ainda não executa `asan`/`asan-msvc` nem captura regressão visual (`VisualHarness` / `pass_snapshot_test` em software/Warp/Lavapipe). | Adicionar job noturno/PR de `asan-msvc` + `SpriteUI` visual diff (`tests/Visual/`) + `pass_snapshot_test` em software rasterizer para blindar regressões gráficas e de memória. | `P2` |
 | **L-08** | **Fatiamento dos 3 Arquivos no Limite da Lei 13 (`> 1.180L`)** | `inspector_panel_components.cpp` (1.195L), `editor_state.hpp` (1.193L), `scenes_spriteui.hpp` (1.182L) estão a menos de 20 linhas do teto de 1.200L. | Fatiar preventivamente antes de novas features para eliminar risco de bloqueio na Lei 13. | `P2` |
+| **L-09** | **[2026-12-31] Rastro em fita (ribbon) e camada `inFront`** | Rastros são só partículas em sequência (`engine/particles/include/tool/particles/system.hpp:364-378`, presets `presets.hpp:240-266`). Nenhuma ocorrência de `inFront`/`viewmodel` em `engine/`. Bits de `material` estão todos usados (`quads.hpp:67-80`, bit 31 livre). | Pass de fita próprio (`ribbon_pass`, `ribbon.hlsl`) com bloco `ribbon` no `Effect` e `inFront` sem depth test. Detalhes em `docs/arch/026_RASTRO_EM_FITA.md`. Nada medido. | `P1` |

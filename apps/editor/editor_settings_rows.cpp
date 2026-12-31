@@ -531,6 +531,10 @@ void addPostRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Slide(kLitPostVignette, T("Vignette"), p.vignette, 0.f, 1.f));
     if (p.vignette > 0.f) rows.push_back(Slide(kLitPostVignetteSize, T("Vignette size"), p.vignetteSize, 0.2f, 1.4f));
     rows.push_back(Slide(kLitPostSharpen, T("Sharpen"), p.sharpen, 0.f, 1.f));
+    for (std::size_t i = 0; i < editor::kPostFxFields.size(); ++i) {
+      const editor::PostFxField& f = editor::kPostFxFields[i];
+      rows.push_back(Slide(kLitPostField + static_cast<int>(i), T(f.label), editor::postFxValue(f, p), f.lo, f.hi));
+    }
     rows.push_back(Btn(kLitPostReset, T("Reset effect")));
   }
   rows.push_back(Dim(T("Applies to every camera. A camera can add to it or replace it (Inspector > Camera).")));

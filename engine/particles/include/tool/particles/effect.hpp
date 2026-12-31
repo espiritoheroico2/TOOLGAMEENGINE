@@ -20,16 +20,21 @@
 
 #include "tool/core/json.hpp"
 #include "tool/particles/modules.hpp"
+#include "tool/particles/ribbon_desc.hpp"
 
 namespace tool::particles {
 
 // Shader do efeito (nomes fixos no JSON): "additive", "alpha", "bloom". A biblioteca so carrega e expoe; o renderer desenha.
 enum class ShaderKind : u8 { Alpha, Additive, Bloom };
 
-// Malha de cada particula. Sprite = quad virado para a camera (o padrao, o que ja existia). Cube e Sphere sao
-// malhas simples geradas pela engine: a particula vira um objeto 3D pequeno, com a mesma posicao, cor e escala.
-// Esta biblioteca so guarda a escolha; o renderer escolhe a malha a desenhar.
-enum class MeshKind : u8 { Sprite, Cube, Sphere };
+// Corpo de cada particula. Sprite = quad virado para a camera. Cube e Sphere vem com a engine; Model usa um modelo do
+// projeto (Effect::meshFile). Esta biblioteca so guarda a escolha; o renderer escolhe a malha a desenhar.
+// Ribbon nao cria particulas: desenha uma faixa continua atras do objeto (ribbon.hpp).
+enum class MeshKind : u8 { Sprite, Cube, Sphere, Model, Ribbon };
+inline constexpr const char* kMeshNames[] = {"sprite", "cube", "sphere", "model", "ribbon"};
+// Rotacao da malha: nenhuma, -Z apontado para a velocidade, ou girando num eixo sorteado por particula.
+enum class MeshTurn : u8 { None, Velocity, Tumble };
+inline constexpr const char* kMeshTurnNames[] = {"none", "velocity", "tumble"};
 
 // Gatilho para sub-emissores e residuos persistentes.
 enum class SubTrigger : u8 { OnBirth = 0, OnDeath = 1, OnCollision = 2 };
@@ -66,7 +71,12 @@ struct PersistentEmitterDesc {
 struct Effect {
   std::string name;
   ShaderKind shader = ShaderKind::Alpha;
-  MeshKind mesh = MeshKind::Sprite;   // malha de cada particula (JSON "mesh": "sprite" | "cube" | "sphere")
+  MeshKind mesh = MeshKind::Sprite;   // corpo de cada particula (JSON "mesh": um de kMeshNames)
+  std::string meshFile;               // so Model: caminho no projeto. Tamanho 1 = tamanho original
+  MeshTurn meshTurn = MeshTurn::None;
+  f32 meshSpin = 180.0f;              // so Tumble: graus por segundo
+  i32 meshMax = 1024;                 // so Model: quantas malhas no maximo por emissor
+  RibbonDesc ribbon;                  // so Ribbon
   // Material da particula (bloco "mat" no JSON): tint multiplica a cor de cada particula (RGBA8, branco = sem efeito);
   // lit = false faz a malha brilhar com a propria cor (sem luz). Ambos sao aplicados na montagem dos quads, nao no init.
   u32 tint = 0xFFFFFFFFu;
@@ -119,6 +129,31 @@ inline void color4f(const Json& j, f32 out[4]) {
   if (a.size() < 3) return;
   for (int k = 0; k < 3; ++k) out[k] = std::clamp(num(a[static_cast<size_t>(k)], out[k]), 0.0f, 1.0f);
   if (a.size() > 3) out[3] = std::clamp(num(a[3], out[3]), 0.0f, 1.0f);
+}
+// Nome -> valor do enum, na ordem da tabela. Falso = nome desconhecido.
+template <class E, size_t N>
+inline bool named(const std::string& text, const char* const (&names)[N], E& out) {
+  for (size_t i = 0; i < N; ++i) if (text == names[i]) { out = static_cast<E>(i); return true; }
+  return false;
+}
+inline bool meshBody(const Json& j, Effect& fx) {
+  if (j.has("meshTurn") && !named(j["meshTurn"].asString(), kMeshTurnNames, fx.meshTurn)) return false;
+  readRibbon(j["ribbon"], fx.ribbon);
+  fx.meshFile = j["meshFile"].asString();
+  fx.meshSpin = std::clamp(num(j["meshSpin"], fx.meshSpin), -7200.0f, 7200.0f);
+  fx.meshMax = static_cast<i32>(std::clamp(num(j["meshMax"], static_cast<f32>(fx.meshMax)), 1.0f, 65536.0f));
+  return true;
+}
+// So o que saiu do padrao: efeito antigo continua igual no arquivo.
+inline void setMeshBody(Json& j, const Effect& fx) {
+  if (fx.mesh == MeshKind::Sprite) return;
+  const Effect plain;
+  j.set("mesh", kMeshNames[static_cast<size_t>(fx.mesh)]);
+  if (fx.mesh == MeshKind::Ribbon) j.set("ribbon", writeRibbon(fx.ribbon));
+  if (!fx.meshFile.empty()) j.set("meshFile", fx.meshFile);
+  if (fx.meshTurn != plain.meshTurn) j.set("meshTurn", kMeshTurnNames[static_cast<size_t>(fx.meshTurn)]);
+  if (fx.meshSpin != plain.meshSpin) j.set("meshSpin", static_cast<double>(fx.meshSpin));
+  if (fx.meshMax != plain.meshMax) j.set("meshMax", static_cast<double>(fx.meshMax));
 }
 inline bool parseTrigger(const Json& j, SubTrigger& out) {
   if (j.isNull()) return true;
@@ -219,11 +254,8 @@ inline std::optional<Effect> effectFromJson(const Json& j) {
   }
   if (j["material"].isNumber()) fx.material = static_cast<u32>(std::max(0.0, j["material"].asNumber()));
   if (j.has("mesh")) {   // malha da particula: nome desconhecido falha fechado, como shader e forma
-    const std::string& m = j["mesh"].asString();
-    if (m == "sprite") fx.mesh = MeshKind::Sprite;
-    else if (m == "cube") fx.mesh = MeshKind::Cube;
-    else if (m == "sphere") fx.mesh = MeshKind::Sphere;
-    else return std::nullopt;
+    if (!detail::named(j["mesh"].asString(), kMeshNames, fx.mesh)) return std::nullopt;
+    if (!detail::meshBody(j, fx)) return std::nullopt;
   }
   if (j.has("shaderMode")) {
     if (j["shaderMode"].isNumber()) {
@@ -418,7 +450,7 @@ inline Json effectToJson(const Effect& fx) {
   j.set("material", static_cast<double>(fx.material));
   j.set("soft", static_cast<double>(fx.soft));
   if (fx.form != 0) j.set("form", static_cast<double>(fx.form));
-  if (fx.mesh != MeshKind::Sprite) j.set("mesh", fx.mesh == MeshKind::Cube ? "cube" : "sphere");
+  detail::setMeshBody(j, fx);
   if (fx.tint != 0xFFFFFFFFu || !fx.lit) {   // bloco "mat" so quando sai do padrao
     Json tint = Json::array();
     for (int k = 0; k < 4; ++k) tint.push(static_cast<double>((fx.tint >> (8 * k)) & 0xffu) / 255.0);

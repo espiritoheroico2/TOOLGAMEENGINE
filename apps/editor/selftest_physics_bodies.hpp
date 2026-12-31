@@ -10,6 +10,27 @@
 
 namespace editor {
 
+// O script e o Narrative ligam e desligam os filhos junto, como o Inspector; o filho apagado sozinho continua apagado.
+inline void checkActiveTree(PhysicsLinkScene s, const SelfTestCheck& check) {
+  Editor& ed = s.ed;
+  tool::World& w = ed.scene.world();
+  const tool::Entity root = ed.makeMesh("TreeRoot", 0, 0.f, 0.f, 0.f), kid = ed.makeMesh("TreeKid", 0, 0.f, 1.f, 0.f);
+  const tool::Entity tip = ed.makeMesh("TreeTip", 0, 0.f, 2.f, 0.f), alone = ed.makeMesh("TreeAlone", 0, 0.f, 3.f, 0.f);
+  ed.setParent(kid, root); ed.setParent(tip, kid); ed.setParent(alone, root);
+  const auto off = [&](tool::Entity e) { return w.has<Inactive>(e); };
+  ed.setActiveByName("TreeAlone", false);
+  ed.setActiveByName("TreeRoot", false);
+  check(off(root) && off(kid) && off(tip) && off(alone), "turning an object off from a script turns its children off");
+  check(saveEntity(ed.scene, alone)["inactiveSelf"].asBool(false) && !saveEntity(ed.scene, kid).has("inactiveSelf"),
+        "the scene file tells a child turned off alone from one turned off by its parent");
+  ed.setActiveByName("TreeRoot", true);
+  check(!off(root) && !off(kid) && !off(tip) && off(alone), "turning it on again leaves the child that was already off");
+  ed.setHiddenTree(root, true);
+  ed.setHiddenTree(kid, false);
+  check(off(root) && !off(kid) && !off(tip), "a child can be shown while its parent is off");
+  ed.setHiddenTree(root, false);
+}
+
 inline void checkBodyActivation(PhysicsLinkScene s, const SelfTestCheck& check) {
   Editor& ed = s.ed;
   tool::World& w = ed.scene.world();

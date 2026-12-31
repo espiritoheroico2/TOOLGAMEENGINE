@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 
 namespace editor {
 
@@ -25,28 +26,33 @@ inline std::string_view stripNumericSuffix(std::string_view s) {
   return s.substr(0, open);
 }
 
-// Gera nome unico na cena: "Cube", "Cube(1)", "Cube(2)"... respeitando o limite de Name::text.
-inline std::string uniqueEntityName(const tool::World& w, std::string_view desired) {
-  constexpr std::size_t kMaxLen = sizeof(Name::text) - 1;
-  auto taken = [&](std::string_view candidate) {
-    bool found = false;
+// Nomes ja usados na cena, lidos uma vez. Para dar nome a varios objetos seguidos sem varrer a cena a cada um.
+class NameIndex {
+public:
+  explicit NameIndex(const tool::World& w) {
     w.eachAlive([&](tool::Entity e) {   // inclui os dormentes: eles tambem estao na cena
-      const Name* n = found ? nullptr : w.get<Name>(e);
-      if (n && candidate == n->text) found = true;
+      if (const Name* n = w.get<Name>(e)) used_.emplace(n->text);
     });
-    return found;
-  };
-  const std::string initial(desired.substr(0, kMaxLen));
-  if (!taken(initial)) return initial;
-  const std::string_view base = stripNumericSuffix(desired);
-  for (int i = 1; i < 100000; ++i) {
-    const std::string suffix = "(" + std::to_string(i) + ")";
-    const std::size_t keep = suffix.size() < kMaxLen ? (kMaxLen - suffix.size()) : 0;
-    const std::string candidate = std::string(base.substr(0, keep)) + suffix;
-    if (!taken(candidate)) return candidate;
   }
-  return initial;
-}
+  // Nome livre: "Cube", "Cube(1)", "Cube(2)"... no limite de Name::text. O nome devolvido passa a contar como usado.
+  std::string take(std::string_view desired) {
+    constexpr std::size_t kMaxLen = sizeof(Name::text) - 1;
+    const std::string initial(desired.substr(0, kMaxLen));
+    if (used_.insert(initial).second) return initial;
+    const std::string_view base = stripNumericSuffix(desired);
+    for (int i = 1; i < 100000; ++i) {
+      const std::string suffix = "(" + std::to_string(i) + ")";
+      std::string candidate = std::string(base.substr(0, kMaxLen - suffix.size())) + suffix;
+      if (used_.insert(candidate).second) return candidate;
+    }
+    return initial;
+  }
+
+private:
+  std::unordered_set<std::string> used_;
+};
+
+inline std::string uniqueEntityName(const tool::World& w, std::string_view desired) { return NameIndex(w).take(desired); }
 
 struct ObjectFactory {
   static tool::Entity make(tool::Scene& scene, const char* name, bool withTransform = true);
