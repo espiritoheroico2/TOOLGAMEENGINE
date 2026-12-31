@@ -82,10 +82,18 @@ void applyFxEcsCmd(Editor& ed, tool::World& w, tool::Entity e, FxRuntime& rt, co
       }
       break;
     case 4: ed.fxEcsWorld->burst(rt.ecsHandle, std::min<tool::u32>(cap, 500u)); break;
+    case 5:   // o mundo ECS so conhece taxa: as rajadas do efeito saem todas no comeco
+      for (const tool::particles::Burst& b : pc->fx.emitter.bursts) ed.fxEcsWorld->burst(rt.ecsHandle, b.count);
+      break;
     default: break;
   }
+  if (pc->cmd != 0 && pc->cmd != 4) rt.frozen = pc->cmd == 2;
   pc->cmd = 0;
   pRead = pc;
+}
+
+bool ecsHasWork(const Editor& ed, const FxRuntime& rt, const tool::particles_ecs::EmitterComponent& ec) {
+  return !rt.frozen && (ec.emitting || ec.pendingBurst > 0 || ed.fxRuntimeAlive(rt) > 0);
 }
 
 // Atualiza emissor no backend ECS, recriando quando capacidade ou handle mudam.
@@ -117,7 +125,8 @@ bool updateFxEcs(Editor& ed, tool::World& w, tool::Entity e, FxRuntime& rt, cons
     rt.effectSynced = true;
     ec->desc = tool::particles_ecs::emitterDescFromEffect(pRead->fx, cap, {wm.m[3][0], wm.m[3][1], wm.m[3][2]});
   }
-  ec->enabled = pRead->playing;
+  ec->emitting = pRead->playing;
+  ec->enabled = ecsHasWork(ed, rt, *ec);
   if (ec->enabled) anyEcsPlaying = true;
   return true;
 }
@@ -144,6 +153,19 @@ void syncCpuFxTransform(tool::particles::ParticleSystem& sys, const tool::partic
   sys.setOrigin(wm.m[3][0], wm.m[3][1], wm.m[3][2]);
 }
 
+// Consome comandos de Play/Pause/Stop/Burst para emissor CPU.
+void applyFxCpuCmd(ParticleFxComp& pc, FxRuntime& rt, tool::u32 cap) {
+  switch (pc.cmd) {
+    case 1: pc.playing = true; break;
+    case 2: pc.playing = false; break;
+    case 3: pc.playing = false; rt.sys->reset(); break;
+    case 4: rt.sys->burst(std::min<tool::u32>(cap, 500u)); break;
+    case 5: if (!pc.fx.emitter.loop) rt.sys->restart(); break;
+    default: break;
+  }
+  if (pc.cmd != 0 && pc.cmd != 4) rt.frozen = pc.cmd == 2;
+}
+
 // Atualiza emissor CPU (ParticleSystem) e enfileira para o passo em lote se estiver tocando.
 void updateFxCpu(Editor& ed, tool::World& w, tool::Entity e, FxRuntime& rt, const ParticleFxComp*& pRead,
                  bool needMut, tool::u32 cap, bool inactive) {
@@ -155,13 +177,7 @@ void updateFxCpu(Editor& ed, tool::World& w, tool::Entity e, FxRuntime& rt, cons
   }
   if (needMut) {
     if (ParticleFxComp* pc = w.get<ParticleFxComp>(e)) {
-      switch (pc->cmd) {
-        case 1: pc->playing = true; break;
-        case 2: pc->playing = false; break;
-        case 3: pc->playing = false; rt.sys->reset(); break;
-        case 4: rt.sys->burst(std::min<tool::u32>(cap, 500u)); break;
-        default: break;
-      }
+      applyFxCpuCmd(*pc, rt, cap);
       pc->cmd = 0;
       pRead = pc;
     }
@@ -173,15 +189,16 @@ void updateFxCpu(Editor& ed, tool::World& w, tool::Entity e, FxRuntime& rt, cons
     rt.effectSynced = true;
     syncCpuFxTransform(*rt.sys, pRead->fx, wm);
   }
-  if (pRead->playing) ed.fxUpdateBatch_.push_back(rt.sys.get());
+  rt.sys->setEmitting(pRead->playing);
+  if (!rt.frozen && !rt.sys->idle()) ed.fxUpdateBatch_.push_back(rt.sys.get());
 }
 
 // Leva a edicao do Inspector ao componente (ou o inverso, na primeira vez) e devolve de onde ler neste quadro.
 const ParticleFxComp* syncFxComponent(Editor& ed, tool::World& w, tool::Entity e, const ParticleFxComp& cpc, FxRuntime& rt) {
   ParticleFxComp* pc = w.get<ParticleFxComp>(e);
   if (!pc) return &cpc;
-  if (!pc->ui.synced) { ed.fxPull(*pc); rt.effectSynced = false; }
-  else if (e == ed.selected) { ed.fxPush(*pc); rt.effectSynced = false; }
+  if (!pc->ui.synced) { fxPull(*pc); rt.effectSynced = false; }
+  else if (e == ed.selected) { fxPush(*pc); rt.effectSynced = false; }
   return pc;
 }
 
@@ -233,6 +250,8 @@ void stepFxSystemCollisions(tool::particles::ParticleSystem& sys, Newtoon::Physi
       if (hit.hit) {
         sys.notifyCollision({hit.point.x, hit.point.y, hit.point.z}, {vx, vy, vz},
                             {hit.normal.x, hit.normal.y, hit.normal.z});
+        // Liquido: a gota vira a mancha. Sem isto ela quicava e pintava o chao de novo a cada quadro.
+        if (sys.effect().persistent.enabled && sys.effect().persistent.kind >= tool::particles::ResidueKind::Blood) ch.age[i] = ch.life[i];
         ch.px[i] = hit.point.x + hit.normal.x * 0.01f;
         ch.py[i] = hit.point.y + hit.normal.y * 0.01f;
         ch.pz[i] = hit.point.z + hit.normal.z * 0.01f;
@@ -358,7 +377,7 @@ void collectFxDrawJobs(Editor& ed, const tool::Camera& cam, std::vector<FxDrawJo
     auto it = ed.fxRt.find(e.index);
     if (it == ed.fxRt.end()) return;
     const bool hasSysContent = it->second.sys && (it->second.sys->totalAlive() > 0 || it->second.sys->totalResidueCount() > 0);
-    if (!hasSysContent && fxRuntimeAlive(it->second) == 0) return;
+    if (!hasSysContent && ed.fxRuntimeAlive(it->second) == 0) return;
     const tool::Mat4 wm = ed.worldMat(e);
     if (pc.fx.cullDistance > 0.f) {
       const float dx = wm.m[3][0] - cam.eye.x;

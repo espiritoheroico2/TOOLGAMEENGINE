@@ -9,6 +9,7 @@ cbuffer GtaoCB : register(b4) {
   float  FadeStart, FadeEnd, BlurDepthRel, Falloff;
   uint   Slices, Steps;
   float2 MinMaxRadiusPx;
+  float4 DenoisePad;   // x = suavizacao extra, 0..20
 };
 
 Texture2D<float4> GBuf  : register(t5);
@@ -135,6 +136,25 @@ float GtaoMain(VSOut i) : SV_Target {
   return lerp(shaped, 1.0, fade);
 }
 
+// Aneis extras do denoise: 8 leituras cada, raio crescente. O peso do ultimo anel entra aos poucos, sem degrau no controle.
+void DenoiseRings(int2 center, int2 size, float d, float denoise, inout float sum, inout float wsum) {
+  static const float2 kDir[8] = {float2(1, 0), float2(0.7071, 0.7071), float2(0, 1), float2(-0.7071, 0.7071),
+                                 float2(-1, 0), float2(-0.7071, -0.7071), float2(0, -1), float2(0.7071, -0.7071)};
+  float rings = denoise * 0.25;
+  for (int k = 0; k < 5; ++k) {
+    float w = saturate(rings - float(k)) * 2.0;
+    if (w <= 0.0) break;
+    for (int t = 0; t < 8; ++t) {
+      int2 q = center + int2(round(kDir[t] * (3.0 + 2.0 * float(k))));
+      if (any(q < 0) || any(q >= size)) continue;
+      float dj = LinearDepth(HalfToFull(q));
+      if (dj <= 0.0 || abs(dj - d) > BlurDepthRel * d) continue;
+      sum += RawAo.Load(int3(q, 0)) * w;
+      wsum += w;
+    }
+  }
+}
+
 // Blur 4x4 em meia resolucao: cancela exatamente o padrao Bayer 4x4.
 float GtaoBlur(VSOut i) : SV_Target {
   int2 hp = int2(i.clip.xy);
@@ -151,6 +171,7 @@ float GtaoBlur(VSOut i) : SV_Target {
       sum += RawAo.Load(int3(q, 0));
       wsum += 1.0;
     }
+  if (DenoisePad.x > 0.0) DenoiseRings(hp, int2(HalfSize), d, DenoisePad.x, sum, wsum);
   return wsum > 0.0 ? sum / wsum : RawAo.Load(int3(hp, 0));
 }
 

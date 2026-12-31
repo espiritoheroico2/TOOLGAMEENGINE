@@ -2,6 +2,7 @@
 #include "editor_view_internal.hpp"
 #include "editor_settings_controller.hpp"   // gPanelRouter
 #include "game_screen_save.hpp"
+#include "scene_flow.hpp"
 
 editor::scene_view_panel::ScenePanel* gScenePanel = nullptr;   // dono: main (unique_ptr)
 editor::game_view_panel::GamePanel* gGamePanel = nullptr;
@@ -33,7 +34,7 @@ void applyGameRequests(Editor& ed, const game_panel::Requests& r) {
     if (s.resMode == editor::settings_model::kResolutionCustom) s.resMode = 0;   // o tamanho personalizado esconderia o formato
     saveGameScreen(ed);
   }
-  for (const std::string& a : r.screen.clicks) ed.uiEvents.push_back(a);
+  if (!editor::scene_flow::covering(ed)) for (const std::string& a : r.screen.clicks) ed.uiEvents.push_back(a);
   ed.screenInput.feed(r.screen, r.heldActions, ed.paused);
 }
 
@@ -86,6 +87,7 @@ void buildGameCell(Editor& ed, SDL_Renderer* sdl, std::size_t i, tool::Entity e,
   vo::buildParticles(ed, cam, imgBox, tool::Entity{}, out.overlay);
   // Hover e pressionado dos botoes valem sempre (padrao do elemento); a acao so dispara durante o Play (game_view_panel.hpp).
   vo::buildUi(ed, e, imgBox, true, gGamePanel->hoverHit(i), gGamePanel->pressedHits(i), out);
+  editor::scene_flow::draw(ed, imgBox, out.overlay);
 }
 
 void drawGameSui(Editor& ed, SDL_Renderer* sdl, bool player) {

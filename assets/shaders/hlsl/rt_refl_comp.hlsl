@@ -102,6 +102,7 @@ float4 RtReflCompPS(float4 pos : SV_Position) : SV_Target {
   // Filtro bilateral compacto guiado por variancia (9 taps max: centro + 4 cruz passo 1 + 4 diagonais passo 2).
   // Corte rapido para superficies espelhadas (roughness < 0.05) ou variancia local desprezivel (var < 1e-4).
   const float denoiseStr = (lightParams.w > 0.5) ? saturate(sizeParams.w) : 0.0;
+  const float wide = (lightParams.w > 0.5) ? max(0.0, sizeParams.w - 1.0) : 0.0;   // acima de 1 (ate 20): aneis extras
   const bool isUpscale = rtW < (uint)sizeParams.x;
   if (denoiseStr > 0.01 || isUpscale) {
     const float rough = float(uint(g0.z + 0.5) & 15u) / 15.0;
@@ -166,7 +167,24 @@ float4 RtReflCompPS(float4 pos : SV_Position) : SV_Target {
         }
       }
 
-      if (localVar >= 1e-4 || isUpscale) {
+      if (wide > 0.0) {
+        const float sigmaL = max(0.1, 3.0 * sqrt(varGi));
+        static const int2 kRing[8] = { int2(2, 0), int2(-2, 0), int2(0, 2), int2(0, -2), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) };
+        for (int k = 0; k < 5; ++k) {
+          const float w = saturate(wide * 0.25 - float(k) + 0.2);
+          if (w <= 0.0) break;
+          [unroll] for (int t = 0; t < 8; ++t) {
+            AccumBilateralTap(
+              rp0, kRing[t] * (k + 2), maxRp, maxFull, scaleToFull,
+              rtW, d0, n0, baseSigmaD * 2.0, w, 1.0, filterRefl ? reflMultiScale : 0.0,
+              true, lCenter, sigmaL, false,
+              giSum, giWsum, rSum, rAlphaSum, rWsum,
+              lSum, l2Sum, lWsum, rlSum, rl2Sum, rlWsum);
+          }
+        }
+      }
+
+      if (localVar >= 1e-4 || isUpscale || wide > 0.0) {
         const float blend = isUpscale ? max(denoiseStr, 0.75) : denoiseStr;
         if (giWsum > 1e-4) giAo = lerp(giAo, giSum / giWsum, blend);
         if (filterRefl && rAlphaSum > 1e-4 && rWsum > 1e-4) {

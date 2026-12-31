@@ -1,5 +1,5 @@
 add_executable(tool_tests main.cpp test_core.cpp test_debug.cpp test_ecs.cpp test_events.cpp test_scene.cpp
-  test_input.cpp test_audio.cpp test_backends.cpp test_render.cpp test_json.cpp test_narrative.cpp test_mod.cpp test_net.cpp test_pack.cpp test_assets_smoke.cpp test_import_models.cpp test_import_weld.cpp test_physics.cpp test_project_paths.cpp test_newtoon_jobs.cpp test_newtoon_bvh.cpp test_newtoon_advanced.cpp test_newtoon_2d.cpp test_newtoon_module_smoke.cpp test_frustum_cull.cpp test_instance_batch.cpp test_alpha_fill.cpp test_render_helpers.cpp test_entity_manager.cpp test_pass_cpu_log.cpp test_ntbc.cpp test_bc_encode.cpp test_lazy_target.cpp test_screen_plan.cpp test_render_budget.cpp test_ddgi_pass.cpp test_render_graph.cpp test_frame_graph.cpp test_post_passes.cpp test_volumetric_pass.cpp test_ssr_sss_pass.cpp test_ao_pass.cpp test_particle_emission_pass.cpp test_probe_atlas.cpp test_gpu_geometry_cache.cpp test_gpu_renderer_end_order.cpp test_render_lighting.cpp test_cpp23_primitives.cpp test_gltf_anim.cpp test_rhi_buffer_range.cpp test_script_objects.cpp test_projectile_pool.cpp test_effect_box.cpp)
+  test_input.cpp test_audio.cpp test_backends.cpp test_render.cpp test_json.cpp test_narrative.cpp test_mod.cpp test_net.cpp test_pack.cpp test_assets_smoke.cpp test_import_models.cpp test_import_weld.cpp test_physics.cpp test_project_paths.cpp test_newtoon_jobs.cpp test_newtoon_bvh.cpp test_newtoon_advanced.cpp test_newtoon_2d.cpp test_newtoon_module_smoke.cpp test_frustum_cull.cpp test_instance_batch.cpp test_alpha_fill.cpp test_render_helpers.cpp test_entity_manager.cpp test_pass_cpu_log.cpp test_ntbc.cpp test_bc_encode.cpp test_lazy_target.cpp test_screen_plan.cpp test_render_budget.cpp test_ddgi_pass.cpp test_render_graph.cpp test_frame_graph.cpp test_post_passes.cpp test_volumetric_pass.cpp test_ssr_sss_pass.cpp test_ao_pass.cpp test_particle_emission_pass.cpp test_probe_atlas.cpp test_gpu_geometry_cache.cpp test_gpu_renderer_end_order.cpp test_render_lighting.cpp test_cpp23_primitives.cpp test_gltf_anim.cpp test_rhi_buffer_range.cpp test_script_objects.cpp test_script_easy.cpp test_projectile_pool.cpp test_effect_box.cpp)
 # O teste da camada de script compila uma DLL de verdade e precisa achar os cabecalhos da engine.
 set_source_files_properties(test_script_objects.cpp PROPERTIES COMPILE_DEFINITIONS "TOOL_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 target_link_libraries(tool_tests PRIVATE tool::scene tool::platform tool::audio tool::render tool::narrative tool::mod tool::net tool::pack tool::assets tool::physics)
@@ -34,7 +34,7 @@ target_link_libraries(tool_physics_boxes_bench PRIVATE tool::physics)
 
 # Fisica Newtoon (2D e 3D): executavel proprio, para validar a fisica sem depender do tool_tests (que tem o SpriteUI).
 add_executable(tool_physics_tests main.cpp test_newtoon_jobs.cpp test_newtoon_bvh.cpp test_newtoon_advanced.cpp
-  test_newtoon_2d.cpp test_newtoon_module_smoke.cpp test_newtoon_hull.cpp test_newtoon_convex.cpp
+  test_newtoon_2d.cpp test_newtoon_module_smoke.cpp test_newtoon_hull.cpp test_newtoon_convex.cpp test_newtoon_cast.cpp
   test_newtoon_raycast.cpp test_newtoon_cylinder.cpp test_newtoon_sleep_interp.cpp test_newtoon_determinism.cpp
   test_newtoon_impact.cpp test_newtoon_kinematic.cpp test_newtoon_joints.cpp test_newtoon_vehicle.cpp test_newtoon_drive.cpp test_newtoon_handling.cpp test_newtoon_ragdoll.cpp test_newtoon_contract.cpp test_newtoon_axis_locks.cpp test_newtoon_toggle.cpp)
 target_link_libraries(tool_physics_tests PRIVATE tool::physics)
@@ -73,6 +73,10 @@ add_test(NAME ParticlesEcs.Core COMMAND tool_particles_ecs_tests)
 add_executable(tool_ai_tests main.cpp test_ai_core.cpp)
 target_link_libraries(tool_ai_tests PRIVATE tool::ai)
 add_test(NAME Ai.Core COMMAND tool_ai_tests)
+# Bancada da IA (processo 116, IA0): o teste curto confere o determinismo; a medida e o programa sem opcoes, com o PC livre.
+add_executable(tool_ai_bench ${CMAKE_SOURCE_DIR}/apps/ai_bench/main.cpp)
+target_link_libraries(tool_ai_bench PRIVATE tool::ai)
+add_test(NAME ai_bench_baseline_is_deterministic COMMAND tool_ai_bench --agents 1000 --ticks 60)
 # Animacao (engine/anim, onda 6a): clipes, FSM, blend trees e round-trip do .toolanim; headless.
 add_executable(tool_anim_tests main.cpp test_anim.cpp)
 target_link_libraries(tool_anim_tests PRIVATE tool::anim)

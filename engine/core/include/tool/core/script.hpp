@@ -6,6 +6,8 @@
 //   if (self.body.grounded()) ...        // apoiado no chao, em 2D e em 3D
 //   self.game.add("moedas", 1);          // variavel do jogo: aparece no Canvas em {moedas}
 //   if (self.input.pressed("jump")) ...  // acao do Mapa de botoes: tecla, controle ou botao do Canvas
+//   self.sound.play();                    // toca o Audio Source do objeto; self.sound.playFile("Assets/tiro.wav")
+//   if (auto hit = self.physics.raycast(ctx->pos, {0, -1, 0}, 1.1f)) ...   // script_physics.hpp
 //   const float lado = self.input.axis("moveX");   // de -1 a 1
 //   for (int i = 0; auto t = self.input.touch(i); ++i) ...   // t.x e t.y de 0 a 1 na imagem do jogo
 //   if (const char* quem = tool::entered(eventName)) ...   // em ToolScript_OnEvent: alguem encostou
@@ -15,6 +17,7 @@
 // Os comandos sao aplicados depois do script, no mesmo quadro: ler enable logo apos escrever ainda da o valor antigo.
 #pragma once
 #include "tool/core/native_script_api.hpp"
+#include "tool/core/script_physics.hpp"
 #include "tool/core/script_state.hpp"
 
 #include <string.h>
@@ -26,7 +29,7 @@ public:
   static constexpr size_t kNameSize = 40;   // limite dos nomes no editor, com o terminador
 
   explicit Object(ToolScriptCtx* ctx) : Object(ctx, ctx->name) {}
-  Object(ToolScriptCtx* ctx, const char* name) : ctx_(ctx) {
+  Object(ToolScriptCtx* ctx, const char* name) : ctx_(ctx), physics(ctx), physics2D(ctx) {
     // O proprio objeto vai por referencia (ABI 6): com nomes repetidos, o nome acertaria o primeiro deles.
     if (name == ctx->name && ctx->apiVersion >= 6u && ctx->selfRef) name = ctx->selfRef;
     const size_t n = name ? strlen(name) : 0;
@@ -34,9 +37,11 @@ public:
     if (n >= kNameSize) ctx->logError(ctx->host, "tool::Object: nome com 40 caracteres ou mais");
     else if (n) memcpy(name_, name, n);
   }
-  Object(const Object& o) : ctx_(o.ctx_) { memcpy(name_, o.name_, kNameSize); }
+  Object(const Object& o) : ctx_(o.ctx_), physics(o.ctx_), physics2D(o.ctx_) { memcpy(name_, o.name_, kNameSize); }
   Object& operator=(const Object& o) {   // os membros continuam apontando para este objeto
     ctx_ = o.ctx_;
+    physics = o.physics;
+    physics2D = o.physics2D;
     memmove(name_, o.name_, kNameSize);
     return *this;
   }
@@ -44,9 +49,20 @@ public:
   void position(float x, float y, float z) const { ctx_->setPosition(ctx_->host, name_, x, y, z); }
   void rotation(float x, float y, float z) const { ctx_->setRotation(ctx_->host, name_, x, y, z); }
   void scale(float x, float y, float z) const { if (v11()) ctx_->setScale(ctx_->host, name_, x, y, z); }
+  Point pos() const {   // (0, 0, 0) se o objeto nao existe: pergunte antes com exists()
+    float p[3] = {};
+    return ctx_->lookupPos(ctx_->host, name_, p) ? Point(p) : Point();
+  }
+  bool exists() const { float p[3]; return name_[0] && ctx_->lookupPos(ctx_->host, name_, p); }
+  void material(const char* property, float value) const { ctx_->setMaterialValue(ctx_->host, name_, property, value); }
   void color(float r, float g, float b) const { ctx_->setColor(ctx_->host, name_, r, g, b); }
   void send(const char* event) const { ctx_->sendEvent(ctx_->host, name_, event); }
   void destroy(float seconds = 0.0f) const { ctx_->destroyObject(ctx_->host, name_, seconds); }
+  // Camada de renderizacao criada no Inspector: obj("Arma").layer("Na frente"). Vale para os filhos tambem.
+  void layer(const char* name) const { if (v15() && name) ctx_->setRenderLayer(ctx_->host, name_, name); }
+  // So em cameras: angulo de visao em graus e aumento da luneta (1 = normal, 4 = quatro vezes maior).
+  void fov(float degrees) const { if (v15()) ctx_->setCameraLens(ctx_->host, name_, degrees, 0.0f); }
+  void zoom(float times) const { if (v15()) ctx_->setCameraLens(ctx_->host, name_, 0.0f, times); }
   bool hasTag(const char* tag) const { return v8() && tag && ctx_->hasTag(ctx_->host, name_, tag); }
   // Objeto numero index com a tag, para percorrer: for (int i = 0; auto o = tool::Object::withTag(ctx, "Inimigo", i); ++i)
   static Object withTag(ToolScriptCtx* ctx, const char* tag, int index = 0) {
@@ -61,6 +77,9 @@ private:
   bool v8() const { return ctx_->apiVersion >= 8u; }
   bool v9() const { return ctx_->apiVersion >= 9u; }
   bool v11() const { return ctx_->apiVersion >= 11u; }
+  bool v12() const { return ctx_->apiVersion >= 12u; }
+  bool v13() const { return ctx_->apiVersion >= 13u; }
+  bool v15() const { return ctx_->apiVersion >= 15u; }
 
   struct Member {
     explicit Member(const Object* owner) : o(owner) {}
@@ -81,6 +100,9 @@ private:
   struct Body : Member {
     using Member::Member;
     void velocity(float x, float y, float z) const { o->ctx_->setVelocity(o->ctx_->host, o->name_, x, y, z); }
+    // Anda sem mexer na queda, e pula sem mexer no andar: os dois valem no mesmo quadro.
+    void move(float x, float z = 0.0f) const { if (o->v13()) velocity(x, TOOL_KEEP_SPEED, z); }
+    void jump(float speed = 7.0f) const { if (o->v13()) velocity(TOOL_KEEP_SPEED, speed, TOOL_KEEP_SPEED); }
     void impulse(float x, float y, float z) const { o->ctx_->addImpulse(o->ctx_->host, o->name_, x, y, z); }
     float velocityX() const { return state().v[0]; }   // m/s
     float velocityY() const { return state().v[1]; }
@@ -174,6 +196,14 @@ private:
   private:
     void ask(const char* clip, bool again) const { if (o->v7() && clip) o->ctx_->spritePlay(o->ctx_->host, o->name_, clip, again); }
   };
+  struct Sound : Member {
+    using Member::Member;
+    void play() const { ask(o->name_, true); }    // do comeco
+    void stop() const { ask(o->name_, false); }
+    void playFile(const char* path) const { ask(path, true); }   // sem posicao na cena: "Assets/tiro.wav"
+  private:
+    void ask(const char* what, bool on) const { if (o->v12() && what) o->ctx_->setSoundPlaying(o->ctx_->host, what, on); }
+  };
   struct Active : Member {   // so escrita
     using Member::Member;
     Active& operator=(bool on) { o->ctx_->setActive(o->ctx_->host, o->name_, on); return *this; }
@@ -192,6 +222,9 @@ public:
   Active active{this};
   Game game{this};
   Input input{this};
+  Sound sound{this};
+  Physics physics;       // consultas do proprio objeto (do dono do script): raycast, sphereCast, boxCast
+  Physics2D physics2D;
 };
 
 // Em ToolScript_OnEvent: o nome de quem encostou (ou se afastou), ou nullptr se o evento e outro.

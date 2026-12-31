@@ -3,6 +3,7 @@
 #include "lock_state.hpp"
 #include "alt_gesture.hpp"
 #include "view_physics_links.hpp"
+#include "play_queries.hpp"
 #include "view_selection.hpp"
 
 namespace {
@@ -109,6 +110,7 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
   v.gameMode = ed.sceneGameMode;
   v.spotlightReady = editor::LayerSpotlight::openLayer(ed.scene.world()) != editor::scene_layers::kAll;
   v.spotlight = ed.spotlight.on && v.spotlightReady;
+  v.canvasShown = !ed.canvasView.hideAll;
   v.showColliders = ed.sceneInfo.physics.drawColliders;   // botao "Ver collision shape" da barra flutuante
   v.gizmoMode = ed.gizmoMode;
   v.localSpace = ed.gizmoLocal;
@@ -130,7 +132,7 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
     cb.layout = c.layout;
     cb.ref = ed_::kDesignRef;
     cb.selected = ed.selected.index == e.index && ed.selected.generation == e.generation;
-    cb.visible = c.showInScene && !ed.scene.world().has<ed_::Inactive>(e);   // "Mostrar na Scene" e o olho da hierarquia
+    cb.visible = ed.canvasView.shows(ed.scene.world(), e, ed.selected);
     cb.locked = editor::isLocked(ed.scene.world(), e);                         // cadeado: sem mover nem editar
     cb.divisions = c.divisions;
     cb.divisionLines = c.divisionLines;
@@ -150,6 +152,7 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
     }
     if (!ed.playing) vo::buildSelection(ed, cam, proj, img, v.above);
     if (ed.showCulled) vo::buildCulled(ed, proj, img, v.above);
+    vo::buildCastTraces(ed, proj, v.above);   // so existe se um script pediu .debug()
     if (ed.showGizmos) {
       vo::buildSceneIcons(ed, proj, v.above);
       vo::buildPhysics(ed, proj, v.above);
@@ -204,6 +207,7 @@ void applySceneRequests(Editor& ed, const scene_panel::Requests& r) {
   if (r.culled) ed.showCulled = *r.culled;
   if (r.postFx) ed.showPostInScene = *r.postFx;
   if (r.gameMode) { ed.sceneGameMode = *r.gameMode; ed.sceneTex.w = 0; }
+  if (r.canvasShown) { ed.canvasView.hideAll = !*r.canvasShown; ed.requestViews(); }
   if (r.spotlight) { ed.spotlight.on = *r.spotlight; ed.requestViews(); }
   if (r.colliders) { ed.sceneInfo.physics.drawColliders = *r.colliders; ed.settingsDirty = true; }   // marca a cena como modificada
   if (r.gizmoMode) (ed.meshSceneEdit ? ed.meshGizmoMode : ed.gizmoMode) = *r.gizmoMode;   // modo malha: Move/Rotate/Scale mudam o gizmo da malha

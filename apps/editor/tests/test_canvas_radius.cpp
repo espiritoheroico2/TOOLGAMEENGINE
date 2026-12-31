@@ -44,6 +44,11 @@ int main() {
   check(c.items[1].radius == 6.f, "arquivo antigo: Button 6");
   check(c.items[2].radius == 0.f, "arquivo antigo: Text 0");
 
+  // Texto do botao: preto no fundo claro, branco no escuro (BUG-431).
+  const float light[4] = {.9f, .9f, .95f, 1.f}, dark[4] = {.1f, .32f, .62f, 1.f};
+  check(editor::canvas_paint::labelOn(light) == editor::view::Rgba(0, 0, 0), "botao claro: texto preto");
+  check(editor::canvas_paint::labelOn(dark) == editor::view::Rgba(255, 255, 255), "botao escuro: texto branco");
+
   std::printf(g_fail ? "%d falha(s)\n" : "ok\n", g_fail);
   return g_fail ? 1 : 0;
 }

@@ -4,6 +4,7 @@
 // Nao adiciona campos em editor_state.hpp (mantem Lei 13) e nao gera ciclos de include.
 
 #include "editor_state.hpp"
+#include "scene_flow.hpp"
 #include "scene_view_model.hpp"
 #include "view_painter.hpp"
 
@@ -151,6 +152,7 @@ inline void beginPlay(Editor& ed) {
 
 // Copia de sceneInfo para gravacao em disco durante o Play: desfaz so ajustes ativos do Canvas, mantendo Settings.
 inline SceneFile sceneInfoForSave(const Editor& ed) {
+  if (const SceneFile* home = scene_flow::home(ed)) return *home;   // outra cena esta rodando
   SceneFile out = ed.sceneInfo;
   if (!ed.playing || !ed.play.configCanvas.hasPrePlay) return out;
   restoreRenderFields(out.render, ed.play.configCanvas.prePlayProj, ed.play.configCanvas.track);

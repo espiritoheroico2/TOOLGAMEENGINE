@@ -1,5 +1,6 @@
 // Autoteste do editor (selftest.hpp), parte: camadas, materiais, FXAA nas tres APIs e BVH de ray tracing.
 #include "selftest_context.hpp"
+#include "selftest_render_layers.hpp"
 #include "console_commands.hpp"
 #include "shader_graph.hpp"
 #include "shader_bake.hpp"
@@ -33,7 +34,7 @@ void selfTestRender(SelfTestContext& t) {
     check(reg.addLodStop(idChars) && reg.removeLodStop(idChars, 0), "render layers: LOD dissolve stops add/remove");
     const tool::Json saved = reg.toJson();
     RenderLayerRegistry loaded; loaded.fromJson(saved);
-    check(loaded.layers.size() == 3 && loaded.idByName("Props") == idProps, "render layers: JSON round-trip preserves layers and ids");
+    check(loaded.layers.size() == 3 && loaded.idByName("Props") == idProps, "render layers: JSON round-trip preserves layers and ids"); checkInFrontLayer(reg, idProps, check);
     // Selecao de camadas para o SSR: bits de reflexo por camada, gravados no JSON e empacotados no proxy (texInfo.z, bits 19..20).
     reg.findById(idProps)->reflects = false;
     check(reg.reflectionBitsOf(idProps) == kReflBitVisible && reg.reflectionBitsOf(idChars) == kReflBitsAll, "ssr layers: bits per layer (receives / shows in reflections)");

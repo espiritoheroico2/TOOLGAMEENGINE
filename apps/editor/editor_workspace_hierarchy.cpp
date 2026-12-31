@@ -271,6 +271,25 @@ void addUiElemFromHierarchy(Editor& ed, editor::hierarchy_model::Id id, int kind
   ed.selectedUiElem = ed_::UiElemSel{canvas, index};
 }
 
+void applyOrganize(Editor& ed) {
+  std::string err;
+  ed.undoTick(true);
+  const int moved = ed.organizeObjects(err);
+  ed.undoTick(false);
+  ed.requestViews();
+  if (!err.empty()) err.insert(0, "TOOL-E015: ");
+  ed.statusLine = err.empty() ? F(T("Organized: %d objects received a layer."), moved) : err;
+}
+
+// "Layer N" com o primeiro N livre.
+void createNumberedLayer(Editor& ed, std::string& err) {
+  namespace sl = editor::scene_layers;
+  tool::World& w = ed.scene.world();
+  int n = 1;
+  for (std::uint32_t id = 0; sl::resolve(w, "Layer " + std::to_string(n), id); ++n) {}
+  (void)sl::create(w, ed.ensureEntityManager(), "Layer " + std::to_string(n), err);
+}
+
 // Pedidos da barra de camadas. false: o pedido nao e de camada. Cada mudanca e um passo de desfazer.
 bool applyLayerRequest(Editor& ed, const editor::hierarchy_panel::Action& a) {
   using A = editor::hierarchy_panel::Act;
@@ -278,6 +297,7 @@ bool applyLayerRequest(Editor& ed, const editor::hierarchy_panel::Action& a) {
   tool::World& w = ed.scene.world();
   const std::uint32_t layer = static_cast<std::uint32_t>(a.act == A::SetLayer || a.act == A::ShowLayer ? a.parent : a.id);
   if (a.act == A::ShowLayer) { sl::setActive(w, layer); ed.requestViews(); return true; }   // nao vai para o arquivo nem para o desfazer
+  if (a.act == A::Organize) { applyOrganize(ed); return true; }
   if (a.act != A::SetLayer && a.act != A::AddLayer && a.act != A::RenameLayer && a.act != A::DeleteLayer) return false;
   const tool::Entity e = a.act == A::SetLayer ? hierarchyEntity(a.id) : tool::Entity{};
   if (a.act == A::SetLayer && (!w.alive(e) || editor::isLocked(w, e))) {
@@ -298,9 +318,7 @@ bool applyLayerRequest(Editor& ed, const editor::hierarchy_panel::Action& a) {
     for (const char* name : {"Environment", "Characters", "Efx", "Hud"})
       if (std::uint32_t id = 0; !sl::resolve(w, name, id)) (void)sl::create(w, ed.ensureEntityManager(), name, err);
   } else {
-    int n = 1;
-    for (std::uint32_t id = 0; sl::resolve(w, "Layer " + std::to_string(n), id); ++n) {}
-    (void)sl::create(w, ed.ensureEntityManager(), "Layer " + std::to_string(n), err);
+    createNumberedLayer(ed, err);
   }
   ed.undoTick(false);
   ed.requestViews();   // o destaque de camada na Scene depende disto

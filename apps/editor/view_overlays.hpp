@@ -420,7 +420,7 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
       }
       case UiKind::Button:
         drawCanvasButton(it, a, b, k, imgPath, interactive, hoverIdx, pressed, cell);
-        label(view::Rgba(0, 0, 0));
+        label(canvas_paint::labelOn(it.color, !imgPath.empty()));
         break;
       default: break;
     }
@@ -455,7 +455,7 @@ inline void buildCanvasPreview(Editor& ed, sui::Box area, view::ShapeList& out) 
   gp::Cell scratch;
   tool::World& w = ed.scene.world();
   w.each<CanvasComp>([&](tool::Entity ce, CanvasComp& cv) {
-    if (!cv.showInScene || w.has<Inactive>(ce)) return;   // olho desligado: some da previa da Scene tambem
+    if (!ed.canvasView.shows(w, ce, ed.selected)) return;
     const canvas_edit::Box b = canvas_edit::boxFor(cv.layout, area.w, area.h, kDesignRef);
     const std::size_t first = scratch.overlay.shapes().size();
     drawCanvas(ed, cv, {area.x + b.x, area.y + b.y, b.w, b.h}, false, -1, {}, scratch);

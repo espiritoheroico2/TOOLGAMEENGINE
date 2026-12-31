@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 import re
 
-from bot_files import CPP_EXTS, HDR_EXTS, code_roots, functions, iter_files as _iter_cpp, lawandorder as lo
+from bot_files import CPP_EXTS, HDR_EXTS, code_roots, functions, is_test, iter_files as _iter_cpp, lawandorder as lo
 
 ROOT = Path(__file__).resolve().parents[2]
 INC_RE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]', re.MULTILINE)
@@ -129,7 +129,7 @@ def cmd_corda(args: argparse.Namespace) -> int:
         for caller, ln, rel, size in _calls(files, cache, sym):
             nodes.append((caller, sym, ln, rel, size))
             short = caller.split("::")[-1]
-            if short not in visited:
+            if short not in visited and (args.tests or not is_test(rel)):   # quem chama um teste nao interessa
                 visited.add(short)
                 q.append((short, d + 1))
     if args.mermaid:
@@ -137,11 +137,16 @@ def cmd_corda(args: argparse.Namespace) -> int:
         for caller, sym, ln, rel, _ in nodes[:25]:
             print(f"  {caller}->>{sym}: {Path(rel).name}:{ln}")
         return 0
+    tests = [] if args.tests else [n for n in nodes if is_test(n[3])]
+    nodes = [n for n in nodes if n not in tests]
     print(f"CORDA '{args.symbol}' ({len(nodes)} elos" + ("; busca parou no limite" if q and len(nodes) >= 200 else "") + "):")
     for caller, sym, ln, rel, size in nodes[:60]:
         print(f"  {caller} -> {sym} ({rel}:{ln})" + (f" [Lei34:{size}L]" if size > lo.MAX_FN else ""))
     if len(nodes) > 60:
         print(f"  ... +{len(nodes) - 60} elos ocultos (diminua --depth)")
+    if tests:
+        names = sorted({Path(n[3]).name for n in tests})
+        print(f"  testes: {len(tests)} chamadas em {len(names)} arquivos ({', '.join(names[:6])}" + (", ..." if len(names) > 6 else "") + "); use --tests")
     return 0
 
 
@@ -192,6 +197,7 @@ def register(sub: argparse._SubParsersAction) -> None:
     p_corda.add_argument("symbol")
     p_corda.add_argument("--depth", type=int, default=3)
     p_corda.add_argument("--mermaid", action="store_true")
+    p_corda.add_argument("--tests", action="store_true", help="Lista tambem as chamadas feitas por testes")
     p_corda.set_defaults(func=cmd_corda)
 
     p_hot = sub.add_parser("hotspots", help="Radar de divida estrutural (Lei 13/34)")

@@ -343,6 +343,7 @@ void addShadowsRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   rows.push_back(Slide(kLitSsaoRadius, T("AO radius (m)"), L.ssaoRadius, 0.05f, 3.f, false, {}, L.ssao));
   rows.push_back(Slide(kLitSsaoBias, T("AO bias (m)"), L.ssaoBias, 0.f, 0.2f, false, {}, L.ssao));
   rows.push_back(Slide(kLitSsaoPower, T("AO power (contrast)"), L.ssaoPower, 0.1f, 4.f, false, {}, L.ssao));
+  rows.push_back(Slide(kLitAoDenoise, T("AO denoise (SSAO and GTAO)"), L.aoDenoise, 0.f, 20.f, false, {}, L.ssao));
 }
 
 void addAdvancedLightRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
@@ -381,6 +382,7 @@ void addAdvancedLightRows(editor::Editor& ed, editor::settings_form::Rows& rows)
   rows.push_back(Check(kVol, T("Volumetric light (all lights set to Use global)"), L.volumetric));
   rows.push_back(Slide(kVolIntensity, T("Beam intensity"), L.vol.intensity, 0.f, 10.f, false, {}, L.volumetric));
   rows.push_back(Slide(kVolDistance, T("Sun beam distance (m)"), L.vol.distance, 0.f, 250.f, false, {}, L.volumetric));
+  rows.push_back(Slide(kVolViewDist, T("Lamp beams visible up to (m, 0 = no limit)"), L.volViewDist, 0.f, 250.f));
   rows.push_back(Slide(kVolDensity, T("Air density"), L.vol.density, 0.001f, 0.25f, false, {}, L.volumetric));
   rows.push_back(Slide(kVolAnisotropy, T("Directionality"), L.vol.anisotropy, -0.9f, 0.95f, false, {}, L.volumetric));
   rows.push_back(Slide(kVolDust, T("Dust amount"), L.volDust, 0.f, 1.f));
@@ -421,6 +423,7 @@ void addAdvancedLightRows(editor::Editor& ed, editor::settings_form::Rows& rows)
     if (cost.limited) rows.push_back(Dim(T("The ray limit is holding the probe budget back. Raise the limit for faster light, lower it for more FPS.")));
   }
   rows.push_back(Slide(kGiHysteresis, T("Temporal hysteresis"), L.probeGiHysteresis, 0.80f, 0.98f, false, {}, L.probeGi));
+  rows.push_back(Slide(kGiDenoise, T("GI denoise (averages more frames)"), L.giDenoise, 0.f, 20.f, false, {}, L.probeGi));
   rows.push_back(Slide(kGiNormalBias, T("Normal bias scale"), L.probeGiNormalBiasScale, 0.25f, 2.5f, false, {}, L.probeGi));
   rows.push_back(Slide(kGiViewBias, T("View bias scale"), L.probeGiViewBiasScale, 0.25f, 2.5f, false, {}, L.probeGi));
   rows.push_back(Slide(kGiVisSharp, T("Visibility sharpness"), L.probeGiVisSharpness, 1.f, 64.f, false, {}, L.probeGi));
@@ -450,7 +453,7 @@ void addRaytracingRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
                       {T("Full (100%)"), T("Half (50% - 4x faster)"), T("Quarter (25% - 16x faster)")},
                       L.rtScale, L.rayTracing));
   rows.push_back(Check(kLitRtDenoise, T("RT bilateral denoiser (edge-aware)"), L.rtDenoise, L.rayTracing));
-  rows.push_back(Slide(kLitRtDenoiseStr, T("RT denoiser strength"), L.rtDenoiseStrength, 0.f, 1.f, false, {}, L.rayTracing && L.rtDenoise));
+  rows.push_back(Slide(kLitRtDenoiseStr, T("RT denoiser strength"), L.rtDenoiseStrength, 0.f, 20.f, false, {}, L.rayTracing && L.rtDenoise));
   rows.push_back(Check(kLitRtTemporal, T("RT temporal accumulation (GI/AO, uses motion vectors)"), L.rtTemporal, L.rayTracing));
   if (L.rayTracing) {
     rows.push_back(Btn(kLitRtLayerToggle, gRtLayersOpen ? T("[-] Ray Tracing - Render Layers") : T("[+] Ray Tracing - Render Layers")));
@@ -478,7 +481,7 @@ void addRaytracingRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   rows.push_back(Slide(kLitRtAoRays, T("RT AO rays per pixel"), u32f(L.rtAoRays), 1.f, u32f(tool::kMaxRtAoRays), true, {}, L.rayTracing && L.rtAo));
   rows.push_back(Slide(kLitRtAoRadius, T("RT AO radius (m)"), L.rtAoRadius, 0.05f, 5.f, false, {}, L.rayTracing && L.rtAo));
   rows.push_back(Head(T("Reflections and illumination")));
-  rows.push_back(Check(kLitRtRefl, T("Ray-traced reflections (Light Prism)"), L.rtReflections, L.rayTracing));
+  rows.push_back(Check(kLitRtRefl, T("Ray-traced reflections"), L.rtReflections, L.rayTracing));
   rows.push_back(Slide(kLitRtReflDist, T("RT reflection distance (m)"), L.rtReflectionDistance, 1.f, 200.f, false, {}, L.rayTracing && L.rtReflections));
   rows.push_back(Check(kLitRtGi,
                        (L.rtGi && L.probeGi) ? T("Ray-traced illumination (GI) - inactive: probe GI is on")
@@ -505,6 +508,9 @@ void addPostRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   rows.push_back(Slide(kLitBloomStrength, T("Bloom strength"), L.bloomStrength, 0.f, 4.f, false, {}, L.bloom));
   rows.push_back(Check(kLitAerialFog, T("Aerial Perspective / Height Fog"), r.aerialFog.enabled));
   if (r.aerialFog.enabled) {
+    rows.push_back(Slide(kLitAerialR, channel("Fog color", "R"), r.aerialFog.color.x, 0.f, 1.f));
+    rows.push_back(Slide(kLitAerialG, channel("Fog color", "G"), r.aerialFog.color.y, 0.f, 1.f));
+    rows.push_back(Slide(kLitAerialB, channel("Fog color", "B"), r.aerialFog.color.z, 0.f, 1.f));
     rows.push_back(Slide(kLitAerialDensity, T("Aerial density"), r.aerialFog.density, 0.f, 0.01f, false, F("%.4f", r.aerialFog.density)));
     rows.push_back(Slide(kLitAerialStart, T("Aerial start distance (m)"), r.aerialFog.startDist, 0.f, 2000.f));
     rows.push_back(Slide(kLitAerialHeight, T("Fog base height (m)"), r.aerialFog.heightBase, -200.f, 500.f));

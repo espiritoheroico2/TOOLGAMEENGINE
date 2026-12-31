@@ -1,5 +1,6 @@
 // Helpers de cena, chunks, slots multimaterial, SSS, scripts, tags e cameras extraidos de editor_state.hpp (Processo 058).
 #include "editor_state.hpp"
+#include "scene_flow.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -221,6 +222,7 @@ void Editor::createDefaultContent() {
 }
 
 bool Editor::setScenePreset(const std::string& name, const std::string& rawPath) {
+  if (scene_flow::home(*this)) stopPlay();   // outra cena rodando: volta para a editada antes de mexer nos arquivos
   const std::string path = config_preset::toStored(project.root.string(), rawPath);
   if (name == sceneInfo.name) { sceneInfo.presetPath = path; return saveScene(); }
   auto j = readSceneJson(project.scenePath(name), &statusLine);

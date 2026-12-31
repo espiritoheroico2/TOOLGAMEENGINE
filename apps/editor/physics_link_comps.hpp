@@ -46,6 +46,7 @@ struct RagdollComp {
   float hitForce = 50.f;                             // kg*m/s: 10 kg a 5 m/s = 50
   int detail = 0;                                    // 0 = todos os membros; 1 = simplificado: a ponta se junta ao membro de cima
   float mass = 70.f;                                 // kg do boneco todo, dividido pelo tamanho dos membros sem PhysicsComp
+  int style = 0;                                     // 0 = boneco (swing e twist iguais em tudo); 1 = corpo humano
   float swing = 45.f, twist = 25.f;                  // graus que cada parte abre e torce
 };
 
@@ -102,6 +103,7 @@ inline tool::Json saveRagdoll(const RagdollComp& c) {
   tool::Json o = tool::Json::object(), list = tool::Json::array();
   for (const RagdollMember& m : c.members) if (m.name[0]) list.push(std::string(m.name));   // linha vazia e so da tela
   o.set("members", list); o.set("detail", c.detail);
+  if (c.style) o.set("style", c.style);
   o.set("startLoose", c.startLoose); o.set("onHit", c.onHit); o.set("hitScenery", c.hitScenery); o.set("hitForce", static_cast<double>(c.hitForce));
   o.set("mass", static_cast<double>(c.mass)); o.set("swing", static_cast<double>(c.swing)); o.set("twist", static_cast<double>(c.twist));
   return o;
@@ -116,6 +118,7 @@ inline RagdollComp loadRagdoll(const tool::Json& o) {
   c.startLoose = ser::flag(o, "startLoose", true); c.onHit = ser::flag(o, "onHit", false); c.hitScenery = ser::flag(o, "hitScenery", false);
   c.hitForce = ser::clampNum(o, "hitForce", c.hitForce, 0.f, 1e6f);
   c.detail = std::clamp(static_cast<int>(o["detail"].asNumber(0)), 0, 1);
+  c.style = std::clamp(static_cast<int>(o["style"].asNumber(0)), 0, 1);
   c.mass = ser::clampNum(o, "mass", c.mass, 0.1f, 1e6f);
   c.swing = ser::clampNum(o, "swing", c.swing, 0.f, 180.f);
   c.twist = ser::clampNum(o, "twist", c.twist, 0.f, 180.f);

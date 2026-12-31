@@ -28,3 +28,4 @@ Registro oficial das análises arquiteturais, cordas traçadas, diagramas UML e 
 | 2026-12-30 | Arquitetura Completa da Engine (Núcleo, Física, Render/LightPrism/RHI, CI/Build) + Processos `100`–`103` | `docs/arch/ANALISE_ARQUITETURA_COMPLETA_ENGINE.md` | Concluída |
 | 2026-12-30 | Consolidado de Diagramas UML da Engine, Editor e `SpriteUI` (Mermaid) | `docs/arch/DIAGRAMAS_UML_ARCHITECH.md` | Ativo |
 | 2026-12-30 | Descobertas Arquiteturais e Lacunas de Recursos/Inovações (documento vivo) | `docs/arch/DESCOBERTAS.md` | Vivo |
+| 2026-12-30 | Sintaxe intuitiva (processo `113`): camadas, ABI 14–18, segurança, catálogo script/Narrative/MCP e etapas | `docs/arch/020_SINTAXE_INTUITIVA_ARQUITETURA.md` | Proposta v2, sem código; aguarda Painter, Seeker, Juiz e João |

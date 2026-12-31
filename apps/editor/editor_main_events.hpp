@@ -1,6 +1,7 @@
 #pragma once
 // Espera ociosa, roteamento de eventos SDL/teclado/paineis e atualizacao pos-eventos.
 #include "gamepad_start_policy.hpp"
+#include "mouse_lock.hpp"
 
 namespace editor::main_rt {
 
@@ -440,6 +441,7 @@ inline bool handleEarlyEventBypass(MainRuntime& rt, const SDL_Event& e) {
   if (editor::fullscreenEscape(e) || forwardTouch(ed, e, rt.window, gameOnly(rt) || dockShown(editor::dock_host::Kind::Game, ed.showGame)))
     return true;
   editor::frameInput().onEvent(e);
+  if (editor::mouseLock().takes(e, gGamePanel && gGamePanel->hovered())) return true;
   handleDragRefAndLeftGuard(rt, e);
   if (editor::fullscreenInput(e) && !(gModal && gModal->isOpen())) {
     gGamePanel->handleEvent(e);
@@ -580,6 +582,18 @@ inline void buildSceneScripts(editor::Editor& ed) {
   });
 }
 
+// Mouse preso: pela camera livre da cena (Alt) ou pelo jogo (tool::lockMouse).
+inline void applyMouseMode(MainRuntime& rt) {
+  auto& ed = rt.ed;
+  const bool lockChanged = editor::mouseLock().update(ed.playing && !ed.paused && ed.scriptHost.isOpen() && ed.scriptHost.mouseWanted);
+  if (ed.view.flyChanged || lockChanged) {
+    ed.view.flyChanged = false;
+    ed.view.mouseDX = ed.view.mouseDY = 0.f;
+    if (!SDL_SetWindowRelativeMouseMode(rt.window, ed.view.freeFly || editor::mouseLock().held()) && rt.window)
+      ed.scriptHost.warn(nullptr, "TOOL-S019", std::string("lockMouse: o sistema nao prendeu o mouse: ") + SDL_GetError());
+  }
+}
+
 inline void stepMainUpdate(MainRuntime& rt, Uint64 frameStart, editor::ZoneTimer& zone, int nEvents) {
   auto& ed = rt.ed;
   auto& p = rt.panels;
@@ -631,11 +645,7 @@ inline void stepMainUpdate(MainRuntime& rt, Uint64 frameStart, editor::ZoneTimer
   }
   editor::openPendingProject(ed, modalConfirm());
   editor::stepQuit(ed, rt.quitState, rt.quit, !rt.cfg.headless && !rt.cfg.playerMode, modalConfirm());
-  if (ed.view.flyChanged) {
-    ed.view.flyChanged = false;
-    ed.view.mouseDX = ed.view.mouseDY = 0.f;
-    SDL_SetWindowRelativeMouseMode(rt.window, ed.view.freeFly);
-  }
+  applyMouseMode(rt);
   zone.stop();
 }
 

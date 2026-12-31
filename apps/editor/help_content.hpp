@@ -5,8 +5,12 @@
 #include "help/help_2d.hpp"
 #include "help/help_basics.hpp"
 #include "help/help_code.hpp"
+#include "help/help_easy.hpp"
 #include "help/help_examples.hpp"
+#include "help/help_howto.hpp"
 #include "help/help_physics.hpp"
+#include "help/help_queries.hpp"
+#include "help/help_scenes.hpp"
 #include "help/help_rendering.hpp"
 #include "help/help_scripts.hpp"
 #include "help/help_windows.hpp"
@@ -16,8 +20,8 @@ namespace editor {
 inline const std::vector<HelpTopic>& helpTopics() {
   static const std::vector<HelpTopic> t = [] {
     std::vector<HelpTopic> all;
-    for (const auto& part : {helpBasicsTopics(), helpPhysicsTopics(), helpExampleTopics(), helpRenderingTopics(), helpWindowTopics(),
-                             helpScriptTopics(), helpCodeTopics()})
+    for (const auto& part : {helpBasicsTopics(), helpEasyTopics(), helpPhysicsTopics(), helpQueryTopics(), helpExampleTopics(), helpRenderingTopics(),
+                             helpWindowTopics(), helpSceneTopics(), helpScriptTopics(), helpHowtoTopics(), helpCodeTopics()})
       all.insert(all.end(), part.begin(), part.end());
     // Os topicos 2D entram no fim do proprio grupo: a janela exige grupos contiguos.
     for (const HelpTopic& topic : help2dTopics()) {

@@ -98,6 +98,8 @@ struct LightingSettings {
   u32 ssaoKernel = 16;                  // 1..LightPrism::Ssao::kMaxKernel
   f32 ssaoRadius = 0.5f;                // metros
   f32 ssaoBias = 0.025f;                // metros (mais o biasPerMeter da Light Prism)
+  f32 aoDenoise = 0.f;                  // 0..20: suavizacao extra do GTAO e do SSAO (0 = so o filtro 4x4 de sempre)
+  f32 giDenoise = 0.f;                  // 0..20: suavizacao extra da GI por sondas (mais quadros na media)
   f32 ssaoPower = 1.f;                  // contraste: ao = ao^power
   // Iluminacao global por sondas (ddgi_pass.hpp): luz rebatida e ceu tapado por paredes, sem ray tracing de GPU.
   bool probeGi = false;
@@ -131,6 +133,7 @@ struct LightingSettings {
   // Luz volumetrica (volumetric.hlsl): vale para as luzes em VolumetricMode::Global. vol.distance e so do sol.
   bool volumetric = false;
   VolumetricParams vol;
+  f32 volViewDist = 80.f;               // metros: a partir daqui o feixe de ponto e spot nao aparece (0 = sem limite)
   f32 volDust = 0.f;                    // 0..1: irregularidade da poeira no ar
   f32 volDustScale = 0.25f;             // 0.05..2 (1/m): maior = graos menores
   f32 volDustSpeed = 1.f;               // 0..10: 1 = velocidade padrao, 0 = parada
@@ -146,7 +149,7 @@ struct LightingSettings {
   int rtBackend = 0;                     // 0 = Auto (DXR -> Light Prism GPU), 1 = Light Prism (GPU BVH), 2 = GPU DXR / RayQuery, 3 = Hybrid (DXR + Light Prism)
   int rtScale = 1;                       // 0 = Full (100%), 1 = Half (50% - 4x faster, padrao: junto com rtTemporal), 2 = Quarter (25% - 16x faster)
   bool rtDenoise = true;                 // filtro matematico bilateral (depth + normal edge-aware)
-  f32 rtDenoiseStrength = 0.85f;         // 0..1: forca do denoiser bilateral
+  f32 rtDenoiseStrength = 0.85f;         // 0..20: ate 1 mistura o filtro 9 taps; acima disso abre o raio
   bool rtTemporal = true;                // acumulacao temporal do GI/AO do RT (rt_accum.hlsl); liga a semente por quadro e o passe de velocidade
   bool rtAo = false;
   u32 rtAoRays = 3;                     // raios por pixel (1..kMaxRtAoRays); padrao baixo porque a acumulacao temporal refina ao longo dos quadros
@@ -235,6 +238,7 @@ inline LightPrism::Ssao::SsaoConfig makeSsaoConfig(const LightingSettings& s) {
   c.radius = std::max(0.01f, s.ssaoRadius);
   c.bias = std::max(0.f, s.ssaoBias);
   c.power = std::max(0.1f, s.ssaoPower);
+  c.denoise = std::clamp(s.aoDenoise, 0.f, 20.f);
   return c;
 }
 
@@ -245,7 +249,13 @@ inline LightPrism::Gtao::GtaoConfig makeGtaoConfig(const LightingSettings& s) {
   c.radius = std::max(0.01f, s.ssaoRadius);
   c.bias = std::max(0.f, s.ssaoBias) * 0.2f;
   c.power = std::max(0.1f, s.ssaoPower);
+  c.denoise = std::clamp(s.aoDenoise, 0.f, 20.f);
   return c;
+}
+
+// Histerese da GI com a suavizacao extra: denoise d junta (1 + d) vezes mais quadros na media.
+inline f32 giHysteresisWith(f32 hysteresis, f32 denoise) {
+  return 1.f - (1.f - std::clamp(hysteresis, 0.f, 0.999f)) / (1.f + std::clamp(denoise, 0.f, 20.f));
 }
 
 // Configuracao das cascatas: base da qualidade mais os parametros de LightingSettings.
@@ -455,7 +465,7 @@ public:
     out_.rtBackend = std::clamp(cfg_.rtBackend, 0, 3);
     out_.rtScale = std::clamp(cfg_.rtScale, 0, 2);
     out_.rtDenoise = cfg_.rtDenoise;
-    out_.rtDenoiseStrength = std::clamp(cfg_.rtDenoiseStrength, 0.f, 1.f);
+    out_.rtDenoiseStrength = std::clamp(cfg_.rtDenoiseStrength, 0.f, 20.f);
     out_.rtTemporal = rtOn && cfg_.rtTemporal;
     out_.rtShadows = rtOn && cfg_.rtShadows; out_.rtLocalShadows = rtOn && cfg_.rtLocalShadows;
     out_.rtLocalShadowsGpu = rtOn && cfg_.rtLocalShadows;
@@ -620,20 +630,30 @@ private:
       v.range = localBeamRange(l.volMode, p.distance, l.range);
       const Vec3 toLight = l.position - cameraPos;
       if (dot(toLight, fwd) < -v.range) continue;
+      const f32 seen = beamViewFade(std::sqrt(dot(toLight, toLight)), cfg_.volViewDist);
+      if (seen <= 0.f) continue;
       v.spot = l.type == LightType::Spot;
       v.position = l.position; v.direction = normalize(l.direction);
-      v.color = mul(l.color, l.volTint) * (l.intensity * p.intensity);
+      v.color = mul(l.color, l.volTint) * (l.intensity * p.intensity * seen);
       v.params = p;
       const f32 outer = std::clamp(l.outerAngle, 0.01f, 1.55f), inner = std::clamp(l.innerAngle, 0.f, outer - 0.005f);
       v.cosOuter = std::cos(outer);
       v.coneScale = 1.f / std::max(1e-4f, std::cos(inner) - v.cosOuter);
       v.coneOffset = -v.cosOuter * v.coneScale;
       for (size_t s = 0; s < out_.shadowLights.size(); ++s) if (out_.shadowLights[s].source == i) v.shadowSlot = static_cast<int>(s);
-      v.score = l.intensity * p.intensity * p.density / std::max(1.f, dot(toLight, toLight));
+      v.score = l.intensity * p.intensity * p.density * seen / std::max(1.f, dot(toLight, toLight));
       out_.volLocals.push_back(v);
     }
-    std::stable_sort(out_.volLocals.begin(), out_.volLocals.end(), [](const VolumetricLocal& a, const VolumetricLocal& b) { return a.score > b.score; });
-    if (out_.volLocals.size() > kMaxVolumetricLocals) out_.volLocals.resize(kMaxVolumetricLocals);
+    keepStrongestBeams(out_.volLocals);
+  }
+
+  // Fica com os feixes mais fortes; o que esta quase saindo da lista ja vai apagando.
+  static void keepStrongestBeams(std::vector<VolumetricLocal>& beams) {
+    std::stable_sort(beams.begin(), beams.end(), [](const VolumetricLocal& a, const VolumetricLocal& b) { return a.score > b.score; });
+    if (beams.size() <= kMaxVolumetricLocals) return;
+    const f32 firstOut = beams[kMaxVolumetricLocals].score;
+    beams.resize(kMaxVolumetricLocals);
+    for (VolumetricLocal& v : beams) v.color = v.color * beamBudgetFade(v.score, firstOut);
   }
 
   // Recria o LightingSystem com a nova configuracao e zera handles e caches.

@@ -19,6 +19,7 @@ struct FxRuntime {
   std::unique_ptr<fluid::Sim> fluidSim;
   tool::particles_ecs::EmitterHandle ecsHandle{};   // handle no ParticleWorld quando ParticleFxComp::useEcs = true
   bool usingEcs = false;
+  bool frozen = false;                       // Pause do Inspector: as particulas param no ar (desligar por script nao congela)
   tool::u32 cap = 0;                         // capacidade do pool com que o sistema foi criado
   uint32_t gen = 0;                          // geracao da entidade dona deste slot
   uint32_t touched = 0;                      // ultimo fxFrame em que a entidade existia (limpeza)

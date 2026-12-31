@@ -400,6 +400,19 @@ void addRagdollBodies(Editor& ed, const Doll& r) {
   }
 }
 
+// Corpo humano: cada junta com o limite dela, e um pouco de resistencia do ar nos membros, como musculo mole.
+void applyHumanStyle(Editor& ed, Doll& r) {
+  PlayRuntime& play = ed.play;
+  std::vector<Vec3> centers;
+  for (const Newtoon::RagdollPart& p : r.control.parts) {
+    centers.push_back(centerOf(play.tf[p.body], play.col[p.body]));
+    play.rb[p.body].angularDamping = std::max(play.rb[p.body].angularDamping, 1.2f);
+  }
+  const tool::Vec4 f = ed.worldMat(r.root).mul({0.f, 0.f, -1.f, 0.f});   // a frente do objeto e -Z
+  const Vec3 forward{f.x, 0.f, f.z};
+  if (forward.SqrMagnitude() > 1e-8f) Newtoon::ApplyHumanLimits(r.control.parts, centers, Newtoon::Normalized(forward));
+}
+
 void buildRagdoll(Editor& ed, Doll& r) {
   PlayRuntime& play = ed.play;
   const tool::World& w = ed.scene.world();
@@ -430,6 +443,7 @@ void buildRagdoll(Editor& ed, Doll& r) {
     play.world.NotifyBodyChanged(p.body);
     r.control.parts.push_back(p);
   }
+  if (comp.style == 1) applyHumanStyle(ed, r);
   r.control.Build(play.tf);
   r.control.wake.onHit = comp.onHit;
   r.control.wake.onScenery = comp.hitScenery;

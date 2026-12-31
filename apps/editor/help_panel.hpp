@@ -32,25 +32,25 @@ namespace Edit = ToolEngine::SpriteUi::Widgets;
 using sui::Box;
 
 // Medidas (px). Tamanhos fixos, como no Profiler SpriteUI.
-inline constexpr float kStartWidth = 820.f;    // tamanho da moldura na primeira abertura
-inline constexpr float kStartHeight = 520.f;
+inline constexpr float kStartWidth = 1040.f;    // tamanho da moldura na primeira abertura
+inline constexpr float kStartHeight = 680.f;
 inline constexpr float kPad = sui::kPanelPadding;
 inline constexpr float kGap = 8.f;
-inline constexpr float kListW = 230.f;
+inline constexpr float kListW = 300.f;
 inline constexpr float kSearchH = 28.f;
 inline constexpr float kFieldPad = 8.f;
-inline constexpr float kRowH = 24.f;
+inline constexpr float kRowH = 28.f;
 inline constexpr float kRowInset = 10.f;
-inline constexpr float kGroupH = 26.f;
-inline constexpr float kFont = 12.f;
-inline constexpr float kSmallFont = 12.f;
-inline constexpr float kCodeFont = 13.f;
-inline constexpr float kTitleFont = 12.f;   // titulo do assunto no corpo
-inline constexpr float kHeadingFont = 16.f;
-inline constexpr float kCodePad = 6.f;
-inline constexpr float kCodeInset = 8.f;
-inline constexpr float kBulletIndent = 14.f;
-inline constexpr float kButtonH = 22.f;
+inline constexpr float kGroupH = 32.f;
+inline constexpr float kFont = 15.f;
+inline constexpr float kSmallFont = 13.f;
+inline constexpr float kCodeFont = 15.f;
+inline constexpr float kTitleFont = 22.f;   // titulo do assunto no corpo
+inline constexpr float kHeadingFont = 18.f;
+inline constexpr float kCodePad = 10.f;
+inline constexpr float kCodeInset = 12.f;
+inline constexpr float kBulletIndent = 18.f;
+inline constexpr float kButtonH = 26.f;
 inline constexpr float kButtonPad = 10.f;
 inline constexpr float kWheelStep = 40.f;
 
@@ -275,6 +275,7 @@ class HelpPanel {
     switch (block.kind) {
       case BlockKind::Heading: {
         const float lh = body_.lineHeight(kHeadingFont);
+        y += kGap;   // o titulo fica mais perto do que vem depois
         body_.addText(x, y + kGap, block.text, kHeadingFont, colors_.heading, width);
         y += kGap + lh + 2.f;
         body_.addSolid(x, y, width, 1.f, theme_.divider, 0.2f);
@@ -282,13 +283,13 @@ class HelpPanel {
       }
       case BlockKind::Paragraph: {
         const float h = body_.addParagraph(x, y, block.text, kFont, theme_.text, width);
-        return y + h + kGap * 0.5f;
+        return y + h + kGap;
       }
       case BlockKind::Bullet: {
         const float lh = body_.lineHeight(kFont);
         body_.addSolid(x + 2.f, y + lh * 0.5f - 2.f, 4.f, 4.f, theme_.text, 0.3f);
         const float h = body_.addParagraph(x + kBulletIndent, y, block.text, kFont, theme_.text, width - kBulletIndent);
-        return y + h + 2.f;
+        return y + h + 5.f;
       }
       case BlockKind::Code:
         return addCode(block.text, x, y, width);

@@ -321,6 +321,20 @@ private:
     hits_.push_back({{x, y, w, h}, key.rfind("var:", 0) == 0 ? Hit::VarValue : Hit::Field, key, 0, ""});
   }
 
+  // Campos do Start e dos gatilhos que disparam sempre por padrao. Falso = nao e um deles.
+  template <class Text, class Number, class Dropdown, class Note>
+  static bool triggerRows(const std::string& type, Text&& text, Number&& number, Dropdown&& dropdown, Note&& note) {
+    if (type == "collision") { text("event", "event"); text("object", "object"); }
+    else if (type == "input") text("key", "key");
+    else if (type == "timer") number("seconds", "seconds");
+    else if (type == "start") { note("Runs once when the game starts (Play)."); return true; }
+    else return false;
+    dropdown("mode", "mode", std::vector<std::string>{"reactivable", "oneshot", "session"});   // o primeiro e o padrao
+    number("group", "group");
+    if (type == "collision") note("enter:Ball when Ball touches, exit:Ball when it leaves. Object = whose hit; empty = any.");
+    return true;
+  }
+
   // Linhas de propriedades do no selecionado. Devolve a nova altura.
   float propertyRows(float x, float y, float w) {
     const tool::Json* nodes = model_.nodeList();
@@ -351,7 +365,7 @@ private:
     static const std::vector<std::string> modes{"oneshot", "session", "reactivable"};
     auto note = [&](const char* s) { canvas_.addParagraph(x, y, editor::T(s), kFontSize, theme_.textDim, w); y += 30.f; };
     if (type == "trigger") { text("event", "event"); dropdown("mode", "mode", modes); number("group", "group"); }
-    else if (type == "start") note("Runs once when the game starts (Play).");
+    else if (triggerRows(type, text, number, dropdown, note)) {}
     else if (type == "update") note("Runs every frame while playing.");
     else if (type == "create") { text("object (name)", "object"); note("Runs when an object with this name is created while playing. Empty = any object."); dropdown("mode", "mode", modes); }
     else if (type == "savepoint" || type == "loadpoint") { text("slot", "slot"); note("Saves/loads the narrative variables and flows to Saves/<slot>.save.json"); }
@@ -359,7 +373,7 @@ private:
     else if (type == "compare") { text("variable", "var"); dropdown("op", "op", ops); number("value", "value"); }
     else if (type == "branch") text("condition (id)", "cond");
     else if (type == "set" || type == "add") { text("variable", "var"); number("value", "value"); }
-    else if (type == "emit") text("event", "event");
+    else if (type == "emit") { text("event", "event"); text("target", "target"); note("Empty = every script. Or an object name, or tag:Enemy."); }
     else if (type == "action") { text("name", "name"); text("argument", "arg"); }
     else if (type == "delay") number("seconds", "seconds");
     else if (type == "and" || type == "or") {

@@ -83,6 +83,7 @@ They need more care to drive. For a common game, Vehicle Engine and Vehicle Cont
 2. Add "Ragdoll" to the object at the top.
 3. Under "Body parts", press "Fill with the children", or drag each part from the Hierarchy. An empty list uses every child with Physics.
 4. Set "Total weight (kg)". A part without a Physics body gets one by itself, with the size of its mesh.
+   In "Ragdoll style", pick "Human body" for a person: knees and elbows only bend the right way.
 5. Press Play.
 # Animation until the fall
 1. Turn "Starts limp" off. The character follows its animations as usual.
@@ -147,6 +148,7 @@ Eles pedem mais cuidado ao dirigir. Para um jogo comum, Motor de veículo e Cont
 2. Adicione "Ragdoll" ao objeto de cima.
 3. Em "Partes do corpo", aperte "Preencher com os filhos" ou arraste cada parte da Hierarquia. Lista vazia usa todos os filhos com Física.
 4. Ajuste "Peso total (kg)". Uma parte sem corpo físico ganha um sozinha, do tamanho da malha dela.
+   Em "Tipo de ragdoll", escolha "Corpo humano" para uma pessoa: joelhos e cotovelos só dobram para o lado certo.
 5. Aperte Tocar.
 # Animação até a queda
 1. Desligue "Começa solto". O personagem segue as animações normalmente.

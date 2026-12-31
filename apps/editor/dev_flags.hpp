@@ -23,6 +23,7 @@ struct DevFlags {
   bool postFxCpu = false;      // TOOL_POSTFX_CPU: pos-processamento (exposicao, vinheta...) na CPU em vez da GPU (comparacao A/B)
   bool moverNoShadow = false;  // TOOL_MOVER_NOSHADOW: esferas sem sombra (A/B do --gpu-motion)
   bool incOff = false;         // TOOL_INC=0: desliga a atualizacao incremental (cache de matrizes e sync do EM)
+  bool hierFast = false;       // TOOL_HIER_FAST=1: experimental, matriz local guardada (processo 114)
   bool emOff = false;          // TOOL_EM=0: desliga o caminho do Entity Manager
   bool fxMeshPrepass = false;   // TOOL_FX_MESH_PREPASS: particulas de malha tambem entram no prepasso de profundidade (diagnostico)
   bool inspectorCacheOff = false;   // TOOL_INSPECTOR_CACHE=0: refaz o Inspector todo quadro
@@ -49,30 +50,34 @@ namespace detail {
 // Le a variavel; nullptr se nao existir. Ponto unico de acesso ao ambiente para as flags TOOL_*.
 inline const char* envRaw(const char* name) { return std::getenv(name); }
 
+inline bool envStarts(const char* name, char with) { const char* v = envRaw(name); return v && v[0] == with; }
+inline void readText(const char* name, std::string& out) { if (const char* v = envRaw(name)) out = v; }
+
 inline DevFlags readDevFlags() {
   DevFlags f;
   f.dump = envRaw("TOOL_DUMP") != nullptr;
   f.gpuValidation = envRaw("TOOL_GPU_VALIDATION") != nullptr;
-  if (const char* v = envRaw("TOOL_GPU_TIMERS")) f.gpuTimers = v[0] == '1';
-  if (const char* v = envRaw("TOOL_UI_GPU")) f.uiGpu = v[0] == '1';
-  if (const char* v = envRaw("TOOL_UI_RETAIN")) f.uiRetainOff = v[0] == '0';
+  f.gpuTimers = envStarts("TOOL_GPU_TIMERS", '1');
+  f.uiGpu = envStarts("TOOL_UI_GPU", '1');
+  f.uiRetainOff = envStarts("TOOL_UI_RETAIN", '0');
   f.skyCpu = envRaw("TOOL_SKY_CPU") != nullptr;
   f.postFxCpu = envRaw("TOOL_POSTFX_CPU") != nullptr;
   f.moverNoShadow = envRaw("TOOL_MOVER_NOSHADOW") != nullptr;
-  if (const char* v = envRaw("TOOL_INC")) f.incOff = v[0] == '0';
-  if (const char* v = envRaw("TOOL_EM")) f.emOff = v[0] == '0';
+  f.incOff = envStarts("TOOL_INC", '0');
+  f.hierFast = envStarts("TOOL_HIER_FAST", '1');
+  f.emOff = envStarts("TOOL_EM", '0');
   f.fxMeshPrepass = envRaw("TOOL_FX_MESH_PREPASS") != nullptr;   // "set": basta a variavel existir (mesma regra de antes)
-  if (const char* v = envRaw("TOOL_INSPECTOR_CACHE")) f.inspectorCacheOff = v[0] == '0';
-  if (const char* v = envRaw("TOOL_RT_GI_DIRECT")) f.rtGiDirectOff = v[0] == '0';
+  f.inspectorCacheOff = envStarts("TOOL_INSPECTOR_CACHE", '0');
+  f.rtGiDirectOff = envStarts("TOOL_RT_GI_DIRECT", '0');
   f.rtProf = envRaw("TOOL_RT_PROF") != nullptr;
-  if (const char* v = envRaw("TOOL_RT_FLAT")) f.rtFlat = v[0] == '1';
+  f.rtFlat = envStarts("TOOL_RT_FLAT", '1');
   f.rtBvhRebuild = envRaw("TOOL_RT_BVH_REBUILD") != nullptr;
-  if (const char* v = envRaw("TOOL_MOTION_VECTORS")) f.motionVectors = v[0] == '1';
-  if (const char* v = envRaw("TOOL_UI_DRIVER")) f.uiDriver = v;
-  if (const char* v = envRaw("TOOL_SKY_DUMP")) f.skyDump = v;
-  if (const char* v = envRaw("TOOL_VOXEL_SHOT")) f.voxelShot = v;
-  if (const char* v = envRaw("TOOL_BENCH_CSV")) f.benchCsv = v;
-  if (const char* v = envRaw("TOOL_BENCH_IMGDUMP")) f.benchImgDump = v;
+  f.motionVectors = envStarts("TOOL_MOTION_VECTORS", '1');
+  readText("TOOL_UI_DRIVER", f.uiDriver);
+  readText("TOOL_SKY_DUMP", f.skyDump);
+  readText("TOOL_VOXEL_SHOT", f.voxelShot);
+  readText("TOOL_BENCH_CSV", f.benchCsv);
+  readText("TOOL_BENCH_IMGDUMP", f.benchImgDump);
   f.benchSync = envRaw("TOOL_BENCH_SYNC") != nullptr;
   f.benchImgHash = envRaw("TOOL_BENCH_IMGHASH") != nullptr;
   f.benchSceneView = envRaw("TOOL_BENCH_SCENEVIEW") != nullptr;

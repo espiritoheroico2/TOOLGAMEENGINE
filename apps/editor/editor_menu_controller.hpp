@@ -8,6 +8,7 @@
 #include "game_fullscreen.hpp"
 #include "mainmenu_model.hpp"
 #include "project_settings.hpp"
+#include "scene_flow.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -241,7 +242,7 @@ inline void applyMenuRequest(Editor& ed, bool& quit, SDL_Window* win, bool allow
     case C::Stop: ed.stopPlay(); break;
     case C::Pause: ed.paused = !ed.paused; break;
     case C::Fullscreen: gameFullscreen().toggle(); ed.requestFrame(); break;
-    case C::ToggleScene2D: ed.setSceneType2D(!ed.view.sceneView2D); ed.saveScene(); ed.requestFrame(); break;   // o botao 2D/3D troca o TIPO da cena e grava no arquivo
+    case C::ToggleScene2D: if (scene_flow::home(ed)) ed.stopPlay(); ed.setSceneType2D(!ed.view.sceneView2D); ed.saveScene(); ed.requestFrame(); break;   // o botao 2D/3D troca o TIPO da cena e grava no arquivo
     default: break;
   }
 }

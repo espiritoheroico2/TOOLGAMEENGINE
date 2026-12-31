@@ -22,6 +22,14 @@ inline view::Color shapeColor(const float c[4]) {
   return view::rgbaF(c[0], c[1], c[2], std::clamp(c[3], 0.f, 1.f));
 }
 
+// Cor de texto que se le sobre o fundo `c`: preto ou branco, o de maior contraste (luminancia da WCAG 2.1).
+inline view::Color labelOn(const float c[4], bool image = false) {   // com imagem a cor do fundo nao aparece: fica o preto de sempre
+  if (image) return view::Rgba(0, 0, 0);
+  const auto linear = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+  const float lum = 0.2126f * linear(c[0]) + 0.7152f * linear(c[1]) + 0.0722f * linear(c[2]);
+  return lum > 0.179f ? view::Rgba(0, 0, 0) : view::Rgba(255, 255, 255);
+}
+
 // Raio de canto limitado a metade do menor lado (w, h em pixels): raio grande nao inverte a forma. Negativo vira 0.
 inline float clampRadius(float radius, float w, float h) {
   const float half = std::max(0.f, std::min(w, h)) * 0.5f;

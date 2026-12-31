@@ -63,7 +63,7 @@ inline void checkPhysicsLinkFiles(PhysicsLinkScene s, const SelfTestCheck& check
   clampVehicle(v);
   WheelComp wh; wh.radius = 0.4f; wh.suspension = 0.2f; wh.stiffness = 3.f; wh.damping = 0.6f; wh.friction = 0.9f; wh.steers = true; wh.drives = false;
   RagdollComp r; r.members.resize(2); std::snprintf(r.members[1].name, sizeof r.members[1].name, "Arm"); std::snprintf(r.members[0].name, sizeof r.members[0].name, "Leg");
-  r.startLoose = false; r.onHit = r.hitScenery = true; r.hitForce = 11.f; r.detail = 1; r.mass = 14.f; r.swing = 12.f; r.twist = 13.f;
+  r.startLoose = false; r.onHit = r.hitScenery = true; r.hitForce = 11.f; r.detail = 1; r.mass = 14.f; r.style = 1; r.swing = 12.f; r.twist = 13.f;
   w.add<JointComp>(e, j); w.add<VehicleEngineComp>(e, v); w.add<WheelComp>(e, wh); w.add<RagdollComp>(e, r);
   // Um campo esquecido ao salvar ou ao abrir muda o JSON da segunda volta ou volta ao valor padrao.
   const std::string first = saveEntity(ed.scene, e).dump();

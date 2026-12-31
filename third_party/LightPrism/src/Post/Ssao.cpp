@@ -167,6 +167,7 @@ SsaoGPU MakeSsaoGPU(const SsaoConfig& cfg, uint32_t width, uint32_t height, cons
     Vec3 k[kMaxKernel];
     BuildKernel(n, k);
     for (uint32_t i = 0; i < n; ++i) { g.kernel[i][0] = k[i].x; g.kernel[i][1] = k[i].y; g.kernel[i][2] = k[i].z; }
+    g.kernel[0][3] = std::min(std::max(cfg.denoise, 0.0f), 20.0f);
     g.proj00 = proj[0][0]; g.proj11 = proj[1][1]; g.proj22 = proj[2][2]; g.proj23 = proj[2][3];
     g.invWidth = 1.0f / float(width); g.invHeight = 1.0f / float(height);
     g.width = width; g.height = height;

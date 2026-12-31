@@ -208,6 +208,12 @@ struct Camera {
   f32 fovY = 0.9f, nearZ = 0.1f, farZ = 100.f;
   bool ortho = false;            // 2D: projecao ortografica; orthoHeight e a altura visivel em unidades do mundo
   f32 orthoHeight = 10.f;
+  f32 zoom = 1.f;                     // aumento da lente (ja aplicado em fovY por setZoom): o LOD usa a distancia aparente
+  // Aumenta a imagem `times` vezes como uma luneta: o plano da imagem cresce, entao e a tangente do angulo que divide.
+  void setZoom(f32 times) {
+    zoom = std::clamp(times, 1.f, 40.f);
+    fovY = 2.f * std::atan(std::tan(fovY * 0.5f) / zoom);
+  }
   f32 jitterX = 0.f, jitterY = 0.f;   // jitter de subpixel em NDC (FSR 4); so a perspectiva usa. Zero = projecao de sempre
   // Matriz de projecao da camera para uma imagem w x h (perspectiva ou ortografica; reversedZ = near 1..far 0).
   Mat4 projection(f32 w, f32 h, bool reversedZ = false) const {

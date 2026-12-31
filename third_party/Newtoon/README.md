@@ -1,11 +1,12 @@
 # Newtoon Physics
 
-Biblioteca de física 2D e 3D somente com cabeçalhos (C++17), sem dependência de engine, de API gráfica ou de bibliotecas externas. O paralelismo é injetado pelo usuário.
+Biblioteca de física 2D e 3D somente com cabeçalhos (C++20), sem dependência de engine, de API gráfica ou de bibliotecas externas. O paralelismo é injetado pelo usuário.
 
 ## Recursos
 
 - **Corpos rígidos 3D e 2D:** caixas, esferas, cilindros e cascos convexos (`ConvexHull`, com cache e níveis de detalhe).
 - **Detecção de colisão:** BVH de 4 filhos por nó (`BVH4`, com SSE2 e fallback escalar), consultas de área e raios com filtro (`RaycastFilter`).
+- **Volumes em linha reta:** `SphereCast` e `BoxCast` no mundo 3D (`newtoon_world_cast.hpp`), `CircleCast` e `BoxCast` no 2D (`newtoon_2d_cast.hpp`). Devolvem o mesmo que `Raycast`; `inside` avisa que o volume já começou encostado.
 - **Solver:** contatos com material (`PhysicsMaterial`), warm starting, ilhas e estado de repouso (sleep).
 - **Solvers especializados, com teste e ainda sem uso no editor:** XPBD para tecido e cabelo (`XPBDClothAndHairSolver`), física esquelética (`SkeletalPhysicsSolver`) e ossos dinâmicos (`DynamicBone`).
 - **Juntas 3D (`Joint`):** fixa, dobradiça e bola; com limite de ângulo, motor, quebra por força ou torque e modo mola.
@@ -123,7 +124,7 @@ ctest --test-dir build --output-on-failure
 
 ```
 third_party/Newtoon/
-├── CMakeLists.txt          # alvo INTERFACE Newtoon::Newtoon (C++17)
+├── CMakeLists.txt          # alvo INTERFACE Newtoon::Newtoon (C++20)
 ├── include/tool/physics/   # newtoon.hpp (cabeçalho único), os módulos e newtoon_world_*.hpp (uma fase do passo por arquivo)
 └── tests/                  # testes independentes da engine
 ```

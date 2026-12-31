@@ -50,7 +50,7 @@ void Editor::giSync(const tool::Camera& cam, int vi, const tool::Light* sun, con
   s.raysPerProbe = std::clamp<tool::u32>(L.probeGiRaysPerProbe, 32u, 256u);
   s.budget = std::clamp<tool::u32>(L.probeGiBudget, 16u, 512u);
   s.frameRays = std::clamp(L.probeGiFrameRays, tool::render::kDdgiMinFrameRays, tool::render::kDdgiMaxFrameRays);
-  s.hysteresis = std::clamp(L.probeGiHysteresis, 0.80f, 0.98f);
+  s.hysteresis = tool::giHysteresisWith(std::clamp(L.probeGiHysteresis, 0.80f, 0.98f), L.giDenoise);
   s.normalBiasScale = std::clamp(L.probeGiNormalBiasScale, 0.25f, 2.5f);
   s.viewBiasScale = std::clamp(L.probeGiViewBiasScale, 0.25f, 2.5f);
   s.visSharpness = std::clamp(L.probeGiVisSharpness, 1.f, 64.f);

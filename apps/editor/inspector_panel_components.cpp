@@ -186,7 +186,8 @@ void InspectorPanel::particlesFx() {
         for (int k = 0; k < tool::particles::kPresetCount; ++k) {
             if (fx.name == tool::particles::kPresetNames[k]) { presetIdx = static_cast<std::size_t>(k); break; }
         }
-        drop(T("Preset"), tr({"Smoke", "Fire", "Fluid (Water)", "Fluid (Blood)", "Sparks", "Explosion + Soot", "Clouds"}),
+        drop(T("Preset"), tr({"Smoke", "Fire", "Fluid (Water)", "Fluid (Blood)", "Sparks", "Explosion + Soot", "Clouds", "Muzzle flash", "Gun smoke", "Bullet impact", "Impact dust",
+                              "Blood hit", "Blood mist", "Trail: smoke", "Trail: light", "Trail: muzzle smoke"}),
              presetIdx, [this](std::size_t i) { hooks_.fxPreset(static_cast<int>(i)); });
     }
     check(T("2D mode (XY plane)"), p.mode2D, [&p](bool on) { p.mode2D = on; p.auto2D = false; });   // escolha explicita: sai do automatico
@@ -204,6 +205,7 @@ void InspectorPanel::particlesFx() {
              static_cast<std::size_t>(std::clamp(static_cast<int>(fx.emitter.shape), 0, 5)),
              [&fx](std::size_t i) { fx.emitter.shape = static_cast<tool::particles::EmitShape>(i); });
         numberRow(T("Spawn rate (per second)"), &fx.emitter.rate, 1, {0.f, 200000.f});
+        numberRow(T("Trail (per meter moved)"), &fx.emitter.perMeter, 1, {0.f, 1000.f});
         tipKey_ = "Particle shape";   // "Shape" tambem existe no Mesh Renderer
         drop(T("Shape"), tr({"Dot", "Square", "Triangle", "Star", "Ring", "Streak (motion)", "Smoke"}),
              static_cast<std::size_t>(std::min<tool::u32>(fx.form, 6u)), [&fx](std::size_t i) { fx.form = static_cast<tool::u32>(i); });
@@ -790,6 +792,15 @@ void InspectorPanel::entityManagerPresetRow() {
     });
 }
 
+void InspectorPanel::inFrontRow(RenderLayerDef& l, float fullW, const std::function<void()>& save) {
+    Control& front = add(Kind::Check, rect(innerX_, y_, fullW, Metrics::kRowH), nextKey());
+    front.checked = l.inFront;
+    front.setB = [&l, save](bool on) { l.inFront = on; save(); };
+    canvas_.addText(innerX_ + Metrics::kCheckBox + Metrics::kCheckGap, y_ + 5.f, T("In front of the scene (weapon, hands)"), Metrics::kSmallFont,
+                    theme_.text, fullW - Metrics::kCheckBox - Metrics::kCheckGap);
+    nextRow();
+}
+
 void InspectorPanel::entityManagerSection() {
     EntityManagerTag& em = *ctx_.emTag;
     if (!beginSection(im::Section::EntityManager, T("Entity Manager (GPU scene)"))) return;
@@ -912,6 +923,7 @@ void InspectorPanel::entityManagerSection() {
                                     theme_.text, half - Metrics::kCheckBox - Metrics::kCheckGap);
                     nextRow();
                 }
+                inFrontRow(l, fullW, saveLayers);
                 canvas_.addText(innerX_ + 6.f, y_ + 3.f, T("LOD Dissolve faces per distance:"), Metrics::kSmallFont, theme_.textDim, fullW - 12.f);
                 y_ += Metrics::kRowH - 4.f;
 

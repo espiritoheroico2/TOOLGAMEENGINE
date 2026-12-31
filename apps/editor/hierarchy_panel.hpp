@@ -72,7 +72,8 @@ enum class Act : std::uint8_t { Select, Activate, Reparent, Detach, Reorder, Tog
                                 SavePins,                                    // SavePins: grava os objetos presos (pins) da cena
                                 // Camadas da cena. SetLayer: id = objeto, parent = camada. ShowLayer: parent = aba aberta.
                                 // AddLayer: kind 0 = uma vazia, 1 = o conjunto pronto. Rename/DeleteLayer: id = camada.
-                                SetLayer, ShowLayer, AddLayer, RenameLayer, DeleteLayer };
+                                SetLayer, ShowLayer, AddLayer, RenameLayer, DeleteLayer,
+                                Organize };                                  // Organize: camada para quem nao tem, e Canvas Group
 
 // Pedido da janela ao Editor (selecionar, renomear, apagar, criar...); o main.cpp aplica.
 struct Action {
@@ -549,7 +550,7 @@ class HierarchyPanel {
 
     // Comandos do menu de contexto (a lista muda conforme o alvo: objeto, canvas ou elemento de UI).
     enum Ctx : int { kCtxFocus, kCtxRename, kCtxDuplicate, kCtxDelete, kCtxHide, kCtxLock, kCtxMoveUp, kCtxMoveDown, kCtxAddElem, kCtxEditIndividual,
-                     kCtxBar, kCtxLayerSet, kCtxLayerEmpty, kCtxLayerRename, kCtxLayerDelete };
+                     kCtxBar, kCtxOrganize, kCtxLayerSet, kCtxLayerEmpty, kCtxLayerRename, kCtxLayerDelete };
     // Item do menu de contexto: texto e comando.
     struct CtxItem {
         const char* label;

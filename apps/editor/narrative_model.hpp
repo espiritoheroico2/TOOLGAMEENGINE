@@ -249,7 +249,7 @@ public:
     }
     tool::narr::Runtime rt(p);
     rt.setActionHandler([&](const std::string& n, const std::string& a) { testLog_.push_back("action " + n + "(" + a + ")"); });
-    rt.setEmitHandler([&](const std::string& e) { testLog_.push_back("emit " + e); });
+    rt.setEmitHandler([&](const std::string& e, const std::string& to) { testLog_.push_back("emit " + e + (to.empty() ? "" : " -> " + to)); });
     const int started = rt.fire(event);
     rt.update(1000);
     testLog_.insert(testLog_.begin(), std::to_string(started) + " fluxo(s) iniciado(s)");

@@ -22,6 +22,7 @@ struct EmitterComponent {
   u64 killed = 0;                  // contador: particulas removidas por fim de vida
   u64 uid = 0;                     // identificador unico monotonico (evita colisao ABA de ponteiro no GpuBackend)
   bool enabled = true;             // emissor desligado nao emite nem simula
+  bool emitting = true;            // falso = nao cria novas, mas as vivas continuam
 };
 
 } // namespace tool::particles_ecs

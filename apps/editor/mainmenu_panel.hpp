@@ -279,9 +279,7 @@ private:
             if (checked) {
                 const float box = std::round(lineHeight * 0.72f);
                 const float bx = textX, by = row.position.y + (row.size.y - box) * 0.5f;
-                canvas_.addSolid(bx, by, box, box, theme_.textDim, 0.45f);
-                canvas_.addSolid(bx + 1.0f, by + 1.0f, box - 2.0f, box - 2.0f, style_.popup, 0.46f);
-                if (*checked) canvas_.addSolid(bx + 3.0f, by + 3.0f, box - 6.0f, box - 6.0f, style_.highlight, 0.47f);
+                addCheckBox(bx, by, box, *checked);
                 textX += box + 8.0f;
             }
             canvas_.addText(textX,
@@ -291,6 +289,21 @@ private:
                 keycap::draw(canvas_, row.position.x + row.size.x - kRowPadding, row.position.y + row.size.y * 0.5f, items[i].shortcut, true);
             }
         }
+    }
+
+    // Ligado: caixa cheia na cor de destaque, com o tique. Desligado: so o contorno. A diferenca nao depende so da cor.
+    void addCheckBox(float x, float y, float box, bool on) {
+        canvas_.addSolid(x, y, box, box, on ? style_.toggleOn : theme_.textDim, 0.45f);
+        if (!on) { canvas_.addSolid(x + 1.0f, y + 1.0f, box - 2.0f, box - 2.0f, style_.popup, 0.46f); return; }
+        const float dot = std::max(2.0f, std::round(box * 0.17f));
+        const auto stroke = [&](float ax, float ay, float bx, float by) {
+            for (int i = 0; i <= 8; ++i) {
+                const float t = static_cast<float>(i) / 8.0f;
+                canvas_.addSolid(x + (ax + (bx - ax) * t) * box - dot * 0.5f, y + (ay + (by - ay) * t) * box - dot * 0.5f, dot, dot, style_.toggleOnText, 0.47f);
+            }
+        };
+        stroke(0.24f, 0.52f, 0.43f, 0.72f);
+        stroke(0.43f, 0.72f, 0.78f, 0.30f);
     }
 
     // Posiciona e desenha os botoes de comando (Play etc) ao lado do centro da barra e guarda as caixas para o clique.

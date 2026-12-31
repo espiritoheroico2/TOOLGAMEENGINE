@@ -27,6 +27,13 @@ No Console, clique numa linha que comeca com `[Nome]` para selecionar o objeto. 
 | TOOL-S010 | `setVelocity` ou `addImpulse` num objeto sem corpo dinamico (`editor_scripts.cpp`), ou leitura de `body` num objeto sem corpo (`script_host.hpp`). |
 | TOOL-S011 | `setMotor`, `drive`, `fly` ou `setRagdoll` (e as formas `joint.motor`, `vehicle.drive`, `vehicle.fly` e `ragdoll.enable`) num objeto sem a junta, o veiculo ou o ragdoll funcionando no Play (`editor_scripts.cpp`). |
 | TOOL-S012 | `self.input` com uma acao que nao existe no Mapa de botoes. Vale zero. Sai uma vez por script e por nome, com a lista das que existem (`script_host.hpp`). |
+| TOOL-S014 | Troca de cena no Play que nao pode ser feita: a cena nao existe, o arquivo nao abre, ou a imagem ou a musica de espera nao foi achada. O jogo continua na cena atual (`scene_flow.cpp`). |
+| TOOL-S015 | Evento com nome de mais de 64 caracteres. Nao e enviado (`scene_logic.cpp`). |
+| TOOL-S016 | Texto maior do que o elemento do Canvas aceita (63 bytes). O começo aparece, o resto é cortado (`scene_flow.cpp`). |
+| TOOL-S017 | Eventos e cópias em cadeia demais num quadro: um responde ao outro sem parar. O resto é descartado, com a quantidade no aviso (`editor_scripts.cpp`). |
+| TOOL-S018 | `addComponent` ou `removeComponent` com um componente que script não pode trocar durante o Play. |
+| TOOL-S019 | `lockMouse()`: o sistema não deixou prender o mouse na janela. O jogo segue com o cursor solto. |
+| TOOL-S020 | `layer("nome")`: o projeto não tem uma camada de renderização com esse nome. Crie a camada no Inspector. |
 | TOOL-W171 | O texto `{nome}` do Canvas usa uma variavel que nao existe. Na tela aparece 0. Sai uma vez por texto e por Play (`fx.hpp`). |
 | TOOL-E012 | Arquivo `.toolsprite` recusado: JSON invalido, indice de folha ou recorte que nao existe, ou limite estourado. O aviso traz o caminho e o motivo (`sprite_library.hpp`). |
 | TOOL-E013 | `sprite.play` ou "Clipe de animacao" com um nome que o arquivo nao tem. Sai uma vez por nome, com a lista dos que existem; o objeto continua como estava (`sprite_play.cpp`). |

@@ -161,6 +161,7 @@ struct RaycastHit {
   float distance = 0.f;
   Entity entity = kNoEntity;
   int triangleIndex = -1;  // indice do triangulo (reservado para malha estatica; -1 nas formas convexas)
+  bool inside = false;     // SphereCast e BoxCast: ja comecou dentro do corpo
 };
 
 // Como a consulta (raycast) trata colliders gatilho (como o QueryTriggerInteraction do Unity).

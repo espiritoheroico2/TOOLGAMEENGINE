@@ -169,7 +169,7 @@ TEST(narr_unreachable_node_warns) {
 TEST(narr_emit_handler_and_instruction_budget) {
   Quiet q;
   Program p = build(R"({"variables":{"n":{"value":0}},"nodes":[{"id":"t","type":"trigger","event":"go","mode":"reactivable"},{"id":"e","type":"emit","event":"done"}],"links":[{"from":"t","to":"e"}]})");
-  Runtime rt(p); std::string got; rt.setEmitHandler([&](auto& ev) { got = ev; });
+  Runtime rt(p); std::string got; rt.setEmitHandler([&](auto& ev, auto&) { got = ev; });
   rt.fire("go"); CHECK(got == "done");
 }
 
@@ -281,7 +281,7 @@ TEST(narr_30_samples_runtime_effects) {
   {
     Json g; CHECK(loadSampleJson(dir / "flow_02_vida_dano_respawn.json", g));
     Program p; std::string err; CHECK(Compiler().compile(g, p, err));
-    Runtime rt(p); std::string emitted; rt.setEmitHandler([&](auto& ev) { emitted = ev; });
+    Runtime rt(p); std::string emitted; rt.setEmitHandler([&](auto& ev, auto&) { emitted = ev; });
     CHECK(rt.fire("OnDamage") == 1 && rt.var("hp") == 75);
     rt.setVar("hp", 0);
     CHECK(rt.var("deaths") == 1 && rt.var("hp") == 100 && emitted == "OnRespawn");
@@ -380,19 +380,24 @@ TEST(narr_codegen_transform_and_param_actions) {
     {"id":"a7","type":"action","name":"ui_hide","arg":"Menu"},
     {"id":"a8","type":"action","name":"particles_on","arg":"Spark"},
     {"id":"a9","type":"action","name":"particles_off","arg":"Smoke"},
+    {"id":"s1","type":"action","name":"sound_play","arg":"Radio"},
+    {"id":"s2","type":"action","name":"sound_stop","arg":"Radio"},
+    {"id":"s3","type":"audio","clip":"Assets/tiro.wav"},
+    {"id":"sc","type":"action","name":"scene_change","arg":"Jogo|miniScene=Mini|fade=black"},
     {"id":"a10","type":"action","name":"spawn","arg":"Enemy"},
     {"id":"a11","type":"action","name":"select","arg":"Hero"},
     {"id":"mv","type":"move","object":"Hero","dx":1,"dy":0,"dz":0}
   ],"links":[
     {"from":"st","to":"a1"},{"from":"a1","to":"a2"},{"from":"a2","to":"a3"},{"from":"a3","to":"a4"},
     {"from":"a4","to":"a5"},{"from":"a5","to":"a6"},{"from":"a6","to":"a7"},{"from":"a7","to":"a8"},
-    {"from":"a8","to":"a9"},{"from":"a9","to":"a10"},{"from":"a10","to":"a11"},{"from":"a11","to":"mv"}
+    {"from":"a8","to":"a9"},{"from":"a9","to":"s1"},{"from":"s1","to":"s2"},{"from":"s2","to":"s3"},{"from":"s3","to":"sc"},{"from":"sc","to":"a10"},{"from":"a10","to":"a11"},{"from":"a11","to":"mv"}
   ]})";
   const auto g = tool::Json::parse(graph);
   CHECK(g.has_value());
   const auto tr = editor::narrative_code::transpile(*g, "parity");
   CHECK(tr.ok);
   CHECK(tr.cppSource.find("float v_hx = 0.000f;") != std::string::npos);
+  CHECK(tr.cppSource.find("ToolSceneRequest r = {1, \"Jogo\", -1, \"Mini\", nullptr, nullptr, {0.000f, 0.000f, 0.000f, 0.400f}, 0.000f, 0.000f}") != std::string::npos);
   CHECK(tr.cppSource.find("ctx->setPosition(ctx->host, \"Hero\", 1.500f, 2.000f, 3.000f)") != std::string::npos);
   CHECK(tr.cppSource.find("ctx->setRotation(ctx->host, \"Hero\", 0.000f, 90.000f, 0.000f)") != std::string::npos);
   CHECK(tr.cppSource.find("ctx->setScale(ctx->host, \"Hero\", 2.000f, 2.000f, 2.000f)") != std::string::npos);
@@ -403,6 +408,9 @@ TEST(narr_codegen_transform_and_param_actions) {
   CHECK(tr.cppSource.find("ctx->setCanvasVisible(ctx->host, \"Menu\", false)") != std::string::npos);
   CHECK(tr.cppSource.find("ctx->setParticlesPlaying(ctx->host, \"Spark\", true)") != std::string::npos);
   CHECK(tr.cppSource.find("ctx->setParticlesPlaying(ctx->host, \"Smoke\", false)") != std::string::npos);
+  CHECK(tr.cppSource.find("ctx->setSoundPlaying(ctx->host, \"Radio\", true)") != std::string::npos);
+  CHECK(tr.cppSource.find("ctx->setSoundPlaying(ctx->host, \"Radio\", false)") != std::string::npos);
+  CHECK(tr.cppSource.find("ctx->setSoundPlaying(ctx->host, \"Assets/tiro.wav\", true)") != std::string::npos);
   CHECK(tr.cppSource.find("ctx->spawnCopy(ctx->host, \"Enemy\", nullptr, nullptr)") != std::string::npos);
   CHECK(tr.cppSource.find("select (editor-only)") != std::string::npos);
   CHECK(tr.cppSource.find("ctx->moveBy(ctx->host, \"Hero\", 1.000f, 0.000f, 0.000f)") != std::string::npos);
@@ -419,4 +427,69 @@ TEST(narr_codegen_invalid_vec3_warns) {
   CHECK(tr.ok);
   CHECK(!tr.warnings.empty());
   CHECK(tr.cppSource.find("ctx->setPosition(") == std::string::npos);
+}
+
+// BUG-422: o alvo do bloco emit chega a quem entrega o evento.
+TEST(narr_emit_carries_its_target) {
+  const Json g = Json::parse(R"({"variables":{},"nodes":[{"id":"s","type":"trigger","event":"go"},{"id":"e","type":"emit","event":"abrir","target":"Porta"}],
+    "links":[{"from":"s","to":"e"}]})").value_or(Json{});
+  Program p; std::string err;
+  CHECK(Compiler().compile(g, p, err));
+  Runtime rt(p); std::string got; rt.setEmitHandler([&](auto& ev, auto& to) { got = ev + "->" + to; });
+  rt.fire("go");
+  CHECK(got == "abrir->Porta");
+}
+
+// BUG-424: o C++ gerado le o valor atual da variavel antes de comparar ou somar.
+TEST(narr_codegen_reads_variables_before_using_them) {
+  const Json g = Json::parse(R"({"variables":{"vida":{"value":10}},"nodes":[{"id":"u","type":"update"},{"id":"a","type":"add","var":"vida","value":1}],
+    "links":[{"from":"u","to":"a"}]})").value_or(Json{});
+  const std::string src = editor::narrative_code::transpile(g, "Vida").cppSource;
+  const size_t update = src.find("ToolScript_Update"), read = src.find("readVars(ctx)", update), add = src.find("gState.v_vida +=", update);
+  CHECK(read != std::string::npos && add != std::string::npos && read < add);
+  CHECK(src.find("ctx->varGet(ctx->host, \"vida\", gState.v_vida)") != std::string::npos);
+}
+
+// BUG-427: "uma vez" trava depois do primeiro evento; "reactivable" nao.
+TEST(codegen_trigger_once_and_many) {
+  const auto source = [](const char* mode) {
+    const Json g = Json::parse(std::string(R"({"variables":{},"nodes":[{"id":"t","type":"trigger","event":"abrir","mode":")") + mode +
+        R"("},{"id":"e","type":"emit","event":"ok"}],"links":[{"from":"t","to":"e"}]})").value_or(Json{});
+    return editor::narrative_code::transpile(g, "Porta").cppSource;
+  };
+  for (const char* mode : {"", "oneshot", "session"}) CHECK(source(mode).find("!gState.latch_t") != std::string::npos);
+  CHECK(source("reactivable").find("latch_t &&") == std::string::npos);
+}
+
+// BUG-426: a batida da fisica dispara o bloco collision, so do objeto pedido; o recado com o mesmo nome nao dobra o disparo.
+TEST(narr_contact_fires_the_collision_block) {
+  const Json g = Json::parse(R"({"variables":{"n":{"value":0}},"nodes":[{"id":"c","type":"collision","event":"enter:Bola","object":"Gol"},
+    {"id":"a","type":"add","var":"n","value":1}],"links":[{"from":"c","to":"a"}]})").value_or(Json{});
+  Program p; std::string err;
+  CHECK(Compiler().compile(g, p, err));
+  Runtime rt(p);
+  CHECK(rt.wantsContacts());
+  CHECK(rt.fireContact("enter:Bola", "Chao") == 0 && rt.fireContact("exit:Bola", "Gol") == 0 && rt.fire("enter:Bola") == 0);
+  CHECK(rt.fireContact("enter:Bola", "Gol") == 1);
+  rt.beginTick();
+  CHECK(rt.fireContact("enter:Bola", "Gol") == 1 && rt.varAt(0) == 2.0);
+}
+
+// BUG-433: a espera depois do Start continua nos quadros seguintes; antes somava dt = 0 e nunca acabava.
+TEST(codegen_delay_keeps_waiting_after_start) {
+  const Json g = Json::parse(R"({"variables":{},"nodes":[{"id":"s","type":"start"},{"id":"d","type":"delay","seconds":1},
+    {"id":"e","type":"emit","event":"fim"}],"links":[{"from":"s","to":"d"},{"from":"d","to":"e"},{"from":"e","to":"d"}]})").value_or(Json{});
+  const std::string src = editor::narrative_code::transpile(g, "Espera").cppSource;
+  const size_t start = src.find("ToolScript_Start"), update = src.find("ToolScript_Update");
+  CHECK(src.find("gState.wait_d.push_back(", start) < update && src.find("runWaits(ctx, dt);", update) != std::string::npos);
+  CHECK(src.find("\"fim\"") < start);   // o que vem depois da espera esta na funcao dela
+}
+
+// BUG-434: savepoint e create nao existem no C++ gerado, e quem gera fica sabendo.
+TEST(codegen_warns_about_blocks_that_only_work_in_the_graph) {
+  const Json g = Json::parse(R"({"variables":{},"nodes":[{"id":"s","type":"start"},{"id":"p","type":"savepoint","slot":"slot2"},
+    {"id":"c","type":"create","object":"Bala"}],"links":[{"from":"s","to":"p"}]})").value_or(Json{});
+  const auto tr = editor::narrative_code::transpile(g, "Salvar");
+  CHECK(tr.ok && tr.warnings.size() == 2);
+  CHECK(tr.cppSource.find("Narrative:savepoint:slot2") != std::string::npos);
 }

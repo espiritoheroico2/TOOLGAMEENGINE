@@ -76,7 +76,7 @@ Antes de puxar itens do Presente de Natal, este é o retrato exato da fila ativa
   - Etapa 1 entregue (`isConfigCanvas`, `createDefaultConfigCanvas` em `newScene()`, `drawConfigCanvasOverlay`). **Etapa 2 restante:** interatividade completa das abas/botões (`Save`/`Reset`/`Close`) em Play.
 - **[x] Concluído (validado 29/12, C++23 Release, 205/205 ctest, Processo `084`) — PN-17 · Animações nativas extensíveis no SpriteUI**
   - `AnimRegistry.hpp` extensível no núcleo do `SpriteUi` + `test_anim_registry.cpp` entregues no Processo `084`.
-- **[x] Concluído (validado 29/12, C++23 Release, 205/205 ctest, Processo `083`) — PN-18 · Componente `Projectile` com Object Pooling/Cache + caminho GPU-driven**
+- **[ ] Reaberto em 30/12 ([processo 115](../processos/115_COMPONENTE_PROJECTILE.md)): só o depósito de tiros existe e tem teste; no Play ele não dispara, não acerta e não é desenhado — PN-18 · Componente `Projectile` com Object Pooling/Cache + caminho GPU-driven**
   - `ProjectilePool` (`projectile_pool.hpp`), serialização e `stepPlayProjectiles` entregues no Processo `083`.
 
 ---

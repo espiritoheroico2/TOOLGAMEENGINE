@@ -25,6 +25,7 @@ void move2D(Physics2DRuntime& p2, size_t i, const float posA[3], const float rot
   if (d[0] == 0.f && d[1] == 0.f && d[2] == 0.f) return;   // o plano 2D nao usa Z nem os outros giros
   p2.tf[i].position.x += d[0]; p2.tf[i].position.y += d[1]; p2.tf[i].rotation += d[2];
   p2.rb[i].WakeUp();
+  p2.world->MarkMoved();
   p2.shift.add(i, d[0], d[1], d[2], false);
 }
 
@@ -81,9 +82,10 @@ void removeBodies(PlayRuntime& play, tool::Entity e) {
 }
 
 bool setBodyVelocity(PlayRuntime& play, tool::Entity e, const float v[3]) {
+  const auto pick = [](float asked, float now) { return asked == TOOL_KEEP_SPEED ? now : asked; };
   if (const int k = body2D(play.phys2d, e); k >= 0 && play.phys2d.rb[static_cast<size_t>(k)].IsDynamic()) {
     Newtoon::Rigidbody2D& r = play.phys2d.rb[static_cast<size_t>(k)];
-    r.velocity = {v[0], v[1]};
+    r.velocity = {pick(v[0], r.velocity.x), pick(v[1], r.velocity.y)};
     r.WakeUp();
     return true;
   }
@@ -92,7 +94,7 @@ bool setBodyVelocity(PlayRuntime& play, tool::Entity e, const float v[3]) {
   const size_t i = static_cast<size_t>(b);
   // Fora do raio de simulacao a velocidade volta de savedVel: e la que o pedido precisa ficar.
   Newtoon::Vec3& vel = i < play.culled.size() && play.culled[i] ? play.savedVel[i] : play.rb[i].velocity;
-  vel = {v[0], v[1], v[2]};
+  vel = {pick(v[0], vel.x), pick(v[1], vel.y), pick(v[2], vel.z)};
   wake(play, i);
   return true;
 }

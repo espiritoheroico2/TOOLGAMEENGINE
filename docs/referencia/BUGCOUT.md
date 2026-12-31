@@ -8,24 +8,24 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 
 | Medida | Valor |
 |---|---:|
-| **Bugs identificados** | **421** |
-| **Bugs corrigidos** | **417** (99,0%) |
+| **Bugs identificados** | **441** |
+| **Bugs corrigidos** | **417** (94,6%) |
 | Corrigidos em parte | 0 |
-| Abertos | 4 |
+| Abertos | 24 |
 | Antigos, a reconferir | 0 |
 | Suspeitas sem prova (fora da conta) | 12 |
-| **Taxa de ocorrência por dia de trabalho** | **9,4** (45 dias com commit) |
-| **Taxa de ocorrência a cada 100 commits** | **126,0** (334 commits) |
+| **Taxa de ocorrência por dia de trabalho** | **9,8** (45 dias com commit) |
+| **Taxa de ocorrência a cada 100 commits** | **131,6** (335 commits) |
 
 ### Por área
 
 | Área | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
 | Editor e UI | 106 | 105 | 0 | 1 | 0 | 99,1% |
-| Render | 83 | 81 | 0 | 2 | 0 | 97,6% |
-| Scripts e Narrative | 45 | 45 | 0 | 0 | 0 | 100,0% |
+| Render | 85 | 81 | 0 | 4 | 0 | 95,3% |
+| Scripts e Narrative | 57 | 45 | 0 | 12 | 0 | 78,9% |
 | Cena e arquivos | 45 | 45 | 0 | 0 | 0 | 100,0% |
-| Física | 40 | 40 | 0 | 0 | 0 | 100,0% |
+| Física | 43 | 40 | 0 | 3 | 0 | 93,0% |
 | Testes e build | 34 | 33 | 0 | 1 | 0 | 97,1% |
 | Light Prism e RT | 27 | 27 | 0 | 0 | 0 | 100,0% |
 | Partículas | 11 | 11 | 0 | 0 | 0 | 100,0% |
@@ -33,10 +33,12 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Sprite Editor | 6 | 6 | 0 | 0 | 0 | 100,0% |
 | Editor | 4 | 4 | 0 | 0 | 0 | 100,0% |
 | Importação | 3 | 3 | 0 | 0 | 0 | 100,0% |
+| Interface | 2 | 0 | 0 | 2 | 0 | 0,0% |
 | Jogos 2D | 2 | 2 | 0 | 0 | 0 | 100,0% |
 | Som | 2 | 2 | 0 | 0 | 0 | 100,0% |
 | Animação | 2 | 2 | 0 | 0 | 0 | 100,0% |
 | Canvas | 2 | 2 | 0 | 0 | 0 | 100,0% |
+| Narrative | 1 | 0 | 0 | 1 | 0 | 0,0% |
 | World Builder | 1 | 1 | 0 | 0 | 0 | 100,0% |
 | Física 2D | 1 | 1 | 0 | 0 | 0 | 100,0% |
 | Mesh Editor | 1 | 1 | 0 | 0 | 0 | 100,0% |
@@ -46,7 +48,7 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Período | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
 | Versões 0.4 a 1.0 | 91 | 91 | 0 | 0 | 0 | 100,0% |
-| 2026-12 | 330 | 326 | 0 | 4 | 0 | 98,8% |
+| 2026-12 | 350 | 326 | 0 | 24 | 0 | 93,1% |
 
 <!-- numeros: fim -->
 
@@ -80,6 +82,26 @@ python tools/docs/bugcout.py
 | BUG-386 | 2026-12-28 | Render | [P1] (`A3` / `968dc0f`) Consumo de RAM +108 MB no boot do editor vazio em Vulkan (359 MB) comparado ao D3D12 (251 MB). **30/12:** o padrão de 32 MB não valia, porque o CMake forçava 64. Corrigido: 357 → 315 MB na cena de teste (D3D12: 256). Meta de 280 não atingida. | Aberto | [Processo 088](../processos/088_VULKAN_P99_RAM_E_ABERTURA.md) |
 | BUG-387 | 2026-12-28 | Editor e UI | [P1] (`A9` / `Q-162` / `968dc0f`) 2º quadro de abertura leva ~655 ms com ~276 ms sem zona de profiler e `Q-162` (GPU 2–4x mais lenta por alguns quadros em vista recém-aberta). **30/12:** 421 a 435 ms no Vulkan e 474 a 499 no D3D12. Com os mapas de sombra criados em paralelo, 291 a 334 ms no Vulkan ([processo 107](../processos/107_ARCH_SEGUNDO_QUADRO_E_RAM.md)). Meta de 250 não atingida. | Aberto | [Processo 088](../processos/088_VULKAN_P99_RAM_E_ABERTURA.md) |
 | BUG-408 | 2026-12-30 | Testes e build | [P1] `tool_tests` cai com `0xc0000409` na CI do GitHub. Causa provável corrigida (exceção ao varrer pasta em `test_narrative.cpp`), mas não reproduzida aqui: só fecha com uma execução verde na CI. | Aberto | [Processo 104](../processos/104_FECHAMENTO_DOS_BUGS_ABERTOS.md) |
+| BUG-422 | 2026-12-30 | Scripts e Narrative | O bloco Emit do Narrative ignora o campo `target` durante o Play: todos os scripts recebem o evento (`narrative.hpp:213`). O C++ gerado do mesmo bloco respeita o alvo (`narrative_codegen.hpp:341`). Achado pelo Flow, conferido por leitura; ainda sem teste. Conserto escrito (30/12); falta a build. | Aberto | [Processo 113](../processos/113_SINTAXE_INTUITIVA.md) |
+| BUG-423 | 2026-12-30 | Scripts e Narrative | `Editor::sendEvent` descartava sem aviso o evento com mais de 64 caracteres (`scene_logic.cpp`). Fere a lei 136. Agora avisa com `TOOL-S015`; autoteste em `selftest_scene_flow.hpp`, ainda não rodado. A outra metade do relato (fila do objeto cheia com 64) não perde nada: a entrega é direta e só os testes leem essa fila. | Aberto | [Processo 113](../processos/113_SINTAXE_INTUITIVA.md) |
+| BUG-424 | 2026-12-30 | Scripts e Narrative | O C++ gerado a partir do Narrative compara e soma numa cópia própria da variável (`gState.v_*`, `narrative_codegen.hpp:186`, `:338` e `:490`) e nunca lê o valor atual. Variável mudada por um script não é vista, e a soma seguinte grava por cima dela. No Play do editor, o grafo vê. Lido no código, não reproduzido. Conserto escrito (30/12); falta a build. | Aberto | [Processo 113](../processos/113_SINTAXE_INTUITIVA.md) |
+| BUG-425 | 2026-12-30 | Física | O componente `Projectile` constava como concluído, mas no Play não dispara, não detecta acerto (`editor_play.cpp:458` responde sempre "não") e não desenha os tiros do depósito. Lido no código. | Aberto | [Processo 115](../processos/115_COMPONENTE_PROJECTILE.md) |
+| BUG-426 | 2026-12-30 | Scripts e Narrative | A batida física não chega ao bloco `collision` do grafo no Play: `deliverContacts` (`editor_scripts.cpp`) entrega só aos scripts. No C++ gerado, chega. Lido no código, não reproduzido. Conserto escrito (30/12): o contato vai ao bloco, com campo de objeto no Inspector; falta a build. | Aberto | [Plano dos blocos](../flow/021_BLOCOS_DA_SINTAXE_INTUITIVA.md) |
+| BUG-427 | 2026-12-30 | Scripts e Narrative | O C++ gerado ignora o modo do bloco `trigger` (uma vez ou várias): `narrative_codegen.hpp` nunca lê `mode`. No Play, o grafo respeita. Lido no código, não reproduzido. Conserto escrito (30/12); falta a build. | Aberto | [Plano dos blocos](../flow/021_BLOCOS_DA_SINTAXE_INTUITIVA.md) |
+| BUG-428 | 2026-12-30 | Física | Raycast 2D não achava nada quando o mundo 2D estava parado (só chão e paredes), e via a posição antiga de uma parede movida por script. O passo parado saía antes de montar as formas. Achado pelo autoteste `queries`; conserto escrito em `newtoon_2d.hpp`, teste `raycast_2d_sees_a_world_at_rest`, falta a build. O Juiz achou o caso do quadro sem passo fixo, também corrigido. | Aberto | [Processo 111](../processos/111_PROXIMA_LEVA_SOM_CONSULTAS_E_BIBLIOTECAS.md) |
+| BUG-429 | 2026-12-30 | Interface | O Canvas avisava TOOL-W171 ("variável não existe") no primeiro quadro da cena, antes do `ON_START` que cria a variável. Visto no Pong ao trocar de cena. Conserto escrito em `fx.hpp`, teste `canvas_unknown_variable_warns_once`, falta a build. | Aberto | [Diário do Pong](../flow/017_DIARIO_CRIACAO_PONG_3D.md) |
+| BUG-430 | 2026-12-30 | Scripts e Narrative | TOOL-W019 reclamava de `static` marcado com `//[visible]`, a forma que a própria ajuda ensina. Conserto escrito em `script_compiler.hpp`, teste em `test_splash_and_export_name.cpp`, falta a build. O Juiz achou o caso do `static` dentro da função, também corrigido. | Aberto | [Diário do Pong](../flow/017_DIARIO_CRIACAO_PONG_3D.md) |
+| BUG-431 | 2026-12-30 | Interface | Texto do botão do Canvas era sempre preto, ilegível em botão escuro. Agora escolhe preto ou branco pelo contraste. Conserto escrito em `canvas_paint.hpp`, teste em `test_canvas_radius.cpp`, falta a build. | Aberto | [Diário do Pong](../flow/017_DIARIO_CRIACAO_PONG_3D.md) |
+| BUG-432 | 2026-12-30 | Scripts e Narrative | O C++ gerado trava o bloco `onvar` depois do primeiro disparo mesmo no modo `reactivable`, e ignora a histerese; no Play do editor ele rearma. Achado ao corrigir o BUG-427, por leitura. Conserto escrito (30/12) junto com `group`, que o C++ também ignorava; falta a build. | Aberto | [Processo 113](../processos/113_SINTAXE_INTUITIVA.md) |
+| BUG-433 | 2026-12-30 | Scripts e Narrative | [P1] No C++ gerado, o bloco `delay` nunca terminava depois de `start`, `trigger`, `onvar`, `input` ou `timer`: a espera só somava tempo no quadro do disparo (`dt = 0` no Start). Achado pelo Arch, conferido no código. Conserto escrito em `narrative_codegen.hpp`, testes `codegen_delay_keeps_waiting_after_start` e `narrative timing parity`, falta a build. | Aberto | [Processo 113](../processos/113_SINTAXE_INTUITIVA.md) |
+| BUG-434 | 2026-12-30 | Scripts e Narrative | No C++ gerado, `savepoint` não salvava (só guardava um número que ninguém lia) e `create` rodava no início do jogo em vez de rodar quando o objeto nasce. Agora quem gera recebe um aviso e o `create` não roda fora de hora; **os dois continuam sem funcionar no C++**, só no grafo. | Aberto | [Processo 113](../processos/113_SINTAXE_INTUITIVA.md) |
+| BUG-435 | 2026-12-30 | Scripts e Narrative | `destroy(segundos)` guardava o nome do objeto. Se ele sumia antes e outro com o mesmo nome nascia, o novo era apagado. Achado pelo Seeker, conferido no código. Conserto escrito em `editor_scripts.cpp`, com autoteste, falta a build. | Aberto | [Processo 113](../processos/113_SINTAXE_INTUITIVA.md) |
+| BUG-436 | 2026-12-30 | Scripts e Narrative | Pedidos de script falhavam sem aviso com código: `particles`, `show`, `color` e `material` num objeto sem o componente, texto do Canvas cortado em 63 bytes, `spriteSet` com campo inexistente e eventos em cadeia demais. Achado pelo Seeker. Agora avisam com S006, S011, S016, S017 e S018; falta a build. | Aberto | [Processo 113](../processos/113_SINTAXE_INTUITIVA.md) |
+| BUG-437 | 2026-12-30 | Scripts e Narrative | Evento emitido pelo Narrative no último quadro de um Play podia chegar aos scripts no Play seguinte, se a cena nova não tivesse grafo: a fila só era limpa depois da saída antecipada de `startNarrative`. Achado ao corrigir o BUG-426. Falta a build. | Aberto | [Processo 113](../processos/113_SINTAXE_INTUITIVA.md) |
+| BUG-438 | 2026-12-30 | Física | O Inspector oferece cinco colisores, mas a leitura da cena só aceitava três: cilindro e cápsula viravam esfera ao reabrir. Conserto escrito em `scene_io_physics.hpp`, autoteste em `selftest_scripts.hpp`, falta a build. | Aberto | [Processo 113](../processos/113_SINTAXE_INTUITIVA.md) |
+| BUG-439 | 2026-12-30 | Render | [P1] O autoteste `rt` caiu com falha de segmentação (código 139) no D3D12, depois de 50 verificações certas, logo após "DXR e Light Prism rodam juntos". Visto uma vez, na build das 21:55; causa não investigada ainda. | Aberto | [Processo 113](../processos/113_SINTAXE_INTUITIVA.md) |
+| BUG-440 | 2026-12-30 | Render | Desligar um efeito por script ou pelo Narrative congelava no ar as partículas que já tinham nascido, em vez de deixá-las terminar. Achado pelo João jogando o FPS, causa em `fx_particles.cpp` (e o mesmo no mundo ECS). Conserto aplicado no código (30/12), com testes em `test_particles.cpp` e `selftest_play_queries.hpp`; falta a build. | Aberto | [Processo 113](../processos/113_SINTAXE_INTUITIVA.md) |
+| BUG-441 | 2026-12-31 | Narrative | No Play, quando uma variável mudada pelo jogo disparava um gatilho que alterava outra variável, a sincronização apagava a alteração com o valor antigo do mesmo quadro (`tickNarrative`). Achado pelo teste de paridade entre o grafo e o C++ gerado. Conserto aplicado, falta a build. | Aberto | [Processo 113](../processos/113_SINTAXE_INTUITIVA.md) |
 
 ## 5. Antigos, a reconferir
 

@@ -18,7 +18,7 @@ inline void savePhysics(tool::World& w, tool::Entity e, tool::Json& j) {
 inline void loadPhysics(tool::World& w, tool::Entity e, const tool::Json& j) {
   if (j.has("physics")) {
     PhysicsComp p; const auto& o = j["physics"];
-    p.body = std::clamp(static_cast<int>(o["body"].asNumber(1)), 0, 2); p.collider = std::clamp(static_cast<int>(o["collider"].asNumber(0)), 0, 2);
+    p.body = std::clamp(static_cast<int>(o["body"].asNumber(1)), 0, 2); p.collider = std::clamp(static_cast<int>(o["collider"].asNumber(0)), 0, 4);
     p.mass = ser::clampNum(o, "mass", 1.f, 0.001f, 1e6f); p.friction = ser::clampNum(o, "friction", 0.5f, 0.f, 5.f); p.bounciness = ser::clampNum(o, "bounciness", 0.f, 0.f, 1.f);
     p.linearDamping = ser::clampNum(o, "linearDamping", 0.01f, 0.f, 100.f); p.angularDamping = ser::clampNum(o, "angularDamping", 0.05f, 0.f, 100.f);
     p.gravityScale = ser::clampNum(o, "gravityScale", 1.f, -10.f, 10.f); p.useGravity = ser::flag(o, "useGravity", true); p.lockedAxes = physics_axes::read(o, physics_axes::kAll3D);
@@ -43,7 +43,7 @@ inline void saveSolidBody(tool::World& w, tool::Entity e, tool::Json& j) {
 inline void loadSolidBody(tool::World& w, tool::Entity e, const tool::Json& j) {
   if (j.has("solidBody")) {
     SolidBodyComp sb; const auto& o = j["solidBody"];
-    sb.collider = std::clamp(static_cast<int>(o["collider"].asNumber(0)), 0, 2);
+    sb.collider = std::clamp(static_cast<int>(o["collider"].asNumber(0)), 0, 4);
     sb.friction = ser::clampNum(o, "friction", 0.5f, 0.f, 5.f);
     sb.bounciness = ser::clampNum(o, "bounciness", 0.f, 0.f, 1.f);
     sb.trigger = ser::flag(o, "trigger", false);

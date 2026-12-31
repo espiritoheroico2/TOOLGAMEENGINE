@@ -6,6 +6,7 @@
 #include "tool/core/json.hpp"
 #include "tool/debug/debug.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <filesystem>
@@ -48,6 +49,8 @@ struct ExprInstr { ExprOp op; i32 a = 0; double v = 0; };
 struct Entry {
   bool onVar = false;
   std::string event;            // gatilho por evento
+  std::string object;           // bloco "collision": de quem e a batida (vazio = qualquer objeto)
+  bool contact = false;         // "enter:X" / "exit:X" num bloco "collision": so a fisica dispara
   i32 var = -1; Cmp cmp = Cmp::Lt; double threshold = 0, hysteresis = 0; // gatilho por variavel
   double timerSec = 0;          // periodo em segundos para no "timer" (0 = nao periodico)
   Mode mode = Mode::OneShot;
@@ -68,6 +71,13 @@ struct Program {
 };
 
 // ---- Compilador (grafo -> Program) -------------------------------------------------------------
+inline void readEvent(const tool::Json& n, const std::string& type, Entry& e) {
+  e.event = n["event"].asString();
+  if (type != "collision") return;
+  e.object = n["object"].asString();
+  e.contact = e.event.rfind("enter:", 0) == 0 || e.event.rfind("exit:", 0) == 0;
+}
+
 class Compiler {
 public:
   // Retorna false e preenche `error` se o grafo for invalido. Nunca lanca.
@@ -102,7 +112,7 @@ public:
       e.mode = m == "reactivable" ? Mode::Reactivable : m == "session" ? Mode::Session : m == "oneshot" ? Mode::OneShot : (defReact ? Mode::Reactivable : Mode::OneShot);
       if (type == "update") e.mode = Mode::Reactivable; // roda todo quadro
       e.group = static_cast<i32>(n["group"].asNumber());
-      if (type == "trigger" || type == "collision") e.event = n["event"].asString();
+      if (type == "trigger" || type == "collision") readEvent(n, type, e);
       else if (type == "input") { const std::string k = n["key"].asString(); e.event = "Input:" + (k.empty() ? std::string("E") : k); }
       else if (type == "timer") { e.timerSec = n["seconds"].asNumber() > 0 ? n["seconds"].asNumber() : 1.0; if (e.timerSec < 0.05) e.timerSec = 0.05; e.event = "Timer:" + e.id; }
       else if (type == "cleanup") e.event = "Cleanup";
@@ -210,7 +220,7 @@ private:
       const std::string vn = n["var"].asString().empty() ? std::string("hp") : n["var"].asString();
       if (auto it = varIdx_.find(vn); it != varIdx_.end()) p_->code.push_back({Op::AddVar, it->second, 0, -amt});
       else p_->code.push_back({Op::Action, str("damage"), str(vn + "|" + std::to_string(amt))});
-    } else if (type == "emit") p_->code.push_back({Op::Emit, str(n["event"].asString())});
+    } else if (type == "emit") p_->code.push_back({Op::Emit, str(n["event"].asString()), str(n["target"].asString())});
     else if (type == "action") p_->code.push_back({Op::Action, str(n["name"].asString()), str(n["arg"].asString())});
     else if (type == "spawn") p_->code.push_back({Op::Action, str("spawn"), str(n["object"].asString())});
     else if (type == "destroy") p_->code.push_back({Op::Action, str("destroy"), str(n["object"].asString())});
@@ -308,7 +318,7 @@ private:
 class Runtime {
 public:
   using ActionFn = std::function<void(const std::string& name, const std::string& arg)>;
-  using EmitFn = std::function<void(const std::string& event)>;
+  using EmitFn = std::function<void(const std::string& event, const std::string& target)>;   // target vazio ou "*" = todos
   using SaveFn = std::function<void(const std::string& slot)>;   // SavePoint: quem hospeda grava o slot (o runtime so guarda nomes validos)
 
   // Cria a execucao do programa p. p precisa ficar vivo enquanto o runtime existir.
@@ -349,11 +359,22 @@ public:
     int started = 0;
     for (size_t i = 0; i < p_.entries.size(); ++i) {
       const Entry& e = p_.entries[i];
-      if (e.onVar || e.event != event) continue;
+      if (e.onVar || e.contact || e.event != event) continue;
       if (tryStart(i)) ++started;
     }
     return started;
   }
+
+  // Batida da fisica: "enter:<outro>" ou "exit:<outro>" no objeto `self`.
+  int fireContact(const std::string& event, const std::string& self) {
+    int started = 0;
+    for (size_t i = 0; i < p_.entries.size(); ++i) {
+      const Entry& e = p_.entries[i];
+      if (e.contact && e.event == event && (e.object.empty() || e.object == self) && tryStart(i)) ++started;
+    }
+    return started;
+  }
+  bool wantsContacts() const { return std::any_of(p_.entries.begin(), p_.entries.end(), [](const Entry& e) { return e.contact; }); }
 
   // Avanca tempo: retoma fluxos em espera.
   // run() pode empilhar fluxos novos em threads_ (push_back), entao nao guarda referencia para o item: roda uma copia
@@ -534,7 +555,7 @@ private:
       switch (in.op) {
       case Op::SetVar: vars_[static_cast<size_t>(in.a)] = in.v; observe(in.a); ++t.pc; break;
       case Op::AddVar: vars_[static_cast<size_t>(in.a)] += in.v; observe(in.a); ++t.pc; break;
-      case Op::Emit: if (emit_) emit_(p_.strings[static_cast<size_t>(in.a)]); ++t.pc; break;
+      case Op::Emit: if (emit_) emit_(p_.strings[static_cast<size_t>(in.a)], p_.strings[static_cast<size_t>(in.b)]); ++t.pc; break;
       case Op::Action: if (action_) action_(p_.strings[static_cast<size_t>(in.a)], p_.strings[static_cast<size_t>(in.b)]); ++t.pc; break;
       case Op::JumpIfNot: t.pc = eval(in.a) ? t.pc + 1 : in.b; break;
       case Op::Delay: t.wait = in.v; ++t.pc; break;

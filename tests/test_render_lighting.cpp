@@ -544,3 +544,22 @@ TEST(shadow_atlas_adapter_allocates_6_lights_without_overlap) {
     }
   }
 }
+
+TEST(volumetric_beams_fade_in_instead_of_popping) {
+  CHECK(beamViewFade(1000.f, 0.f) == 1.f);             // 0 = sem limite
+  CHECK(beamViewFade(48.f, 80.f) == 1.f && beamViewFade(80.f, 80.f) == 0.f);
+  f32 last = 1.f;
+  for (f32 d = 0.f; d <= 90.f; d += 0.5f) {            // meio metro nunca muda o feixe de repente
+    const f32 now = beamViewFade(d, 80.f);
+    CHECK(now <= last && last - now < 0.05f);
+    last = now;
+  }
+  CHECK(beamBudgetFade(5.f, 0.f) == 1.f);
+  CHECK(beamBudgetFade(1.f, 1.f) == 0.f && beamBudgetFade(2.f, 1.f) == 1.f);
+}
+
+TEST(gi_denoise_keeps_more_history) {
+  CHECK(std::fabs(giHysteresisWith(0.9f, 0.f) - 0.9f) < 1e-6f);
+  CHECK(giHysteresisWith(0.9f, 5.f) > giHysteresisWith(0.9f, 1.f));
+  CHECK(giHysteresisWith(0.98f, 20.f) < 1.f && giHysteresisWith(0.98f, 999.f) == giHysteresisWith(0.98f, 20.f));
+}

@@ -238,7 +238,8 @@ static std::uint64_t emMrSigOf(const Editor& ed, const tool::World& cw, std::uin
   const tool::Entity e{i, gen};
   const std::uint32_t lid = ed.entityRenderLayer(e);
   const std::uint64_t layerSig =
-      (static_cast<std::uint64_t>(lid) | (static_cast<std::uint64_t>(ed.projSettings.renderLayers.reflectionBitsOf(lid)) << 8)) * 1099511628211ull;
+      (static_cast<std::uint64_t>(lid) | (static_cast<std::uint64_t>(ed.projSettings.renderLayers.reflectionBitsOf(lid)) << 8) |
+       (((ed.projSettings.renderLayers.inFrontMask() >> (lid & 63u)) & 1ull) << 16)) * 1099511628211ull;
   std::uint64_t h = em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ layerSig;
   if (cw.hasByIndex<PlanarMirrorComp>(i)) h ^= 0x517CC1B727220A95ull;
   if (const auto* fx = cw.getByIndex<MeshImportFix>(i)) h ^= em_detail::hashBytes(fx, sizeof(MeshImportFix)) * 0x9E3779B97F4A7C15ull;
@@ -409,7 +410,7 @@ static std::uint8_t emResolveRenderableSpec(
 {
   const std::uint32_t i = e.index;
   if (cw.has<Inactive>(e)) return 3;
-  if (e == ed.selected || cw.hasByIndex<PlanarMirrorComp>(i) || ed.isSkinned(e)) return 2;
+  if (ed.drawsAlone(e, ed.projSettings.renderLayers.inFrontMask()) || cw.hasByIndex<PlanarMirrorComp>(i) || ed.isSkinned(e)) return 2;
   if (mr.shape == 3 && mr.node >= 0) {
     auto tm = EmClock::now();
     const auto* lm = ed.lib.modelForNode(mr.modelPath(), mr.node);

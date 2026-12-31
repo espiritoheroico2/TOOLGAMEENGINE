@@ -418,7 +418,7 @@ LightPrism::Ibl::Sh9 GpuRenderer::uploadPointShadowsAndIbl(const LightFrame& fr)
 
 void GpuRenderer::updateRtAndFxState(const LightFrame& fr, const LightPrism::Ibl::Sh9& ambientSh, const Mat4& view, const Mat4& proj) {
   rtBackend_ = std::clamp(fr.rtBackend, 0, 3); rtScale_ = std::clamp(fr.rtScale, 0, 2);
-  rtDenoise_ = fr.rtDenoise; rtDenoiseStrength_ = std::clamp(fr.rtDenoiseStrength, 0.f, 1.f); rtTemporal_ = fr.rtTemporal;
+  rtDenoise_ = fr.rtDenoise; rtDenoiseStrength_ = std::clamp(fr.rtDenoiseStrength, 0.f, 20.f); rtTemporal_ = fr.rtTemporal;
   rtSun_ = fr.rtShadows; rtSunSoftness_ = std::max(0.f, fr.rtShadowSoftness); rtSunSamples_ = std::clamp<u32>(fr.rtShadowSamples, 1u, 8u);
   rtRefl_ = fr.rtReflections; rtReflMaxDist_ = std::max(1.f, fr.rtReflectionDistance);
   rtReflStrength_ = fr.ssrStrength; rtReflRoughCutoff_ = fr.ssrRoughCutoff; rtReflBlur_ = fr.ssrBlur;

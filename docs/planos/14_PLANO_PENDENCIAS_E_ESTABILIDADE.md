@@ -3,6 +3,8 @@
 > Reestruturado em 23/12/2026 no [modelo de plano](MODELO_DE_PLANO.md). **Comece por aqui:** este plano diz o que fazer e em que ordem. O detalhe de cada assunto fica no plano dono. A [versão antiga](../finalizados/planos_antes_2026-12-23/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) guarda causas, provas e medições dos blocos já feitos.
 >
 > **Regras:** as [140 leis](../140_LEIS_DE_ENGENHARIA.md). O que ainda não é cumprido está em [CONFORMIDADE_LEIS](../referencia/CONFORMIDADE_LEIS.md).
+>
+> **Próxima leva, pedida pelo João em 30/12/2026:** [processo 111](../processos/111_PROXIMA_LEVA_SOM_CONSULTAS_E_BIBLIOTECAS.md). Som, consultas de física, bibliotecas atualizadas e, depois, as lacunas B1 a B8. Vem antes do resto da fila.
 
 ## 1. Objetivo
 

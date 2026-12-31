@@ -380,7 +380,7 @@ void checkLightShadowLayout(editor::Editor& ed, const editor::settings_panel::Va
                            kLitDepthBias, kLitNormalBias, kLitSnap, kLitPointShadowLights, kLitPointShadowRes, kLitAmbient, kLitPreExposure,
                            kLitSsr, kLitSsrStrength, kLitSsrSteps, kLitSsrMaxDist, kLitSsrThickness, kLitSsrRoughCutoff, kLitSsrBlur,
                            kLitSsrIgnoreCullDist, kVol, kVolIntensity, kVolDistance, kVolDensity, kVolAnisotropy, kVolDust, kVolDustScale,
-                           kVolDustSpeed, kVolSteps, kVolMotes, kVolMotesDensity, kVolMotesSize, kVolMotesSpeed, kVolMotesBrightness,
+                           kVolDustSpeed, kVolSteps, kVolMotes, kVolMotesDensity, kVolMotesSize, kVolMotesSpeed, kVolMotesBrightness, kVolViewDist, kGiDenoise, kLitAoDenoise,
                            kGi, kGiIntensity, kGiMinAmbient, kGiSpacing, kGiDebug,
                            kGiPreset, kGiGridRes, kGiRays, kGiBudget, kGiFrameRays, kGiHysteresis, kGiNormalBias, kGiViewBias, kGiVisSharp, kGiDebugMode,
                            kLitSsao, kLitAoMethod,

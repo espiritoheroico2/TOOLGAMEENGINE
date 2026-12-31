@@ -1,6 +1,7 @@
 // Paineis de workspace: Inspector (copiar e colar componentes, contexto, acoes).
 #include "editor_workspace_internal.hpp"
 #include "lock_state.hpp"
+#include "play_sound.hpp"
 
 namespace {
 
@@ -154,7 +155,7 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   c.principal = ed.isPrincipal(e);
   c.principalCount = ed.principalCameras().size();
   c.splitVertical = ed.sceneInfo.splitVertical;
-  c.audio = w.get<ed_::AudioSource>(e);
+  c.audio = w.get<ed_::AudioSource>(e); c.audioSilent = editor::silentReason(ed, e, c.audio);
   c.projectile = w.get<tool::scene::ProjectileComp>(e);
   c.effectBox = w.get<tool::scene::EffectBoxComp>(e);
   c.narrativeMgr = w.get<ed_::NarrativeManagerComp>(e);

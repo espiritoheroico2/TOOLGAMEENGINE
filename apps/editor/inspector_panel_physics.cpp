@@ -162,8 +162,14 @@ void InspectorPanel::ragdollSection() {
         paragraph(T("Weight times speed of what hits: 10 kg at 5 m/s = 50."));
         checkField(T("Falls and walls count too"), &r.hitScenery);
     }
-    slider(T("How far parts bend"), &r.swing, {0.f, 180.f});
-    slider(T("How far parts twist"), &r.twist, {0.f, 180.f});
+    drop(T("Ragdoll style"), tr({"Doll (same limits everywhere)", "Human body"}), static_cast<std::size_t>(std::clamp(r.style, 0, 1)),
+         [&r](std::size_t i) { r.style = static_cast<int>(i); });
+    if (r.style == 1) {
+        paragraph(T("Knees and elbows only bend the right way. The character must face -Z, with the chest or hips as the first part."));
+    } else {
+        slider(T("How far parts bend"), &r.swing, {0.f, 180.f});
+        slider(T("How far parts twist"), &r.twist, {0.f, 180.f});
+    }
     endPhysicsLink(T("Remove Ragdoll"), im::Resource::Ragdoll);
 }
 

@@ -957,3 +957,69 @@ TEST(particles_fluid_mechanics_engine_boundary) {
   sim.step(0.05f);
   CHECK(sim.alive() > 0);
 }
+
+TEST(particles_stop_emitting_lets_the_live_ones_finish) {
+  ParticleSystem sys(*effectFromText(R"({"emitter":{"rate":100},"init":{"life":[0.5,0.5]}})"), 1000);
+  for (int i = 0; i < 6; ++i) sys.update(1.0f / 30.0f, false);
+  const tool::u64 born = sys.stats().spawned;
+  CHECK(born > 0 && sys.alive() > 0);
+  sys.setEmitting(false);
+  CHECK(!sys.idle());
+  for (int i = 0; i < 20; ++i) sys.update(1.0f / 30.0f, false);
+  CHECK(sys.stats().spawned == born && sys.alive() == 0 && sys.idle());
+}
+
+TEST(particles_weapon_presets_fire_once_per_restart) {
+  for (const char* name : {"muzzle_flash", "gun_smoke", "bullet_impact", "impact_dust"}) {
+    ParticleSystem sys(*effectFromText(presetJson(name)), 1000);
+    sys.update(1.0f / 60.0f, false);
+    const u32 first = sys.alive();
+    CHECK(first > 0);
+    for (int i = 0; i < 120; ++i) sys.update(1.0f / 60.0f, false);
+    CHECK(sys.alive() == 0 && sys.idle());
+    sys.restart();
+    sys.update(1.0f / 60.0f, false);
+    CHECK(sys.alive() == first);
+  }
+}
+
+TEST(particles_trail_covers_the_path_whatever_the_speed) {
+  ParticleSystem sys(*effectFromText(R"({"emitter":{"rate":0,"perMeter":10},"init":{"life":[5,5],"speed":[0,0]}})"), 1000);
+  sys.setOrigin(0, 0, 0);
+  sys.update(1.0f / 60.0f, false);
+  CHECK(sys.alive() == 0);                       // parado nao deixa rastro
+  sys.setOrigin(2, 0, 0);
+  sys.update(1.0f / 60.0f, false);
+  CHECK(sys.alive() == 20);
+  f32 lo = 9, hi = -9;
+  for (u32 i = 0; i < 20; ++i) { lo = std::min(lo, sys.pool().chunk(0).px[i]); hi = std::max(hi, sys.pool().chunk(0).px[i]); }
+  CHECK(lo > 0.0f && lo < 0.15f && hi > 1.95f && hi < 2.01f);
+  sys.setEmitting(false);
+  sys.setOrigin(8, 0, 0);
+  sys.update(1.0f / 60.0f, false);
+  sys.setEmitting(true);
+  sys.update(1.0f / 60.0f, false);
+  CHECK(sys.alive() == 20);                      // o caminho feito desligado nao aparece
+  sys.setOrigin(500, 0, 0);
+  sys.update(1.0f / 60.0f, false);
+  CHECK(sys.alive() == 20);                      // teleporte nao risca a cena
+  const auto back = effectFromText(effectToJson(sys.effect()).dump());
+  CHECK(back && back->emitter.perMeter == 10.0f);
+}
+
+TEST(particles_blood_spreads_and_dries) {
+  Effect fx = *effectFromText(presetJson("blood_hit"));
+  ParticleSystem sys(fx, 100);
+  sys.setEmitting(false);
+  sys.notifyCollision({0, 0, 0}, {0, -3, 0}, {0, 1, 0});
+  std::vector<QuadInstance> at0, wet, dry;
+  buildResidueQuads(sys, at0);
+  sys.update(0.5f, false);
+  buildResidueQuads(sys, wet);
+  for (int i = 0; i < 30; ++i) sys.update(1.0f, false);
+  buildResidueQuads(sys, dry);
+  CHECK(at0.size() == 1 && wet.size() == 1 && dry.size() == 1);
+  CHECK(wet[0].size > at0[0].size * 1.5f);
+  CHECK((dry[0].color & 0xFFu) < (wet[0].color & 0xFFu));
+  CHECK(((dry[0].material >> 10) & 0xFFu) < ((wet[0].material >> 10) & 0xFFu));
+}

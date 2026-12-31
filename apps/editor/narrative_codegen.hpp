@@ -16,6 +16,7 @@
 // [AI-PARAM] Sem dependencias de SDL/SpriteUI: 100% testavel em unit tests e selftest.
 // ============================================================================
 
+#include "scene_request_text.hpp"
 #include "tool/core/json.hpp"
 
 #include <algorithm>
@@ -258,6 +259,30 @@ inline bool emitTransformOrParamAction(const std::string& name, const std::strin
   return true;
 }
 
+// Acoes de ligar e desligar por nome de objeto. Vazio = a acao nao e desta familia, ou falta o alvo.
+inline std::string onOffCall(const std::string& name, const std::string& target) {
+  static constexpr struct { const char* action; const char* fn; const char* on; } kCalls[] = {
+      {"ui_show", "setCanvasVisible", "true"}, {"ui_hide", "setCanvasVisible", "false"},
+      {"particles_on", "setParticlesPlaying", "true"}, {"particles_off", "setParticlesPlaying", "false"},
+      {"sound_play", "setSoundPlaying", "true"}, {"sound_stop", "setSoundPlaying", "false"}};
+  for (const auto& c : kCalls)
+    if (name == c.action && !target.empty())
+      return std::string("if (ctx && ctx->") + c.fn + ") ctx->" + c.fn + "(ctx->host, \"" + escapeCppString(target) + "\", " + c.on + ");";
+  return {};
+}
+
+// Blocos "scene_load" e "scene_change": o mesmo pedido que o Play faz. Vazio = outra acao.
+inline std::string sceneCall(const std::string& name, const std::string& arg) {
+  if (name != "scene_load" && name != "scene_change") return {};
+  const scene_flow::Request r = scene_flow::parseRequest(arg, name == "scene_change");
+  const auto text = [](const std::string& s) { return s.empty() ? std::string("nullptr") : "\"" + escapeCppString(s) + "\""; };
+  std::string fade;
+  for (const float v : r.fade) fade += (fade.empty() ? "" : ", ") + fmtFloat(v);
+  return "if (ctx && ctx->sceneRequest) { const ToolSceneRequest r = {" + std::string(r.change ? "1" : "0") + ", " + text(r.target) + ", -1, " +
+         text(r.mini) + ", " + text(r.image) + ", " + text(r.music) + ", {" + fade + "}, " + fmtFloat(r.leaveTime) + ", " + fmtFloat(r.minTime) +
+         "}; ctx->sceneRequest(ctx->host, &r); }";
+}
+
 // Despacha no "action" para chamadas reais da ABI v11 quando o nome corresponder.
 inline void emitCustomActionNode(const tool::Json& n, const std::string& indent, std::vector<std::string>& lines, TranspileResult& res) {
   const std::string name = n["name"].asString();
@@ -265,7 +290,11 @@ inline void emitCustomActionNode(const tool::Json& n, const std::string& indent,
   const size_t bar = arg.find('|');
   const std::string lhs = escapeCppString(arg.substr(0, bar));
   const std::string rhs = escapeCppString(bar == std::string::npos ? std::string() : arg.substr(bar + 1));
-  if (name == "destroy") {
+  if (const std::string call = onOffCall(name, arg); !call.empty()) {
+    lines.push_back(indent + call);
+  } else if (const std::string scene = sceneCall(name, arg); !scene.empty()) {
+    lines.push_back(indent + scene);
+  } else if (name == "destroy") {
     lines.push_back(indent + "if (ctx && ctx->destroyObject) ctx->destroyObject(ctx->host, \"" + escapeCppString(arg) + "\", 0.0f);");
   } else if (name == "spawn") {
     lines.push_back(indent + "if (ctx && ctx->spawnCopy) ctx->spawnCopy(ctx->host, \"" + escapeCppString(arg) + "\", nullptr, nullptr);");
@@ -281,9 +310,6 @@ inline void emitCustomActionNode(const tool::Json& n, const std::string& indent,
   } else if (name == "ui_show" || name == "ui_hide") {
     const std::string on = (name == "ui_show") ? "true" : "false";
     lines.push_back(indent + "if (ctx && ctx->setCanvasVisible) ctx->setCanvasVisible(ctx->host, \"" + escapeCppString(arg) + "\", " + on + ");");
-  } else if (name == "particles_on" || name == "particles_off") {
-    const std::string on = (name == "particles_on") ? "true" : "false";
-    lines.push_back(indent + "if (ctx && ctx->setParticlesPlaying) ctx->setParticlesPlaying(ctx->host, \"" + escapeCppString(arg) + "\", " + on + ");");
   } else if (name == "playSprite") {
     lines.push_back(indent + "if (ctx && ctx->spritePlay) ctx->spritePlay(ctx->host, \"" + lhs + "\", \"" + rhs + "\", false);");
   } else if (emitTransformOrParamAction(name, arg, indent, lines, res)) {
@@ -294,6 +320,14 @@ inline void emitCustomActionNode(const tool::Json& n, const std::string& indent,
 }
 
 // Emite o corpo C++ de um no folha/sequencial (sem filhos de controle).
+// Blocos que ligam interface, particulas ou som. Vazio = outro bloco, ou falta o alvo.
+inline std::string switchNodeCall(const tool::Json& n, const std::string& t) {
+  if (t == "audio") return onOffCall("sound_play", n["clip"].asString());
+  if (t != "ui" && t != "particle") return {};
+  const std::string other = n[t == "ui" ? "element" : "preset"].asString(), own = n["target"].asString();
+  return onOffCall(t == "ui" ? "ui_show" : "particles_on", own.empty() ? other : own);
+}
+
 inline void emitSimpleActionNode(const tool::Json& n, const std::string& t, const std::string& indent, std::vector<std::string>& lines, TranspileResult& res) {
   auto emit = [&](const std::string& s) { lines.push_back(indent + s); };
   if (t == "set" || t == "add" || t == "damage") {
@@ -325,17 +359,11 @@ inline void emitSimpleActionNode(const tool::Json& n, const std::string& t, cons
       emit("if (ctx && ctx->sendEvent) ctx->sendEvent(ctx->host, \"" + (obj.empty() ? "*" : obj) + "\", \"Narrative:material:" + escapeCppString(n["material"].asString()) + "\");");
     }
   } else if (t == "savepoint" || t == "loadpoint") {
-    const int slotNum = static_cast<int>(n["slot"].asNumber());
-    if (t == "savepoint") emit("gState.lastSaveSlot = " + std::to_string(slotNum) + ";");
-    else emit("if (ctx && ctx->sendEvent) ctx->sendEvent(ctx->host, \"*\", \"Narrative:loadpoint:" + std::to_string(slotNum) + "\");");
+    const std::string slot = n["slot"].isString() ? n["slot"].asString() : "slot" + std::to_string(static_cast<int>(n["slot"].asNumber()));
+    emit("if (ctx && ctx->sendEvent) ctx->sendEvent(ctx->host, \"*\", \"Narrative:" + t + ":" + escapeCppString(slot) + "\");");
+    res.warnings.push_back("Bloco '" + n["id"].asString() + "': " + t + " so grava e le o jogo no grafo; no C++ vira apenas o evento 'Narrative:" + t + ":" + slot + "'.");
   } else {
-    if (t == "ui") {
-      const std::string tgt = !n["target"].asString().empty() ? n["target"].asString() : n["element"].asString();
-      if (!tgt.empty()) emit("if (ctx && ctx->setCanvasVisible) ctx->setCanvasVisible(ctx->host, \"" + escapeCppString(tgt) + "\", true);");
-    } else if (t == "particle") {
-      const std::string tgt = !n["target"].asString().empty() ? n["target"].asString() : n["preset"].asString();
-      if (!tgt.empty()) emit("if (ctx && ctx->setParticlesPlaying) ctx->setParticlesPlaying(ctx->host, \"" + escapeCppString(tgt) + "\", true);");
-    }
+    if (const std::string call = switchNodeCall(n, t); !call.empty()) emit(call);
     // audio, particle, ui, camera, dialogue, quest: registra log e envia evento de integracao para a cena.
     const std::string arg = !n["clip"].asString().empty() ? n["clip"].asString()
                           : !n["preset"].asString().empty() ? n["preset"].asString()
@@ -353,6 +381,10 @@ inline void emitNodeChain(const GraphIndex& idx, const std::string& id, const st
                           std::set<std::string>& visited, std::vector<std::string>& lines, TranspileResult& res) {
   auto itNode = idx.nodesById.find(id);
   if (itNode == idx.nodesById.end()) return;
+  if ((*itNode->second)["type"].asString() == "delay") {   // continua em after_<id>; voltar a ele nao e ciclo
+    lines.push_back(indent + "gState.wait_" + sanitizeIdent(id, "n") + ".push_back(" + fmtFloat(std::max(0.0, (*itNode->second)["seconds"].asNumber())) + ");");
+    return;
+  }
   if (visited.count(id)) { lines.push_back(indent + "// [ciclo evitado no bloco: " + id + "]"); return; }
   visited.insert(id);
   const tool::Json& n = *itNode->second;
@@ -367,14 +399,6 @@ inline void emitNodeChain(const GraphIndex& idx, const std::string& id, const st
     const int count = std::clamp(static_cast<int>(n["count"].asNumber() > 0 ? n["count"].asNumber() : 3), 1, 10000);
     const std::string iterVar = "i_" + sanitizeIdent(id, "loop");
     lines.push_back(indent + "for (int " + iterVar + " = 0; " + iterVar + " < " + std::to_string(count) + "; ++" + iterVar + ") {");
-    for (const Edge& e : edges) { std::set<std::string> sub = visited; emitNodeChain(idx, e.to, indent + "  ", sub, lines, res); }
-    lines.push_back(indent + "}");
-  } else if (t == "delay") {
-    const double secs = std::max(0.0, n["seconds"].asNumber());
-    const std::string tVar = "t_" + sanitizeIdent(id, "delay");
-    lines.push_back(indent + "gState." + tVar + " += dt;");
-    lines.push_back(indent + "if (gState." + tVar + " >= " + fmtFloat(secs) + ") {");
-    lines.push_back(indent + "  gState." + tVar + " = 0.0f;");
     for (const Edge& e : edges) { std::set<std::string> sub = visited; emitNodeChain(idx, e.to, indent + "  ", sub, lines, res); }
     lines.push_back(indent + "}");
   } else if (t == "branch") {
@@ -393,6 +417,90 @@ inline void emitNodeChain(const GraphIndex& idx, const std::string& id, const st
   res.nodeLines[id] = {startLine, static_cast<int>(lines.size())};
 }
 
+// O mesmo criterio do Runtime: gatilho e variavel disparam uma vez, o resto dispara sempre, e "mode" muda isso.
+inline bool firesOnce(const tool::Json& n) {
+  const std::string mode = n["mode"].asString(), t = n["type"].asString();
+  return mode.empty() ? t == "trigger" || t == "onvar" : mode != "reactivable";
+}
+
+inline std::string groupField(const tool::Json& n) {   // exclusao por grupo: um disparo por quadro
+  const int g = static_cast<int>(n["group"].asNumber());
+  return g == 0 ? std::string() : (g < 0 ? "busy_m" : "busy_") + std::to_string(std::abs(g));
+}
+
+// Condicao (com " && " no fim) e marcas de um gatilho. O onvar tem o proprio rearme, entao nao usa a trava.
+struct Gate { std::string test; std::vector<std::string> marks; };
+inline Gate gateOf(const tool::Json& n) {
+  Gate g;
+  if (n["type"].asString() != "onvar" && firesOnce(n)) {
+    const std::string latch = "gState.latch_" + sanitizeIdent(n["id"].asString(), "n");
+    g.test += "!" + latch + " && ";
+    g.marks.push_back(latch + " = true;");
+  }
+  if (const std::string busy = groupField(n); !busy.empty()) {
+    g.test += "!gState." + busy + " && ";
+    g.marks.push_back("gState." + busy + " = true;");
+  }
+  return g;
+}
+
+inline std::string varOp(const tool::Json& n) {
+  const std::string op = n["op"].asString();
+  return op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" ? op : "<=";
+}
+
+inline bool isTrigger(const tool::Json& n) {
+  const std::string t = n["type"].asString();
+  return t == "trigger" || t == "collision" || t == "input" || t == "timer" || t == "onvar";
+}
+
+// Uma linha por campo que os gatilhos e esperas precisam guardar entre quadros.
+inline void emitNodeState(const GraphIndex& idx, std::vector<std::string>& lines) {
+  std::set<std::string> groups;
+  for (const tool::Json* n : idx.allNodes) {
+    const std::string t = (*n)["type"].asString(), sid = sanitizeIdent((*n)["id"].asString(), "n");
+    if (t == "delay") lines.push_back("  std::vector<float> wait_" + sid + ";");
+    if (t == "timer") lines.push_back("  float t_" + sid + " = 0.0f;");
+    if (t == "onvar") lines.push_back("  bool armed_" + sid + " = true; float prev_" + sid + " = 0.0f;");
+    else if (t == "trigger" || t == "collision" || t == "input" || t == "timer") {
+      if (firesOnce(*n)) lines.push_back("  bool latch_" + sid + " = false;");
+    } else continue;
+    if (const std::string g = groupField(*n); !g.empty() && groups.insert(g).second) lines.push_back("  bool " + g + " = false;");
+  }
+}
+
+// O que vem depois de um "delay" vira funcao: a espera continua nos quadros seguintes, seja qual for o gatilho.
+inline void emitDelays(const GraphIndex& idx, std::vector<std::string>& lines, TranspileResult& res) {
+  std::vector<std::string> ids;
+  for (const tool::Json* n : idx.allNodes) {
+    if ((*n)["type"].asString() != "delay") continue;
+    const std::string id = (*n)["id"].asString(), sid = sanitizeIdent(id, "n");
+    const int start = static_cast<int>(lines.size()) + 1;
+    lines.push_back("static void after_" + sid + "(ToolScriptCtx* ctx, float dt) {");
+    lines.push_back("  (void)ctx; (void)dt;");
+    if (const auto it = idx.adj.find(id); it != idx.adj.end())
+      for (const Edge& e : it->second) { std::set<std::string> vis; emitNodeChain(idx, e.to, "  ", vis, lines, res); }
+    lines.push_back("}");
+    res.nodeLines[id] = {start, static_cast<int>(lines.size())};
+    ids.push_back(sid);
+  }
+  if (ids.empty()) return;
+  lines.push_back("static void runWaits(ToolScriptCtx* ctx, float dt) {");
+  for (const std::string& sid : ids) {
+    const std::string w = "gState.wait_" + sid;
+    lines.push_back("  for (size_t i = 0, n = " + w + ".size(); i < n;) {");
+    lines.push_back("    if ((" + w + "[i] -= dt) > 0.0f) { ++i; continue; }");
+    lines.push_back("    " + w + ".erase(" + w + ".begin() + static_cast<std::ptrdiff_t>(i)); --n;");
+    lines.push_back("    after_" + sid + "(ctx, dt);");
+    lines.push_back("  }");
+  }
+  lines.push_back("}");
+}
+
+inline bool hasNode(const GraphIndex& idx, const char* type) {
+  return std::any_of(idx.allNodes.begin(), idx.allNodes.end(), [&](const tool::Json* n) { return (*n)["type"].asString() == type; });
+}
+
 inline void emitPhaseStateAndStart(const GraphIndex& idx, const std::string& graphName,
                                    const std::vector<const tool::Json*>& initRoots,
                                    std::vector<std::string>& lines, TranspileResult& res) {
@@ -402,31 +510,36 @@ inline void emitPhaseStateAndStart(const GraphIndex& idx, const std::string& gra
   lines.push_back("// ============================================================================");
   lines.push_back("#include <tool/core/native_script_api.hpp>");
   lines.push_back("#include <cstring>");
+  lines.push_back("#include <vector>");
   lines.push_back("");
   lines.push_back("// === FASE 1: DECLARACOES E ESTADO ===");
   lines.push_back("struct NarrativeState {");
   std::set<std::string> usedVars;
+  std::vector<std::string> reads;   // outro script ou o Canvas pode ter mudado a variavel desde a ultima chamada
   for (const auto& [name, val] : idx.vars) {
     const std::string base = sanitizeIdent(name, "var");
     std::string uniq = base;
     for (int suf = 2; !usedVars.insert(uniq).second; ++suf) uniq = base + "_" + std::to_string(suf);
     if (uniq != base) res.warnings.push_back("Variavel '" + name + "' renomeada para 'v_" + uniq + "' por colisao apos sanitizacao.");
     lines.push_back("  float v_" + uniq + " = " + fmtFloat(val) + ";");
+    reads.push_back("  gState.v_" + uniq + " = ctx->varGet(ctx->host, \"" + escapeCppString(name) + "\", gState.v_" + uniq + ");");
   }
-  for (const tool::Json* n : idx.allNodes) {
-    const std::string t = (*n)["type"].asString();
-    const std::string sid = sanitizeIdent((*n)["id"].asString(), "n");
-    if (t == "delay" || t == "timer") lines.push_back("  float t_" + sid + " = 0.0f;");
-    if (t == "onvar" || t == "trigger") lines.push_back("  bool latch_" + sid + " = false;");
-  }
-  lines.push_back("  int lastSaveSlot = 0;");
+  emitNodeState(idx, lines);
   lines.push_back("};");
   lines.push_back("static NarrativeState gState;");
+  lines.push_back("static void readVars(ToolScriptCtx* ctx) {");
+  lines.push_back("  if (!ctx || !ctx->varGet) return;");
+  lines.insert(lines.end(), reads.begin(), reads.end());
+  lines.push_back("}");
+  emitDelays(idx, lines, res);
   lines.push_back("");
   res.phasesPopulated += 1;
   lines.push_back("// === FASE 2: CRIACAO E INICIALIZACAO ===");
   lines.push_back("extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Start(ToolScriptCtx* ctx) {");
   lines.push_back("  gState = NarrativeState{};");
+  lines.push_back("  readVars(ctx);");
+  for (const tool::Json* n : idx.allNodes)   // o valor com que a cena comeca nao e uma mudanca
+    if ((*n)["type"].asString() == "onvar") lines.push_back("  gState.prev_" + sanitizeIdent((*n)["id"].asString(), "n") + " = gState.v_" + sanitizeIdent((*n)["var"].asString(), "hp") + ";");
   lines.push_back("  const float dt = 0.0f; (void)dt;");
   if (!initRoots.empty()) ++res.phasesPopulated;
   for (const tool::Json* r : initRoots) { std::set<std::string> vis; emitNodeChain(idx, (*r)["id"].asString(), "  ", vis, lines, res); }
@@ -434,12 +547,27 @@ inline void emitPhaseStateAndStart(const GraphIndex& idx, const std::string& gra
   lines.push_back("");
 }
 
+// Como Runtime::observe: so olha quando o valor muda, desarma ao disparar e rearma passando do limite mais a histerese.
+inline void emitOnVar(const tool::Json& n, const std::string& sid, const Gate& gate, std::vector<std::string>& lines) {
+  const std::string v = "gState.v_" + sanitizeIdent(n["var"].asString(), "hp"), op = varOp(n), armed = "gState.armed_" + sid;
+  const double limit = n["value"].asNumber(), hys = n["hysteresis"].asNumber();
+  const std::string rearm = op[0] == '<' ? v + " > " + fmtFloat(limit + hys) : op[0] == '>' ? v + " < " + fmtFloat(limit - hys)
+                          : v + (op == "==" ? " != " : " == ") + fmtFloat(limit);
+  lines.push_back("  const bool changed_" + sid + " = " + v + " != gState.prev_" + sid + ";");
+  lines.push_back("  gState.prev_" + sid + " = " + v + ";");
+  if (!firesOnce(n)) lines.push_back("  if (changed_" + sid + " && !" + armed + " && " + rearm + ") " + armed + " = true;\n  else");
+  lines.push_back("  if (" + gate.test + "changed_" + sid + " && " + armed + " && " + v + " " + op + " " + fmtFloat(limit) + ") {");
+  lines.push_back("    " + armed + " = false;");
+}
+
 inline void emitPhaseUpdate(const GraphIndex& idx, const std::vector<const tool::Json*>& inputRoots,
                             const std::vector<const tool::Json*>& updateRoots,
                             std::vector<std::string>& lines, TranspileResult& res) {
   lines.push_back("// === FASE 3 (ENTRADAS/GATILHOS) & FASE 4 (LOOPS/UPDATE) ===");
   lines.push_back("extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {");
-  lines.push_back("  (void)ctx; (void)dt;");
+  lines.push_back("  (void)dt;");
+  lines.push_back("  readVars(ctx);");
+  if (hasNode(idx, "delay")) lines.push_back("  runWaits(ctx, dt);");
   if (!inputRoots.empty()) ++res.phasesPopulated;
   for (const tool::Json* r : inputRoots) {
     const std::string id = (*r)["id"].asString();
@@ -447,21 +575,20 @@ inline void emitPhaseUpdate(const GraphIndex& idx, const std::vector<const tool:
     const std::string sid = sanitizeIdent(id, "n");
     auto adjIt = idx.adj.find(id);
     if (adjIt == idx.adj.end()) continue;
+    const Gate gate = gateOf(*r);
     if (t == "input") {
       const std::string key = escapeCppString((*r)["key"].asString().empty() ? "E" : (*r)["key"].asString());
-      lines.push_back("  if (ctx && ctx->keyPressed && ctx->keyPressed(ctx->host, \"" + key + "\")) {");
+      lines.push_back("  if (" + gate.test + "ctx && ctx->keyPressed && ctx->keyPressed(ctx->host, \"" + key + "\")) {");
     } else if (t == "timer") {
       const double sec = std::max(0.05, (*r)["seconds"].asNumber() > 0 ? (*r)["seconds"].asNumber() : 1.0);
       lines.push_back("  gState.t_" + sid + " += dt;");
-      lines.push_back("  if (gState.t_" + sid + " >= " + fmtFloat(sec) + ") {");
-      lines.push_back("    gState.t_" + sid + " = 0.0f;");
+      lines.push_back("  const bool due_" + sid + " = gState.t_" + sid + " >= " + fmtFloat(sec) + ";");
+      lines.push_back("  if (due_" + sid + ") gState.t_" + sid + " -= " + fmtFloat(sec) + ";");
+      lines.push_back("  if (" + gate.test + "due_" + sid + ") {");
     } else {
-      const std::string vn = sanitizeIdent((*r)["var"].asString(), "hp");
-      std::string op = (*r)["op"].asString();
-      if (op != "==" && op != "!=" && op != "<" && op != "<=" && op != ">" && op != ">=") op = "<=";
-      lines.push_back("  if (!gState.latch_" + sid + " && gState.v_" + vn + " " + op + " " + fmtFloat((*r)["value"].asNumber()) + ") {");
-      lines.push_back("    gState.latch_" + sid + " = true;");
+      emitOnVar(*r, sid, gate, lines);
     }
+    for (const std::string& m : gate.marks) lines.push_back("    " + m);
     for (const Edge& e : adjIt->second) { std::set<std::string> vis{id}; emitNodeChain(idx, e.to, "    ", vis, lines, res); }
     lines.push_back("  }");
   }
@@ -472,6 +599,9 @@ inline void emitPhaseUpdate(const GraphIndex& idx, const std::vector<const tool:
     if (adjIt == idx.adj.end()) continue;
     for (const Edge& e : adjIt->second) { std::set<std::string> vis{id}; emitNodeChain(idx, e.to, "  ", vis, lines, res); }
   }
+  std::set<std::string> groups;   // o proximo quadro comeca com os grupos livres
+  for (const tool::Json* n : idx.allNodes)
+    if (const std::string g = groupField(*n); !g.empty() && isTrigger(*n) && groups.insert(g).second) lines.push_back("  gState." + g + " = false;");
   lines.push_back("}");
   lines.push_back("");
 }
@@ -482,13 +612,16 @@ inline void emitPhaseEventsAndCleanup(const GraphIndex& idx, const std::vector<c
   lines.push_back("// === FASE 5: EVENTOS E CALLBACKS ===");
   lines.push_back("extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_OnEvent(ToolScriptCtx* ctx, const char* ev) {");
   lines.push_back("  if (!ev) return; const float dt = 0.0f; (void)dt;");
+  lines.push_back("  readVars(ctx);");
   if (!eventRoots.empty()) ++res.phasesPopulated;
   for (const tool::Json* r : eventRoots) {
     const std::string id = (*r)["id"].asString();
     const std::string evName = escapeCppString((*r)["event"].asString().empty() ? (*r)["target"].asString() : (*r)["event"].asString());
     auto adjIt = idx.adj.find(id);
     if (evName.empty() || adjIt == idx.adj.end()) continue;
-    lines.push_back("  if (std::strcmp(ev, \"" + evName + "\") == 0) {");
+    const Gate gate = gateOf(*r);
+    lines.push_back("  if (" + gate.test + "std::strcmp(ev, \"" + evName + "\") == 0) {");
+    for (const std::string& m : gate.marks) lines.push_back("    " + m);
     for (const Edge& e : adjIt->second) { std::set<std::string> vis{id}; emitNodeChain(idx, e.to, "    ", vis, lines, res); }
     lines.push_back("  }");
   }
@@ -496,7 +629,8 @@ inline void emitPhaseEventsAndCleanup(const GraphIndex& idx, const std::vector<c
   lines.push_back("");
   lines.push_back("// === FASE 6: LIMPEZA E ENCERRAMENTO ===");
   lines.push_back("extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Cleanup(ToolScriptCtx* ctx) {");
-  lines.push_back("  (void)ctx; const float dt = 0.0f; (void)dt;");
+  lines.push_back("  const float dt = 0.0f; (void)dt;");
+  lines.push_back("  readVars(ctx);");
   if (!cleanupRoots.empty()) ++res.phasesPopulated;
   for (const tool::Json* r : cleanupRoots) { std::set<std::string> vis; emitNodeChain(idx, (*r)["id"].asString(), "  ", vis, lines, res); }
   lines.push_back("}");
@@ -515,7 +649,8 @@ inline TranspileResult transpile(const tool::Json& graph, const std::string& gra
   std::vector<const tool::Json*> initRoots, inputRoots, updateRoots, eventRoots, cleanupRoots;
   for (const tool::Json* n : idx.allNodes) {
     const std::string t = (*n)["type"].asString();
-    if (t == "start" || t == "create") initRoots.push_back(n);
+    if (t == "start") initRoots.push_back(n);
+    else if (t == "create") res.warnings.push_back("Bloco '" + (*n)["id"].asString() + "': create so dispara no grafo; o C++ gerado nao recebe a criacao de objetos.");
     else if (t == "input" || t == "onvar" || t == "timer") inputRoots.push_back(n);
     else if (t == "update") updateRoots.push_back(n);
     else if (t == "trigger" || t == "collision") eventRoots.push_back(n);

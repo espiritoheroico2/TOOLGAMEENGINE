@@ -45,7 +45,44 @@ Documento **vivo** mantido pelo agente **Architech (`arch`)** para registrar ime
 - **Impacto:** Reduz tempo de auditoria arquitetural e elimina inspeções manuais repetitivas.
 - **Status:** Ativo.
 
+### `[2026-12-30]` Dados do contato da física descartados antes de chegar ao script
+- **Evidência:** `newtoon_types.hpp:63-70` e `newtoon_2d.hpp:43-50` produzem ponto, normal, impacto e gatilho; `apps/editor/physics2d_events.hpp:11-30` (`bodyContacts`) guarda só os dois objetos e entrou/saiu.
+- **Impacto:** o script sabe apenas o nome de quem encostou; o dado já é calculado, falta levá-lo.
+- **Status:** Proposto no processo `113`, etapa 4 (ABI 14).
+
+### `[2026-12-30]` `AddComp`/`RemoveComp` de script sem produtor
+- **Evidência:** `apps/editor/editor_scripts.cpp:380` aplica `ScriptHost::CmdKind::AddComp`, mas nenhum callback da ABI enfileira esse comando nem `RemoveComp`.
+- **Impacto:** caminho morto; script não cria componente.
+- **Status:** Proposto no processo `113`, etapa 7.
+
+### `[2026-12-30]` Aviso repetido monta texto a cada quadro
+- **Evidência:** `apps/editor/script_host.hpp:660-672` (`cbActionState`) concatena a mensagem e chama `actionNames()` antes de `warn` descartar a repetição; `moveX()` sem a ação no mapa passa por ali todo quadro.
+- **Impacto:** alocação por quadro e por objeto, escondida. Não medido.
+- **Status:** Proposto no processo `113`, etapa 1.
+
+### `[2026-12-30]` MCP com permissão `Edit` chega a executar código nativo
+- **Evidência:** `apps/editor/console_host_mcp.cpp:74-80` (criar arquivo é `Edit`), `console_script_cmds.cpp:212` (`script.attach`), `console_host_cmds.cpp:221` (`play`); confirmação só em `console_commands.hpp:318-350` para lixeira, sobrescrita e `Danger`. Conferido por leitura.
+- **Impacto:** agente conectado ao pipe escreve e roda C++ sem confirmação. O pipe é local, por usuário e desligado por padrão.
+- **Status:** Proposto no processo `113`, etapa 2; decisão do João.
+
+### `[2026-12-30]` Chave do cache de DLL lista cabeçalhos à mão
+- **Evidência:** `apps/editor/script_compiler.hpp:233-286`.
+- **Impacto:** cabeçalho novo de script fora da lista deixa DLL velha em uso, sem aviso.
+- **Status:** Proposto no processo `113`, etapa 0.
+
+### `[2026-12-30]` Matriz de mundo de neto refaz a cadeia inteira
+- **Evidência:** `apps/editor/editor_hier.cpp:128-169`: no caminho incremental, filho direto de raiz usa a matriz do pai; dali para baixo, `worldMatWalk`. A matriz local é remontada a cada recálculo. Só recalcula quem mudou e os descendentes.
+- **Impacto:** custo em hierarquias profundas que se movem (acessórios em personagem). Não medido.
+- **Status:** Item separado de desempenho, sem solução desenhada.
+
+### Relacionados, já no BUGCOUT
+- BUG-422 (`Emit` ignora `target`) e BUG-423 (evento descartado sem aviso): ver `docs/referencia/BUGCOUT.md`.
+
 ---
+
+- **[2026-12-30] IA grava `Transform` de todos os agentes a cada tick.** Evidencia: `apps/editor/wb_ai_runtime.hpp:18-23`; janela do ECS satura em 4.096 (`engine/ecs/include/tool/ecs/world.hpp:54`). Impacto: com multidao, matrizes e Entity Manager voltam a varredura total. Status: aberto, plano 021 (IA1), nao medido.
+- **[2026-12-30] `engine/ai` nao tem fuga, desvio de obstaculo, altura nem percepcao.** Evidencia: `engine/ai/include/tool/ai/systems.hpp:165-290`. Impacto: base dos processos 116. Status: aberto, plano 021.
+- **[2026-12-30] Teto duro de RAM so pode valer para processo filho.** Evidencia: Job Object faz o commit falhar (documentacao da Microsoft), e a associacao nao se desfaz; VRAM nao tem teto do sistema (nao achado). Status: aberto, plano 022.
 
 ## 3. Lacunas de Recursos e Inovações Técnicas (Radar de Alto Impacto)
 

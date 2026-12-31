@@ -51,6 +51,17 @@ int main() {
   nsd::shippedScripts().clear();
   fs::remove_all(game, ec);
 
+  // Cabecalho novo dentro de tool/core muda a chave do cache: sem isto o script rodava com a DLL velha.
+  const fs::path inc = fs::temp_directory_path() / "tool_script_headers_test";
+  fs::remove_all(inc, ec);
+  fs::create_directories(inc / "tool" / "core" / "easy", ec);
+  std::ofstream(inc / "tool" / "core" / "script.hpp") << "a";
+  const std::string one = nsd::scriptHeadersText(inc);
+  std::ofstream(inc / "tool" / "core" / "easy" / "time.hpp") << "b";
+  const std::string two = nsd::scriptHeadersText(inc);
+  CHECK(!one.empty() && one != two && two == nsd::scriptHeadersText(inc));
+  fs::remove_all(inc, ec);
+
   std::printf("%s (%d falha(s))\n", fails ? "FALHOU" : "TODOS OS TESTES PASSARAM", fails);
   return fails ? 1 : 0;
 }

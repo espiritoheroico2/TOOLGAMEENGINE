@@ -96,6 +96,11 @@ static void testExportExeNameAndIcon() {
   // BUG-019: detecta static mutavel ignorando const/constexpr/thread_local/strings/comentarios.
   using editor::native_script_detail::detectMutableStaticInScript;
   assert(detectMutableStaticInScript("static int gHits = 0;"));
+  assert(!detectMutableStaticInScript("//[visible]\nstatic float speed = 5.0f;"));   // BUG-430: campo do Inspector
+  assert(detectMutableStaticInScript("//[visible]\nstatic float speed = 5.0f;\nstatic int hits = 0;"));
+  assert(detectMutableStaticInScript("//[visible]\nvoid f() { static int n = 0; }"));
+  assert(!detectMutableStaticInScript("/* static int a = 0; */ const char* t = \"static int \\\" b = 0;\";"));
+  assert(!detectMutableStaticInScript("/* static int a = 0;"));   // comentario sem fim
   assert(!detectMutableStaticInScript("static const int kMax = 4;"));
   assert(!detectMutableStaticInScript("static constexpr float kPi = 3.14f;"));
   assert(!detectMutableStaticInScript("static thread_local int tId = 0;"));

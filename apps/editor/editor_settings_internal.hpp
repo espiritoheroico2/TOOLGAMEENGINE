@@ -83,6 +83,7 @@ enum FormId : int {
   kGiNormalBias = 3920, kGiViewBias = 3921, kGiVisSharp = 3923, kGiDebugMode = 3924,
   kGiFarSpacing = 3925, kGiDualCascade = 3926, kGiMultiBounce = 3927, kGiContactGi = 3928, kGiFrameRays = 3935,
   kLitRenderPath = 3929,
+  kVolViewDist = 3936, kGiDenoise = 3937, kLitAoDenoise = 3938, kLitAerialR = 3939, kLitAerialG, kLitAerialB,
   kVolMotes = 3930, kVolMotesDensity = 3931, kVolMotesSize = 3932, kVolMotesSpeed = 3933, kVolMotesBrightness = 3934,
   kLitBloom = 780, kLitBloomStrength,
   kLitAmbient = 790, kLitPreExposure,

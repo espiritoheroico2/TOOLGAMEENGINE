@@ -24,6 +24,7 @@ struct SsaoConfig {
     float biasPerMeter = 0.01f;   // bias efetivo = bias + biasPerMeter * profundidade (o depth buffer fica grosseiro longe)
     float fadeStart = 20.0f;      // metros: a partir daqui o AO desbota para 1 (SSAO longe é só ruído)
     float fadeEnd = 40.0f;
+    float denoise = 0.0f;         // 0..20: aneis extras no blur (0 = so a janela 4x4); so no shader, em Kernel[0].w
 };
 
 constexpr uint32_t kMaxKernel = 32;

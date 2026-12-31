@@ -217,6 +217,7 @@ GtaoGPU MakeGtaoGPU(const GtaoConfig& cfg, uint32_t width, uint32_t height, floa
     g.slices = std::min(std::max(cfg.slices, 1u), 4u);
     g.steps  = std::min(std::max(cfg.steps, 2u), 6u);
     g.minRadiusPx = cfg.minRadiusPx; g.maxRadiusPx = cfg.maxRadiusPx;
+    g.denoise = std::min(std::max(cfg.denoise, 0.0f), 20.0f);
     return g;
 }
 

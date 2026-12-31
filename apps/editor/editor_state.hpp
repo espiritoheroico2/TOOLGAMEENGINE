@@ -19,6 +19,7 @@
 #include "dev_flags.hpp"
 #include "drs.hpp"          // resolucao dinamica (Q-013)
 #include "layer_spotlight.hpp"
+#include "canvas_scene_view.hpp"
 #include "scene_components.hpp"
 #include "selection_style.hpp"
 #include "sprite_paint_store.hpp"   // pintura do Sprite Editor (camadas, undo, PNG) e pinturas nao salvas de outras imagens
@@ -103,6 +104,7 @@
 #include <string>
 #include <vector>
 
+#include "view_on_top.hpp"
 #include "editor_rt_types.hpp"
 #include "editor_world_cache.hpp"
 #include "editor_jobs.hpp"
@@ -358,7 +360,7 @@ struct Editor {
   bool showGridScene = true, showGridGame = false, showGizmos = true;
   SelectionStyle selectionStyle = SelectionStyle::Outline;   // destaque do selecionado na Scene (barra da Scene e Settings)
   bool showPostInScene = true; // aplicar o pos-processamento GLOBAL tambem na janela Scene
-  LayerSpotlight spotlight;    // Scene: apaga o que esta fora da camada aberta na Hierarchy
+  CanvasSceneView canvasView; LayerSpotlight spotlight;    // Scene: apaga o que esta fora da camada aberta na Hierarchy
   bool sceneGameMode = false;  // Scene: usar culling/layers/post-fx da camera principal do jogo (sem grade/gizmos)
   tool::render::FrameRenderStats renderFrameStats;
   // Gizmo de transformacao (Scene): 0 = mover (W), 1 = rotacionar (E), 2 = escalar (R); espaco global/local nao e usado (eixos do mundo)
@@ -387,7 +389,7 @@ struct Editor {
   // Scripts ToolObject (QuickJS): so ativos durante o Play. Pedidos dos scripts entram na fila e sao aplicados depois do quadro.
   std::unique_ptr<ScriptWatchdog> scriptWatchdog;   // antes do scriptHost, que o usa ate no destrutor; nulo sem janela
   ScriptHost scriptHost;
-  std::vector<std::pair<std::string, float>> scriptDelayed;   // destroy(nome, segundos) pendentes
+  std::vector<std::pair<tool::Entity, float>> scriptDelayed;   // destroy(segundos) pendentes
   ScriptHost::Entry scriptEntryFor(tool::Entity e);
   void startScripts(); void checkAllScripts(); void tickScripts(float dt); void applyScriptCmds(); void fillScriptInput();
   void scriptCall(ScriptHost::Inst& in, int what, float dt, const std::string& ev);   // what: 1 evento, 2 update
@@ -418,7 +420,7 @@ struct Editor {
   std::unordered_map<const tool::Mesh*, BoundsEntry> boundsCache_;   // esfera de cada malha (para o frustum culling)
   // Cache de matrizes mundiais por quadro de preparacao: vetor plano indexado por e.index (sem alocar no por objeto).
   using WorldMatSlot = editor::WorldMatSlot;
-  std::vector<WorldMatSlot> renderWorldMatCache_;
+  std::vector<WorldMatSlot> renderWorldMatCache_; LocalMatCache wmLocal_{devFlags().hierFast};   // wmLocal_: experimental, hier_fast.hpp
   std::uint32_t renderWorldMatStamp_ = 0;
   bool renderWorldMatCacheActive_ = false;
   // Hash dos casters de sombra calculado uma vez por vista e compartilhado entre a assinatura do sol e a das luzes pontuais.
@@ -886,7 +888,7 @@ struct Editor {
   tool::Entity makeSprite(const char* name, float x, float y, float z) { return ObjectFactory::makeSprite(scene, name, x, y, z); }
   tool::Entity makeCamera(bool principal) { return ObjectFactory::makeCamera(scene, principal); }
   tool::Entity makeCamera2D() { return ObjectFactory::makeCamera2D(scene); }
-  tool::Entity makeCanvas() { return ObjectFactory::makeCanvas(scene); }
+  tool::Entity makeCanvas(); void groupCanvases(); int organizeObjects(std::string& err);   // scene_organize.cpp
   tool::Entity makeGlobalLight() { return ObjectFactory::makeGlobalLight(scene); }
   tool::Entity makePointLight() { return ObjectFactory::makePointLight(scene); }
   tool::Entity makeAudio(const std::string& clipRel) { return ObjectFactory::makeAudio(scene, clipRel); }
@@ -915,6 +917,8 @@ struct Editor {
   tool::Entity parentOf(tool::Entity e);            // pai valido ou {}
   tool::Mat4 worldMatWalk(tool::Entity e);          // matriz de mundo sem cache (sobe a cadeia de pais)
   tool::Mat4 worldMat(tool::Entity e);              // matriz de mundo (compoe os pais; sem pai = a propria)
+  bool drawsAlone(tool::Entity e, std::uint64_t inFront) const { return e == selected || ((inFront >> (entityRenderLayer(e) & 63u)) & 1ull); }   // fora do lote da GPU
+  tool::Mat4 viewMat(tool::Entity e, const tool::Mat4& w) const { return onTop_.mask && onTop_.covers(entityRenderLayer(e)) ? onTop_.apply(w) : w; }
   tool::Mat4 drawMat(tool::Entity e);               // matriz de desenho da malha: worldMat(e) * ajuste de pivo/eixos (MeshImportFix)
   tool::Vec3 worldPos(tool::Entity e);
   bool findNamed(const std::string& name, tool::Entity& out);  // primeiro objeto com esse nome (Name)
@@ -1091,9 +1095,7 @@ private:
   // Isolamento vale so na vista Scene (vi == 0): o Game continua mostrando a cena toda. Ativo durante renderScene.
   bool renderIsolated_ = false;
   // Mascara de RenderLayers ativa na vista atual (~0ull = todas; nas cameras de jogo vem de CameraComp::layerMask).
-  std::uint64_t renderLayerMask_ = ~0ull;
-  // true se o objeto fica fora do isolamento ou fora das RenderLayers visiveis nesta camera.
-  bool hiddenInView(tool::Entity e);
+  std::uint64_t renderLayerMask_ = ~0ull;   OnTopView onTop_;   // camadas na frente, so na vista do jogo
 
   // Emissao do objeto: cor x intensidade (linear). Vale para todas as partes de um modelo.
   // Sem "Enable emission" o objeto nao emite: nem cor extra nem brilho (bloom).
@@ -1118,6 +1120,8 @@ private:
   const tool::u8* renderScene(const tool::Camera& cam, int w, int h, int vi, std::size_t gameGridSlot);
 
 public:
+  // true se o objeto fica fora do isolamento ou fora das RenderLayers visiveis nesta camera.
+  bool hiddenInView(tool::Entity e);
   // ---------------------------------------------------------------- audio / Play
   // Unico passo de som por quadro, com ou sem Play (a pre-visualizacao toca fora dele).
   void updateAudio();

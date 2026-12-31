@@ -6,6 +6,7 @@
 #include "physics_links_internal.hpp"
 #include "play_body_active.hpp"
 #include "play_body_sync.hpp"
+#include "scene_flow.hpp"
 
 #include <cmath>
 #include <cstring>
@@ -469,7 +470,7 @@ void stepPlayProjectiles(tool::World& w, PlayRuntime& play, float dt) {
 void Editor::readPlayInput() {
   if (!injectInput) sampler.sample(rawInput, !uiTyping);   // injectInput: os testes escrevem rawInput direto
   screenInput.step(inputMap, input);
-  input.update(rawInput);
+  input.update(scene_flow::covering(*this) ? tool::RawInput{} : rawInput);   // no meio de uma troca de cena ninguem joga
   inputRead = true;
 }
 
@@ -493,6 +494,7 @@ void Editor::stepPlay(float dt) {
   stepPlayPhysics3D(*this, cams, dt, contacts);
   stepPlayProjectiles(w, play, dt);
   // 5) contatos dos dois mundos -> Tool OnCollision e scripts. Aqui, com os mundos parados: um script pode apagar objetos.
+  queueNarrativeContacts(*this, contacts);   // antes: os nomes ainda existem
   runCollisionTools(*this, contacts);
   deliverContacts(*this, contacts);
   for (tool::Entity d : play.destroyQueue) {

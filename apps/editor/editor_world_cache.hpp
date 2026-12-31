@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "hier_fast.hpp"
+
 namespace editor {
 
 struct Bounds { tool::Vec3 center{}; float radius = 0.f; tool::Vec3 lo{}, hi{}; };

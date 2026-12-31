@@ -25,6 +25,8 @@ You can pick an object by name, or by its number with #N or id:N (for example #1
 - select: picks the object in the editor only (does nothing in the exported game). Ex: #12
 - ui_show / ui_hide: shows or hides a Canvas. Ex: HUD
 - particles_on / particles_off: starts or stops particles. Ex: Sparks
+- sound_play / sound_stop: plays or stops the Audio Source of an object. Ex: Radio
+- scene_load / scene_change: prepares a scene, or goes to it. Ex: Cave|miniScene=Jump|fade=black
 # Advanced
 Right-click a cable to remove it. Variables on the left belong to the whole scene. "Quick test" fires an event by hand.)H",
 R"H(# O básico
@@ -45,6 +47,8 @@ Você escolhe um objeto pelo nome, ou pelo número com #N ou id:N (por exemplo #
 - select: seleciona o objeto só no editor (não faz nada no jogo exportado). Ex: #12
 - ui_show / ui_hide: mostra ou esconde um Canvas. Ex: HUD
 - particles_on / particles_off: liga ou desliga partículas. Ex: Sparks
+- sound_play / sound_stop: toca ou para a fonte de som de um objeto. Ex: Radio
+- scene_load / scene_change: prepara uma cena, ou vai para ela. Ex: Caverna|miniScene=Pulo|fade=black
 # Avançado
 Botão direito num cabo o remove. As variáveis à esquerda valem para a cena inteira. "Quick test" dispara um evento à mão.)H"},
 
@@ -168,6 +172,7 @@ Layers split a long list into tabs on the left side. Every object stays in the s
 3. Drag an object onto a tab. Its children go with it.
 4. Click a tab: the list shows only that layer, and new objects are born in it. "All" shows everything.
 - Right-click a tab to rename or delete it. Deleting a layer keeps its objects: they go back to Default.
+- Right-click the list > "Organize objects" puts each object in the layer that fits its type.
 - "Layers" in the floating bar of the Scene fades everything outside the open tab. The game never changes.
 - These are not the render layers, which choose what each camera draws.
 # Advanced
@@ -194,6 +199,7 @@ As camadas dividem uma lista grande em abas, no lado esquerdo. Todos os objetos 
 3. Arraste um objeto para uma aba. Os filhos vão junto.
 4. Clique numa aba: a lista mostra só aquela camada, e objeto novo nasce nela. "All" mostra tudo.
 - Botão direito na aba renomeia ou apaga. Apagar a camada não apaga os objetos: eles voltam para Default.
+- Clique com o botão direito na lista > "Organizar objetos" põe cada objeto na camada que combina com o tipo dele.
 - "Camadas", na barra flutuante da Cena, apaga um pouco tudo o que está fora da aba aberta. O jogo nunca muda.
 - Não são as camadas de render, que escolhem o que cada câmera desenha.
 # Avançado

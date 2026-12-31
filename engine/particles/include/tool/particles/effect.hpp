@@ -177,6 +177,7 @@ inline std::optional<Effect> effectFromJson(const Json& j) {
   fx.name = j["name"].asString();
   const Json& em = j["emitter"];
   fx.emitter.rate = detail::num(em["rate"], fx.emitter.rate);
+  fx.emitter.perMeter = std::clamp(detail::num(em["perMeter"], 0.0f), 0.0f, 1000.0f);
   fx.emitter.radius = detail::num(em["radius"], fx.emitter.radius);
   fx.emitter.duration = detail::num(em["duration"], fx.emitter.duration);
   fx.emitter.loop = em["loop"].asBool(fx.emitter.loop);
@@ -481,6 +482,7 @@ inline Json effectToJson(const Effect& fx) {
   }
   Json em = Json::object();
   em.set("rate", static_cast<double>(fx.emitter.rate));
+  if (fx.emitter.perMeter > 0.0f) em.set("perMeter", static_cast<double>(fx.emitter.perMeter));
   static const char* kShapes[] = {"point", "sphere", "box", "cone", "disc", "line"};
   em.set("shape", kShapes[std::min<int>(static_cast<int>(fx.emitter.shape), 5)]);
   em.set("radius", static_cast<double>(fx.emitter.radius));

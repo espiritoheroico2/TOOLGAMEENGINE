@@ -181,8 +181,7 @@ inline RaycastHit PhysicsWorld::RaycastBruteForce(const Vec3& origin, const Vec3
   return best;
 }
 
-inline bool PhysicsWorld::RayBody(Entity e, const Vec3& o, const Vec3& d, float maxT, const RaycastFilter& f,
-                                  float& tOut, Vec3& nOut) const {
+inline bool PhysicsWorld::PassesFilter(Entity e, const RaycastFilter& f) const {
   if (e >= cache_.size() || e == f.ignore) return false;
   const Shape& S = cache_[e];
   if (!S.IsValid()) return false;
@@ -190,6 +189,13 @@ inline bool PhysicsWorld::RayBody(Entity e, const Vec3& o, const Vec3& d, float 
   if (S.IsTrigger() && (f.triggers == QueryTriggerInteraction::Ignore ||
                         (f.triggers == QueryTriggerInteraction::UseGlobal && !queryTriggersByDefault)))
     return false;
+  return true;
+}
+
+inline bool PhysicsWorld::RayBody(Entity e, const Vec3& o, const Vec3& d, float maxT, const RaycastFilter& f,
+                                  float& tOut, Vec3& nOut) const {
+  if (!PassesFilter(e, f)) return false;
+  const Shape& S = cache_[e];
   bool inside = false;
   if (!RayShape(S, o, d, maxT, tOut, nOut, &inside)) return false;
   return !(f.ignoreBackface && inside);

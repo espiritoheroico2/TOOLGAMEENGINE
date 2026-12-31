@@ -89,6 +89,8 @@ inline std::vector<Entry> build() {
   TS_INT("ssaoKernel", lighting.ssaoKernel, 1, 32);
   TS_FLOAT("ssaoRadius", lighting.ssaoRadius, 0.01, 5.0);
   TS_FLOAT("ssaoPower", lighting.ssaoPower, 0.1, 4.0);
+  TS_FLOAT("aoDenoise", lighting.aoDenoise, 0.0, 20.0);
+  TS_FLOAT("giDenoise", lighting.giDenoise, 0.0, 20.0);
   TS_BOOL("probeGi", lighting.probeGi);
   add("probeGiPreset", Kind::Int, 0, 4,
       [](const RS& r) { return static_cast<double>(std::clamp(r.lighting.probeGiPreset, 0, 4)); },
@@ -132,6 +134,7 @@ inline std::vector<Entry> build() {
   TS_FLOAT("volAnisotropy", lighting.vol.anisotropy, -0.9, 0.95);
   TS_FLOAT("volDistance", lighting.vol.distance, 0.0, 250.0);
   TS_FLOAT("volDust", lighting.volDust, 0.0, 1.0);
+  TS_FLOAT("volViewDist", lighting.volViewDist, 0.0, 500.0);
   TS_FLOAT("volDustScale", lighting.volDustScale, 0.05, 2.0);
   TS_FLOAT("volDustSpeed", lighting.volDustSpeed, 0.0, 10.0);
   TS_INT("volSteps", lighting.volSteps, 8, 32);
@@ -152,7 +155,7 @@ inline std::vector<Entry> build() {
   TS_INT("rtBackend", lighting.rtBackend, 0, 3);
   TS_INT("rtScale", lighting.rtScale, 0, 2);
   TS_BOOL("rtDenoise", lighting.rtDenoise);
-  TS_FLOAT("rtDenoiseStrength", lighting.rtDenoiseStrength, 0.0, 1.0);
+  TS_FLOAT("rtDenoiseStrength", lighting.rtDenoiseStrength, 0.0, 20.0);
   TS_BOOL("rtTemporal", lighting.rtTemporal);
   TS_BOOL("rtAo", lighting.rtAo);
   TS_INT("rtAoRays", lighting.rtAoRays, 1, tool::kMaxRtAoRays);

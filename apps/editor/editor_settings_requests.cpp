@@ -265,6 +265,9 @@ bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bool on, 
     case kLitAerialStart: r.aerialFog.startDist = std::clamp(value, 0.f, 5000.f); ed.settingsDirty = true; return true;
     case kLitAerialHeight: r.aerialFog.heightBase = std::clamp(value, -1000.f, 2000.f); ed.settingsDirty = true; return true;
     case kLitAerialFalloff: r.aerialFog.heightFalloff = std::clamp(value, 0.f, 0.5f); ed.settingsDirty = true; return true;
+    case kLitAerialR: r.aerialFog.color.x = value; ed.settingsDirty = true; return true;
+    case kLitAerialG: r.aerialFog.color.y = value; ed.settingsDirty = true; return true;
+    case kLitAerialB: r.aerialFog.color.z = value; ed.settingsDirty = true; return true;
     case kLitAerialMax: r.aerialFog.maxOpacity = std::clamp(value, 0.f, 1.f); ed.settingsDirty = true; return true;
     // Fundo da cena 2D (RGB 0..1): a cor e usada como limpeza da vista em cena 2D (ver editor_state.hpp)
     case kBg2dR: case kBg2dG: case kBg2dB:
@@ -327,6 +330,7 @@ bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bool on, 
     case kLitSsaoRadius: L.ssaoRadius = value; ed.settingsDirty = true; ed.requestFrame(); return true;
     case kLitSsaoBias: L.ssaoBias = value; ed.settingsDirty = true; ed.requestFrame(); return true;
     case kLitSsaoPower: L.ssaoPower = value; ed.settingsDirty = true; ed.requestFrame(); return true;
+    case kLitAoDenoise: L.aoDenoise = std::clamp(value, 0.f, 20.f); ed.settingsDirty = true; ed.requestFrame(); return true;
     case kLitSsrSteps: L.ssrSteps = u32v(value); ed.settingsDirty = true; ed.requestFrame(); return true;
     case kLitSsrMaxDist: L.ssrMaxDist = value; ed.settingsDirty = true; ed.requestFrame(); return true;
     case kLitSsrThickness: L.ssrThickness = value; ed.settingsDirty = true; ed.requestFrame(); return true;
@@ -389,6 +393,7 @@ bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bool on, 
       L.probeGiFrameRays = std::clamp(u32v(value), tool::render::kDdgiMinFrameRays, tool::render::kDdgiMaxFrameRays);
       L.probeGiPreset = 4;
       ed.settingsDirty = true; ed.requestFrame(); return true;
+    case kGiDenoise: L.giDenoise = std::clamp(value, 0.f, 20.f); ed.settingsDirty = true; ed.requestFrame(); return true;
     case kGiHysteresis:
       L.probeGiHysteresis = std::clamp(value, 0.80f, 0.98f);
       L.probeGiPreset = 4;
@@ -428,6 +433,7 @@ bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bool on, 
     case kVol: L.volumetric = on; ed.settingsDirty = true; ed.requestFrame(); return true;
     case kVolIntensity: L.vol.intensity = value; ed.settingsDirty = true; ed.requestFrame(); return true;
     case kVolDistance: L.vol.distance = value; ed.settingsDirty = true; ed.requestFrame(); return true;
+    case kVolViewDist: L.volViewDist = std::clamp(value, 0.f, 500.f); ed.settingsDirty = true; ed.requestFrame(); return true;
     case kVolDensity: L.vol.density = value; ed.settingsDirty = true; ed.requestFrame(); return true;
     case kVolAnisotropy: L.vol.anisotropy = value; ed.settingsDirty = true; ed.requestFrame(); return true;
     case kVolDust: L.volDust = value; ed.settingsDirty = true; ed.requestFrame(); return true;
@@ -501,7 +507,7 @@ void syncAudioRuntime(editor::Editor& ed) {
   const auto& au = ed.projSettings.audio;
   for (std::size_t i = 0; i < au.channels.size() && i < 5; ++i) {
     const auto bus = static_cast<tool::BusId>(i);
-    ed.audio.setBusVolume(bus, au.channels[i].volume);
+    if (bus != tool::kBusMaster || !ed.playing) ed.audio.setBusVolume(bus, au.channels[i].volume);   // no Play o Master e do updateListener
     ed.audio.setBusMuted(bus, au.channels[i].muted);
   }
   tool::AudioRuntimeSettings rt;

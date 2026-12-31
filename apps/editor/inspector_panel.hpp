@@ -128,6 +128,7 @@ struct Context {
     std::size_t principalCount = 0;
     bool splitVertical = true;
     AudioSource* audio = nullptr;
+    std::string audioSilent;            // por que a fonte 3D nao seria ouvida agora ("" = seria)
     tool::scene::ProjectileComp* projectile = nullptr;
     tool::scene::EffectBoxComp* effectBox = nullptr;
     NarrativeManagerComp* narrativeMgr = nullptr;
@@ -684,6 +685,7 @@ class InspectorPanel {
     // Secao Entity Manager: GPU-driven rendering, gerenciamento de RenderLayers e LOD Dissolve por camada/distancia.
     void entityManagerPresetRow();
     void entityManagerSection();
+    void inFrontRow(RenderLayerDef& l, float fullW, const std::function<void()>& save);
 
     // Secao Indirect Light Probe: captura a cena ao redor e aplica a luz indireta difusa (SH9) dentro do raio. Sem reflexos.
     void lightProbeSection();

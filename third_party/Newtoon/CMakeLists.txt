@@ -8,7 +8,7 @@ add_library(Newtoon::Newtoon ALIAS Newtoon)
 target_include_directories(Newtoon INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
-target_compile_features(Newtoon INTERFACE cxx_std_17)
+target_compile_features(Newtoon INTERFACE cxx_std_20)
 
 option(NEWTOON_BUILD_TESTS "Compila os testes independentes da engine" ON)
 if(NEWTOON_BUILD_TESTS)

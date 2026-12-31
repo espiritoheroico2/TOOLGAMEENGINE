@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <regex>
 #include <set>
 #include <string>
 
@@ -308,6 +309,30 @@ void TestBeginnerTopics() {
   }
 }
 
+// Comando novo na sintaxe facil sem linha na cola da Ajuda = teste vermelho.
+void TestEveryEasyCommandIsInTheCheatSheet() {
+  current = "TestEveryEasyCommandIsInTheCheatSheet";
+  namespace fs = std::filesystem;
+  const editor::HelpTopic* sheet = Find("easy_all");
+  Check(sheet != nullptr, "easy_all");
+  if (!sheet) return;
+  const fs::path root = fs::path(__FILE__).parent_path().parent_path().parent_path().parent_path();
+  const std::set<std::string> inner{"forward", "clampAxis", "v13", "isOn", "sceneCall"};   // apoio, nao comando
+  const std::regex decl(R"(^inline [\w:&]+ (\w+)\()");
+  int found = 0;
+  for (const auto& file : fs::directory_iterator(root / "engine/core/include/tool/core/easy")) {
+    std::ifstream in(file.path());
+    for (std::string line; std::getline(in, line);) {
+      std::smatch m;
+      if (!std::regex_search(line, m, decl) || inner.count(m[1])) continue;
+      ++found;
+      for (const std::string& body : Bodies(*sheet))
+        CheckTopic(body.find(m[1].str() + "(") != std::string::npos, *sheet, "comando sem linha na cola: " + m[1].str());
+    }
+  }
+  CHECK(found >= 25);
+}
+
 void TestUiCppHelp() {
   current = "TestUiCppHelp";
   for (const char* id : {"canvas", "scripts_ui_cpp"}) {
@@ -359,6 +384,7 @@ int main() {
   TestTextsAreUtf8TheFontCanDraw();
   TestScriptExamplesUseKnownKeys();
   TestBeginnerTopics();
+  TestEveryEasyCommandIsInTheCheatSheet();
   TestUiCppHelp();
   TestNarrativeHelpMentionsActionsAndIds();
   std::printf("Editor.HelpModel: %d checks, %d failed\n", run, failed);

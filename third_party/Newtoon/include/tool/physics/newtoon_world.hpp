@@ -26,6 +26,10 @@
 
 namespace Newtoon {
 
+namespace cast_detail {
+struct Volume;
+}
+
 class PhysicsWorld {
  public:
   Vec3 gravity{0.f, -9.81f, 0.f};
@@ -242,6 +246,11 @@ class PhysicsWorld {
                          RaycastHit* buffer, size_t capacity) const;
   void RaycastBatch(const Vec3* origins, const Vec3* directions, size_t count, float maxDistance, const RaycastFilter& filter,
                     RaycastHit* out, size_t grain = 64) const;
+  // Volume que anda em linha reta ate o primeiro corpo. `distance` e o quanto o centro andou; `normal` sai do corpo atingido.
+  // Ja dentro de um corpo: distancia 0 e normal contra a direcao; com filter.ignoreBackface esse corpo e pulado.
+  RaycastHit SphereCast(const Vec3& origin, float radius, const Vec3& dir, float maxDistance, const RaycastFilter& filter = {}) const;
+  RaycastHit BoxCast(const Vec3& center, const Vec3& halfExtents, const Quat& rotation, const Vec3& dir, float maxDistance,
+                     const RaycastFilter& filter = {}) const;
   // Dinamicos dormindo encostados em `e`. Quem tira um corpo do mundo precisa acorda-los: dormindo, ficariam no ar.
   void SleepersTouching(const std::vector<Rigidbody>& rb, Entity e, std::vector<Entity>& out) const;
   // Tira o corpo do mundo sem mudar o indice dos outros: desliga, solta as juntas e acorda quem dormia apoiado
@@ -297,6 +306,11 @@ class PhysicsWorld {
     bool IsCyl() const noexcept { return (flags & kShapeCyl) != 0; }
     bool IsTrigger() const noexcept { return (flags & kShapeTrigger) != 0; }
   };
+
+  static cast_detail::Volume VolumeOf(const Shape& s);
+  RaycastHit Cast(const cast_detail::Volume& volume, const Vec3& reach, const Vec3& dir, float maxDistance,
+                  const RaycastFilter& filter) const;
+  bool PassesFilter(Entity e, const RaycastFilter& f) const;   // vivo, camada, gatilho e corpo ignorado
 
   struct Pose {
     Vec3 position;
@@ -735,6 +749,7 @@ class PhysicsWorld {
 }  // namespace Newtoon
 
 #include "newtoon_world_query.hpp"
+#include "newtoon_world_cast.hpp"
 #include "newtoon_world_prepare.hpp"
 #include "newtoon_world_contacts.hpp"
 #include "newtoon_world_joints.hpp"

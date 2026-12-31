@@ -28,6 +28,7 @@
 #include "selftest_duplicate.hpp"
 #include "selftest_mcp_scene.hpp"
 #include "selftest_scene_file.hpp"
+#include "selftest_sound.hpp"
 #include <algorithm>
 
 namespace editor {
@@ -936,6 +937,7 @@ static void runAudioDiagnosticRegression(SelfTestContext& t) {
   }
   check(tool::debug().hasCode("TOOL-W111") && hasObjWarning, "playSource: missing clip reports TOOL-W111 with object name");
   ed.destroy(bad);
+  runSoundChecks(ed, check);
 }
 
 } // namespace editor

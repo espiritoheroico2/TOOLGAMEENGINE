@@ -86,26 +86,32 @@ inline void parseMsvcError(const std::string& log, int& lineOut, std::string& ms
   msgOut = log.empty() ? "C++ script compilation failed" : log.substr(0, 240);
 }
 
+// Fim do comentario /* */ ou do texto entre aspas que comeca em `i`; o proprio `i` se nao comeca nada ali.
+inline std::size_t skipQuoted(std::string_view src, std::size_t i) {
+  const char q = src[i];
+  if (q == '/' && i + 1 < src.size() && src[i + 1] == '*') return std::min(src.size(), src.find("*/", i + 2) == std::string_view::npos ? src.size() : src.find("*/", i + 2) + 2);
+  if (q != '"' && q != '\'') return i;
+  for (++i; i < src.size() && src[i] != q; ++i) if (src[i] == '\\') ++i;
+  return std::min(src.size(), i + 1);
+}
+
 // Detecta `static` mutavel em script C++ (ignora strings, comentarios, const, constexpr, thread_local e static inline de funcao).
 inline bool detectMutableStaticInScript(std::string_view src) {
   auto isId = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+  bool visible = false;   // a declaracao seguinte tem "//[visible]": e campo do Inspector, igual para todas as copias
   for (std::size_t i = 0; i < src.size();) {
     const char c = src[i];
-    if (c == '/' && i + 1 < src.size() && src[i + 1] == '/') { while (i < src.size() && src[i] != '\n') ++i; continue; }
-    if (c == '/' && i + 1 < src.size() && src[i + 1] == '*') {
-      i += 2; while (i + 1 < src.size() && !(src[i] == '*' && src[i + 1] == '/')) ++i; i = std::min(src.size(), i + 2); continue;
+    if (c == '/' && i + 1 < src.size() && src[i + 1] == '/') {
+      const std::size_t from = i; while (i < src.size() && src[i] != '\n') ++i;
+      visible = src.substr(from, i - from).find("[visible]") != std::string_view::npos; continue;
     }
-    if (c == '"' || c == '\'') {
-      const char q = c; ++i;
-      while (i < src.size() && src[i] != q) { if (src[i] == '\\' && i + 1 < src.size()) ++i; ++i; }
-      if (i < src.size()) ++i;
-      continue;
-    }
+    if (c == ';' || c == '{') visible = false;   // '{': o static de dentro da funcao nao e o campo
+    if (const std::size_t end = skipQuoted(src, i); end != i) { i = end; continue; }
     if (isId(c) && (i == 0 || !isId(src[i - 1])) && src.substr(i, 6) == "static" && (i + 6 == src.size() || !isId(src[i + 6]))) {
       std::size_t end = i + 6;
       while (end < src.size() && src[end] != ';' && src[end] != '{' && src[end] != '\n') ++end;
       const std::string_view decl = src.substr(i, end - i);
-      const bool safe = decl.find("const") != std::string_view::npos || decl.find("thread_local") != std::string_view::npos ||
+      const bool safe = visible || decl.find("const") != std::string_view::npos || decl.find("thread_local") != std::string_view::npos ||
                         decl.find("inline") != std::string_view::npos || (decl.find('(') != std::string_view::npos && decl.find('=') == std::string_view::npos);
       if (!safe) return true;
       i = end;
@@ -114,6 +120,19 @@ inline bool detectMutableStaticInScript(std::string_view src) {
     ++i;
   }
   return false;
+}
+
+// Texto de todo cabecalho que um script pode incluir (tool/core e subpastas), em ordem fixa. A lista escrita a mao deixava
+// arquivo novo de fora, e o script rodava com a DLL velha sem aviso.
+inline std::string scriptHeadersText(const std::filesystem::path& incDir) {
+  std::error_code ec;
+  std::vector<std::filesystem::path> files;
+  for (std::filesystem::recursive_directory_iterator it(incDir / "tool" / "core", ec), end; !ec && it != end; it.increment(ec))
+    if (it->path().extension() == ".hpp") files.push_back(it->path());
+  std::sort(files.begin(), files.end());
+  std::string text;
+  for (const auto& f : files) text += f.filename().string() + "\n" + fileText(f);
+  return text;
 }
 
 inline std::uint64_t scriptSourceHash(const std::string& source) {
@@ -247,7 +266,7 @@ inline bool compileCppToDll(const std::string& source, std::filesystem::path& dl
   constexpr const char* kCppStdFlag = "/std:c++20";
 #endif
   std::string keyText = std::string(kCppStdFlag) + "\n" + source;
-  for (const char* h : {"script.hpp", "script_state.hpp", "native_script_api.hpp"}) keyText += fileText(incDir / "tool" / "core" / h);   // mudou a camada: recompila
+  keyText += scriptHeadersText(incDir);   // mudou a camada: recompila
   const std::string key = hex64(scriptSourceHash(keyText)), stem = "script_" + key;
   dllOut = cacheDir / (stem + ".dll");
   const BuildSlot slot(key);

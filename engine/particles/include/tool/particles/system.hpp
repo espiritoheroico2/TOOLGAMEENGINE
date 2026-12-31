@@ -64,6 +64,13 @@ public:
   void setOrigin(f32 x, f32 y, f32 z) { origin_[0] = x; origin_[1] = y; origin_[2] = z; }
   // Pede `count` particulas extras no proximo update (rajada manual).
   void burst(u32 count) { pending_ += count; }
+  // Desligar para de criar particulas; as que ja nasceram continuam ate o fim da vida.
+  // Ao religar, o rastro comeca de onde o emissor esta, sem riscar o caminho feito desligado.
+  void setEmitting(bool on) { if (on && !emitting_) havePath_ = false; emitting_ = on; }
+  // Recomeca o ciclo de emissao (um tiro, uma explosao) sem apagar o que esta no ar.
+  void restart() { state_.restart(); }
+  // Nada para criar nem para mover: quem chama pode pular o update.
+  bool idle() const { return (!emitting_ || state_.finished) && pending_ == 0 && totalAlive() == 0 && totalResidueCount() == 0; }
   // Reinicia o emissor, mata todas as particulas, limpa eventos, residuos e sub-emissor.
   void reset() {
     state_.restart();
@@ -72,7 +79,8 @@ public:
     simTime_ = 0;
     frame_ = 0;
     accumDt_ = 0.0f;
-    haveLastOrigin_ = false;
+    haveLastOrigin_ = havePath_ = false;
+    trailAccum_ = 0.0f;
     birthEvents_.clear();
     deathEvents_.clear();
     collisionEvents_.clear();
@@ -187,24 +195,12 @@ public:
       pendingCollisionEvents_.clear();
     }
 
-    // 0) Trajetoria e redemoinho que "acompanham o emissor": as particulas vivas andam junto com a origem (as novas nascem ja nela).
-    if (haveLastOrigin_) {
-      const f32 dx = origin_[0] - lastOrigin_[0], dy = origin_[1] - lastOrigin_[1], dz = origin_[2] - lastOrigin_[2];
-      bool follow = false;
-      for (const Module& m : fx_.modules) follow = follow || ((m.kind == ModuleKind::Route || m.kind == ModuleKind::Swirl) && m.follow);
-      if (follow && (dx != 0 || dy != 0 || dz != 0)) {
-        runRange(pool_.chunkCount(), parallel, [&](size_t b, size_t e) {
-          for (size_t c = b; c < e; ++c) {
-            Chunk& ch = pool_.chunk(static_cast<u32>(c));
-            for (u32 i = 0; i < ch.count; ++i) { ch.px[i] += dx; ch.py[i] += dy; ch.pz[i] += dz; }
-          }
-        });
-      }
-    }
-    lastOrigin_[0] = origin_[0]; lastOrigin_[1] = origin_[1]; lastOrigin_[2] = origin_[2]; haveLastOrigin_ = true;
+    const u32 trail = advanceTrail();   // antes de a origem antiga ser trocada
+
+    followOrigin(parallel);
 
     // 1) Emissao: quantas nascem e onde cabem (serial e barato: so contas por chunk).
-    u32 want = state_.step(fx_.emitter, static_cast<double>(dt)) + pending_;
+    u32 want = trail + emitted(dt) + pending_;
     pending_ = 0;
     if (want > 0) {
       const u32 room = limit_ > pool_.alive() ? limit_ - pool_.alive() : 0u;
@@ -223,6 +219,7 @@ public:
         initRange(pool_.chunk(sp.chunk), sp.first, sp.count, base[s], fx_.emitter, fx_.init, origin_);
       };
       runRange(spans_.size(), parallel, [&](size_t b, size_t e) { for (size_t s = b; s < e; ++s) initSpan(s); });
+      if (trail > 0) spreadTrail(std::min(trail, got));
       for (const Span& sp : spans_) {
         const Chunk& ch = pool_.chunk(sp.chunk);
         for (u32 k = 0; k < sp.count && birthEvents_.size() < kMaxEventQueue; ++k) {
@@ -333,6 +330,54 @@ public:
   }
 
 private:
+  static constexpr f32 kMaxTrailStep = 25.0f;   // metros num passo: acima disso o emissor foi teleportado, nao andou
+
+  // Trajetoria e redemoinho que "acompanham o emissor": as particulas vivas andam junto com a origem (as novas nascem ja nela).
+  void followOrigin(bool parallel) {
+    if (haveLastOrigin_) {
+      const f32 dx = origin_[0] - lastOrigin_[0], dy = origin_[1] - lastOrigin_[1], dz = origin_[2] - lastOrigin_[2];
+      bool follow = false;
+      for (const Module& m : fx_.modules) follow = follow || ((m.kind == ModuleKind::Route || m.kind == ModuleKind::Swirl) && m.follow);
+      if (follow && (dx != 0 || dy != 0 || dz != 0)) {
+        runRange(pool_.chunkCount(), parallel, [&](size_t b, size_t e) {
+          for (size_t c = b; c < e; ++c) {
+            Chunk& ch = pool_.chunk(static_cast<u32>(c));
+            for (u32 i = 0; i < ch.count; ++i) { ch.px[i] += dx; ch.py[i] += dy; ch.pz[i] += dz; }
+          }
+        });
+      }
+    }
+    lastOrigin_[0] = origin_[0]; lastOrigin_[1] = origin_[1]; lastOrigin_[2] = origin_[2]; haveLastOrigin_ = true;
+  }
+
+  // Quantas particulas o caminho deste passo pede; guarda o caminho em path_.
+  u32 advanceTrail() {
+    const bool moved = havePath_ && emitting_ && fx_.emitter.perMeter > 0.0f;
+    f32 len2 = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+      path_[k] = moved ? origin_[k] - pathFrom_[k] : 0.0f;
+      pathFrom_[k] = origin_[k];
+      len2 += path_[k] * path_[k];
+    }
+    havePath_ = true;
+    if (!(len2 > 0.0f) || len2 > kMaxTrailStep * kMaxTrailStep) return 0;
+    trailAccum_ += std::sqrt(len2) * fx_.emitter.perMeter;
+    const u32 n = static_cast<u32>(trailAccum_);
+    trailAccum_ -= static_cast<f32>(n);
+    return n;
+  }
+  // As primeiras `n` recem-nascidas voltam para pontos iguais do caminho, da ponta nova para a antiga.
+  void spreadTrail(u32 n) {
+    u32 k = 0;
+    for (const Span& sp : spans_) {
+      Chunk& ch = pool_.chunk(sp.chunk);
+      for (u32 i = sp.first; i < sp.first + sp.count && k < n; ++i, ++k) {
+        const f32 back = static_cast<f32>(k) / static_cast<f32>(n);
+        ch.px[i] -= path_[0] * back; ch.py[i] -= path_[1] * back; ch.pz[i] -= path_[2] * back;
+      }
+    }
+  }
+
   template <class F> void runRange(size_t n, bool parallel, F&& fn) {
     if (parallel && n > 1) parallelFor(n, 1, fn);
     else if (n > 0) fn(size_t{0}, n);
@@ -479,7 +524,12 @@ private:
   u8 depth_ = 0;
   EmitterState state_;
   SystemStats stats_;
+  u32 emitted(f32 dt) { return emitting_ ? state_.step(fx_.emitter, static_cast<double>(dt)) : 0u; }
+
   f32 origin_[3] = {0, 0, 0};
+  bool emitting_ = true;
+  f32 path_[3] = {0, 0, 0}, pathFrom_[3] = {0, 0, 0}, trailAccum_ = 0.0f;   // rastro por metro andado
+  bool havePath_ = false;
   f32 lastOrigin_[3] = {0, 0, 0};   // origem do update anterior (para as particulas que acompanham o emissor)
   bool haveLastOrigin_ = false;
   u32 pending_ = 0;

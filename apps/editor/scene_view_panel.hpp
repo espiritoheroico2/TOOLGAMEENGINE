@@ -128,6 +128,7 @@ struct Values {
   bool altHeld = false;         // Alt seguro: a camera olha em volta ate soltar
   bool gameMode = false;        // barra flutuante: camera da Scene usa recursos da camera de jogo (layers, culling, post-fx)
   bool spotlight = false;       // barra flutuante: so a camada aberta na Hierarchy em evidencia
+  bool canvasShown = true;      // barra flutuante: os Canvas aparecem na Scene (o jogo nao muda)
   bool spotlightReady = false;  // ha uma camada aberta (em "All" o botao fica desligado)
   bool showColliders = false;   // barra flutuante: "Ver collision shape" (sceneInfo.physics.drawColliders)
   int gizmoMode = 0;
@@ -170,7 +171,7 @@ struct Values {
 struct Requests {
   bool playToggle = false, pauseToggle = false, stepOnce = false, snapToContact = false;
   std::optional<bool> grid, gizmos, culled, postFx, snapOn, localSpace, gameMode;
-  std::optional<bool> spotlight;
+  std::optional<bool> spotlight, canvasShown;
   std::optional<bool> colliders;   // novo valor de "Ver collision shape" (barra flutuante)
   std::optional<int> gizmoMode;
   std::optional<int> selectionStyle;   // proximo estilo do destaque
@@ -288,7 +289,7 @@ private:
   };
 
   // Botoes da barra e da barra flutuante. O id diz o que o clique faz.
-  enum class Btn : std::uint8_t { PlayStop, Pause, Full, Step, Grid, Gizmos, Culled, PostFx, SelStyle, GameMode, Colliders, Spotlight, Mode0, Mode1, Mode2, Magnet, Space, SnapContact, EditCanvas, AddPoint, RemovePoint, AddLine, DottedLine, RemoveLine, MeshObj, MeshVert, MeshEdge, MeshFace };
+  enum class Btn : std::uint8_t { PlayStop, Pause, Full, Step, Grid, Gizmos, Culled, PostFx, SelStyle, GameMode, Colliders, Spotlight, CanvasShown, Mode0, Mode1, Mode2, Magnet, Space, SnapContact, EditCanvas, AddPoint, RemovePoint, AddLine, DottedLine, RemoveLine, MeshObj, MeshVert, MeshEdge, MeshFace };
   // Botao da barra: caixa, acao e se esta habilitado.
   struct Button {
     sui::Box box;

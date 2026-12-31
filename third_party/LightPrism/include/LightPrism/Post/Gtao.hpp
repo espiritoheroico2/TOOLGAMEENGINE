@@ -21,6 +21,7 @@ struct GtaoConfig {
     float fadeEnd = 40.0f;
     float minRadiusPx = 2.0f;     // clamp minimo em pixels cheios
     float maxRadiusPx = 64.0f;    // clamp maximo em pixels cheios (cache)
+    float denoise = 0.0f;         // 0..20: aneis extras no blur (0 = so a janela 4x4); so no shader
 };
 
 // Indice Bayer 4x4 (0..15).
@@ -37,7 +38,7 @@ void UpsampleGtao(const GtaoConfig& cfg, const Ssao::SsaoInput& full, const std:
 // Pipeline completo: meia resolucao + blur 4x4 + upsample.
 void ComputeGtaoHalf(const GtaoConfig& cfg, const Ssao::SsaoInput& full, std::vector<float>& outFull);
 
-// Layout do cbuffer GtaoCB (b4), 80 bytes.
+// Layout do cbuffer GtaoCB (b4), 96 bytes.
 struct alignas(16) GtaoGPU {
     float proj00, proj11;
     float invWidth, invHeight;
@@ -47,8 +48,9 @@ struct alignas(16) GtaoGPU {
     float fadeStart, fadeEnd, blurDepthRel, falloff;
     uint32_t slices, steps;
     float minRadiusPx, maxRadiusPx;
+    float denoise, pad0, pad1, pad2;
 };
-static_assert(sizeof(GtaoGPU) == 80, "GtaoGPU deve espelhar GtaoCB do HLSL");
+static_assert(sizeof(GtaoGPU) == 96, "GtaoGPU deve espelhar GtaoCB do HLSL");
 
 GtaoGPU MakeGtaoGPU(const GtaoConfig& cfg, uint32_t width, uint32_t height, float proj00, float proj11);
 

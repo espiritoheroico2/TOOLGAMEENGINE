@@ -31,5 +31,7 @@ struct Editor;
 
 // Entrega "enter:<nome>" e "exit:<nome>" ao script de quem encostou e aplica os pedidos dele no mesmo quadro (editor_scripts.cpp).
 void deliverContacts(Editor& ed, const std::vector<BodyContact>& contacts);
+// Guarda as batidas para os blocos "collision" do Narrative, que rodam no proximo quadro (scene_logic.cpp).
+void queueNarrativeContacts(Editor& ed, const std::vector<BodyContact>& contacts);
 
 }  // namespace editor

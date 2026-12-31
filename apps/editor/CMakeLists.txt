@@ -5,9 +5,9 @@ target_link_libraries(tool_editor_engine INTERFACE tool_cxx_standard tool::scene
 
 # Metodos do Editor que sairam dos cabecalhos (plano 14, lote E1). Os defines e links sao PUBLIC de proposito: o layout de
 # Editor muda com TOOL_EDITOR_GPU, entao quem liga esta biblioteca tem de compilar igual a ela.
-add_library(tool_editor_state STATIC editor_scene_file.cpp editor_hier.cpp object_factory.cpp em_sync.cpp editor_play.cpp play_body_sync.cpp play_body_active.cpp play_animation.cpp physics_links.cpp physics_vehicle.cpp physics_ragdoll.cpp scene_logic.cpp sprite_play.cpp editor_scripts.cpp ecs_test.cpp gi_sync.cpp
+add_library(tool_editor_state STATIC editor_scene_file.cpp editor_hier.cpp hier_fast.cpp object_factory.cpp em_sync.cpp editor_play.cpp play_body_sync.cpp play_body_active.cpp play_animation.cpp physics_links.cpp physics_vehicle.cpp physics_ragdoll.cpp scene_logic.cpp sprite_play.cpp editor_scripts.cpp play_sound.cpp play_queries.cpp play_start.cpp scene_loader.cpp scene_flow.cpp ecs_test.cpp gi_sync.cpp
   console_scene_cmds.cpp console_host_cmds.cpp console_host_mcp.cpp console_script_cmds.cpp console_diag_cmds.cpp console_prop_cmds.cpp console_asset_cmds.cpp   # ecs_test.cpp usa o ConsoleHost
-  editor_state_api.cpp editor_state_view.cpp editor_state_light.cpp editor_state_rt.cpp editor_state_sss.cpp editor_rt_sync.cpp editor_play_lifecycle.cpp editor_api_init.cpp editor_scene_helpers.cpp editor_render_helpers.cpp editor_render_scene.cpp fx_particles.cpp
+  editor_state_api.cpp scene_organize.cpp editor_state_view.cpp editor_state_light.cpp editor_state_rt.cpp editor_state_sss.cpp editor_rt_sync.cpp editor_play_lifecycle.cpp editor_api_init.cpp editor_scene_helpers.cpp editor_render_helpers.cpp editor_render_scene.cpp fx_particles.cpp
   image_io.cpp)   # editor_state.hpp chama loadImageFile. Sem estes a biblioteca nao liga sozinha
 target_include_directories(tool_editor_state PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
 target_link_libraries(tool_editor_state PUBLIC tool_editor_engine SDL3::SDL3-static)
@@ -752,6 +752,12 @@ target_include_directories(editor_play_body_sync_tests PRIVATE ${CMAKE_CURRENT_S
 target_link_libraries(editor_play_body_sync_tests PRIVATE SpriteUi::SpriteUI tool_editor_state)
 add_test(NAME Editor.PlayBodySync COMMAND editor_play_body_sync_tests)
 
+# Mouse preso no jogo (mouse_lock.hpp). Sem janela.
+add_executable(editor_mouse_lock_tests tests/test_mouse_lock.cpp)
+target_include_directories(editor_mouse_lock_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(editor_mouse_lock_tests PRIVATE SpriteUi::SpriteUI tool_editor_state)
+add_test(NAME Editor.MouseLock COMMAND editor_mouse_lock_tests)
+
 # Snapshot binario de Play/Stop (play_snapshot.hpp): round-trip identico ao JSON e benchmark de 1.000 entidades. Sem janela.
 add_executable(editor_play_snapshot_tests tests/test_play_snapshot.cpp)
 target_include_directories(editor_play_snapshot_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -789,6 +795,7 @@ if(WIN32)   # compilam scripts de verdade
   endforeach()
   add_test(NAME Editor.ScriptInterrupt COMMAND editor_script_interrupt_tests)
   add_test(NAME Editor.ScriptCompiler COMMAND editor_script_compiler_tests)
+  set_tests_properties(Editor.ScriptCompiler PROPERTIES RUN_SERIAL TRUE)   # mede tempo: com a maquina cheia o limite nao diz nada
 endif()
 add_executable(editor_sprite_side_tests tests/test_sprite_side.cpp)
 target_link_libraries(editor_sprite_side_tests PRIVATE tool::core tool::debug)

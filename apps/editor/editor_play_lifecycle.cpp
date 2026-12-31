@@ -1,8 +1,9 @@
 // Corpos de ciclo de vida do Play, Undo/Redo, audio de previa, animators e rigs, extraidos de editor_state.hpp (Plano 29, E-E3).
-#include "audio_hint.hpp"
 #include "editor_state.hpp"
 #include "config_canvas_runtime.hpp"
 #include "tool/debug/debug.hpp"
+#include "scene_flow.hpp"
+#include "play_start.hpp"
 
 #include <cstdlib>
 #include <utility>
@@ -60,15 +61,10 @@ void Editor::startPlay() {
     scriptWatchdog->start(sceneFileText(sceneInfo, play.snapshot.empty() ? saveAllEntities(scene).dump() : play.snapshot), project.scenePath(sceneInfo.name + ".recovery"));
   }
   scriptHost.watchdog = scriptWatchdog.get();
-  collectPhysicsLinks(*this);   // solta do pai corpos e rodas (a fisica trabalha em espaco de mundo); Stop restaura
   applyInputMap();
-  { tool::CpuPassScope cs(gpuDev.get(), "play:physics"); startPhysics(); }
   playSec = 0.0;
   wbAi.snapshot(scene.world());   // tick 0 dos agentes (R74); sem agentes nao faz nada
-  startSpriteAnims();
-  startAnimators();
-  startRigs();
-  playing = true; paused = false; stepOnce = false; sunRuntime = 0.f; objectInbox.clear(); narrPending.clear();
+  playing = true; paused = false; stepOnce = false; sunRuntime = 0.f;
   {
     const auto& au = projSettings.audio;
     for (std::size_t i = 0; i < au.channels.size() && i < 5; ++i) {
@@ -78,25 +74,18 @@ void Editor::startPlay() {
     audio.applySettings({static_cast<tool::u32>(std::clamp(au.maxVoices, 16, 512)), au.hrtfEnabled,
                          au.dopplerFactor, au.reverbEnabled, au.reverbWet, au.reverbRoomSize, au.limiterEnabled});
   }
-  updateListener();
-  scene.world().each<AudioSource>([&](tool::Entity e, AudioSource& a) { if (a.playOnStart) playSource(e); });
-  { tool::CpuPassScope cs(gpuDev.get(), "play:narrative"); startNarrative(); }
-  { tool::CpuPassScope cs(gpuDev.get(), "play:scripts"); startScripts(); }
+  startSceneSystems(*this);
 }
 
 void Editor::stopPlay() {
   cancelProgressiveTests();
   clearGrassTest();
-  narrRun.reset();
+  stopSceneSystems(*this);
+  scene_flow::stop(*this);   // depois da limpeza dos scripts, que ainda podem pedir uma cena; `sceneInfo` volta ao da editada
   tool::narr::NarrativeGlobals::clearGlobals();
-  stopScripts();
-  animInsts_.clear();
-  stopRigs();
   playing = false; paused = false; stepOnce = false; sunRuntime = 0.f;
-  for (const PlayingSource& p : playingSources) audio.stop(p.voice);
-  playingSources.clear();
-  scene.world().each<AudioSource>([&](tool::Entity, AudioSource& a) { a.voice = {}; });
   audio.setBusVolume(tool::kBusMaster, 1.f);   // volume do jogo: nao fica na previa
+  audio.setBusMuted(tool::kBusMaster, false);
   vars.clear();   // o jogo acabou: o Canvas volta ao texto da cena
   if (play.hasSnapshot) {
     if (play.binSnapshot.valid) {
@@ -155,51 +144,6 @@ void Editor::updateAudio() {
   audio.update();
 }
 
-static std::pair<tool::Camera, float> resolveListenerCamera(Editor& ed) {
-  tool::Entity ear;
-  for (auto e : ed.principalCameras()) if (ed.scene.world().get<CameraComp>(e)->soundEar) { ear = e; break; }
-  if (!ed.scene.world().alive(ear)) {
-    ed.scene.world().eachRead<CameraComp, Transform>([&](tool::Entity e, const CameraComp& c, const Transform&) {
-      if (!ed.scene.world().alive(ear) && c.soundEar) ear = e;
-    });
-  }
-  const bool hasEar = ed.scene.world().alive(ear);
-  return {hasEar ? ed.cameraFor(ear) : ed.view.sceneCamera(ed.sceneInfo.render.drawDistance),
-          hasEar ? ed.scene.world().get<CameraComp>(ear)->earVolume : 1.f};
-}
-
-void Editor::updateListener() {
-  const auto [ec, earVol] = resolveListenerCamera(*this);
-  const tool::Vec3 f = tool::normalize(ec.target - ec.eye); const float n = std::sqrt(f.x * f.x + f.z * f.z);
-  tool::AudioListener l; l.position = audioVec(ec.eye);
-  if (n > 1e-4f) l.right = {-f.z / n, 0.f, f.x / n};
-  l.forward = audioVec(f);
-  l.up = {-l.right.z * f.y, l.right.z * f.x - l.right.x * f.z, l.right.x * f.y};   // right x forward (right.y = 0)
-  audio.setListener(l);
-  audio.setBusVolume(tool::kBusMaster, earVol);
-}
-
-void Editor::playSource(tool::Entity e) {
-  auto* a = scene.world().get<AudioSource>(e);
-  if (!a) return;
-  const auto* nm = scene.world().get<Name>(e);
-  const std::string nome = (nm && nm->text[0]) ? nm->text : "AudioSource";
-  auto* t = scene.world().get<Transform>(e);
-  if (!t) { tool::debug().report("TOOL-W111", tool::Severity::Warning, nome + ": missing Transform"); return; }
-  if (!a->clip[0]) { tool::debug().report("TOOL-W111", tool::Severity::Warning, nome + ": no sound clip"); return; }
-  const tool::AudioClipPtr s = lib.sound(a->clip);
-  if (!s) { tool::debug().report("TOOL-W111", tool::Severity::Warning, nome + ": failed to load clip '" + std::string(a->clip) + "'"); return; }
-  const tool::Vec3 pos = worldPos(e);
-  const std::string hint = audioHint(*a, resolveListenerCamera(*this).first.eye, pos);
-  if (!hint.empty()) tool::debug().report("TOOL-W111", tool::Severity::Warning, nome + ": " + hint);
-  tool::PlayParams p; p.gain = a->volume; p.loop = a->loop; p.spatial = a->spatial;
-  p.space.position = audioVec(pos); p.space.minDistance = a->minDistance; p.space.maxDistance = a->maxDistance;
-  audio.stop(a->voice);
-  a->voice = audio.play(s, p);
-  if (!a->voice) { tool::debug().report("TOOL-W111", tool::Severity::Warning, nome + ": mixer refused voice"); return; }
-  playingSources.push_back({e, a->voice});
-}
-
 void Editor::undoTick(bool interacting) {
   if (playing) { interactingPrev = false; return; }   // o Play altera a cena: nao entra no historico
   if (interactingPrev && !interacting && undoStack.commit(captureState())) requestViews();   // editou a cena: repinta (Q-206)
@@ -248,6 +192,7 @@ void Editor::tickPlay(double dt) {
   tickAnimators(static_cast<float>(dt));
   tickRigs();
   { tool::CpuPassScope cs(gpuDev.get(), "tick:physics"); stepPlay(static_cast<float>(dt)); }
+  scene_flow::tick(*this, static_cast<float>(dt));   // por ultimo: a troca de cena refaz a lista de scripts e a fisica
 }
 
 } // namespace editor

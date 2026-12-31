@@ -31,6 +31,7 @@ struct RenderLayerDef {
   std::string name = "Default";
   std::vector<LodDissolveStop> lodStops;
   bool reflects = true;              // o SSR e o RT calculam reflexo nos pixels desta camada (bit 0: recebe reflexo)
+  bool inFront = false;              // no jogo, desenha na frente do cenario (arma e maos): ver view_on_top.hpp
   bool visibleInReflections = true;  // vale so para o SSR: objetos desta camada aparecem no SSR (desligado: o raio SSR os atravessa)
 
   std::uint32_t reflectionBits() const {
@@ -99,8 +100,14 @@ struct RenderLayerRegistry {
   // Assinatura dos bits de reflexo de todas as camadas: muda quando qualquer um muda (invalida os proxies do EM).
   std::uint64_t reflectionSignature() const {
     std::uint64_t h = 1469598103934665603ull;
-    for (const auto& l : layers) h = (h ^ ((static_cast<std::uint64_t>(l.id) << 2) | l.reflectionBits())) * 1099511628211ull;
+    for (const auto& l : layers) h = (h ^ ((static_cast<std::uint64_t>(l.id) << 2) | l.reflectionBits() | (l.inFront ? 1ull << 40 : 0ull))) * 1099511628211ull;
     return h;
+  }
+  // Bit N ligado = a camada N e desenhada na frente do cenario.
+  std::uint64_t inFrontMask() const {
+    std::uint64_t m = 0;
+    for (const auto& l : layers) if (l.inFront && l.id < 64u) m |= 1ull << l.id;
+    return m;
   }
   std::size_t indexOfId(std::uint32_t id) const {
     for (std::size_t i = 0; i < layers.size(); ++i) if (layers[i].id == id) return i;
@@ -199,6 +206,7 @@ struct RenderLayerRegistry {
       o.set("name", l.name);
       o.set("reflects", l.reflects);
       o.set("visibleInReflections", l.visibleInReflections);
+      if (l.inFront) o.set("inFront", true);
       Json stops = Json::array();
       for (const auto& s : l.lodStops) {
         Json so = Json::object();
@@ -228,6 +236,7 @@ struct RenderLayerRegistry {
         d.name = std::move(nm);
         d.reflects = o["reflects"].asBool(true);                          // ausente (projeto antigo) = reflete
         d.visibleInReflections = o["visibleInReflections"].asBool(true);  // ausente = aparece nos reflexos
+        d.inFront = o["inFront"].asBool(false);
         if (o["lodStops"].isArray()) {
           for (const auto& so : o["lodStops"].items()) {
             if (!so.isObject() || d.lodStops.size() >= 16) continue;

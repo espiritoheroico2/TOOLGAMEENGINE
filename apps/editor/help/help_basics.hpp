@@ -62,11 +62,11 @@ R"H(Pick your level. The names in quotes are pages of this Help, in the list on 
 3. Read "Input Map (keyboard and gamepad)", "Materials and shaders" and "Lighting, shadows and post-processing".
 4. Scripts are native C++, not C# or Lua: see "Script API (C++)".
 5. When your game is ready, read "Export game: build for players".
-# I can program
-1. Read "Script API (C++)". You need Visual Studio with C++ installed.
-2. Follow "Tutorial: make an FPS game" and "Tutorial: doors that open with E".
-3. Copy ideas from "Scripts: examples (C++)".
-4. Engine programmers: see "Build a UI with SpriteUI".)H",
+# I want to write code
+1. Read "Write your first script". You need Visual Studio with C++ installed.
+2. Keep "Cheat sheet: every command" open, and copy from "Ready recipes".
+3. Follow "Tutorial: make an FPS game" and "Tutorial: doors that open with E".
+4. For the full form, read "Script API (C++)" and "Scripts: examples (C++)". Engine programmers: "Build a UI with SpriteUI".)H",
 R"H(Escolha o seu nível. Os nomes entre aspas são páginas desta Ajuda, na lista à esquerda.
 # Nunca usei uma engine
 1. Leia "Primeiros passos" e faça o cubo pular.
@@ -80,11 +80,11 @@ R"H(Escolha o seu nível. Os nomes entre aspas são páginas desta Ajuda, na lis
 3. Leia "Mapa de botões (teclado e controle)", "Materiais e shaders" e "Iluminação, sombras e pós-processamento".
 4. Os scripts são em C++ nativo, não em C# nem Lua: veja "API de script (C++)".
 5. Quando o jogo ficar pronto, leia "Exportar jogo: gerar para o jogador".
-# Eu programo
-1. Leia "API de script (C++)". Você precisa do Visual Studio com C++ instalado.
-2. Siga "Tutorial: criar um jogo de FPS" e "Tutorial: portas que abrem com E".
-3. Copie ideias de "Scripts: exemplos (C++)".
-4. Quem mexe na engine: veja "Criar uma interface com SpriteUI".)H"},
+# Quero escrever código
+1. Leia "Escreva seu primeiro script". Você precisa do Visual Studio com C++ instalado.
+2. Deixe "Cola: todos os comandos" aberta e copie de "Receitas prontas".
+3. Siga "Tutorial: criar um jogo de FPS" e "Tutorial: portas que abrem com E".
+4. Para a forma completa, leia "API de script (C++)" e "Scripts: exemplos (C++)". Quem mexe na engine: "Criar uma interface com SpriteUI".)H"},
 
   {"scene", "Basics", "Scene view, gizmos and free navigation", "Janela Scene, gizmos e navegação livre",
 R"H(# The basics
@@ -184,7 +184,7 @@ R"H(First step for any problem: open Window > Console and read the red and yello
 - Scripts read all the common keys: letters, numbers, F1 to F12, arrows, Space, Enter, the keypad (Kp0 to Kp9) and the mouse (Mouse0 left, Mouse1 middle, Mouse2 right). A wrong name shows TOOL-S004 with the full list.
 # There is no sound
 - Sounds play during Play. Check "Sound file", "Play on start" and "Volume" in the Audio Source.
-- With "3D sound", you may be too far from it.
+- With "3D sound", you may be too far from it: beyond "Max distance" it is silent. The Inspector shows it in red. The distance counts from the camera with Sound Ear. From a script: self.sound.play(), self.sound.stop() or self.sound.playFile("Assets/shot.wav"). In the Narrative: the audio block, or the actions sound_play and sound_stop.
 - Check that no channel is muted in Settings > Sound.
 # The game is slow
 - Open Window > Profiler to see what takes the time.
@@ -219,7 +219,7 @@ R"H(Primeiro passo para qualquer problema: abra Janela > Console e leia as linha
 - Os scripts leem todas as teclas comuns: letras, números, F1 a F12, setas, Space, Enter, teclado numérico (Kp0 a Kp9) e mouse (Mouse0 esquerdo, Mouse1 meio, Mouse2 direito). Nome errado mostra TOOL-S004 com a lista inteira.
 # Não sai som
 - O som toca durante o jogo. Confira "Arquivo de som", "Tocar ao iniciar" e "Volume" na fonte de áudio.
-- Com "Som 3D", você pode estar longe demais dela.
+- Com "Som 3D", você pode estar longe demais dela: além da "Distância máxima" ela fica muda, e o Inspetor avisa em vermelho. A distância conta da câmera com Sound Ear. Por script: self.sound.play(), self.sound.stop() ou self.sound.playFile("Assets/tiro.wav"). No Narrative: o bloco audio, ou as ações sound_play e sound_stop.
 - Confira se nenhum canal está mudo em Configurações > Sound.
 # O jogo está lento
 - Abra Janela > Profiler para ver o que gasta o tempo.

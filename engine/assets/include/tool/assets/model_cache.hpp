@@ -22,6 +22,8 @@
 #include <fstream>
 #include <type_traits>
 #include <unordered_map>
+#include <thread>
+#include <functional>
 
 namespace tool::assets::modelcache {
 
@@ -150,7 +152,8 @@ inline bool save(const std::string& cachePath, const Key& key, const ModelData& 
   std::error_code ec;
   const std::filesystem::path cp(cachePath);
   std::filesystem::create_directories(cp.parent_path(), ec);
-  const std::string tmp = cachePath + ".tmp";
+  // Um arquivo por thread: a carga em segundo plano pode gravar o mesmo modelo junto com a principal.
+  const std::string tmp = cachePath + "." + std::to_string(std::hash<std::thread::id>{}(std::this_thread::get_id())) + ".tmp";
   {
     std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
     if (!f) return false;

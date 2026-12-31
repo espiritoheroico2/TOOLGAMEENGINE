@@ -184,9 +184,11 @@ inline void runCanvasAndNarrativeEventChecks(Editor& ed, Check&& check) {
     R"({"version":1,"variables":{},"nodes":[
       {"id":"s1","type":"start","x":40,"y":40},
       {"id":"e1","type":"emit","event":"ev_emit","x":220,"y":40},
+      {"id":"e3","type":"emit","event":"ev_emit","target":"EvOther","x":220,"y":110},
       {"id":"t1","type":"trigger","event":"ev_emit","mode":"reactivable","x":40,"y":180},
       {"id":"e2","type":"emit","event":"ev_emit","x":220,"y":180}],
-      "links":[{"from":"s1","to":"e1"},{"from":"t1","to":"e2"}]})");
+      "links":[{"from":"s1","to":"e1"},{"from":"s1","to":"e3"},{"from":"t1","to":"e2"}]})");
+  const tool::Entity other = ed.makeMesh("EvOther", 0, 3, 0, 0);   // alvo do e3: o script do EvScr nao pode receber esse
   const tool::Entity scr = ed.makeMesh("EvScr", 0, 0, 0, 0);
   ed.attachScript(scr);
   writeScript(ed.project, ed.scene.world().get<ScriptComp>(scr)->path,
@@ -196,6 +198,9 @@ inline void runCanvasAndNarrativeEventChecks(Editor& ed, Check&& check) {
       "  if (std::strcmp(name, \"ev_emit\") == 0) ctx->pos[0] += 1.0f;\n"
       "  if (std::strcmp(name, \"btn_click\") == 0) ctx->pos[1] += 1.0f;\n"
       "}\n");
+  ed.attachScript(other);
+  writeScript(ed.project, ed.scene.world().get<ScriptComp>(other)->path,
+      "#include \"tool/core/easy.hpp\"\nON_START { lockMouse(); }\nON_EVENT(ev) { if (ev == \"ev_emit\") me.x += 1; }\n");
   ed.startPlay();
   ed.uiEvents.push_back("btn_click");
   for (int i = 0; i < 4; ++i) ed.tick(1.0 / 60.0);
@@ -203,6 +208,17 @@ inline void runCanvasAndNarrativeEventChecks(Editor& ed, Check&& check) {
   check(tr && std::fabs(tr->pos[0] - 1.f) < 1e-4f && ed.uiEvents.empty(),
         "narrative emit reaches ToolScript_OnEvent once without looping back into Narrative");
   check(tr && std::fabs(tr->pos[1] - 1.f) < 1e-4f, "canvas button uiEvents reaches ToolScript_OnEvent");
+  const Transform* ot = ed.scene.world().get<Transform>(ed.findByName("EvOther"));
+  check(ot && std::fabs(ot->pos[0] - 5.f) < 1e-4f, "narrative emit with a target reaches only that object (once for all, once for the target)");
+  check(ed.scriptHost.mouseWanted, "lockMouse: the script asks for the mouse");
+  ed.destroy(other);   // some durante a espera do destroy(segundos); outro com o mesmo nome nasce e tem de ficar
+  const tool::Entity twin = ed.makeMesh("EvOther", 0, 0, 0, 0);
+  ed.scriptHost.cmds.push_back({ScriptHost::CmdKind::Destroy, "EvOther", "", false, 0.05f});
+  ed.applyScriptCmds();
+  ed.destroy(twin);
+  ed.makeMesh("EvOther", 0, 0, 0, 0);
+  for (int i = 0; i < 8; ++i) ed.tick(1.0 / 60.0);
+  check(ed.scene.world().alive(ed.findByName("EvOther")), "destroy(seconds) never takes a newer object with the same name");
   ed.stopPlay();
   std::error_code ec; fs::remove(g, ec);
   ed.sceneInfo.name = prevName; ed.sceneInfo.narrative = prevNarr; ed.sceneInfo.script = prevScript;
@@ -234,6 +250,66 @@ inline void runPlayRestoreChecks(Editor& ed, Check&& check) {
   ed.restoreState(before);
   runCanvasAndNarrativeEventChecks(ed, check);
   runNarrativeCodegenParityCheck(ed, check);
+  runNarrativeTimingParityCheck(ed, check);
+  runColliderRoundTripCheck(ed, check);
+}
+
+// BUG-438: o Inspector oferece cinco colisores, e a leitura da cena trocava cilindro e capsula por esfera.
+template <class Check>
+inline void runColliderRoundTripCheck(Editor& ed, Check&& check) {
+  const UndoState before = ed.captureState();
+  PhysicsComp pill;
+  pill.collider = 4;
+  ed.scene.world().add<PhysicsComp>(ed.makeMesh("PillBody", 0, 0, 0, 0), pill);
+  ed.restoreState(ed.captureState());
+  const PhysicsComp* back = ed.scene.world().get<PhysicsComp>(ed.findByName("PillBody"));
+  check(back && back->collider == 4, "scene file: a capsule collider is still a capsule after loading");
+  ed.restoreState(before);
+}
+
+// O mesmo grafo no Play e no C++ gerado: espera, variavel com histerese (BUG-432) e grupo dao o mesmo resultado.
+template <class Check>
+inline void runNarrativeTimingParityCheck(Editor& ed, Check&& check) {
+  const auto g = tool::Json::parse(
+      R"({"version":1,"variables":{"hp":{"value":100},"late":{"value":0},"low":{"value":0},"grp":{"value":0}},"nodes":[
+        {"id":"s","type":"start"}, {"id":"d","type":"delay","seconds":0.2}, {"id":"l","type":"add","var":"late","value":1},
+        {"id":"v","type":"onvar","var":"hp","op":"<","value":50,"hysteresis":10,"mode":"reactivable"}, {"id":"w","type":"add","var":"low","value":1},
+        {"id":"g1","type":"trigger","event":"go","mode":"reactivable","group":1}, {"id":"a1","type":"add","var":"grp","value":1},
+        {"id":"g2","type":"trigger","event":"go","mode":"reactivable","group":1}, {"id":"a2","type":"add","var":"grp","value":1}
+      ],"links":[{"from":"s","to":"d"},{"from":"d","to":"l"},{"from":"v","to":"w"},{"from":"g1","to":"a1"},{"from":"g2","to":"a2"}]})");
+  if (!g) { check(false, "narrative timing parity: graph text"); return; }
+  const std::string prevNarr = ed.sceneInfo.narrative;
+  for (const bool generated : {false, true}) {
+    const UndoState before = ed.captureState();
+    clearScene(ed.scene, true);
+    ed.vars.clear();
+    const std::string rel = "Narrative/TimingParity.narrative.json";
+    ed.sceneInfo.narrative = generated ? std::string() : rel;
+    writeTextFile(ed.project.resolve(rel), g->dump());
+    if (generated) {
+      const tool::Entity e = ed.makeMesh("Runner", 0, 0, 0, 0);
+      ed.attachScript(e);
+      writeScript(ed.project, ed.scene.world().get<ScriptComp>(e)->path, editor::narrative_code::transpile(*g, "timing").cppSource);
+      ed.vars["hp"] = 100.f;
+    }
+    ed.startPlay();
+    const auto frames = [&](int n) { for (int i = 0; i < n; ++i) ed.tick(1.0 / 60.0); };
+    frames(6);
+    const bool early = ed.vars["late"] == 0.f;
+    frames(14);
+    const bool waited = ed.vars["late"] == 1.f;
+    for (const float hp : {40.f, 55.f, 40.f, 70.f, 40.f}) { ed.vars["hp"] = hp; frames(2); }   // 55 nao passa de 50 + 10: nao rearma
+    ed.uiEvents.push_back("go"); frames(2);
+    ed.uiEvents.push_back("go"); frames(2);
+    const std::string who = generated ? "generated C++" : "graph";
+    check(early && waited, ("narrative timing parity: a delay after Start waits and fires once, in the " + who).c_str());
+    check(ed.vars["low"] == 2.f, ("narrative timing parity: a variable trigger rearms past the hysteresis, in the " + who).c_str());
+    check(ed.vars["grp"] == 2.f, ("narrative timing parity: one trigger per group and frame, in the " + who).c_str());
+    ed.stopPlay();
+    std::error_code ec; fs::remove(ed.project.resolve(rel), ec);
+    ed.sceneInfo.narrative = prevNarr;
+    ed.restoreState(before);
+  }
 }
 
 // Paridade Narrative codegen x Play: transpile -> compile -> ScriptHost, incluindo setScale fisico e moveBy.

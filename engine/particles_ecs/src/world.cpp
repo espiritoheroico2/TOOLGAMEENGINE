@@ -149,7 +149,7 @@ void ParticleWorld::step(f32 dt) {
     if (!e.enabled) continue;
 
     // Emissao continua: acumula taxa * dt e emite a parte inteira. A tolerancia evita perder uma particula por erro de ponto flutuante.
-    e.accumulator += static_cast<f64>(e.desc.spawn.rate) * static_cast<f64>(dt);
+    if (e.emitting) e.accumulator += static_cast<f64>(e.desc.spawn.rate) * static_cast<f64>(dt);
     const f64 whole = std::min(std::floor(e.accumulator + 1e-9), 4.0e9);
     e.accumulator = std::max(0.0, e.accumulator - whole);
     const u64 wanted = static_cast<u64>(whole) + e.pendingBurst;

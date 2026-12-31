@@ -1,7 +1,12 @@
 // Corpos de scene_logic.hpp (codigo da cena e Narrative no Play).
+#include "physics2d_events.hpp"
 #include "scene_logic.hpp"
 #include "narrative_codegen.hpp"
+#include "play_sound.hpp"
 #include "script.hpp"
+#include "scene_flow.hpp"
+
+#include <algorithm>
 
 #include <unordered_map>
 
@@ -9,7 +14,29 @@ namespace editor {
 
 namespace {
 // Fila de eventos emitidos pelo bloco "emit" do Narrative (separada de uiEvents para nao re-disparar tickNarrative).
-std::unordered_map<const Editor*, std::vector<std::string>> gNarrEmitted;
+struct Emitted { std::string event, target; };
+std::unordered_map<const Editor*, std::vector<Emitted>> gNarrEmitted;
+std::unordered_map<const Editor*, std::vector<Emitted>> gNarrContacts;   // event = "enter:<outro>", target = de quem e a batida
+
+// Quem recebe um evento: "*" (todos), "tag:<tag>" ou o nome de um objeto.
+std::vector<tool::Entity> eventTargets(Editor& ed, const std::string& to) {
+  auto& w = ed.scene.world();
+  std::vector<tool::Entity> dest;
+  if (to == "*") w.eachEntity([&](tool::Entity e) { dest.push_back(e); });
+  else if (to.rfind("tag:", 0) == 0) {
+    const tool::TagId id = ed.scene.tags().find(to.substr(4));
+    if (id != tool::kInvalidIndex) w.eachEntity([&](tool::Entity e) { if (w.tagMask(e).test(id)) dest.push_back(e); });
+  } else if (const tool::Entity e = ed.findByName(to); w.alive(e)) dest.push_back(e);
+  return dest;
+}
+
+void callScripts(Editor& ed, const std::vector<tool::Entity>& dest, const std::string& ev) {
+  for (std::size_t i = 0; i < ed.scriptHost.instances().size(); ++i) {
+    auto& in = *ed.scriptHost.instances()[i];
+    const auto same = [&](tool::Entity d) { return d.index == in.entity && d.generation == in.gen; };
+    if (std::any_of(dest.begin(), dest.end(), same)) ed.scriptCall(in, 1, 0.f, ev);
+  }
+}
 
 tool::Entity resolveNarrativeTarget(Editor& ed, const std::string& target) {
   return ed.findByName(target);
@@ -118,8 +145,17 @@ tool::Entity Editor::findByName(const std::string& n) {
   return findScriptTarget<Name, tool::Entity>(scene.world(), n, scriptHost.found, nameIndex);
 }
 
+void queueNarrativeContacts(Editor& ed, const std::vector<BodyContact>& contacts) {
+  if (contacts.empty() || !ed.narrRun || !ed.narrRun->rt->wantsContacts()) return;
+  const auto& w = std::as_const(ed.scene.world());
+  const auto nameOf = [&](tool::Entity e) { const Name* n = w.alive(e) ? w.get<Name>(e) : nullptr; return std::string(n ? n->text : ""); };
+  for (const BodyContact& c : contacts) gNarrContacts[&ed].push_back({(c.enter ? "enter:" : "exit:") + nameOf(c.other), nameOf(c.self)});
+}
+
 void Editor::startNarrative() {
   narrRun.reset();
+  gNarrEmitted[this].clear();   // sobra de outro Play ou da cena anterior, mesmo que esta nao tenha grafo
+  gNarrContacts[this].clear();
   if (sceneInfo.narrative.empty()) return;
   const fs::path g = project.resolve(sceneInfo.narrative);
   if (g.empty()) return;
@@ -139,12 +175,14 @@ void Editor::startNarrative() {
   if (!tool::narr::Compiler().compile(graph, run->prog, err)) { statusLine = "Narrative: " + err; tool::logError(statusLine); return; }
   run->rt = std::make_unique<tool::narr::Runtime>(run->prog);
   tool::narr::Runtime* rt = run->rt.get();
-  gNarrEmitted[this].clear();
   rt->setActionHandler([this](const std::string& name, const std::string& arg) { narrativeAction(name, arg); });
-  rt->setEmitHandler([this](const std::string& ev) { gNarrEmitted[this].push_back(ev); });
+  rt->setEmitHandler([this](const std::string& ev, const std::string& to) { gNarrEmitted[this].push_back({ev, to}); });
   rt->setSaveHandler([this, rt](const std::string& slot) { if (!safeName(slot)) return; const fs::path p = project.root / "Saves" / (slot + ".save.json"); std::error_code ec; fs::create_directories(p.parent_path(), ec); if (rt->saveToFile(p.string())) tool::logInfo("Narrative: saved " + slot); });
   narrRun = std::move(run);
-  for (size_t i = 0; i < rt->varNames().size(); ++i) vars[rt->varNames()[i]] = static_cast<float>(rt->varAt(i));
+  for (size_t i = 0; i < rt->varNames().size(); ++i) {   // variavel que ja existe veio da cena anterior: ela vence o valor inicial
+    const std::string& n = rt->varNames()[i];
+    if (const auto [it, fresh] = vars.try_emplace(n, static_cast<float>(rt->varAt(i))); !fresh) rt->setVar(n, static_cast<double>(it->second));
+  }
   rt->fire("Start");
   syncNarrativeVars();
 }
@@ -155,15 +193,28 @@ void Editor::syncNarrativeVars() {
   for (size_t i = 0; i < names.size(); ++i) vars[names[i]] = static_cast<float>(narrRun->rt->varAt(i));
 }
 
+// Leva ao grafo o que o jogo mudou neste quadro. A lista fica pronta antes: um gatilho pode mudar outra variavel, e o
+// valor antigo dela, ainda em `vars`, nao pode apagar essa mudanca.
+template <class Vars>
+static void applyGameVars(tool::narr::Runtime& rt, const Vars& vars) {
+  std::vector<std::pair<std::string, double>> changed;
+  const auto& names = rt.varNames();
+  for (size_t i = 0; i < names.size(); ++i)
+    if (const auto it = vars.find(names[i]); it != vars.end() && it->second != static_cast<float>(rt.varAt(i)))
+      changed.emplace_back(names[i], static_cast<double>(it->second));
+  for (const auto& [name, value] : changed) rt.setVar(name, value);
+}
+
 // events: eventos de UI (botoes) deste quadro. Ordem: variaveis da UI -> narrativa, eventos, Update, carregamento pendente, variaveis -> UI.
 void Editor::tickNarrative(float dt, const std::vector<std::string>& events) {
   if (!narrRun) return;
-  tool::narr::Runtime& rt = *narrRun->rt; const auto& names = rt.varNames();
-  for (size_t i = 0; i < names.size(); ++i) { auto it = vars.find(names[i]); if (it != vars.end() && it->second != static_cast<float>(rt.varAt(i))) rt.setVar(names[i], static_cast<double>(it->second)); }
+  tool::narr::Runtime& rt = *narrRun->rt;
+  applyGameVars(rt, vars);
   rt.beginTick();
   for (const std::string& ev : events) rt.fire(ev);
   rt.fire("Update"); rt.update(static_cast<double>(dt));
   { std::vector<std::string> pend; pend.swap(narrPending); for (const std::string& ev : pend) rt.fire(ev); }   // eventos das acoes send/spawn, fora do update
+  { std::vector<Emitted> hits; hits.swap(gNarrContacts[this]); for (const Emitted& h : hits) rt.fireContact(h.event, h.target); }
   if (const std::string slot = rt.takePendingLoad(); !slot.empty() && safeName(slot)) {
     const fs::path p = project.root / "Saves" / (slot + ".save.json");
     if (rt.loadFromFile(p.string())) tool::logInfo("Narrative: loaded " + slot); else tool::logWarn("Narrative: no valid save in slot '" + slot + "'");
@@ -173,23 +224,55 @@ void Editor::tickNarrative(float dt, const std::vector<std::string>& events) {
 
 // O texto do evento e o que o usuario escreveu no botao ou no bloco. O Narrative ja o recebeu em tickNarrative.
 void Editor::deliverUiEvents(const std::vector<std::string>& evs) {
-  auto sendToScripts = [this](const std::vector<std::string>& list) {
-    for (const std::string& ev : list) {
-      if (ev.empty()) continue;
-      for (std::size_t i = 0; i < scriptHost.instances().size(); ++i) scriptCall(*scriptHost.instances()[i], 1, 0.f, ev);
-    }
+  const auto toEveryone = [this](const std::string& ev) {
+    if (ev.empty()) return;
+    for (std::size_t i = 0; i < scriptHost.instances().size(); ++i) scriptCall(*scriptHost.instances()[i], 1, 0.f, ev);
   };
-  sendToScripts(evs);
+  for (const std::string& ev : evs) toEveryone(ev);
   // Eventos emitidos pelo Narrative via "emit" (no Start ou no tickNarrative) chegam aos scripts no mesmo quadro,
   // sem passar por uiEvents nem voltar para tickNarrative/narrPending (evita re-disparo e loop infinito).
   if (auto it = gNarrEmitted.find(this); it != gNarrEmitted.end() && !it->second.empty()) {
-    std::vector<std::string> emitted;
+    std::vector<Emitted> emitted;
     emitted.swap(it->second);
-    sendToScripts(emitted);
+    for (const Emitted& e : emitted) {
+      if (e.target.empty() || e.target == "*") { toEveryone(e.event); continue; }
+      const std::vector<tool::Entity> dest = eventTargets(*this, e.target);
+      if (dest.empty()) scriptHost.warn(nullptr, "TOOL-S005", "Narrative emit '" + e.event + "': object '" + e.target + "' not found");
+      callScripts(*this, dest, e.event);
+    }
   }
 }
 
 // Acoes disponiveis nos blocos do grafo (action, spawn, destroy, move, particle, ui, audio, material, camera, dialogue, quest, damage).
+// Acoes que ligam ou desligam interface, particulas e som. Falso = a acao nao e desta familia.
+static bool applyNarrativeSwitch(Editor& ed, const std::string& name, const std::string& arg) {
+  enum class What { Sound, Canvas, Particles };
+  static constexpr struct { const char* name; What what; bool on; bool logged; } kSwitches[] = {
+      {"audio", What::Sound, true, false},         {"sound_play", What::Sound, true, false},       {"sound_stop", What::Sound, false, false},
+      {"ui", What::Canvas, true, true},            {"ui_show", What::Canvas, true, false},         {"ui_hide", What::Canvas, false, false},
+      {"particle", What::Particles, true, true},   {"particles_on", What::Particles, true, false}, {"particles_off", What::Particles, false, false}};
+  const auto* s = std::find_if(std::begin(kSwitches), std::end(kSwitches), [&](const auto& it) { return name == it.name; });
+  if (s == std::end(kSwitches)) return false;
+  if (s->logged) tool::logInfo("[narrative:" + name + "] " + arg);
+  if (s->what == What::Sound) { soundCommand(ed, arg, s->on); return true; }
+  auto& w = ed.scene.world();
+  const tool::Entity t = resolveNarrativeTarget(ed, arg.substr(0, arg.find('|')));   // "ui" traz "Objeto|texto"
+  if (!w.alive(t)) return true;
+  if (s->what == What::Canvas) { if (auto* u = w.get<CanvasComp>(t)) u->visible = s->on; }
+  else if (auto* p = w.get<ParticleFxComp>(t)) p->emit(s->on);
+  return true;
+}
+
+// "scene_load" prepara e "scene_change" troca: "Jogo|miniScene=Minigame|fade=black". Falso = outra acao.
+static bool applyNarrativeScene(Editor& ed, const std::string& name, const std::string& arg) {
+  if (name != "scene_load" && name != "scene_change") return false;
+  std::string wrong;
+  const scene_flow::Request r = scene_flow::parseRequest(arg, name == "scene_change", &wrong);
+  if (!wrong.empty()) tool::logWarn("[narrative] " + name + ": unknown option '" + wrong + "'");
+  scene_flow::request(ed, r);
+  return true;
+}
+
 void Editor::narrativeAction(const std::string& name, const std::string& arg) {
   auto& w = scene.world();
   if (name == "log") tool::logInfo("[narrative] " + arg);
@@ -207,8 +290,7 @@ void Editor::narrativeAction(const std::string& name, const std::string& arg) {
     if (w.alive(t)) playSprite(t, bar == std::string::npos ? std::string() : arg.substr(bar + 1), false);
     else tool::logWarn("[narrative] playSprite: object '" + arg.substr(0, bar) + "' not found (use Object|animation)");
   }
-  else if (name == "ui_show" || name == "ui_hide") { const tool::Entity t = resolveNarrativeTarget(*this, arg); if (auto* u = w.alive(t) ? w.get<CanvasComp>(t) : nullptr) u->visible = name == "ui_show"; }
-  else if (name == "particles_on" || name == "particles_off") { const tool::Entity t = resolveNarrativeTarget(*this, arg); if (auto* p = w.alive(t) ? w.get<ParticleFxComp>(t) : nullptr) p->playing = name == "particles_on"; }
+  else if (applyNarrativeSwitch(*this, name, arg) || applyNarrativeScene(*this, name, arg)) {}
   else if (name == "move") {
     const size_t bar = arg.find('|');
     const tool::Entity t = resolveNarrativeTarget(*this, arg.substr(0, bar));
@@ -219,16 +301,7 @@ void Editor::narrativeAction(const std::string& name, const std::string& arg) {
       tool::logWarn("[narrative] move: invalid argument '" + arg + "' (expected Object|x,y,z, with a dot for decimals)");
     else for (int i = 0; i < 3; ++i) tr->pos[i] += d[i];
   } else if (applyNarrativeTransformOrParam(*this, name, arg)) {
-  } else if (name == "ui") {
-    const size_t bar = arg.find('|');
-    const tool::Entity t = resolveNarrativeTarget(*this, arg.substr(0, bar));
-    if (auto* u = w.alive(t) ? w.get<CanvasComp>(t) : nullptr) u->visible = true;
-    tool::logInfo("[narrative:ui] " + arg);
-  } else if (name == "particle") {
-    const tool::Entity t = resolveNarrativeTarget(*this, arg);
-    if (auto* p = w.alive(t) ? w.get<ParticleFxComp>(t) : nullptr) p->playing = true;
-    tool::logInfo("[narrative:particle] " + arg);
-  } else if (name == "audio" || name == "material" || name == "camera" || name == "dialogue" || name == "quest" || name == "damage") {
+  } else if (name == "material" || name == "camera" || name == "dialogue" || name == "quest" || name == "damage") {
     tool::logInfo("[narrative:" + name + "] " + arg);
   }
   else tool::logWarn("[narrative] unknown action '" + name + "'");
@@ -246,15 +319,11 @@ void Editor::onCreated(tool::Entity e, const std::string& templateName) {
 // "send": evento para um objeto pelo nome, por "tag:<tag>" ou "*" (todos). Entrega na fila do objeto (scripts leem)
 // e tambem dispara gatilhos do Narrative com o mesmo nome.
 void Editor::sendEvent(const std::string& to, const std::string& ev) {
-  if (ev.empty() || ev.size() > 64) return;
-  auto& w = scene.world(); std::vector<tool::Entity> dest;
-  if (to == "*") w.eachEntity([&](tool::Entity e) { dest.push_back(e); });
-  else if (to.rfind("tag:", 0) == 0) {
-    const tool::TagId id = scene.tags().find(to.substr(4));
-    if (id != tool::kInvalidIndex) w.eachEntity([&](tool::Entity e) { if (w.tagMask(e).test(id)) dest.push_back(e); });
-  } else { const tool::Entity e = findByName(to); if (w.alive(e)) dest.push_back(e); }
+  if (ev.empty()) return;
+  if (ev.size() > 64) { scriptHost.warn(nullptr, "TOOL-S015", "sendEvent: the event '" + ev.substr(0, 24) + "...' has more than 64 characters and was not sent"); return; }
+  const std::vector<tool::Entity> dest = eventTargets(*this, to);
   for (tool::Entity e : dest) { auto& q = objectInbox[e.index]; if (q.size() < 64) q.push_back(ev); }
-  for (auto& up : scriptHost.instances()) for (tool::Entity d : dest) if (d.index == up->entity && d.generation == up->gen) { scriptCall(*up, 1, 0.f, ev); break; }   // OnEventTrigger dos scripts
+  callScripts(*this, dest, ev);
   narrPending.push_back(ev);
   tool::logInfo("[send] " + ev + " -> " + std::to_string(dest.size()) + " object(s)");
 }

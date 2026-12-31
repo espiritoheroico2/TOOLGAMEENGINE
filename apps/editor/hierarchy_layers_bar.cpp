@@ -129,6 +129,7 @@ bool HierarchyPanel::barRightDown(float lx, float ly) {
 }
 
 void HierarchyPanel::addBarMenuItem() {
+    contextItems_.push_back({"Organize objects", kCtxOrganize});
     contextItems_.push_back({barVisible() ? "Hide layers bar" : "Show layers bar", kCtxBar});
 }
 
@@ -140,6 +141,7 @@ bool HierarchyPanel::applyLayerMenu(int cmd) {
             (void)applyFilter();
             clampScroll();
             return true;
+        case kCtxOrganize: pending_.push_back(Action{Act::Organize}); return true;
         case kCtxLayerSet: pending_.push_back(Action{Act::AddLayer, hm::NoId, hm::NoId, 1}); return true;
         case kCtxLayerEmpty: pending_.push_back(Action{Act::AddLayer}); return true;
         case kCtxLayerRename: beginLayerRename(menuLayer_); return true;

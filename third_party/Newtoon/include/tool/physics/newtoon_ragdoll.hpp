@@ -18,6 +18,83 @@ struct RagdollPart {
   float swingLimit = 0.8f;                           // radianos: abertura da bola
 };
 
+namespace ragdoll_detail {
+
+enum class Region : uint8_t { Spine, Head, Arm, Thigh, Fold, Tip };
+constexpr float kDeg = 3.14159265f / 180.f;
+
+// Ponto da parte visto da junta com o pai e do tronco.
+struct PartPlace {
+  bool middle = false;                               // na linha do meio do corpo
+  bool leaf = false;                                 // nada preso nela
+  bool above = false;                                // o centro fica acima da junta
+  bool high = false;                                 // a junta fica acima do centro do tronco
+};
+
+inline Region RegionOf(Region parent, const PartPlace& at) {
+  if (parent >= Region::Fold) return Region::Tip;
+  if (parent == Region::Arm || parent == Region::Thigh) return Region::Fold;
+  if (at.middle) return at.above && at.leaf ? Region::Head : Region::Spine;
+  return at.high ? Region::Arm : Region::Thigh;
+}
+
+inline void SetBall(RagdollPart& p, float swing, float twist) {
+  p.joint = JointType::BallAndSocket;
+  p.swingLimit = swing * kDeg;
+  p.upperAngle = twist * kDeg;
+  p.lowerAngle = -p.upperAngle;
+}
+
+// Joelho e cotovelo: dobradica que so dobra para o lado de `bend`. Osso apontado para `bend` nao define eixo: vira bola.
+inline void SetFold(RagdollPart& p, const Vec3& bone, const Vec3& bend) {
+  const Vec3 axis = Cross(bone, bend);
+  if (axis.SqrMagnitude() <= 0.05f * bone.SqrMagnitude()) { SetBall(p, 60.f, 10.f); return; }
+  p.joint = JointType::Hinge;
+  p.axis = Normalized(axis);
+  p.lowerAngle = -3.f * kDeg;
+  p.upperAngle = 140.f * kDeg;
+}
+
+inline size_t ParentIndex(const std::vector<RagdollPart>& parts, size_t i) {
+  size_t up = 0;
+  while (up < i && parts[up].body != parts[i].parent) ++up;
+  return up;                                         // i = solta, ou o pai vem depois
+}
+
+}  // namespace ragdoll_detail
+
+// Limites de um corpo humano. Reconhece coluna, cabeca, bracos e pernas pela posicao das partes na pose de repouso, sem
+// depender de nomes: `centers[i]` e o centro da parte i, `forward` e para onde o rosto aponta. A primeira parte e o tronco
+// ou o quadril, e o pai vem antes do filho (parte fora disso fica como estava).
+inline void ApplyHumanLimits(std::vector<RagdollPart>& parts, const std::vector<Vec3>& centers, const Vec3& forward) {
+  using namespace ragdoll_detail;
+  if (parts.empty() || centers.size() != parts.size()) return;
+  float lo = centers[0].y, hi = centers[0].y;
+  for (const Vec3& c : centers) { lo = std::min(lo, c.y); hi = std::max(hi, c.y); }
+  const Vec3 right = Normalized(Cross(forward, Vec3{0.f, 1.f, 0.f}));
+  std::vector<Region> region(parts.size(), Region::Spine);
+  for (size_t i = 1; i < parts.size(); ++i) {
+    RagdollPart& p = parts[i];
+    const size_t up = ParentIndex(parts, i);
+    if (up == i) continue;
+    const Vec3 bone = centers[i] - p.anchor;
+    PartPlace at;
+    at.middle = std::fabs(Dot(centers[i] - centers[0], right)) < 0.045f * (hi - lo);
+    at.leaf = std::none_of(parts.begin(), parts.end(), [&](const RagdollPart& q) { return q.parent == p.body; });
+    at.above = bone.y > 0.f;
+    at.high = p.anchor.y > centers[0].y;
+    region[i] = RegionOf(region[up], at);
+    switch (region[i]) {
+      case Region::Spine: SetBall(p, 22.f, 18.f); break;
+      case Region::Head: SetBall(p, 38.f, 45.f); break;
+      case Region::Arm: SetBall(p, 85.f, 40.f); break;
+      case Region::Thigh: SetBall(p, 60.f, 20.f); break;
+      case Region::Fold: SetFold(p, bone, region[up] == Region::Arm ? forward : -forward); break;
+      case Region::Tip: SetBall(p, 30.f, 12.f); break;
+    }
+  }
+}
+
 // O que solta o boneco sem ninguem pedir.
 struct RagdollWake {
   bool onHit = false;                                // pancada de um corpo que se move

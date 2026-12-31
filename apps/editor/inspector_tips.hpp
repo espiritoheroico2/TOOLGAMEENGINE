@@ -258,6 +258,7 @@ inline const char* Lookup(std::string_view id) {
         {"Remove Particle FX", "Removes the Particle FX component from this object."},
         {"Emitter shape", "Volume where particles are born: point, sphere, box, cone base, flat disc or line."},
         {"Spawn rate (per second)", "How many particles are born each second."},
+        {"Trail (per meter moved)", "Leaves a trail: how many particles are born for each meter the object moves. 0 turns it off."},
         {"Shape radius", "Radius of the sphere, disc or cone base, or half the length of the line."},
         {"Box half-size", "Half the size of the box on each axis (box shape)."},
         {"Loop emitter", "Repeats the emitter cycle. Off: it emits once and stops."},

@@ -31,9 +31,12 @@
 #include "selftest_editor_usability.hpp"
 #include "selftest_fullscreen.hpp"
 #include "selftest_sprite_play.hpp"
+#include "selftest_play_queries.hpp"
+#include "selftest_scene_flow.hpp"
 #include "selftest_game_2d.hpp"
 #include "selftest_input_actions.hpp"
 #include "selftest_layer_spotlight.hpp"
+#include "selftest_scene_organize.hpp"
 #include "selftest_scene_layers.hpp"
 #include "selftest_mcp_scene.hpp"
 #include "selftest_mcp_assets.hpp"
@@ -245,7 +248,7 @@ void selfTestPlay(SelfTestContext& t) {
     if (ScriptHost::compiledIn()) { // exemplos do topico "Scripts: examples (C++)" da ajuda: cada bloco de codigo compila
       std::vector<std::string> blocks; bool inCode = false; std::string cur;
       for (const HelpTopic& ht : helpTopics()) {
-        if (std::strcmp(ht.id, "script_examples") != 0 && std::strncmp(ht.id, "tutorial_", 9) != 0) continue;
+        if (!helpPageHasScripts(ht.id)) continue;
         const std::string body = ht.bodyEn;
         size_t pos = 0;
         while (pos < body.size()) {
@@ -258,11 +261,11 @@ void selfTestPlay(SelfTestContext& t) {
       }
       int total = 0, bad = 0; std::string firstErr;
       for (const std::string& b : blocks) {
-        if (b.find("ToolScript_") == std::string::npos) continue;
+        if (!isFullScript(b)) continue;
         ++total; int ln = 0, col = 0; std::string msg;
         if (!ScriptHost::compileCheck(b, "exemplo", ln, col, msg)) { ++bad; if (firstErr.empty()) firstErr = "linha " + std::to_string(ln) + ": " + msg; }
       }
-      check(total >= 40 && bad == 0, ("help: " + std::to_string(total) + " C++ script examples compile" + (bad ? " (first error: " + firstErr + ")" : std::string())).c_str());
+      check(total >= 74 && bad == 0, ("help: " + std::to_string(total) + " C++ script examples compile" + (bad ? " (first error: " + firstErr + ")" : std::string())).c_str());
     }
     { // autocomplete do VS Code: o toolengine.d.ts declara TODA global que o runtime registra, e os snippets vem dos exemplos
       const std::string dts = editor::scriptkit_detail::kDts;
@@ -766,10 +769,10 @@ void selfTestPlay(SelfTestContext& t) {
   selfTestPhysicsLinks(t);
   runPlayRestoreChecks(ed, check);
   runFullscreenChecks(ed, check);
-  runSpritePlayChecks(ed, check);
+  runSpritePlayChecks(ed, check); runPlayQueryChecks(ed, check); runSceneFlowChecks(ed, check);
   runGame2DChecks(ed, check);
   runSceneLayerChecks(ed, check);
-  runLayerSpotlightChecks(ed, check);
+  runLayerSpotlightChecks(ed, check); runSceneOrganizeChecks(ed, check);
   runMcpScriptChecks(ed, check);
   runMcpCommandChecks(ed, check);
   runMcpAssetChecks(ed, t.samplesDir, check);

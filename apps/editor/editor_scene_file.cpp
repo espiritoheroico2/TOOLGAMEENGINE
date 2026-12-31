@@ -3,6 +3,8 @@
 #include "editor_state.hpp"
 #include "config_canvas_runtime.hpp"
 #include "scenes_model.hpp"
+#include "scene_flow.hpp"
+#include "scene_config_file.hpp"
 
 #include <chrono>
 
@@ -15,19 +17,22 @@ void Editor::refreshScenes() {
 
 bool Editor::saveScene() {
   const bool meshOk = meshPolyFlush(*this);   // edicao de malha so em memoria vai para o arquivo antes de salvar a cena
-  ensureSceneCode(); openSceneNarrative();
-  if (!sceneInfo.narrative.empty() && narrative.path() == project.resolve(sceneInfo.narrative).string()) narrative.save();
-  if (narrRun && narrRun->rt) { narrRun->rt->fire("Save"); syncNarrativeVars(); }
+  // Outra cena rodando no Play: salvar e sempre da cena editada. A narrativa aberta e a dela, e a que roda nao e avisada.
+  const bool away = scene_flow::home(*this) != nullptr;
+  if (!away) { ensureSceneCode(); openSceneNarrative(); }
+  const std::string graph = away ? scene_flow::home(*this)->narrative : sceneInfo.narrative;
+  if (!graph.empty() && narrative.path() == project.resolve(graph).string()) narrative.save();
+  if (!away && narrRun && narrRun->rt) { narrRun->rt->fire("Save"); syncNarrativeVars(); }
   // No Play os objetos estao onde o jogo os deixou, e rodas e corpos estao soltos do pai: grava a cena de antes do Play.
   const SceneFile saveInfo = config_canvas::sceneInfoForSave(*this);
   const bool written = playing && play.hasSnapshot ? writeSceneEntities(project, saveInfo, play.snapshotJson(), play.snapshotObjects)
                                                    : saveSceneFile(project, scene, saveInfo);
   const bool ok = written && meshOk;
   if (!written) {
-    statusLine = "Failed to save scene: " + project.scenePath(sceneInfo.name).string();
+    statusLine = "Failed to save scene: " + project.scenePath(saveInfo.name).string();
     tool::debug().report("TOOL-E007", tool::Severity::Error, statusLine);
   } else if (meshOk) {   // senao fica o aviso da malha
-    statusLine = "Scene saved: " + sceneInfo.name;
+    statusLine = "Scene saved: " + saveInfo.name;
     tool::logInfo(statusLine);
   } else {
     tool::logError(statusLine);
@@ -43,21 +48,7 @@ bool Editor::openScene(const std::string& name, bool saveCurrent) {
   if (saveCurrent && !sceneInfo.name.empty() && sceneInfo.name != name && !saveScene()) return false;
   SceneFile info; std::string err;
   if (!loadSceneFile(project, scene, name, info, &err)) { statusLine = err; tool::logError(err); return false; }
-  // Config da cena (render + fisica): o arquivo escolhido na janela Scenes, ou o padrao do jogo (Configs/default.json).
-  // Aplica antes de a cena ser montada. Arquivo inexistente = a cena segue com os proprios valores; erro = aviso e segue.
-  {
-    const std::string presetFile = config_preset::resolveForScene(project.root.string(), info.presetPath);
-    std::string ptext;
-    if (readTextFile(presetFile, ptext, 1u << 20)) {
-      const auto pj = tool::Json::parse(ptext);
-      if (pj && pj->isObject() && (!info.presetPath.empty() || pj->has("render") || pj->has("physics"))) {
-        std::string perr;
-        if (!config_preset::load(presetFile, info, perr)) tool::logWarn("Scene config ignored: " + perr);
-      } else if (!pj || !pj->isObject()) {
-        tool::logWarn("Scene config ignored: config file is not valid JSON");
-      }
-    }
-  }
+  applySceneConfigFile(project, info);   // antes de a cena ser montada
   motionTeleport();
   sceneInfo = info; selected = {}; clearProbeBakes();
   config_canvas::clear(*this);

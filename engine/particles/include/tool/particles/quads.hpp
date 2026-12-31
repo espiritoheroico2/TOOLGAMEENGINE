@@ -149,6 +149,15 @@ inline void buildChunkQuads(const Chunk& c, const Effect& fx, const QuadView& vi
   }
 }
 
+// Sangue, respingo e poca espalham ao bater, e secam: escurecem e perdem o brilho.
+struct LiquidLook { f32 size = 1.0f, light = 1.0f, wet = 1.0f; };
+inline LiquidLook liquidLook(const SurfaceResidue& r) {
+  constexpr f32 kDrySeconds = 25.0f;
+  if (r.kind < static_cast<u8>(ResidueKind::Blood)) return {};
+  const f32 dry = std::clamp(r.age / kDrySeconds, 0.0f, 1.0f);
+  return {1.0f - 0.55f * std::exp(-9.0f * r.age), 1.0f - 0.5f * dry, 1.0f - 0.8f * dry};
+}
+
 // Gera quads alinhados a superficie (offset +0.005 m ao longo da normal contra z-fighting) para todos os residuos ativos.
 inline void buildResidueQuads(const ParticleSystem& s, std::vector<QuadInstance>& out) {
   out.clear();
@@ -174,10 +183,11 @@ inline void buildResidueQuads(const ParticleSystem& s, std::vector<QuadInstance>
     q.cx = r.pos.x + nrm.x * kSurfaceOffset;
     q.cy = r.pos.y + nrm.y * kSurfaceOffset;
     q.cz = r.pos.z + nrm.z * kSurfaceOffset;
-    q.size = std::max(0.01f, r.radius * 2.0f);
+    const LiquidLook look = liquidLook(r);
+    q.size = std::max(0.01f, r.radius * 2.0f * look.size);
     q.rot = r.rot;
-    q.color = packColor(r.color[0], r.color[1], r.color[2], r.color[3] * fade);
-    q.material = packResidueMaterial(r.kind, static_cast<u8>(r.seed & 0xFFu), r.wetness, r.roughness);
+    q.color = packColor(r.color[0] * look.light, r.color[1] * look.light, r.color[2] * look.light, r.color[3] * fade);
+    q.material = packResidueMaterial(r.kind, static_cast<u8>(r.seed & 0xFFu), r.wetness * look.wet, r.roughness);
     q.temp = packNormalOcta30(nrm);
     out.push_back(q);
   }

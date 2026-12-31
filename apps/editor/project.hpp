@@ -155,6 +155,11 @@ public:
     if (path.empty()) { fail(rel, "invalid model path"); return nullptr; }
     // Q-197: cache binario ao lado do arquivo (.cache/<arquivo>.tmc); chave = nome, tamanho, data e versao do importador.
     tool::assets::ImportResult r = tool::assets::modelcache::importModelFileCached(path.string());
+    return adoptModel(rel, std::move(r));
+  }
+  // Modelo ja importado (por model() ou por uma thread de carga): monta as partes e guarda no cache.
+  LoadedModel* adoptModel(const std::string& rel, tool::assets::ImportResult r) {
+    if (auto it = models_.find(rel); it != models_.end()) return it->second.get();
     if (!r.ok) { fail(rel, r.error); return nullptr; }
     auto lm = std::make_unique<LoadedModel>();
     lm->data = std::move(r.model);
@@ -283,6 +288,31 @@ public:
     if (!s) { fail(rel, err.empty() ? "invalid audio path" : err); return nullptr; }
     sounds_[rel] = s;
     return s;
+  }
+  void adoptSound(const std::string& rel, tool::AudioClipPtr clip) { if (clip) sounds_.try_emplace(rel, std::move(clip)); }
+  // Modelos e sons que nao precisam ser lidos de novo (os que falharam tambem contam).
+  std::set<std::string> loadedFiles() const {
+    std::set<std::string> out(failed_.begin(), failed_.end());
+    for (const auto& [k, m] : models_) out.insert(k);
+    for (const auto& [k, s] : sounds_) out.insert(k);
+    return out;
+  }
+  // loadNodeTextures sem esperar: as imagens decodificam em outra thread. true = todas prontas e ja nos materiais.
+  bool requestNodeTextures(const std::string& rel, const std::vector<int>& nodes) {
+    LoadedModel* lm = model(rel);
+    if (!lm) return true;
+    bool ready = true;
+    for (const int n : nodes) {
+      if (n < 0 || static_cast<size_t>(n) >= lm->nodeTextures.size() || lm->nodeTextures[static_cast<size_t>(n)]) continue;
+      for (const int pi : lm->data.nodes[static_cast<size_t>(n)].parts) {
+        if (pi < 0 || static_cast<size_t>(pi) >= lm->data.parts.size()) continue;
+        const auto& p = lm->data.parts[static_cast<size_t>(pi)];
+        for (const std::string* t : {&p.albedoTex, &p.normalTex})
+          if (!t->empty() && !textureAsync(*t) && !failedTex_.count(*t)) ready = false;
+      }
+    }
+    if (ready) loadNodeTextures(rel, nodes);
+    return ready;
   }
   // Descarta o cache (ex.: o arquivo foi renomeado/editado) para recarregar na proxima vez.
   void invalidate(const std::string& rel) {
@@ -767,7 +797,7 @@ inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   o.set("normalBias", static_cast<double>(s.normalBias)); o.set("snapToTexels", s.snapToTexels);
   o.set("pointShadowLights", static_cast<double>(s.pointShadowLights)); o.set("pointShadowResolution", static_cast<double>(s.pointShadowResolution));
   o.set("ssao", s.ssao); o.set("aoMethod", s.aoMethod); o.set("ssaoKernel", static_cast<double>(s.ssaoKernel)); o.set("ssaoRadius", static_cast<double>(s.ssaoRadius));
-  o.set("ssaoBias", static_cast<double>(s.ssaoBias)); o.set("ssaoPower", static_cast<double>(s.ssaoPower));
+  o.set("ssaoBias", static_cast<double>(s.ssaoBias)); o.set("ssaoPower", static_cast<double>(s.ssaoPower)); o.set("aoDenoise", static_cast<double>(s.aoDenoise)); o.set("giDenoise", static_cast<double>(s.giDenoise));
   o.set("probeGi", s.probeGi); o.set("probeGiIntensity", static_cast<double>(s.probeGiIntensity)); o.set("probeGiMinAmbient", static_cast<double>(s.probeGiMinAmbient)); o.set("probeGiSpacing", static_cast<double>(s.probeGiSpacing));
   o.set("probeGiFarSpacing", static_cast<double>(s.probeGiFarSpacing));
   o.set("probeGiDualCascade", s.probeGiDualCascade);
@@ -786,7 +816,7 @@ inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   o.set("ssrIgnoreCullDist", static_cast<double>(s.ssrIgnoreCullDist));
   o.set("volumetric", s.volumetric); o.set("vol", ser::volumetric(s.vol));
   o.set("volDust", static_cast<double>(s.volDust)); o.set("volDustScale", static_cast<double>(s.volDustScale));
-  o.set("volDustSpeed", static_cast<double>(s.volDustSpeed));
+  o.set("volDustSpeed", static_cast<double>(s.volDustSpeed)); o.set("volViewDist", static_cast<double>(s.volViewDist));
   o.set("volSteps", static_cast<double>(s.volSteps));
   o.set("volMotes", s.volMotes);
   o.set("volMotesDensity", static_cast<double>(s.volMotesDensity));
@@ -828,7 +858,7 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.ssaoKernel = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "ssaoKernel", 16.f)), 1, 32));
   s.ssaoRadius = ser::clampNum(o, "ssaoRadius", 0.5f, 0.01f, 5.f);
   s.ssaoBias = ser::clampNum(o, "ssaoBias", 0.025f, 0.f, 0.5f);
-  s.ssaoPower = ser::clampNum(o, "ssaoPower", 1.f, 0.1f, 4.f);
+  s.ssaoPower = ser::clampNum(o, "ssaoPower", 1.f, 0.1f, 4.f); s.aoDenoise = ser::clampNum(o, "aoDenoise", 0.f, 0.f, 20.f); s.giDenoise = ser::clampNum(o, "giDenoise", 0.f, 0.f, 20.f);
   s.probeGi = ser::flag(o, "probeGi", false);   // projeto antigo abre com a mesma imagem de antes
   s.probeGiIntensity = ser::clampNum(o, "probeGiIntensity", 1.f, 0.f, 4.f);
   s.probeGiMinAmbient = ser::clampNum(o, "probeGiMinAmbient", 0.2f, 0.f, 1.f);
@@ -857,7 +887,7 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   // Projeto com o Tyndall antigo ligado abre com a luz volumetrica ligada e valores padrao (as unidades antigas eram de tela).
   s.volumetric = ser::flag(o, "volumetric", ser::flag(o, "tyndall", false));
   s.vol = ser::readVolumetric(o["vol"], s.vol);
-  s.volDust = ser::clampNum(o, "volDust", 0.f, 0.f, 1.f);
+  s.volDust = ser::clampNum(o, "volDust", 0.f, 0.f, 1.f); s.volViewDist = ser::clampNum(o, "volViewDist", 80.f, 0.f, 500.f);
   s.volDustScale = ser::clampNum(o, "volDustScale", 0.25f, 0.05f, 2.f);
   s.volDustSpeed = ser::clampNum(o, "volDustSpeed", 1.f, 0.f, 10.f);
   s.volSteps = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "volSteps", 8.f)), 8, 32));
@@ -871,7 +901,7 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.rtScale = std::clamp(static_cast<int>(ser::num(o, "rtScale", 1.f)), 0, 2);
   s.rtDenoise = ser::flag(o, "rtDenoise", true);
   s.rtTemporal = ser::flag(o, "rtTemporal", true);
-  s.rtDenoiseStrength = ser::clampNum(o, "rtDenoiseStrength", 0.85f, 0.f, 1.f);
+  s.rtDenoiseStrength = ser::clampNum(o, "rtDenoiseStrength", 0.85f, 0.f, 20.f);
   s.rtAo = ser::flag(o, "rtAo", false);
   s.rtAoRays = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "rtAoRays", 3.f)), 1, static_cast<int>(tool::kMaxRtAoRays)));
   s.rtAoRadius = ser::clampNum(o, "rtAoRadius", 0.6f, 0.05f, 5.f);

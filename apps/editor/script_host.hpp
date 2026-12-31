@@ -69,7 +69,7 @@ __declspec(noinline) inline bool sehCallEvent(ToolScriptEventFn fn, ToolScriptCt
 
 class ScriptHost {
 public:
-  enum class CmdKind { Send, SetActive, Instantiate, Destroy, AddComp, RemoveComp, SetPos, SetRot, SetScale, MoveBy, SetCanvasVisible, SetParticlesPlaying, SetColor, SetMat, SetVel, AddImpulse, Motor, Drive, Ragdoll, Fly, SpritePlay, SpriteSet };
+  enum class CmdKind { Send, SetActive, Instantiate, Destroy, AddComp, RemoveComp, SetPos, SetRot, SetScale, MoveBy, SetCanvasVisible, SetParticlesPlaying, SetSoundPlaying, SetColor, SetMat, SetVel, AddImpulse, Motor, Drive, Ragdoll, Fly, SpritePlay, SpriteSet, SetLayer, SetLens };
   struct Cmd {
     CmdKind kind; std::string a, b; bool flag = false; float delay = 0.f; float v[4] = {0.f, 0.f, 0.f, 0.f};
   };
@@ -159,6 +159,7 @@ public:
     now_ = 0.0;   // cada Play comeca com timeNow zerado antes mesmo do primeiro tickScripts
     cmds.clear();
     warned_.clear();
+    mouseWanted = false;
     found.clear();
     spawnSeq = 0;
     std::vector<std::string> sources;   // so os ainda nao cacheados nem em compilacao em background entram no lote
@@ -261,6 +262,7 @@ public:
     dllCache_.clear();
     cmds.clear();
     warned_.clear();
+    mouseWanted = false;
     found.clear();
     now_ = 0.0;   // nao vaza relogio de um Play encerrado para o proximo
     open_ = false;
@@ -401,6 +403,7 @@ public:
   std::vector<Cmd> cmds;
   double now_ = 0.0;
   void setTime(double now) { now_ = now; }
+  bool mouseWanted = false;   // tool::lockMouse: quem prende de verdade e mouse_lock.hpp
   InputState input;
   std::function<bool(const std::string&, float out[3])> lookup;
   uint32_t spawnSeq = 0;
@@ -416,6 +419,10 @@ public:
   std::function<bool(const std::string&, const std::string&, float&)> readParam;   // leitura de active/pos/rot/scale para getParam
   std::function<bool(const std::string&, tool::ActionState&)> readAction;        // false = a acao nao existe no Mapa de botoes
   std::function<std::string()> actionNames;
+  std::function<bool(uint32_t, uint32_t, const ToolCastQuery&, ToolCastHit&)> castPhysics;   // indice e geracao de quem pergunta
+  std::function<bool(const ToolSceneRequest&)> requestScene;                     // false = a cena nao existe
+  std::function<float()> readSceneProgress;
+  std::function<bool(const std::string&, const std::string&, const std::string&)> writeCanvasText;   // canvas, elemento, texto
   std::function<bool(int, tool::Touch&)> readTouch;                              // false = acabaram os toques
   ScriptWatchdog* watchdog = nullptr;   // do Editor; avisa quando um script nao volta
   ScriptFound found;   // nomes ja achados neste quadro: a aplicacao do comando nao varre a cena de novo
@@ -437,6 +444,7 @@ public:
     return false;
   }
 
+  void forgetWarnings() { warned_.clear(); }   // testes: o mesmo aviso sai de novo
   void warn(Inst* in, const std::string& code, const std::string& msg) {
     const std::string key = (in ? in->name : std::string()) + "|" + code + "|" + msg;
     if (!warned_.insert(key).second) return;
@@ -552,6 +560,54 @@ private:
     if (!in->host->checkTarget(in, target, "setParticlesPlaying")) return;
     in->host->cmds.push_back({CmdKind::SetParticlesPlaying, target, "", playing});
   }
+  static bool cbSceneRequest(void* h, const ToolSceneRequest* request) {
+    auto* in = static_cast<Inst*>(h);
+    return in && in->host && in->host->requestScene && request && in->host->requestScene(*request);
+  }
+  static float cbSceneProgress(void* h) {
+    auto* in = static_cast<Inst*>(h);
+    return in && in->host && in->host->readSceneProgress ? in->host->readSceneProgress() : -1.f;
+  }
+  static void cbSetCanvasText(void* h, const char* canvas, const char* element, const char* text) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !in->host->writeCanvasText || !canvas || !element || !text) return;
+    if (!in->host->writeCanvasText(canvas, element, text))
+      in->host->warn(in, "TOOL-S005", std::string("text: o Canvas '") + canvas + "' com o elemento '" + element + "' nao existe na cena");
+  }
+  static void cbLockMouse(void* h, bool on) {
+    auto* in = static_cast<Inst*>(h);
+    if (in && in->host) in->host->mouseWanted = on;
+  }
+  static void cbSetRenderLayer(void* h, const char* target, const char* layer) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !target || !layer) return;
+    target = own(in, target);
+    if (in->host->checkTarget(in, target, "layer")) in->host->cmds.push_back({CmdKind::SetLayer, target, layer});
+  }
+  static void cbSetCameraLens(void* h, const char* camera, float fov, float zoom) {
+    pushMotion(h, CmdKind::SetLens, "fov/zoom", camera, fov, zoom, 0.f);
+  }
+  static void cbSetSoundPlaying(void* h, const char* target, bool playing) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !target) return;
+    target = own(in, target);
+    if (std::strncmp(target, "Assets/", 7) != 0 && !in->host->checkTarget(in, target, "sound")) return;
+    in->host->cmds.push_back({CmdKind::SetSoundPlaying, target, "", playing});
+  }
+  static bool validCast(const ToolCastQuery& q) {
+    float sum = q.maxDistance;
+    for (int i = 0; i < 3; ++i) sum += q.origin[i] * 0.f + q.direction[i] * 0.f + q.size[i] * 0.f + q.rotation[i] * 0.f;   // NaN e infinito contaminam
+    if (!std::isfinite(sum) || q.maxDistance <= 0.f) return false;
+    const int sizes = q.shape == TOOL_CAST_RAY ? 0 : q.shape == TOOL_CAST_ROUND ? 1 : q.space;
+    return std::all_of(q.size, q.size + sizes, [](float side) { return side > 0.f; });
+  }
+  static bool cbCastPhysics(void* h, const ToolCastQuery* q, ToolCastHit* hit) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !in->host->castPhysics || !q || !hit) return false;
+    if (validCast(*q)) return in->host->castPhysics(in->entity, in->gen, *q, *hit);
+    in->host->warn(in, "TOOL-S006", "physics: a distancia e o tamanho do volume tem de ser maiores que zero, e nenhum valor pode ser NaN ou infinito");
+    return false;
+  }
   static void cbSetVel(void* h, const char* target, float x, float y, float z) { pushMotion(h, CmdKind::SetVel, "setVelocity", target, x, y, z); }
   static void cbAddImpulse(void* h, const char* target, float x, float y, float z) { pushMotion(h, CmdKind::AddImpulse, "addImpulse", target, x, y, z); }
   static void cbSetMotor(void* h, const char* target, float speed) { pushMotion(h, CmdKind::Motor, "setMotor", target, speed, 0.f, 0.f); }
@@ -571,7 +627,13 @@ private:
     if (in->host->checkTarget(in, target, "sprite.play")) in->host->cmds.push_back({CmdKind::SpritePlay, target, clip, restart});
   }
   static void cbSpriteSet(void* h, const char* target, const char* field, float value) {
-    if (field) pushMotion(h, CmdKind::SpriteSet, "sprite", target, value, 0.f, 0.f, 0.f, field);
+    if (!field) return;
+    const std::string f = field;
+    if (f != "flipX" && f != "flipY" && f != "speed") {
+      if (auto* in = static_cast<Inst*>(h); in && in->host) in->host->warn(in, "TOOL-S006", "spriteSet: '" + f + "' nao existe (use flipX, flipY ou speed)");
+      return;
+    }
+    pushMotion(h, CmdKind::SpriteSet, "sprite", target, value, 0.f, 0.f, 0.f, field);
   }
   static const char* cbSpriteClip(void* h, const char* target) {
     auto* in = static_cast<Inst*>(h);
@@ -741,6 +803,14 @@ private:
     in.ctx.getParam = &cbGetParam;
     in.ctx.setCanvasVisible = &cbSetCanvasVisible;
     in.ctx.setParticlesPlaying = &cbSetParticlesPlaying;
+    in.ctx.setSoundPlaying = &cbSetSoundPlaying;
+    in.ctx.castPhysics = &cbCastPhysics;
+    in.ctx.sceneRequest = &cbSceneRequest;
+    in.ctx.sceneProgress = &cbSceneProgress;
+    in.ctx.setCanvasText = &cbSetCanvasText;
+    in.ctx.lockMouse = &cbLockMouse;
+    in.ctx.setRenderLayer = &cbSetRenderLayer;
+    in.ctx.setCameraLens = &cbSetCameraLens;
   }
 
   bool hasValidCompiledCache(std::uint64_t srcHash) const {

@@ -260,3 +260,23 @@ TEST(newtoon_ragdoll_push_gives_the_car_its_speed_back) {
   CHECK(std::fabs(sum + 13000.f) < 5.f);                       // nada se perde
   CHECK(std::fabs(s.r[car].velocity.z + 9.55f) < 0.05f);       // o carro quase nao sente
 }
+
+TEST(newtoon_ragdoll_human_limits_know_each_part) {
+  Doll s;
+  std::vector<Vec3> centers;
+  for (const RagdollPart& p : s.doll.parts) centers.push_back(s.t[p.body].position);
+  ApplyHumanLimits(s.doll.parts, centers, {0, 0, -1});
+  const auto& p = s.doll.parts;
+  CHECK(p[1].swingLimit < p[2].swingLimit && p[1].upperAngle > p[4].upperAngle);   // cabeca abre pouco e gira bem
+  CHECK(p[2].swingLimit > p[4].swingLimit);                                        // ombro abre mais que quadril
+  CHECK(p[6].joint == JointType::Hinge && p[6].upperAngle > 2.f && p[6].lowerAngle > -0.1f);
+  s.doll.Build(s.t);
+  CHECK(s.doll.Enable(s.w, s.r, s.c));
+  const JointId knee = s.doll.Joints().back();
+  // Para tras o joelho dobra; para a frente ele trava.
+  float back = 0.f, front = 0.f;
+  for (int i = 0; i < 30; ++i) { s.r[7].AddImpulse({0, 0, 3.f}); s.run(1); back = std::max(back, s.w.GetJointState(knee).angle); }
+  for (int i = 0; i < 60; ++i) { s.r[7].AddImpulse({0, 0, -3.f}); s.run(1); front = std::min(front, s.w.GetJointState(knee).angle); }
+  CHECK(back > 0.4f);
+  CHECK(front > -0.35f);
+}

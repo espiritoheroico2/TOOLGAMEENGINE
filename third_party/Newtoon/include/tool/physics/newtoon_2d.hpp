@@ -37,6 +37,7 @@ struct RaycastHit2D {
   Vec2 normal{0.f, 0.f};
   float distance = 0.f;
   Entity entity = kNoEntity;
+  bool inside = false;   // CircleCast e BoxCast: ja comecou dentro do corpo
 };
 
 struct CollisionEvent2D {
@@ -197,6 +198,10 @@ class PhysicsWorld2D {
     return match;
   }
 
+  // Avisa que algum corpo mudou de pose por fora da simulacao: os raios veem a pose nova no proximo passo,
+  // mesmo com o mundo parado.
+  void MarkMoved() noexcept { shapesStale_ = true; }
+
   // Falso quando os vetores tem tamanhos diferentes (simula o menor) ou o dt e NaN (nao simula); ver LastError().
   bool Simulate(std::vector<Transform2D>& tf, std::vector<Rigidbody2D>& rb, const std::vector<Collider2D>& col, float dt) {
     const size_t n = std::min({tf.size(), rb.size(), col.size()});
@@ -220,7 +225,7 @@ class PhysicsWorld2D {
     }
     if (steps == maxStepsPerFrame) { stats.hitStepLimit = acc_ >= fixedDt; acc_ = 0.f; }
     stats.steps = steps;
-    if (steps == 0 && cache_.size() != n) Prepare(tf, col, n);
+    if (steps == 0 && (shapesStale_ || cache_.size() != n)) Prepare(tf, col, n);
     return match;
   }
 
@@ -275,6 +280,12 @@ class PhysicsWorld2D {
     return Raycast(origin, dir, maxDistance, f);
   }
 
+  // Volume que anda em linha reta ate o primeiro corpo. `distance` e o quanto o centro andou; `angle` em radianos.
+  // Ja dentro de um corpo: distancia 0 e normal contra a direcao; com filter.ignoreBackface esse corpo e pulado.
+  RaycastHit2D CircleCast(const Vec2& origin, float radius, const Vec2& dir, float maxDistance, const RaycastFilter& filter = {}) const;
+  RaycastHit2D BoxCast(const Vec2& center, const Vec2& halfExtents, float angle, const Vec2& dir, float maxDistance,
+                       const RaycastFilter& filter = {}) const;
+
   // Referencia O(N) (a varredura original), com o mesmo filtro. Usada nos testes para validar a BVH e medir o ganho.
   RaycastHit2D RaycastBruteForce(const Vec2& origin, const Vec2& dirIn, float maxDistance, const RaycastFilter& filter) const {
     RaycastHit2D best;
@@ -328,6 +339,11 @@ class PhysicsWorld2D {
     bool trigger = false;    // collider gatilho (QueryTriggerInteraction)
     bool enabled = true;
   };
+
+  // Percorre a arvore pela caixa do trajeto; `test(forma, direcao, maxT)` devolve o acerto de um corpo.
+  template <class Test>
+  RaycastHit2D Cast2D(const Vec2& origin, const Vec2& reach, const Vec2& dir, float maxDistance, const RaycastFilter& filter,
+                      Test&& test) const;
 
   // No da BVH 2D de raycast: folha quando left < 0 (usa `entity`); senao filhos left/right.
   struct RayNode2D { AABB2D box; int left = -1, right = -1; Entity entity = kNoEntity; };
@@ -415,6 +431,7 @@ class PhysicsWorld2D {
   void Prepare(const std::vector<Transform2D>& tf, const std::vector<Collider2D>& col, size_t n) {
     cache_.resize(n);
     boxes_.resize(n);
+    shapesStale_ = false;
     rayDirty_.store(true, std::memory_order_release);   // as caixas mudam: a BVH de raycast sera refeita na proxima consulta
     for (size_t i = 0; i < n; ++i) {
       Shape2D& s = cache_[i];
@@ -443,6 +460,7 @@ class PhysicsWorld2D {
       if (IsActive(rb[i])) activeIndices_.push_back(static_cast<Entity>(i));
     }
     if (activeIndices_.empty()) {
+      if (shapesStale_ || cache_.size() != n) Prepare(tf, col, n);   // sem isto os raios nao veem um mundo so de paredes
       curPairs_.clear();
       EmitPairEvents(col, n);   // nada testado: so sai quem deixou de existir
       prevPairs_.swap(curPairs_);
@@ -883,6 +901,7 @@ class PhysicsWorld2D {
   mutable std::vector<RayNode2D> rayNodes_;
   mutable std::vector<Entity> rayIds_;
   mutable std::mutex rayMutex_;
+  bool shapesStale_ = false;   // MarkMoved: refaz as formas mesmo num passo parado
   mutable std::atomic<bool> rayDirty_{true};
   std::vector<Entity> sorted_;
   std::vector<std::pair<Entity, Entity>> pairs_;
@@ -897,3 +916,5 @@ class PhysicsWorld2D {
 };
 
 } // namespace Newtoon
+
+#include "newtoon_2d_cast.hpp"

@@ -90,7 +90,15 @@ void checkStepPhysics2DEpoch() {
 
 }  // namespace
 
-int main() {
+static void testMoveAndJump() {   // body.move muda X e Z, body.jump muda so Y: os dois no mesmo quadro
+  Rig3D r(false);
+  const float fall[3] = {0.f, -4.f, 0.f}, walk[3] = {3.f, TOOL_KEEP_SPEED, 2.f}, jump[3] = {TOOL_KEEP_SPEED, 7.f, TOOL_KEEP_SPEED};
+  check(setBodyVelocity(r.play, r.e, fall) && setBodyVelocity(r.play, r.e, walk) && near3(r.play.rb[0].velocity.y, -4.f), "body.move keeps the fall speed");
+  check(setBodyVelocity(r.play, r.e, jump) && near3(r.play.rb[0].velocity.x, 3.f) && near3(r.play.rb[0].velocity.y, 7.f) && near3(r.play.rb[0].velocity.z, 2.f),
+        "body.jump keeps the walking speed");
+}
+
+int main() { testMoveAndJump();
   { // teleporte: a pose escrita pelo script fica
     Rig3D r(false);
     r.step(1.f / 60.f); r.script(5.f);

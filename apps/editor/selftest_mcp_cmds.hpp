@@ -3,6 +3,7 @@
 
 #include "console_commands.hpp"
 #include "selftest_dormant.hpp"
+#include "selftest_hier_fast.hpp"
 #include "editor_state.hpp"
 #include "tool/core/json.hpp"
 
@@ -98,6 +99,9 @@ inline void runMcpCommandChecks(Editor& ed, Check&& check) {
   runMcpPropChecks(ed, run, check);
   runMcpDormantEditChecks(ed, run, check);
   runDormantSceneChecks(ed, check);
+  runHierFastChecks(ed, check);
+  clearScene(ed.scene, true);
+  (void)ed.makeMesh("CmdBox", 0, 0, 0, 0);
   const auto box = [&] { return ed.findByName("CmdBox"); };
 
   // Ligar, conferir e corrigir

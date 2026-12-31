@@ -4,6 +4,9 @@
 #include "physics2d_events.hpp"
 #include "play_body_active.hpp"
 #include "play_body_sync.hpp"
+#include "play_queries.hpp"
+#include "play_sound.hpp"
+#include "scene_flow.hpp"
 
 #include <SDL3/SDL.h>
 #include "script_check.hpp"
@@ -64,8 +67,26 @@ std::vector<std::string> sceneScriptSources(const Project& project) {
 }
 
 // Leituras da ABI 8: corpo, tags e variaveis do jogo.
+static void bindScenes(Editor& ed) {
+  ScriptHost& host = ed.scriptHost;
+  host.requestScene = [&ed](const ToolSceneRequest& in) {
+    const auto text = [](const char* s) { return std::string(s ? s : ""); };
+    scene_flow::Request r;
+    r.target = text(in.scene); r.id = in.id; r.change = in.change != 0;
+    r.mini = text(in.miniScene); r.image = text(in.image); r.music = text(in.music);
+    std::copy(std::begin(in.fade), std::end(in.fade), r.fade);
+    r.leaveTime = in.leaveTime; r.minTime = in.minTime;
+    return scene_flow::request(ed, std::move(r));
+  };
+  host.readSceneProgress = [&ed] { return scene_flow::progress(ed); };
+  host.writeCanvasText = [&ed](const std::string& canvas, const std::string& element, const std::string& text) {
+    return scene_flow::setCanvasText(ed, canvas, element, text);
+  };
+}
+
 static void bindGameReads(Editor& ed) {
   ScriptHost& host = ed.scriptHost;
+  bindScenes(ed);
   host.readBody = [&ed](const std::string& n, float v[3], bool& grounded, int& kind) {
     return readBody(ed.play, ed.findByName(n), v, grounded, kind);
   };
@@ -112,6 +133,9 @@ static void bindGameReads(Editor& ed) {
   };
   host.readAction = [&ed](const std::string& n, tool::ActionState& s) { return ed.inputMap.read(ed.input, n, s); };
   host.actionNames = [&ed] { return ed.inputMap.names(); };
+  host.castPhysics = [&ed](std::uint32_t index, std::uint32_t gen, const ToolCastQuery& q, ToolCastHit& hit) {
+    return castPhysics(ed, tool::Entity{index, gen}, q, hit);
+  };
   host.readTouch = [&ed](int i, tool::Touch& t) {
     const auto& all = ed.screenInput.touches();
     if (i < 0 || static_cast<std::size_t>(i) >= all.size()) return false;
@@ -239,6 +263,7 @@ static_assert(keyIs("A", SDL_SCANCODE_A) && keyIs("Z", SDL_SCANCODE_Z) && keyIs(
 void Editor::fillScriptInput() {
   ScriptHost::InputState& in = scriptHost.input;
   in.held.clear(); in.pressed.clear(); in.mouseDx = in.mouseDy = 0.f;
+  if (scene_flow::covering(*this)) return;   // no meio de uma troca de cena ninguem joga
   const editor::FrameInput& f = editor::frameInput();
   for (const ScriptKey& k : kScriptKeys) {
     if (f.down(static_cast<SDL_Scancode>(k.scancode))) in.held.push_back(k.name);
@@ -282,10 +307,11 @@ void Editor::tickScripts(float dt) {
   auto& w = scene.world();
   scriptHost.setTime(playSec);   // tempo de jogo: zera a cada Play
   fillScriptInput();
+  play.castTraces.clear();
   for (size_t i = 0; i < scriptDelayed.size();) {   // destroy com atraso
     scriptDelayed[i].second -= dt;
     if (scriptDelayed[i].second > 0.f) { ++i; continue; }
-    const tool::Entity t = findByName(scriptDelayed[i].first);
+    const tool::Entity t = scriptDelayed[i].first;
     scriptDelayed.erase(scriptDelayed.begin() + static_cast<std::ptrdiff_t>(i));
     if (w.alive(t)) destroy(t);
   }
@@ -349,8 +375,8 @@ static void applySpriteCmd(Editor& ed, const ScriptHost::Cmd& c) {
 
 namespace {
 
-void applyScriptCompCmd(tool::Scene& scene, tool::Entity t, const ScriptHost::Cmd& c) {
-  tool::ToolObject object = scene.object(t);
+void applyScriptCompCmd(Editor& ed, tool::Entity t, const ScriptHost::Cmd& c) {
+  tool::ToolObject object = ed.scene.object(t);
   const bool add = c.kind == ScriptHost::CmdKind::AddComp;
   if (c.b == "MeshRenderer") {
     if (add) object.tryAdd<MeshRenderer>(MeshRenderer{});
@@ -368,8 +394,23 @@ void applyScriptCompCmd(tool::Scene& scene, tool::Entity t, const ScriptHost::Cm
     if (add) object.tryAdd<CameraComp>(CameraComp{});
     else object.remove<CameraComp>();
   } else {
-    tool::logWarn("addComponent/removeComponent: '" + c.b + "' is not available from scripts (MeshRenderer, AudioSource, ParticleFxComp, PhysicsComp, CameraComp).");
+    ed.scriptHost.warn(nullptr, "TOOL-S018", "addComponent/removeComponent: '" + c.b + "' nao pode ser trocado por script (use MeshRenderer, AudioSource, ParticleFxComp, PhysicsComp ou CameraComp)");
   }
+}
+
+void applyScriptMaterialCmd(Editor& ed, tool::Entity t, const ScriptHost::Cmd& c) {
+  using K = ScriptHost::CmdKind;
+  MeshRenderer* mr = ed.scene.object(t).component<MeshRenderer>();
+  if (!mr) {
+    ed.scriptHost.warn(nullptr, "TOOL-S011", std::string(c.kind == K::SetColor ? "color" : "material") + ": '" + ed.scriptHost.labelOf(c.a) + "' nao tem malha");
+    return;
+  }
+  if (c.kind == K::SetColor) {
+    for (int i = 0; i < 3; ++i) mr->color[i] = std::clamp(c.v[i], 0.f, 1.f);
+  } else if (c.b == "roughness") mr->roughness = std::clamp(c.v[0], 0.f, 1.f);
+  else if (c.b == "metallic") mr->metallic = std::clamp(c.v[0], 0.f, 1.f);
+  else if (c.b == "emissive") mr->emissiveIntensity = std::max(0.f, c.v[0]);
+  else if (c.b == "opacity") mr->opacity = std::clamp(c.v[0], 0.f, 1.f);
 }
 
 void applyScriptMotionOrMatCmd(Editor& ed, tool::Entity t, const ScriptHost::Cmd& c) {
@@ -399,14 +440,42 @@ void applyScriptMotionOrMatCmd(Editor& ed, tool::Entity t, const ScriptHost::Cmd
           "' nao tem corpo dinamico neste Play (Inspector > Physics > Dynamic)");
     return;
   }
-  MeshRenderer* mr = ed.scene.object(t).component<MeshRenderer>();
-  if (!mr) return;
-  if (c.kind == K::SetColor) {
-    for (int i = 0; i < 3; ++i) mr->color[i] = std::clamp(c.v[i], 0.f, 1.f);
-  } else if (c.b == "roughness") mr->roughness = std::clamp(c.v[0], 0.f, 1.f);
-  else if (c.b == "metallic") mr->metallic = std::clamp(c.v[0], 0.f, 1.f);
-  else if (c.b == "emissive") mr->emissiveIntensity = std::max(0.f, c.v[0]);
-  else if (c.b == "opacity") mr->opacity = std::clamp(c.v[0], 0.f, 1.f);
+  applyScriptMaterialCmd(ed, t, c);
+}
+
+// Liga e desliga: Canvas, particulas e som.
+void applySwitchCmd(Editor& ed, const ScriptHost::Cmd& c) {
+  using K = ScriptHost::CmdKind;
+  if (c.kind == K::SetSoundPlaying) { soundCommand(ed, c.a, c.flag); return; }
+  auto& w = ed.scene.world();
+  const tool::Entity t = ed.findByName(c.a);
+  if (!w.alive(t)) return;
+  const auto missing = [&](const char* what, const char* component) {
+    ed.scriptHost.warn(nullptr, "TOOL-S011", std::string(what) + ": '" + ed.scriptHost.labelOf(c.a) + "' nao tem o componente " + component);
+  };
+  if (c.kind == K::SetCanvasVisible) {
+    if (auto* u = w.get<CanvasComp>(t)) u->visible = c.flag; else missing("show/hide", "Canvas");
+  } else if (auto* p = w.get<ParticleFxComp>(t)) p->emit(c.flag);
+  else missing("particles", "Particle System");
+}
+
+// layer("nome") e fov/zoom: a copia do Play guarda os dois componentes, entao o Stop devolve o que era.
+void applyViewCmd(Editor& ed, const ScriptHost::Cmd& c) {
+  auto& w = ed.scene.world();
+  const tool::Entity t = ed.findByName(c.a);
+  if (!w.alive(t)) return;
+  if (c.kind == ScriptHost::CmdKind::SetLayer) {
+    if (const RenderLayerDef* l = ed.projSettings.renderLayers.findByName(c.b)) ed.setEntityRenderLayer(t, l->id);
+    else ed.scriptHost.warn(nullptr, "TOOL-S020", "layer: o projeto nao tem a camada de renderizacao '" + c.b + "'");
+    return;
+  }
+  auto* cam = w.get<CameraComp>(t);
+  if (!cam) {
+    ed.scriptHost.warn(nullptr, "TOOL-S011", "fov/zoom: '" + ed.scriptHost.labelOf(c.a) + "' nao tem o componente Camera");
+    return;
+  }
+  if (c.v[0] > 0.f) cam->fovDeg = std::clamp(c.v[0], 1.f, 170.f);
+  if (c.v[1] > 0.f) cam->zoom = std::clamp(c.v[1], 1.f, 40.f);
 }
 
 void applySingleScriptCmd(Editor& ed, const ScriptHost::Cmd& c) {
@@ -417,25 +486,19 @@ void applySingleScriptCmd(Editor& ed, const ScriptHost::Cmd& c) {
     case K::SetActive: ed.setActiveByName(c.a, c.flag); break;
     case K::Instantiate: ed.spawnCopy(c.a, c.b, c.flag ? c.v : nullptr); break;
     case K::Destroy:
-      if (c.delay > 0.f) { ed.scriptDelayed.push_back({c.a, c.delay}); break; }
-      { const tool::Entity t = ed.findByName(c.a); if (w.alive(t)) ed.destroy(t); }
+      if (const tool::Entity t = ed.findByName(c.a); w.alive(t)) {
+        if (c.delay > 0.f) ed.scriptDelayed.push_back({t, c.delay});   // o objeto, nao o nome: outro igual pode nascer na espera
+        else ed.destroy(t);
+      }
       break;
     case K::AddComp:
     case K::RemoveComp:
-      if (const tool::Entity t = ed.findByName(c.a); w.alive(t)) applyScriptCompCmd(ed.scene, t, c);
+      if (const tool::Entity t = ed.findByName(c.a); w.alive(t)) applyScriptCompCmd(ed, t, c);
       break;
     case K::Motor: case K::Drive: case K::Ragdoll: case K::Fly: applyLinkCmd(ed, c); break;
     case K::SpritePlay: case K::SpriteSet: applySpriteCmd(ed, c); break;
-    case K::SetCanvasVisible:
-      if (const tool::Entity t = ed.findByName(c.a); w.alive(t)) {
-        if (auto* u = w.get<CanvasComp>(t)) u->visible = c.flag;
-      }
-      break;
-    case K::SetParticlesPlaying:
-      if (const tool::Entity t = ed.findByName(c.a); w.alive(t)) {
-        if (auto* p = w.get<ParticleFxComp>(t)) p->playing = c.flag;
-      }
-      break;
+    case K::SetLayer: case K::SetLens: applyViewCmd(ed, c); break;
+    case K::SetCanvasVisible: case K::SetParticlesPlaying: case K::SetSoundPlaying: applySwitchCmd(ed, c); break;
     case K::SetPos: case K::SetRot: case K::SetScale: case K::MoveBy:
     case K::SetVel: case K::AddImpulse: case K::SetColor: case K::SetMat:
       if (const tool::Entity t = ed.findByName(c.a); w.alive(t)) applyScriptMotionOrMatCmd(ed, t, c);
@@ -454,7 +517,7 @@ void Editor::applyScriptCmds() {
     for (const ScriptHost::Cmd& c : batch) applySingleScriptCmd(*this, c);
   }
   if (!scriptHost.cmds.empty()) {
-    tool::logWarn("Scripts: too many chained events in one frame; the rest was dropped.");
+    scriptHost.warn(nullptr, "TOOL-S017", "eventos e copias em cadeia demais num quadro: " + std::to_string(scriptHost.cmds.size()) + " pedido(s) descartado(s). Um evento responde ao outro sem fim?");
     scriptHost.cmds.clear();
   }
 }

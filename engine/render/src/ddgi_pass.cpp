@@ -162,7 +162,7 @@ DdgiPass::Desc DdgiPass::makeDesc(f32 spacing) const {
   d.nx = g.x; d.ny = g.y; d.nz = g.z;
   d.spacing = std::clamp(spacing, 0.25f, 64.f);
   d.raysPerProbe = std::clamp(settings_.raysPerProbe, 16u, 256u);
-  d.hysteresis = std::clamp(settings_.hysteresis, 0.5f, 0.99f);
+  d.hysteresis = std::clamp(settings_.hysteresis, 0.5f, 0.998f);
   d.normalBias = 0.25f * std::clamp(settings_.normalBiasScale, 0.1f, 4.f);
   d.viewBias = 0.8f * std::clamp(settings_.viewBiasScale, 0.1f, 4.f);
   d.visSharpness = std::clamp(settings_.visSharpness, 1.f, 64.f);

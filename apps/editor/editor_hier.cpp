@@ -1,5 +1,6 @@
 // Corpos de editor_hier.hpp (hierarquia pai/filho).
 #include "editor_hier.hpp"
+#include "hier_fast_ops.hpp"
 #include "dev_flags.hpp"
 #include "play_body_sync.hpp"
 
@@ -105,8 +106,8 @@ void Editor::wmMarkDirty(std::uint32_t i) {
 }
 
 // Atualizacao INCREMENTAL do cache de matrizes: recalcula so Transform/Parent/entidades que mudaram desde o ultimo cursor, mais os
-// descendentes de cada uma. Mesmo resultado bit a bit da reconstrucao completa (mesma ordem de produto: raiz e filho direto de raiz usam
-// o cache do pai, o resto usa worldMatWalk). Devolve false quando nao da (escrita em massa, cursor velho demais, mudou muita coisa).
+// descendentes de cada uma. Mesmo resultado bit a bit da reconstrucao completa com TOOL_HIER_FAST
+// desligado; com ela ligada a ordem do produto muda e o ultimo bit pode variar (hier_fast.hpp). Devolve false quando nao da (escrita em massa, cursor velho demais, mudou muita coisa).
 bool Editor::wmUpdateIncremental() {
   constexpr std::uint32_t kNone = ~0u;
   const tool::World& cw = scene.world();
@@ -125,7 +126,8 @@ bool Editor::wmUpdateIncremental() {
     if (par) wmLink(i, par->e.index); else wmUnlink(i);
   }
   // 2) Recalcula cada mudada e, se a matriz dela mudou, os filhos (busca em profundidade com orcamento: ciclos/explosao => reconstrucao).
-  const std::size_t budget = std::max<std::size_t>(8192, n / 4);
+  const std::size_t budget = incrementalBudget(*this, n);
+  for (const std::uint32_t i : wmScratch_) wmLocal_.invalidate(i);
   std::size_t work = 0;
   std::uint32_t maxIdx = 0;
   for (const std::uint32_t i : wmScratch_) maxIdx = std::max(maxIdx, i);
@@ -147,18 +149,7 @@ bool Editor::wmUpdateIncremental() {
       } else {
         const std::uint32_t gen = cw.generationAt(i);
         const Transform* t = cw.getByIndex<Transform>(i);
-        // Mesma regra da reconstrucao: raiz = local; filho direto de uma raiz com cache = mundo do pai * local; resto = worldMatWalk.
-        tool::Mat4 m;
-        const Parent* par = cw.getByIndex<Parent>(i);
-        if (!par || !cw.alive(par->e) || par->e.index == i) m = worldMatrix(*t);
-        else {
-          const std::uint32_t pi = par->e.index;
-          const Parent* ppar = cw.getByIndex<Parent>(pi);
-          const bool parentIsRoot = !ppar || !cw.alive(ppar->e) || ppar->e.index == pi;
-          const WorldMatSlot* ps = pi < renderWorldMatCache_.size() ? &renderWorldMatCache_[pi] : nullptr;
-          if (parentIsRoot && ps && ps->stamp == stamp && ps->gen == cw.generationAt(pi)) m = ps->m * worldMatrix(*t);
-          else m = worldMatWalk(tool::Entity{i, gen});
-        }
+        const tool::Mat4 m = incrementalWorldMat(*this, tool::Entity{i, gen}, *t);
         if (!(hadValid && s.gen == gen && std::memcmp(&s.m, &m, sizeof m) == 0)) { s.m = m; s.gen = gen; s.stamp = stamp; changed = descend = true; }
       }
       if (!descend) continue;   // matriz igual: os filhos nao mudam por causa dela (se mudaram por conta propria, estao em wmScratch_)
@@ -167,6 +158,10 @@ bool Editor::wmUpdateIncremental() {
     }
   }
   return true;
+}
+
+static void unlinkAll(std::initializer_list<std::vector<std::uint32_t>*> tables) {
+  for (std::vector<std::uint32_t>* t : tables) std::fill(t->begin(), t->end(), ~0u);
 }
 
 // Valida o cache de matrizes mundiais no inicio de cada vista, por VERSAO (World::epochOf): se as versoes de Transform, Parent e
@@ -194,6 +189,7 @@ void Editor::beginWorldMatFrame() {
     wmChangeMark_ = mark;
     return;
   }
+  wmLocal_.clear();   // daqui em diante a lista de mudancas e consumida sem avisar a tabela local
   // --gpu-motion com TODA a cena na GPU: coleta so o delta de Transform/Parent para a BVH de RT (sem reconstruir matrizes na CPU).
   if (gpuMotionAll && !devFlags().incOff && worldMatBuilt_ && wmIncValid_ && !structChanged) {
     constexpr std::uint32_t kNone = ~0u;
@@ -252,7 +248,7 @@ void Editor::beginWorldMatFrame() {
       if (!cw.aliveIndex(i) || cw.dormantAt(i)) continue;
       WorldMatSlot& s = renderWorldMatCache_[i];
       if (s.stamp == stamp && s.gen == cw.generationAt(i)) continue;
-      s.m = worldMatWalk(tool::Entity{i, cw.generationAt(i)}); s.gen = cw.generationAt(i); s.stamp = stamp;
+      s.m = filledWorldMat(*this, tool::Entity{i, cw.generationAt(i)}); s.gen = cw.generationAt(i); s.stamp = stamp;
     }
   };
   bumpStamp();
@@ -261,8 +257,7 @@ void Editor::beginWorldMatFrame() {
   // mudando todo quadro reconstruiria as N matrizes a cada quadro.
   if (gpuMotionAll) {
     // Primeiro quadro ou mudanca estrutural: prepara indice de filhos para os deltas de RT sem montar matrizes na CPU.
-    std::fill(wmParent_.begin(), wmParent_.end(), ~0u); std::fill(wmNextSib_.begin(), wmNextSib_.end(), ~0u);
-    std::fill(wmPrevSib_.begin(), wmPrevSib_.end(), ~0u); std::fill(wmFirstChild_.begin(), wmFirstChild_.end(), ~0u);
+    unlinkAll({&wmParent_, &wmNextSib_, &wmPrevSib_, &wmFirstChild_});
     { const auto pvw = cw.denseView<Parent>(); for (std::size_t p = 0; p < pvw.n; ++p) wmLink(pvw.idx[p], pvw.data[p].e.index); }
     wmIncValid_ = true; wmCacheStale_ = true; wmChangeMark_ = mark;
     return;
@@ -503,7 +498,7 @@ tool::Camera Editor::cameraFor(tool::Entity e) {
   const tool::Mat4 m = worldMat(e);
   auto dir = [&](tool::Vec3 v) { const tool::Vec4 r = m.mul({v.x, v.y, v.z, 0.f}); return tool::normalize({r.x, r.y, r.z}); };
   cam.eye = {m.m[3][0], m.m[3][1], m.m[3][2]}; cam.target = cam.eye + dir({0, 0, -1}); cam.up = dir({0, 1, 0});
-  cam.fovY = c->fovDeg * kDeg2Rad; cam.nearZ = c->nearZ; cam.farZ = c->farZ;
+  cam.fovY = c->fovDeg * kDeg2Rad; cam.setZoom(c->zoom); cam.nearZ = c->nearZ; cam.farZ = c->farZ;
   cam.ortho = c->ortho2D; cam.orthoHeight = c->orthoSize;
   return withDrawDistance(cam);
 }

@@ -265,6 +265,27 @@ TEST(raycast_2d_bvh_equals_brute_force) {
   CHECK(one.hit == ref.hit && one.entity == ref.entity);
 }
 
+// Mundo so com corpos parados: o passo sai cedo, mas os raios precisam ver as formas (BUG-428).
+TEST(raycast_2d_sees_a_world_at_rest) {
+  std::vector<Transform2D> tf(1); std::vector<Rigidbody2D> rb(1); std::vector<Collider2D> col(1);
+  tf[0].position = {0.f, 5.f}; rb[0].SetMass(0.f);
+  PhysicsWorld2D w;
+  w.Simulate(tf, rb, col, w.fixedDt * 1.5f);   // um passo inteiro com o mundo parado
+  CHECK(w.stats.idleSteps == 1);
+  CHECK(w.Raycast({0.f, 9.f}, {0.f, -1.f}, 20.f).hit);
+  tf[0].position = {50.f, 5.f};                // o script levou a parede embora
+  w.MarkMoved();
+  w.Simulate(tf, rb, col, w.fixedDt);
+  CHECK(!w.Raycast({0.f, 9.f}, {0.f, -1.f}, 20.f).hit);
+  CHECK(w.Raycast({50.f, 9.f}, {0.f, -1.f}, 20.f).hit);
+  w.Simulate(tf, rb, col, w.fixedDt);          // esvazia o acumulador ate sobrar menos de um passo
+  tf[0].position = {-50.f, 5.f};
+  w.MarkMoved();
+  w.Simulate(tf, rb, col, 0.f);                // quadro curto, sem passo fixo: o raio tambem ve a pose nova
+  CHECK(w.stats.steps == 0);
+  CHECK(w.Raycast({-50.f, 9.f}, {0.f, -1.f}, 20.f).hit);
+}
+
 // ---------------------------------------------------------------- sem alocacao e lote
 // RaycastNonAlloc: buffer do chamador, ordenado, trunca nos mais proximos; igual ao RaycastAll.
 TEST(raycast_nonalloc_sorted_and_truncated) {

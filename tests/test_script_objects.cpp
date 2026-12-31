@@ -51,6 +51,17 @@ ToolScriptCtx fakeCtx(Log& log) {
   c.hasTag = [](void*, const char* t, const char* tag) { return std::string(t) == "Heroi" && std::string(tag) == "Player"; };
   c.findByTag = [](void*, const char* tag, int i) { return std::string(tag) == "Player" && i == 0 ? "Heroi" : ""; };
   c.varGet = [](void*, const char* n, float d) { return std::string(n) == "moedas" ? 2.f : d; };
+  c.setSoundPlaying = [](void* h, const char* t, bool on) { logOf(h).push_back(line("sound", t, on)); };
+  c.castPhysics = [](void* h, const ToolCastQuery* q, ToolCastHit* hit) {
+    logOf(h).push_back(line(q->draw ? "draw" : "cast", "", static_cast<float>(q->space), static_cast<float>(q->shape), q->size[0], q->maxDistance));
+    if (q->maxDistance < 5.f) return false;
+    *hit = {};
+    hit->distance = 4.f;
+    hit->point[0] = q->origin[0] + 4.f;
+    hit->normal[0] = -1.f;
+    std::snprintf(hit->name, sizeof hit->name, "Parede");
+    return true;
+  };
   c.varSet = [](void* h, const char* n, float v) { logOf(h).push_back(line("var", n, v)); };
   c.actionState = [](void*, const char* a, float* v, bool* down, bool* pressed, bool* released) {
     if (std::string(a) != "moveX") return false;
@@ -431,4 +442,29 @@ TEST(script_object_scale_calls_abi_v11) {
   ctx.apiVersion = 10u;
   self.scale(5.f, 6.f, 7.f);
   CHECK(log.empty());
+}
+
+TEST(script_object_sound_and_casts_v12) {
+  Log log;
+  ToolScriptCtx ctx = fakeCtx(log);
+  ctx.pos[0] = 1.f;
+  tool::Object self(&ctx), radio(&ctx, "Radio");
+  self.sound.play();
+  radio.sound.stop();
+  self.sound.playFile("Assets/tiro.wav");
+  CHECK(log == (Log{line("sound", "Eu", 1), line("sound", "Radio", 0), line("sound", "Assets/tiro.wav", 1)}));
+  log.clear();
+  const tool::CastHit hit = self.physics.raycast(ctx.pos, {1, 0, 0}, 10);
+  CHECK(hit && hit.distance == 4.f && hit.point.x == 5.f && hit.normal.x == -1.f && std::string(hit.name) == "Parede");
+  CHECK(!self.physics.sphereCast(ctx.pos, 0.5f, {1, 0, 0}, 2));
+  self.physics.boxCast(ctx.pos, {0.25f, 1, 1}, {0, 45, 0}, {1, 0, 0}, 10);
+  self.physics2D.raycast(ctx.pos, {1, 0}, 10);
+  self.physics2D.circleCast(ctx.pos, 0.5f, {1, 0}, 10);
+  self.physics2D.debug().boxCast(ctx.pos, {0.25f, 1}, 30, {1, 0}, 10);
+  CHECK(log == (Log{line("cast", "", 3, 0, 0, 10), line("cast", "", 3, 1, 0.5f, 2), line("cast", "", 3, 2, 0.25f, 10),
+                    line("cast", "", 2, 0, 0, 10), line("cast", "", 2, 1, 0.5f, 10), line("draw", "", 2, 2, 0.25f, 10)}));
+  log.clear();
+  ctx.apiVersion = 11u;   // editor antigo: nao chama funcao que nao existe
+  self.sound.play();
+  CHECK(!self.physics.raycast(ctx.pos, {1, 0, 0}, 10) && log.empty());
 }

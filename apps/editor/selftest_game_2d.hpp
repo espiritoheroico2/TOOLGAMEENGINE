@@ -81,6 +81,7 @@ inline void runGame2DScriptChecks(Editor& ed, Game2DProbe& probe, Check&& check)
   probe.script(box3, kGame2DScript);
   const std::size_t h0 = tool::debug().history().size();
   ed.startPlay();
+  (void)uiFormat(ed, "Moedas {moedas}");   // a cena aparece antes do primeiro ON_START: ainda nao e erro de digitacao
   bool sameFrame = false, known = true;
   for (int i = 0; i < 120; ++i) {
     const bool had = ed.scene.world().alive(ed.findByName("G2Coin"));

@@ -42,6 +42,20 @@ inline f32 localBeamRange(VolumetricMode mode, f32 distance, f32 lightRange) {
   return mode == VolumetricMode::Custom && distance > 0.f ? std::min(distance, lightRange) : lightRange;
 }
 
+// Quanto do feixe aparece a esta distancia da camera: inteiro ate 60% de viewDist, some aos poucos ate viewDist.
+// 0 = sem limite. Sem isto o feixe surgia de uma vez ao chegar perto da luz.
+inline f32 beamViewFade(f32 distance, f32 viewDist) {
+  if (viewDist <= 0.f) return 1.f;
+  const f32 t = std::clamp((viewDist - distance) / (viewDist * 0.4f), 0.f, 1.f);
+  return t * t * (3.f - 2.f * t);
+}
+// Peso de um feixe pela folga sobre o primeiro que ficou fora do limite de luzes: o que esta quase saindo ja esta fraco.
+inline f32 beamBudgetFade(f32 score, f32 firstOut) {
+  if (firstOut <= 0.f) return 1.f;
+  const f32 t = std::clamp((score / firstOut - 1.f) / 0.35f, 0.f, 1.f);
+  return t * t * (3.f - 2.f * t);
+}
+
 struct LightWindow {
   Vec3 center{}, axisX{1, 0, 0}, axisY{0, 1, 0};   // eixos unitarios do retangulo, no mundo
   f32 halfX = 0.5f, halfY = 0.5f;                  // metros

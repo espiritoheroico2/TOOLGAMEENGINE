@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Confere se a RESPOSTA do mge_bot e verdadeira (test_mge_bot.py so confere que os comandos rodam). Sem rede."""
+import json
 import argparse
 import contextlib
 import io
@@ -95,8 +96,10 @@ def test_planted():
 
 
 def test_debt():
-    old = ROOT / "apps/editor/fx_particles.cpp"   # tem divida antiga registrada
-    rc, out = run("precheck", old.relative_to(ROOT).as_posix())
+    # O arquivo sai da propria lista de dividas: um nome fixo quebrava o teste (e a CI) no dia em que a divida era paga.
+    known = json.loads((ROOT / "tools/leis/lawandorder.json").read_text(encoding="utf-8"))["debt"]["34"]
+    old = next(k.split("::")[0] for k in sorted(known) if k.startswith("third_party/SpriteUi/src/"))
+    rc, out = run("precheck", old)
     check("precheck nao reprova divida antiga e avisa dela", rc == 0 and "divida antiga" in out, out)
     p = ROOT / "apps/editor/_bot_truth_tmp.cpp"
     p.write_text("void enorme() {\n" + "  x();\n" * 90 + "}\n", encoding="utf-8")

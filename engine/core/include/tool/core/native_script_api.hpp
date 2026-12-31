@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define TOOL_SCRIPT_API_VERSION 11u
+#define TOOL_SCRIPT_API_VERSION 15u
 
 #if defined(_WIN32)
   #define TOOL_SCRIPT_EXPORT __declspec(dllexport)
@@ -15,6 +15,43 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// ABI 12. Consulta de fisica. O script usa tool::Physics e tool::Physics2D (script_physics.hpp).
+enum { TOOL_CAST_RAY = 0, TOOL_CAST_ROUND = 1, TOOL_CAST_BOX = 2 };
+// Em setVelocity (ABI 13): este valor num eixo mantem a velocidade que o corpo ja tem nele.
+#define TOOL_KEEP_SPEED 3.0e38f
+
+typedef struct ToolCastQuery {
+  int space;             // 3 = mundo 3D, 2 = mundo 2D (z ignorado)
+  int shape;             // TOOL_CAST_*
+  float origin[3];       // comeco do raio, ou centro do volume
+  float direction[3];    // qualquer tamanho; maxDistance e em metros
+  float size[3];         // ROUND: raio em size[0]; BOX: metade de cada lado
+  float rotation[3];     // so BOX, em graus; no 2D vale rotation[2]
+  float maxDistance;
+  bool draw;             // desenha a consulta na janela Scene
+} ToolCastQuery;
+typedef struct ToolCastHit {
+  float point[3];
+  float normal[3];
+  float distance;
+  bool inside;           // o volume ja comecou encostado neste corpo
+  char name[40];         // nome do objeto
+  char ref[40];          // referencia exata, aceita onde vai um nome
+} ToolCastHit;
+
+// ABI 13. Pedido de troca de cena. O script usa tool::loadScene e tool::changeSceneOnLoad (easy.hpp).
+typedef struct ToolSceneRequest {
+  int change;               // 0 = so preparar; 1 = trocar quando estiver pronta
+  const char* scene;        // nome; NULL = pelo id, ou a que ja foi pedida
+  int id;                   // posicao na janela Scenes; -1 = nao usa
+  const char* miniScene;    // cena pequena jogada durante a espera; NULL = nenhuma
+  const char* image;        // imagem na tela durante a espera; NULL = nenhuma
+  const char* music;        // som em repeticao durante a espera; NULL = nenhum
+  float fade[4];            // r, g, b e segundos; 0 segundo = sem fade
+  float leaveTime;          // segundos entre o evento "scene_leaving" e a troca
+  float minTime;            // espera minima com imagem ou mini cena
+} ToolSceneRequest;
 
 typedef struct ToolScriptCtx {
   uint32_t apiVersion;
@@ -89,6 +126,19 @@ typedef struct ToolScriptCtx {
   bool (*getParam)(void* host, const char* target, const char* param, float* outVal);
   void (*setCanvasVisible)(void* host, const char* target, bool visible);
   void (*setParticlesPlaying)(void* host, const char* target, bool playing);
+  // ABI 12. Som: objeto com Audio Source, ou arquivo do projeto ("Assets/tiro.wav"; arquivo so toca, nao para).
+  void (*setSoundPlaying)(void* host, const char* target, bool playing);
+  bool (*castPhysics)(void* host, const ToolCastQuery* query, ToolCastHit* hit);
+  // ABI 13. Troca de cena (falso = a cena nao existe), carga da cena pedida (-1 = nenhuma; 1 = pronta) e texto do Canvas.
+  bool (*sceneRequest)(void* host, const ToolSceneRequest* request);
+  float (*sceneProgress)(void* host);
+  void (*setCanvasText)(void* host, const char* canvas, const char* element, const char* text);
+  // ABI 14. Prende o mouse no jogo: sem cursor e sem borda. Esc solta; clicar no jogo prende de novo.
+  void (*lockMouse)(void* host, bool on);
+  // ABI 15. Camada de renderizacao pelo nome (o objeto e os filhos) e lente da camera: fovDegrees 0 = nao muda;
+  // zoom 1 = normal, 4 = quatro vezes maior, 0 = nao muda. O Stop desfaz.
+  void (*setRenderLayer)(void* host, const char* target, const char* layer);
+  void (*setCameraLens)(void* host, const char* camera, float fovDegrees, float zoom);
   uint32_t structSize;   // sempre por ultimo: preserva offsets dos campos anteriores
 } ToolScriptCtx;
 

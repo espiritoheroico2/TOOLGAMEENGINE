@@ -48,6 +48,7 @@ struct Burst { f32 time = 0; u32 count = 0; };
 // Descricao (dado) do emissor.
 struct EmitterDesc {
   f32 rate = 0;                 // particulas por segundo (taxa continua)
+  f32 perMeter = 0;             // rastro: particulas por metro que o emissor anda, espalhadas pelo caminho
   std::vector<Burst> bursts;    // rajadas (ordenadas por tempo ao iniciar o sistema)
   EmitShape shape = EmitShape::Point;
   f32 radius = 1;               // raio da esfera / disco / base do cone / meio comprimento da linha

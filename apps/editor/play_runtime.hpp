@@ -5,6 +5,7 @@
 #include "physics_links.hpp"
 #include "play_snapshot.hpp"
 #include "project.hpp"
+#include "tool/core/native_script_api.hpp"
 #include "tool/core/parallel.hpp"
 #include "tool/ecs/world.hpp"
 #include "tool/physics/newtoon.hpp"
@@ -135,6 +136,11 @@ struct ConfigCanvasState {
   bool profileSaved = false;
 };
 
+// Consulta de fisica pedida com .debug(), guardada para o desenho.
+struct CastTrace { ToolCastQuery query{}; ToolCastHit hit{}; bool found = false; };
+
+namespace scene_flow { struct Flow; }   // troca de cena em andamento (scene_flow.hpp)
+
 struct PlayRuntime {
   Newtoon::PhysicsWorld world;
   Physics2DRuntime phys2d;                         // corpos 2D do Play (Escopo A do rigidbody 2D)
@@ -160,6 +166,8 @@ struct PlayRuntime {
   PhysicsLinks links;                              // juntas, veiculos e ragdolls
   tool::scene::ProjectilePool projectilePool;      // pool O(1) de projeteis em Play
   std::vector<tool::Entity> destroyQueue;
+  std::vector<tool::VoiceId> soundShots;           // sons de arquivo pedidos por script ou Narrative (nao tem objeto)
+  std::vector<CastTrace> castTraces;               // consultas com .debug() deste quadro, desenhadas na Scene
   std::string snapshot;
   PlayWorldSnapshot binSnapshot;
   int snapshotSel = -1;
@@ -167,6 +175,8 @@ struct PlayRuntime {
   bool hasSnapshot = false;
   bool built = false;
   ConfigCanvasState configCanvas;                  // retrato pre-Play e estado da UI do Configuration Canvas (morre no Stop)
+
+  std::shared_ptr<scene_flow::Flow> flow;          // nulo = nenhuma troca de cena pedida neste Play
 
   std::string snapshotJson() const { return !snapshot.empty() ? snapshot : serializePlaySnapshotJson(binSnapshot); }
 

@@ -128,12 +128,22 @@ struct RenderSceneCtx {
     return false;
   }
 
+  // Objeto "na frente do cenario" nunca esta atras de parede.
+  bool hiddenByWalls(tool::Entity e, const tool::Vec3& c, float r) {
+    if (!occ.active() || ed.onTop_.covers(ed.entityRenderLayer(e))) return false;
+    tool::Vec3 box[8];
+    int k = 0;
+    for (float x : {-r, r}) for (float y : {-r, r}) for (float z : {-r, r}) box[k++] = c + tool::Vec3{x, y, z};
+    if (!occ.hidden(box)) return false;
+    ++ed.prof.counters.culled; ++ed.prof.counters.culledOcc;
+    return true;
+  }
   bool skipCulled(tool::Entity e, const tool::Mesh& m, const MeshRenderer& mr) {
     if (!lf->shadowLights.empty() && mr.castShadow) return false;
     const bool sunCaster = shadows && mr.castShadow;
     if (!(objFrustumOnCpu || occ.active()) && !sunCaster) return false;
     const Editor::Bounds b = ed.meshBounds(m);
-    const tool::Mat4 wm = ed.worldMat(e);
+    const tool::Mat4 wm = ed.viewMat(e, ed.worldMat(e));
     const float sc = std::max({std::hypot(wm.m[0][0], wm.m[0][1], wm.m[0][2]),
                                std::hypot(wm.m[1][0], wm.m[1][1], wm.m[1][2]),
                                std::hypot(wm.m[2][0], wm.m[2][1], wm.m[2][2])});
@@ -144,13 +154,7 @@ struct RenderSceneCtx {
     if (objFrustumOnCpu)
       for (const tool::Vec4& p : planes)
         if (p.x * c.x + p.y * c.y + p.z * c.z + p.w < -r) { ++ed.prof.counters.culled; return true; }
-    if (occ.active()) {
-      tool::Vec3 box[8];
-      int k = 0;
-      for (float x : {-r, r}) for (float y : {-r, r}) for (float z : {-r, r}) box[k++] = c + tool::Vec3{x, y, z};
-      if (occ.hidden(box)) { ++ed.prof.counters.culled; ++ed.prof.counters.culledOcc; return true; }
-    }
-    return false;
+    return hiddenByWalls(e, c, r);
   }
 
   void count(const tool::Mesh& m, const tool::Material& mat) {
@@ -235,19 +239,21 @@ struct RenderSceneCtx {
   }
   const auto& cw = std::as_const(ed.scene.world());
   const std::array<std::uint64_t, 8> key = {
-      cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<PlanarMirrorComp>() * 0x9E3779B97F4A7C15ull),
+      cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<PlanarMirrorComp>() * 0x9E3779B97F4A7C15ull) ^
+          (cw.epochOf<RenderLayerComp>() * 1099511628211ull) ^ ed.projSettings.renderLayers.inFrontMask(),
       ed.playing ? 0ull : cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<MoverComp>(), cw.epochOf<Inactive>(),
       (static_cast<std::uint64_t>(ed.selected.index) << 32) | ed.selected.generation, static_cast<std::uint64_t>(ctx.vi)};
   if (!ed.gpuMotionKeyValid_ || key != ed.gpuMotionKey_ || (ed.gpuMotionLive_ && !ed.gpu.persistentReady())) {
     std::vector<tool::GpuRenderer::PersistentItem> items;
     items.reserve(cw.count<MeshRenderer>());
     ed.gpuCpuList_.clear();
+    const std::uint64_t inFront = ed.projSettings.renderLayers.inFrontMask();
     const bool shadowPasses = ctx.shadows || !ctx.lf->shadowLights.empty();
     ed.scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform& tr) {
       if (cw.has<Inactive>(e) || ed.hiddenInView(e)) return;
       const tool::Vec3 em = ed.emissionOf(mr);
       if (mr.opacity < 1.f || mr.shape == kSpriteShape || cw.has<PlanarMirrorComp>(e) || cw.has<MeshImportFix>(e) ||
-          e == ed.selected || (mr.castShadow && shadowPasses) || em.x > 0.f || em.y > 0.f || em.z > 0.f) {
+          ed.drawsAlone(e, inFront) || (mr.castShadow && shadowPasses) || em.x > 0.f || em.y > 0.f || em.z > 0.f) {
         ed.gpuCpuList_.push_back(e); return;
       }
       tool::Mat4 wm = ed.worldMat(e);
@@ -300,12 +306,13 @@ struct RenderSceneCtx {
   ecs.layerMask = ed.renderLayerMask_;
   std::array<LayerLodThresholds, kMaxRenderLayers> th{};
   ed.projSettings.renderLayers.fillGpuThresholds(th);
+  const float zoom = std::max(1.f, ctx.cam.zoom);   // na luneta o longe parece perto: a troca de detalhe anda junto
   for (std::size_t li = 0; li < kMaxRenderLayers; ++li) {
-    ecs.layerLod[li][0] = th[li].lod1Dist; ecs.layerLod[li][1] = th[li].lod2Dist;
-    ecs.layerLod[li][2] = th[li].cullDist; ecs.layerLod[li][3] = th[li].dissolveHighDist;
+    ecs.layerLod[li][0] = th[li].lod1Dist * zoom; ecs.layerLod[li][1] = th[li].lod2Dist * zoom;
+    ecs.layerLod[li][2] = th[li].cullDist * zoom; ecs.layerLod[li][3] = th[li].dissolveHighDist * zoom;
   }
   if (ed.simplifyFar) {
-    const float d1 = std::max(1.f, ed.simplifyDistance);
+    const float d1 = std::max(1.f, ed.simplifyDistance) * zoom;
     const float d2 = d1 + (1.f - std::clamp(ed.simplifyAmount, 0.f, 0.9f)) * 40.f;
     const float d3 = d2 + 20.f;
     ecs.lodPixels1 = std::max(ecs.lodPixels1, 24.f + ed.simplifyAmount * 48.f);
@@ -465,8 +472,8 @@ struct RenderSceneCtx {
       if (ctx.skipCulled(e, m, mr)) return;
       const tool::Material& mat = ed.spotlight.apply(e, own, dim);
       ctx.count(m, mat);
-      if (const PlanarMirrorComp* pm = ed.scene.world().get<PlanarMirrorComp>(e)) ed.gpu.drawMirror(m, ed.drawMat(e), mat, mirrorSettingsOf(*pm));
-      else ed.gpu.draw(m, ed.drawMat(e), mat);
+      if (const PlanarMirrorComp* pm = ed.scene.world().get<PlanarMirrorComp>(e)) ed.gpu.drawMirror(m, ed.viewMat(e, ed.drawMat(e)), mat, mirrorSettingsOf(*pm));
+      else ed.gpu.draw(m, ed.viewMat(e, ed.drawMat(e)), mat);
     });
   };
   const auto& cw2 = std::as_const(ed.scene.world());
@@ -781,7 +788,7 @@ struct RenderSceneCtx {
       if (ed.scene.world().has<Inactive>(e) || ed.hiddenInView(e)) return;
       tool::Material dim;
       ctx.pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) {
-        if (!ctx.skipCulled(e, m, mr)) { ctx.count(m, mat); renderer.draw(m, ed.drawMat(e), ed.spotlight.apply(e, mat, dim)); }
+        if (!ctx.skipCulled(e, m, mr)) { ctx.count(m, mat); renderer.draw(m, ed.viewMat(e, ed.drawMat(e)), ed.spotlight.apply(e, mat, dim)); }
       });
     });
     ctx.drawChunks(renderer);
@@ -815,6 +822,8 @@ const tool::u8* Editor::renderScene(const tool::Camera& cam, int w, int h, int v
   renderIsolated_ = vi == 0;
   struct IsoGuard { bool& f; ~IsoGuard() { f = false; } } isoGuard{renderIsolated_};
   casterHashFrameValid_ = false;
+  onTop_ = {};
+  if (vi == 1 && !probeBaking_ && !cam.ortho) onTop_ = {projSettings.renderLayers.inFrontMask(), cam.eye, OnTopView::scaleFor(cam.nearZ)};
   renderWorldMatCacheActive_ = true;
   beginWorldMatFrame();
 #ifndef NDEBUG

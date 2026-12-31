@@ -257,6 +257,7 @@ struct CameraComp {
   float orthoSize = 10.f;
   bool soundEar = false;
   float earVolume = 1.f;
+  float zoom = 1.f;                  // luneta: so o script muda, durante o Play; nao vai para o arquivo
   std::uint64_t layerMask = ~0ull;   // bit N = RenderLayer id N visivel por esta camera (todas ligadas por padrao)
   tool::PostFx post;
 };
@@ -421,7 +422,13 @@ struct ParticleFxComp {
   bool auto2D = true;                       // true: mode2D segue a cena (2D liga, 3D desliga); false: escolha explicita do usuario
   bool useEcs = false;                      // true = simula no ParticleWorld SoA/GPU (tool::particles_ecs)
   int maxParticles = 4000;                  // capacidade do pool deste objeto (1 a 1.000.000)
-  int cmd = 0;                              // pedido pendente (consumido por Editor::updateFx): 1 Play, 2 Pause, 3 Stop (limpa), 4 Burst
+  int cmd = 0;                              // pedido pendente (consumido por Editor::updateFx): 1 Play, 2 Pause, 3 Stop (limpa), 4 Burst, 5 Comecar, 6 Parar de emitir
+  // Ligar e desligar pelo jogo: desligado para de criar, o que esta no ar termina; efeito sem loop recomeca a cada pedido.
+  void emit(bool on) {
+    if (on && playing && fx.emitter.loop) return;
+    playing = on;
+    cmd = on ? 5 : 6;
+  }
   // Shader por particula (substitui o "dot" padrao): o grafo recolore cada quad (cor e opacidade) com a cor e o temp da particula.
   bool useShaderGraph = false;
   shader_graph::Graph graph;
@@ -565,7 +572,7 @@ inline tool::Camera cameraOf(const Transform& t, const CameraComp& c) {
   cam.eye = {t.pos[0], t.pos[1], t.pos[2]};
   cam.target = cam.eye + forwardOf(t);
   cam.up = upOf(t);
-  cam.fovY = c.fovDeg * kDeg2Rad; cam.nearZ = c.nearZ; cam.farZ = c.farZ;
+  cam.fovY = c.fovDeg * kDeg2Rad; cam.setZoom(c.zoom); cam.nearZ = c.nearZ; cam.farZ = c.farZ;
   cam.ortho = c.ortho2D; cam.orthoHeight = c.orthoSize;
   return cam;
 }

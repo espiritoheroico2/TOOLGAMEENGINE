@@ -382,6 +382,22 @@ void ScenePanel::buildCanvases(const Values& v, const sui::Box& img, view::Shape
   }
 }
 
+static void removeSelectedLine(const Values& v, Requests& out) {
+  for (const Values::CanvasBox& c : v.canvases) {
+    if (!c.selected || v.selLine < 0) continue;
+    out.line = Requests::LineEdit{c.id, Requests::LineOp::Remove, static_cast<std::size_t>(v.selLine)};
+    out.selLine = -1;
+  }
+}
+
+static void removeSelectedPoint(const Values& v, Requests& out) {
+  for (const Values::CanvasBox& c : v.canvases) {
+    if (!c.selected || v.selDivision < 0) continue;
+    out.division = Requests::DivisionEdit{c.id, Requests::DivisionOp::Remove, static_cast<std::size_t>(v.selDivision), 0.f, 0.f};
+    out.selDivision = -1;
+  }
+}
+
 void ScenePanel::press(Btn b, const Values& v, Requests& out) {
   switch (b) {
     case Btn::PlayStop: out.playToggle = true; break;
@@ -396,6 +412,7 @@ void ScenePanel::press(Btn b, const Values& v, Requests& out) {
     case Btn::GameMode: out.gameMode = !v.gameMode; break;
     case Btn::Colliders: out.colliders = !v.showColliders; break;
     case Btn::Spotlight: out.spotlight = !v.spotlight; break;
+    case Btn::CanvasShown: out.canvasShown = !v.canvasShown; break;
     case Btn::Mode0: out.gizmoMode = 0; break;
     case Btn::Mode1: out.gizmoMode = 1; break;
     case Btn::Mode2: out.gizmoMode = 2; break;
@@ -410,20 +427,8 @@ void ScenePanel::press(Btn b, const Values& v, Requests& out) {
     case Btn::AddPoint: out.divisionAdd = !v.divisionAdd; break;
     case Btn::AddLine: out.divisionLine = !v.divisionLine; out.lineFrom = -1; break;
     case Btn::DottedLine: out.dottedLine = !v.dottedLine; break;
-    case Btn::RemoveLine:
-      for (const Values::CanvasBox& c : v.canvases) {
-        if (!c.selected || v.selLine < 0) continue;
-        out.line = Requests::LineEdit{c.id, Requests::LineOp::Remove, static_cast<std::size_t>(v.selLine)};
-        out.selLine = -1;
-      }
-      break;
-    case Btn::RemovePoint:
-      for (const Values::CanvasBox& c : v.canvases) {
-        if (!c.selected || v.selDivision < 0) continue;
-        out.division = Requests::DivisionEdit{c.id, Requests::DivisionOp::Remove, static_cast<std::size_t>(v.selDivision), 0.f, 0.f};
-        out.selDivision = -1;
-      }
-      break;
+    case Btn::RemoveLine: removeSelectedLine(v, out); break;
+    case Btn::RemovePoint: removeSelectedPoint(v, out); break;
   }
 }
 
@@ -814,8 +819,7 @@ void ScenePanel::buildFloatingBar(const Values& v, const sui::Box& img, view::Sh
   const float row2W = 8.f + kSliderW + 6.f + valW + 10.f + buttonWidth(T("Snap to contact"), 8.f) + 4.f + 8.f +
                       buttonWidth(T("GameMode"), 8.f) + 4.f;
   const float row1W = std::max(0.f, totalW - 26.f - row2W - 4.f);
-  const FloatingBarLayout lay = ComputeFloatingBarLayout(row1W, row2W, img.x, img.y, img.w, img.h,
-                                                         floatOffset_.x, floatOffset_.y);
+  const FloatingBarLayout lay = ComputeFloatingBarLayout(row1W, row2W, img, floatOffset_.x, floatOffset_.y);
   const float x0 = lay.x0;
   const float y = lay.y;
   view::ShapeList bar;
@@ -829,6 +833,9 @@ void ScenePanel::buildFloatingBar(const Values& v, const sui::Box& img, view::Sh
   addButton(bar, x, by, kBtnH, T("Magnet"), Btn::Magnet, v.snapOn, true, 8.f);
   addButton(bar, x, by, kBtnH, T("View collision shape"), Btn::Colliders, v.showColliders, true, 8.f);   // liga/desliga o desenho dos colisores
   addSpotlightButton(bar, x, by, v);
+  const float canvasX = x;
+  addButton(bar, x, by, kBtnH, T("Canvas"), Btn::CanvasShown, v.canvasShown, true, 8.f);
+  editor::tooltip::overflow().add(canvasX, by, x - 4.f - canvasX, kBtnH, T("Shows or hides every Canvas in this window. With a Canvas selected, only that one is drawn. The game does not change."));
   x += 8.f;
   addButton(bar, x, by, kBtnH, v.localSpace ? T("Local (Q)") : T("World (Q)"), Btn::Space, v.localSpace, true, 8.f);
   if (v.selCanvas) addButton(bar, x, by, kBtnH, T("Edit canvas"), Btn::EditCanvas, v.canvasEdit, true, 8.f);

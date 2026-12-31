@@ -1,5 +1,6 @@
 // Paineis de workspace: Scenes, Editor info e Assets.
 #include "editor_workspace_internal.hpp"
+#include "scene_flow.hpp"
 
 void syncScenesPanel(Editor& ed, editor::scenesui::Panel& panel) {
   namespace SM = editor::scenes_model;
@@ -53,6 +54,7 @@ void confirmScene(Editor& ed, editor::scenes_model::Model& m) {
     return;
   }
   if (m.mode == SM::NameMode::Rename) {
+    if (editor::scene_flow::home(ed)) ed.stopPlay();   // outra cena rodando: volta para a editada antes de mexer nos arquivos
     const bool cur = m.selected == ed.sceneInfo.name;
     if (cur && !ed.saveScene()) { m.status = ed.statusLine; return; }   // salva antes de trocar o nome do arquivo
     std::string err;
