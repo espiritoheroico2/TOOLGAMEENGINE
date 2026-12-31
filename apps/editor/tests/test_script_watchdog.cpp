@@ -40,6 +40,19 @@ int main() {
   CHECK(hangs == 2);
   hangs = 1;
 
+  // Script que chama outro: a volta do de dentro nao pode tirar a vigia do de fora.
+  hangs = 0;
+  w.start("x", dir / "aninhado.json");
+  {
+    editor::ScriptWatchdog::Call outer(&w, "de_fora");
+    { editor::ScriptWatchdog::Call inner(&w, "de_dentro"); }
+    std::this_thread::sleep_for(600ms);
+  }
+  w.stop();
+  CHECK(hangs == 1);
+  CHECK(last.script == "de_fora");
+  hangs = 1;
+
   // Pasta impossivel (o pai e um arquivo): avisa do mesmo jeito, sem dizer que salvou.
   w.start("x", dir / "sub" / "Main.recovery.json" / "nao" / "da.json");
   { editor::ScriptWatchdog::Call c(&w, "b"); std::this_thread::sleep_for(500ms); }

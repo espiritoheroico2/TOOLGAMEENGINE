@@ -3,6 +3,7 @@
 #include "editor_state.hpp"
 #include "chunk_cull_radius.hpp"
 #include "tool/render/effect_fog.hpp"
+#include <bit>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -374,38 +375,89 @@ struct RenderSceneCtx {
   });
 }
 
+  // Material de Shader Graph muda de brilho com o tempo sem mudar nenhuma versao: o objeto fica na lista mesmo apagado.
+  static bool usesShaderGraph(Editor& ed, tool::Entity e, const MeshRenderer& mr) {
+    const auto graph = [&](const std::string& name) {
+      const material_asset::MaterialAsset* ma = name.empty() ? nullptr : ed.materials.find(ed.matRoot_, name);
+      return ma && !ma->shaderGraph.empty();
+    };
+    if (mr.materialId != 0 && graph(mr.materialName())) return true;
+    const MeshSlotsComp* ms = std::as_const(ed.scene.world()).get<MeshSlotsComp>(e);
+    return ms && std::any_of(ms->materials.begin(), ms->materials.end(), graph);
+  }
+
+  // Quem emite luz nesta cena. Transform e Parent (posicoes 1 e 2 da chave) ficam de fora: mover um objeto nao o faz emitir.
+  static void refreshRtEmissive(RenderSceneCtx& ctx, std::uint64_t rtMask) {
+    Editor& ed = ctx.ed;
+    RtEmissiveSet& set = ed.rtEmissive_;
+    ed.rtSignature();   // poe a chave da cena em dia sem varrer objetos
+    auto key = ed.rtSigCache_.key;
+    key[1] = key[2] = 0;
+    if (set.valid && set.key == key) return;
+    set.key = key; set.valid = true; set.items.clear(); ++set.scans;
+    const tool::World& cw = std::as_const(ed.scene.world());
+    cw.eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
+      if (cw.has<Inactive>(e) || ed.hiddenInView(e)) return;
+      const auto* rl = cw.get<RenderLayerComp>(e);
+      const std::uint32_t lid = rl ? std::min<std::uint32_t>(rl->layerId, 63u) : 0u;
+      if ((rtMask & (1ull << lid)) == 0ull) return;
+      bool emits = usesShaderGraph(ed, e, mr);
+      if (!emits) ctx.pieces(e, mr, [&](const tool::Mesh&, const tool::Material& mat) { emits |= mat.emissive.x + mat.emissive.y + mat.emissive.z > 0.f; });
+      if (emits) set.items.push_back(e);
+    });
+  }
+
+  static std::uint64_t rtEmissiveSignature(RenderSceneCtx& ctx) {
+    Editor& ed = ctx.ed;
+    std::uint64_t hs = 1469598103934665603ull;
+    auto mixu = [&](std::uint64_t v) { hs ^= v; hs *= 1099511628211ull; };
+    for (const std::uint64_t k : ed.rtEmissive_.key) mixu(k);
+    const tool::World& cw = std::as_const(ed.scene.world());
+    for (const tool::Entity e : ed.rtEmissive_.items) {
+      const MeshRenderer* mr = cw.get<MeshRenderer>(e);
+      if (!mr) continue;
+      ctx.pieces(e, *mr, [&](const tool::Mesh& m, const tool::Material& mat) {   // malha editada no lugar e brilho do Shader Graph
+        mixu(m.revision); mixu(m.pos.size()); mixu(m.idx.size());
+        for (const float v : {mat.emissive.x, mat.emissive.y, mat.emissive.z}) mixu(std::bit_cast<std::uint32_t>(v));
+      });
+      const tool::Mat4 wm = ed.drawMat(e);
+      for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) mixu(std::bit_cast<std::uint32_t>(wm.m[c][r]));
+    }
+    return hs;
+  }
+
+  static void appendEmissiveTris(const tool::Mesh& m, const tool::Mat4& wm, const tool::Vec3& emissive, std::vector<tool::RtEmTri>& em) {
+    constexpr std::size_t kMaxRtEmitters = 300000u;
+    for (std::size_t i = 0; i + 2 < m.idx.size() && em.size() < kMaxRtEmitters; i += 3) {
+      const tool::u32 i0 = m.idx[i], i1 = m.idx[i + 1], i2 = m.idx[i + 2];
+      if (i0 >= m.pos.size() || i1 >= m.pos.size() || i2 >= m.pos.size()) continue;
+      const tool::Vec3 a = wm.transformPoint(m.pos[i0]), b = wm.transformPoint(m.pos[i1]), c = wm.transformPoint(m.pos[i2]);
+      tool::RtEmTri t{};
+      t.v0[0] = a.x; t.v0[1] = a.y; t.v0[2] = a.z;
+      t.e1[0] = b.x - a.x; t.e1[1] = b.y - a.y; t.e1[2] = b.z - a.z;
+      t.e2[0] = c.x - a.x; t.e2[1] = c.y - a.y; t.e2[2] = c.z - a.z;
+      t.emis[0] = emissive.x; t.emis[1] = emissive.y; t.emis[2] = emissive.z;
+      em.push_back(t);
+    }
+  }
+
   static void syncDxrEmitters(RenderSceneCtx& ctx, const tool::LightingSettings& lset) {
   Editor& ed = ctx.ed;
   ZoneTimer bvhTimer(ed.prof, Zone::RtBvh);
   tool::CpuPassScope bvhCpu(ed.gpuDev.get(), "cpu:rt emitters");
-  const std::uint64_t sig = ed.rtSignature(true);
+  refreshRtEmissive(ctx, lset.rtLayerMask);
+  const std::uint64_t sig = rtEmissiveSignature(ctx);
   if (ed.lpEmSentValid_ && ed.lpEmSentSig_ == sig) return;
-  constexpr std::size_t kMaxRtEmitters = 300000u;
   std::vector<tool::RtEmTri> em;
-  const std::uint64_t rtMask = lset.rtLayerMask;
-  ed.scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
-    if (em.size() >= kMaxRtEmitters || ed.scene.world().has<Inactive>(e) || ed.hiddenInView(e)) return;
-    const auto* rl = std::as_const(ed.scene.world()).get<RenderLayerComp>(e);
-    const std::uint32_t lid = rl ? std::min<std::uint32_t>(rl->layerId, 63u) : 0u;
-    if ((rtMask & (1ull << lid)) == 0ull) return;
-    bool wmReady = false;
-    tool::Mat4 wm{};
-    ctx.pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) {
-      if (em.size() >= kMaxRtEmitters || mat.emissive.x + mat.emissive.y + mat.emissive.z <= 0.f) return;
-      if (!wmReady) { wm = ed.drawMat(e); wmReady = true; }
-      for (size_t i = 0; i + 2 < m.idx.size() && em.size() < kMaxRtEmitters; i += 3) {
-        const tool::u32 i0 = m.idx[i], i1 = m.idx[i + 1], i2 = m.idx[i + 2];
-        if (i0 >= m.pos.size() || i1 >= m.pos.size() || i2 >= m.pos.size()) continue;
-        const tool::Vec3 a = wm.transformPoint(m.pos[i0]), b = wm.transformPoint(m.pos[i1]), c = wm.transformPoint(m.pos[i2]);
-        tool::RtEmTri t{};
-        t.v0[0] = a.x; t.v0[1] = a.y; t.v0[2] = a.z;
-        t.e1[0] = b.x - a.x; t.e1[1] = b.y - a.y; t.e1[2] = b.z - a.z;
-        t.e2[0] = c.x - a.x; t.e2[1] = c.y - a.y; t.e2[2] = c.z - a.z;
-        t.emis[0] = mat.emissive.x; t.emis[1] = mat.emissive.y; t.emis[2] = mat.emissive.z;
-        em.push_back(t);
-      }
+  const tool::World& cw = std::as_const(ed.scene.world());
+  for (const tool::Entity e : ed.rtEmissive_.items) {
+    const MeshRenderer* mr = cw.get<MeshRenderer>(e);
+    if (!mr) continue;
+    const tool::Mat4 wm = ed.drawMat(e);
+    ctx.pieces(e, *mr, [&](const tool::Mesh& m, const tool::Material& mat) {
+      if (mat.emissive.x + mat.emissive.y + mat.emissive.z > 0.f) appendEmissiveTris(m, wm, mat.emissive, em);
     });
-  });
+  }
   ed.gpu.setLightPrismEmitters(std::move(em), sig);
   ed.lpEmSentSig_ = sig; ed.lpEmSentValid_ = true;
 }
@@ -621,7 +673,7 @@ struct RenderSceneCtx {
   static bool tryRenderGpuReadback(RenderSceneCtx& ctx, std::size_t errBefore, int ow, int oh, const tool::u8*& outPixels) {
   Editor& ed = ctx.ed;
   ed.lastGpuViewTex = {};
-  const bool forceDump384 = (ctx.vi == 0 && std::getenv("TOOL_DUMP_BUG384") != nullptr);
+  const bool forceDump384 = ctx.vi == 0 && devFlags().dumpBug384;
   if (!forceDump384 && ed.canZeroCopyView(ctx.vi) && !ed.gpu.outputTexture().isNull()) {
     updateGpuBadFrames(ed, errBefore);
     if (ed.apiActive != 0) {

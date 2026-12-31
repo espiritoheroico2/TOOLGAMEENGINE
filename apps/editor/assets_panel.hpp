@@ -23,7 +23,10 @@ inline std::mutex& importMutex() { static std::mutex m; return m; }
 inline std::vector<fs::path>& importQueue() { static std::vector<fs::path> q; return q; }
 inline void queueImport(const fs::path& path) { std::lock_guard lk(importMutex()); importQueue().push_back(path); }
 // Para o que vem do SDL (soltar na janela, dialogo de arquivos): char* em UTF-8, que fs::path leria como ANSI no Windows.
-inline void queueImport(const char* utf8) { queueImport(fs::path(reinterpret_cast<const char8_t*>(utf8))); }
+inline void queueImport(const char* utf8) {
+  const std::string_view s(utf8);
+  queueImport(fs::path(std::u8string(s.begin(), s.end())));
+}
 
 struct AssetsUi {
   std::string folder = "Assets";   // pasta atual, relativa ao projeto

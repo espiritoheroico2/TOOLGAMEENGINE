@@ -1,6 +1,6 @@
 # PLANO 037 — Sonda de reflexo para objetos em movimento
 
-Autor: Flow. Status: **APROVADO pelo Juiz (processo 120, 31/12), com as correções da sentença; conferido de novo na segunda rodada: coerente com `t26` da tabela corrigida.**
+Autor: Flow. Status: **LIBERADO PARA CÓDIGO pelo coordenador (processo 120, 31/12/2026)**, depois da sentença do Juiz: função em arquivo próprio, fora de `gpu_renderer.hpp`; cubo em t26.
 Commit-base: `ba3eedf`. Recurso 17 do processo 120.
 
 ## 1. Resumo
@@ -42,7 +42,7 @@ Dono: **Light Prism** para o cubo com paralaxe (`third_party/LightPrism/include/
 
 1. **Escolha por objeto**: `selectActiveProbe` recebe a posição do objeto (ou de cada objeto, em lote), não só `eye`. A função atual tem 35 linhas (221 a 255); a mudança mantém o limite de 80 linhas (lei 34).
 2. **Cubo por sonda**: o bake já gera a imagem por faces (`editor_render_helpers.cpp:215-217`). Reusar essa imagem como cubo, em vez de só SH9. Armazenar mip levels para rugosidade.
-3. **Envio à GPU**: nova função `setIndirectSpecular(on, cubeId, boxMin, boxMax, probeCenter, weight)` em `gpu_renderer.hpp`, ao lado de `setIndirectProbe`. O cubo entra no registrador `t26` (tabela corrigida da decisão 2; t20 não é mais usado por este plano, pois é o mapa de sombra do sol). Conferido: nenhum `register(t26)` e nenhum `register(t24)` a `register(t39)` em `assets/shaders`. Campo novo no fim da struct de cbuffer, com versão.
+3. **Envio à GPU**: nova função `setIndirectSpecular(on, cubeId, boxMin, boxMax, probeCenter, weight)` em arquivo próprio de `engine/render` (o `gpu_renderer.hpp` está no limite de linhas e só recebe a declaração). O cubo entra no registrador `t26` (tabela corrigida da decisão 2; t20 não é mais usado por este plano, pois é o mapa de sombra do sol). Conferido: nenhum `register(t26)` e nenhum `register(t24)` a `register(t39)` em `assets/shaders`. Campo novo no fim da struct de cbuffer, com versão.
 4. **Shader**: `assets/shaders/hlsl/pbr.hlsl` soma o especular da sonda só quando `indirectSpec.on` é verdadeiro. Corrige a direção pela caixa (fórmula da fonte de Lagarde).
 5. **Transição**: usa `LightProbeComp::transition` (`components.hpp:169`) já existente para o peso.
 6. **Fallback**: sem cubo, fica só SH9 (comportamento atual). Sem perda.
@@ -55,9 +55,9 @@ Quadro de quatro pontos (`console_settings.hpp:100`, `editor_settings_rows.cpp:4
 
 | Nome no JSON | Faixa | Padrão | Onde aparece | Custo se desligado |
 |---|---|---|---|---|
-| `render.probe.specular` | 0 ou 1 | 0 | Configurações > Render > Sonda de reflexo | zero |
-| `render.probe.parallax` | 0 ou 1 | 0 | Configurações > Render > Sonda de reflexo | zero (sem correção, custo menor) |
-| `render.probe.objectPick` | 0 ou 1 | 0 | Configurações > Render > Sonda de reflexo | zero (escolha pela câmera) |
+| `probeSpecular` | 0 ou 1 | 0 | Configurações > Render > Sonda de reflexo | zero |
+| `probeParallax` | 0 ou 1 | 0 | Configurações > Render > Sonda de reflexo | zero (sem correção, custo menor) |
+| `probeObjectPick` | 0 ou 1 | 0 | Configurações > Render > Sonda de reflexo | zero (escolha pela câmera) |
 
 Desligado: comportamento atual. Os três padrões em 0 deixam a imagem igual.
 
@@ -78,7 +78,7 @@ Desligado: comportamento atual. Os três padrões em 0 deixam a imagem igual.
 
 - **Unidade** (`tests/test_probe_select.cpp`): (a) objeto em sala A escolhe sala A mesmo com a câmera em sala B; (b) sem sonda, escolha vazia; (c) peso zero fora da transição. **Falha antes:** a função só recebe `eye`, então o caso (a) falha.
 - **Selftest do editor** (`apps/editor/selftest_*`): move uma esfera entre duas salas e confere a sonda escolhida a cada quadro.
-- **Teste que abre a engine**: `ToolEditor.exe --project <teste> --console-server` + `console_client.py`: `play`, depois `view.screenshot` com a esfera em cada sala, com `render.probe.specular` 0 e 1. Critério: a cor média do reflexo da esfera muda de forma consistente com a cor da sala (diferença de pelo menos 20% no canal dominante).
+- **Teste que abre a engine**: `ToolEditor.exe --project <teste> --console-server` + `console_client.py`: `probe.bake <alvo|*>` (**a criar** neste lote, em `apps/editor/console_render_cmds.cpp`), depois `view.screenshot` com a esfera em cada sala (duas esferas já postas na cena de teste e a câmera levada por `camera.move`), com `settings.set probeSpecular 0` e `1`. Critério: a cor média do reflexo da esfera muda de forma consistente com a cor da sala (diferença de pelo menos 20% no canal dominante).
 - **Tempo de GPU**: com 0, 1 e 4 sondas ativas (`console_commands_perf.hpp:104`).
 
 ## 10. Orçamento (RX 6500 XT 8 GB) — **META, não medido**
@@ -91,12 +91,12 @@ Desligado: comportamento atual. Os três padrões em 0 deixam a imagem igual.
 - **Paralaxe errada fora da caixa**: a caixa precisa cobrir a sala; o editor mostra a caixa.
 - **Escolha por objeto custa CPU**: com muitos objetos, a escolha roda em lote. Medir antes (lei 74).
 - **Mudança de função de escolha** afeta a câmera do editor; testar o caso antigo como regressão.
-- **Como reverter**: `render.probe.specular = 0`, `objectPick = 0`.
+- **Como reverter**: `probeSpecular = 0`, `objectPick = 0`.
 
 ## 12. Dependências
 
 - **Depende de:** nada obrigatório. O plano 024 foi aprovado na segunda rodada, mas o mip do cubo por rugosidade é opcional e independente do mapa de rugosidade do material; sem ele, o cubo tem um mip só.
-- **Quem é afetado** (devolvido ao planejador): `gpu_renderer.hpp` (função nova, campo novo no cbuffer), `pbr.hlsl` (soma especular), `Ibl.hpp` (cubo), editor (escolha por objeto), Shader Nodes (sem nó; [044](044_NOS_DE_SHADER_DOS_RECURSOS.md), item 037). **Desempenho**: a escolha por objeto e o cubo afetam o quadro; avisar antes de codar.
+- **Quem é afetado** (devolvido ao planejador): `gpu_renderer.hpp` (só a declaração; a função fica em arquivo próprio), cbuffer (campo novo), `pbr.hlsl` (soma especular), `Ibl.hpp` (cubo), editor (escolha por objeto), Shader Nodes (sem nó; [044](044_NOS_DE_SHADER_DOS_RECURSOS.md), item 037). **Desempenho**: a escolha por objeto e o cubo afetam o quadro; avisar antes de codar.
 - **Leis:** 3, 13, 34, 47, 56 (teste que falha antes, seção 9), 74, 101 (o bake roda no quadro do editor; `editor_render_helpers.cpp` não cria thread, conferido por busca).
 
 ## Não verificado (resumo)

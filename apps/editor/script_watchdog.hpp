@@ -13,6 +13,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 
 namespace editor {
 
@@ -24,7 +25,6 @@ public:
     std::string script;
     std::filesystem::path saved;   // copia de recuperacao; vazio se nao havia cena ou se a gravacao falhou
     std::function<bool()> stop;    // para o script; false = nao deu (ele nao passou pelo proprio codigo) ou ja tinha voltado
-    std::string trace;             // stacktrace opcional no timeout (vazio fora de C++23 ou no Android)
   };
   using OnHang = std::function<void(const Hang&)>;   // roda na thread do vigia
 
@@ -51,28 +51,34 @@ public:
     if (thread_.joinable()) thread_.join();
   }
 
+  // Chamada em curso: de quem e, desde quando e a funcao, que diz qual e a DLL.
+  struct Running {
+    std::string script;
+    const void* fn = nullptr;
+    Clock::time_point since{};
+    unsigned long long serial = 0;
+    bool inside = false;
+  };
+
   // Em volta de cada chamada de script. Nulo = sem vigia (selftest, jogo exportado).
   class Call {
   public:
     Call(ScriptWatchdog* w, const std::string& script, const void* fn = nullptr) : w_(w) {
       if (!w_) return;
       std::lock_guard lk(w_->mu_);
-      w_->script_ = script;
-      w_->fn_ = fn;
-      w_->since_ = Clock::now();
-      w_->inside_ = true;
-      ++w_->serial_;
+      outer_ = std::exchange(w_->now_, Running{script, fn, Clock::now(), ++w_->lastSerial_, true});
     }
     ~Call() {
       if (!w_) return;
       std::lock_guard lk(w_->mu_);
-      w_->inside_ = false;
+      w_->now_ = std::move(outer_);   // um script chamado por outro devolve a vigia a quem chamou
     }
     Call(const Call&) = delete;
     Call& operator=(const Call&) = delete;
 
   private:
     ScriptWatchdog* w_;
+    Running outer_;
   };
 
 private:
@@ -81,7 +87,7 @@ private:
     const ScriptInterrupt::Range script = ScriptInterrupt::moduleOf(fn);   // antes de pausar: usa a trava do carregador
     for (const auto end = Clock::now() + std::chrono::seconds(3); Clock::now() < end; std::this_thread::yield()) {
       const std::lock_guard lk(mu_);
-      if (!inside_ || serial_ != serial) return false;
+      if (!now_.inside || now_.serial != serial) return false;
       if (interrupt_.tryOnce(script)) return true;
     }
     return false;
@@ -92,9 +98,9 @@ private:
     unsigned long long told = 0;
     Clock::time_point again{};
     while (!cv_.wait_for(lk, limit_ / 4, [this] { return quit_; })) {
-      if (!inside_ || Clock::now() - since_ < limit_ || (told == serial_ && Clock::now() < again)) continue;
-      told = serial_;
-      Hang h{script_, {}, [this, serial = serial_, fn = fn_] { return interrupt(serial, fn); }, tool::captureStacktrace()};
+      if (!now_.inside || Clock::now() - now_.since < limit_ || (told == now_.serial && Clock::now() < again)) continue;
+      told = now_.serial;
+      Hang h{now_.script, {}, [this, serial = now_.serial, fn = now_.fn] { return interrupt(serial, fn); }};
       lk.unlock();   // gravar e perguntar demoram; o script pode terminar nesse meio-tempo
       if (!scene_.empty() && !file_.empty()) {
         std::error_code ec;
@@ -132,12 +138,9 @@ private:
   std::filesystem::path file_;      // idem
   std::mutex mu_;
   std::condition_variable cv_;
-  std::string script_;
-  const void* fn_ = nullptr;        // funcao do script em curso: diz qual e a DLL
+  Running now_;
   ScriptInterrupt interrupt_;
-  Clock::time_point since_{};
-  unsigned long long serial_ = 0;
-  bool inside_ = false;
+  unsigned long long lastSerial_ = 0;
   bool quit_ = true;
   std::thread thread_;
 };

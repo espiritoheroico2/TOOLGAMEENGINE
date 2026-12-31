@@ -3,6 +3,9 @@
 // Linha da Hierarchy: id, tipo e dados de um objeto (ou de um elemento de UI). Separado do modelo para o filtro
 // (hierarchy_filter.hpp) e os presos (hierarchy_pins.hpp) usarem o mesmo dado sem depender da arvore.
 
+#include <charconv>
+#include <string_view>
+#include <system_error>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -13,6 +16,13 @@ namespace editor::hierarchy_model {
 // Id estavel do objeto (o editor usa indice e geracao). 0 = nenhum.
 using Id = std::uint64_t;
 inline constexpr Id NoId = 0;
+
+// Id escrito em texto (dado de arrastar e soltar); qualquer outra coisa vira NoId.
+[[nodiscard]] inline Id ParseId(std::string_view s) {
+    Id id = NoId;
+    const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), id);
+    return ec == std::errc{} && end == s.data() + s.size() && !s.empty() ? id : NoId;
+}
 // Id de um objeto da cena. O indice entra somado de 1: o primeiro objeto (indice 0, geracao 0) valia 0 = "nenhum" e nao
 // podia ser selecionado.
 [[nodiscard]] inline constexpr Id MakeId(std::uint32_t index, std::uint32_t generation) noexcept {

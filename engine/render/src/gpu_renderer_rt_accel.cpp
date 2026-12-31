@@ -243,11 +243,12 @@ void GpuRenderer::releaseSunAccel() {
   emAccelContentSerial_ = 0; emAccelLayoutSerial_ = 0; emAccelLayerMask_ = 0; emAccelUid_ = 0;
   emAccelValid_ = false; emAccelNonCasters_ = false;
   releaseEmBlasCache();
+  triNormals_.reset();
 }
 
 render::DdgiPass::Scene GpuRenderer::ddgiScene() const {
   render::DdgiPass::Scene s{imp_.points, imp_.spots, {}, {}, {}, {}, {}, {}, ddgiPointCount_, ddgiSpotCount_, lpTlasCount_};
-  if (ddgiHardware()) { s.rayInstances = rtInstBuf_; s.tlas = tlas_; }
+  if (ddgiHardware()) { s.rayInstances = rtInstBuf_; s.rayNormals = triNormalsBuf_; s.tlas = tlas_; }
   else if (lpBvhValid_ && lpTwoLevel_) { s.tlasNodes = lpTlasNodes_; s.bvhNodes = lpBvhNodes_; s.bvhVerts = lpBvhVerts_; s.instances = lpInst_; }
   return s;
 }
@@ -290,7 +291,23 @@ void GpuRenderer::uploadChanged(rhi::BufferId buf, std::vector<u8>& mirror, cons
 }
 
 
+static u64 accelKey(rhi::AccelId id) { return (static_cast<u64>(id.generation) << 32) | id.index; }
+static void setTriOffset(RtInstInfo& info, u32 offset) { std::memcpy(&info.layer[1], &offset, sizeof offset); }
+
+// Sobe so o trecho novo da tabela; um buffer que cresceu nasce vazio e recebe tudo.
+bool GpuRenderer::uploadTriNormals() {
+  const std::span<const u32> n = triNormals_.data();
+  const rhi::BufferId before = triNormalsBuf_;
+  if (!ensureBuffer(triNormalsBuf_, triNormalsCap_, std::max<size_t>(1, n.size()), sizeof(u32))) return false;
+  const size_t first = triNormalsBuf_ == before ? triNormals_.firstDirty() : 0u;
+  if (first < n.size()) dev_->updateBufferRange(triNormalsBuf_, first * sizeof(u32), n.data() + first, (n.size() - first) * sizeof(u32));
+  triNormals_.markUploaded();
+  return true;
+}
+
 void GpuRenderer::buildDrawSunAccel() {
+  // Primeira etapa da cena de RT: se a tabela de normais juntou sobras, recomeca aqui e o Entity Manager preenche de novo em seguida.
+  if (triNormals_.wantsReset()) { triNormals_.reset(); emAccelValid_ = false; }
   accelInst_.clear();
   rtInstCpu_.clear();
   for (size_t i = 0; i < draws_.size(); ++i) {
@@ -307,7 +324,8 @@ void GpuRenderer::buildDrawSunAccel() {
     info.albedoRough[0] = d.mat.albedo.x; info.albedoRough[1] = d.mat.albedo.y; info.albedoRough[2] = d.mat.albedo.z; info.albedoRough[3] = d.mat.roughness;
     info.emissiveMetal[0] = d.mat.emissive.x; info.emissiveMetal[1] = d.mat.emissive.y; info.emissiveMetal[2] = d.mat.emissive.z; info.emissiveMetal[3] = d.mat.metallic;
     info.layer[0] = d.mat.doubleSided ? 1.f : 0.f;
-    { const u32 noTriOffset = 0xFFFFFFFFu; std::memcpy(&info.layer[1], &noTriOffset, sizeof(u32)); }
+    const auto& normals = d.mesh->triNormals;
+    setTriOffset(info, triNormals_.offsetOf(accelKey(blas), [&](std::vector<u32>& out) { out.insert(out.end(), normals.begin(), normals.end()); }));
     rtInstCpu_.push_back(info);
   }
 }
@@ -369,7 +387,11 @@ void GpuRenderer::buildEmSunAccel(u64 uid, u64 cSer, u64 lSer, bool needNonCaste
       info.albedoRough[0] = pr.color[0]; info.albedoRough[1] = pr.color[1]; info.albedoRough[2] = pr.color[2]; info.albedoRough[3] = pr.roughness;
       info.emissiveMetal[0] = pr.emissive[0]; info.emissiveMetal[1] = pr.emissive[1]; info.emissiveMetal[2] = pr.emissive[2]; info.emissiveMetal[3] = pr.metallic;
       info.layer[0] = em_->material(em_->materialAt(p)).doubleSided ? 1.f : 0.f;
-      { const u32 noTriOffset = 0xFFFFFFFFu; std::memcpy(&info.layer[1], &noTriOffset, sizeof(u32)); }
+      setTriOffset(info, triNormals_.offsetOf(accelKey(blas), [&](std::vector<u32>& out) {
+        const render::EmMeshLod& lod = mr.lod[0];
+        render::RtTriangleNormals::append(out, std::span(mr.combined.pos).subspan(static_cast<size_t>(lod.baseVertex)),
+                                          std::span(mr.combined.idx).subspan(lod.firstIndex, lod.indexCount));
+      }));
       emRtInstCpu_.push_back(info);
     }
     emAccelUid_ = uid; emAccelContentSerial_ = cSer; emAccelLayoutSerial_ = lSer;
@@ -387,7 +409,15 @@ void GpuRenderer::buildEmSunAccel(u64 uid, u64 cSer, u64 lSer, bool needNonCaste
   }
 }
 
+// Dados que o shader le no acerto. As normais vao antes: a instancia guarda a posicao delas, e malha nova sempre muda `sig`.
+void GpuRenderer::uploadRtInstances(u64 sig) {
+  if (!uploadTriNormals() || !ensureBuffer(rtInstBuf_, rtInstCap_, rtInstCpu_.size(), sizeof(RtInstInfo))) return;
+  dev_->updateBuffer(rtInstBuf_, rtInstCpu_.data(), rtInstCpu_.size() * sizeof(RtInstInfo));
+  rtInstSig_ = sig;
+}
+
 void GpuRenderer::commitSunTlas(bool needInstBuf, u64 drawSig, bool emActive) {
+  triNormals_.settle();
   const u32 n = static_cast<u32>(accelInst_.size());
   u64 sig = 1469598103934665603ull;
   auto mixU = [&](u64 v) { sig ^= v; sig *= 1099511628211ull; };
@@ -412,12 +442,7 @@ void GpuRenderer::commitSunTlas(bool needInstBuf, u64 drawSig, bool emActive) {
     if (tlas_.isNull()) { tlasCap_ = 0; tlasSig_ = 0; lastDrawSig_ = 0; lastEmActive_ = false; return; }
     tlasSig_ = sig;
   }
-  if (needInstBuf && (tlasChanged || rtInstBuf_.isNull() || rtInstSig_ != sig)) {
-    if (ensureBuffer(rtInstBuf_, rtInstCap_, rtInstCpu_.size(), sizeof(RtInstInfo))) {
-      dev_->updateBuffer(rtInstBuf_, rtInstCpu_.data(), rtInstCpu_.size() * sizeof(RtInstInfo));
-      rtInstSig_ = sig;
-    }
-  }
+  if (needInstBuf && (tlasChanged || rtInstBuf_.isNull() || rtInstSig_ != sig)) uploadRtInstances(sig);
   lastDrawSig_ = drawSig;
   lastEmActive_ = emActive;
 }
@@ -493,6 +518,7 @@ void GpuRenderer::dispatchRtPass(const Mat4& view, rhi::TextureId srcTex, rhi::T
     if (!ensureBuffer(lpEmBuf_, lpEmCap_, 1, sizeof(RtEmTri))) return;
     const RtEmTri zero{}; dev_->updateBuffer(lpEmBuf_, &zero, sizeof zero);
   }
+  if (!useLightPrism && triNormalsBuf_.isNull()) return;
   const bool dumpCap = rtDump_.armed && (flags & 30u) != 0u && (rtDump_.view < 0 || rtDump_.view == mvView_);
   const bool accumOn = rtTemporal_ && rtAccumReady_ && (flags & 30u) != 0u && !motionTexture().isNull() && !dumpCap;
   const RtReflCB cb = buildRtReflCB(view, rtW, rtH, flags, dumpCap, accumOn);
@@ -509,11 +535,7 @@ void GpuRenderer::dispatchRtPass(const Mat4& view, rhi::TextureId srcTex, rhi::T
   } else {
     cl->setPipeline(pipes_.rtReflPipe); cl->setUniform(0, pipes_.rtReflCb);
     cl->setTexture(0, gbuf_); cl->setTexture(1, srcTex);
-    if (lpBvhVerts_.isNull()) {
-      if (!ensureBuffer(lpBvhVerts_, lpBvhVertsCap_, 1, sizeof(f32) * 4)) return;
-      const f32 zero4[4]{0.f, 0.f, 0.f, 0.f}; dev_->updateBuffer(lpBvhVerts_, zero4, sizeof zero4);
-    }
-    cl->setStorage(0, rtInstBuf_); cl->setStorage(1, rtLightsBuf_); cl->setStorage(2, lpEmBuf_); cl->setStorage(3, lpBvhVerts_);
+    cl->setStorage(0, rtInstBuf_); cl->setStorage(1, rtLightsBuf_); cl->setStorage(2, lpEmBuf_); cl->setStorage(3, triNormalsBuf_);
     cl->setStorageRW(0, rtReflBuf_); cl->setAccel(0, tlas_);
   }
   cl->dispatch((rtW + 7u) / 8u, (rtH + 7u) / 8u, 1);

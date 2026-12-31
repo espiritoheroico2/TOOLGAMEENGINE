@@ -178,6 +178,16 @@ TEST(gpu_geometry_cache_pack_and_bounds) {
   CHECK(!GpuGeometryCache::meshSphere(m).valid);
 }
 
+// As normais do ray tracing nascem com a malha, e so quando a GPU tem ray tracing.
+TEST(gpu_geometry_cache_keeps_triangle_normals_for_ray_tracing) {
+  MockGeoDevice dev;
+  GpuGeometryCache cache;
+  const Mesh m = makeTriangle(1), n = makeTriangle(1);
+  CHECK(cache.upload(dev, m, 1).triNormals.empty());
+  dev.rtSupported = true;
+  CHECK(cache.upload(dev, n, 1).triNormals.size() == n.idx.size() / 3);
+}
+
 TEST(gpu_geometry_cache_aba_same_address_reuploads) {
   MockGeoDevice dev;
   GpuGeometryCache cache;

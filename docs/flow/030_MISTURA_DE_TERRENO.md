@@ -58,7 +58,8 @@ Mover o terreno inteiro para `engine/` é outro trabalho e não bloqueia este pl
 
 Registradores: o `terrain_blend.hlsl` é shader próprio. Pela tabela corrigida da decisão 2, shader próprio usa os seus
 registradores: `t0` (cor do atlas), `t1` (altura) e `t2` (splat). Se o shader **incluir** a luz de cluster
-ou a sombra (`engine_cluster_lighting.hlsli:24-25` usa `t8` e `t9`), a alocação passa a ser a da lista de 024, seção 3.
+ou a sombra (`engine_cluster_lighting.hlsli:24-25` usa `t8` e `t9`), `t1` e `t2` colidem com as luzes
+(`LightBindings.hlsli:7-8`); nesse caso as três texturas passam para `t29` (cor), `t30` (altura) e `t31` (splat), da tabela final do processo 120.
 Conferido: `t0` a `t2` não aparecem em nenhum outro shader do terreno (`git grep 'register(t[012])'` mostra só os
 shaders de outros passes, com bindings próprios). `check_bindings.py` confere no lote.
 
@@ -155,7 +156,7 @@ Exemplo (**não compilado**): `chao.terrain.layers[1].albedo = "Texturas/terra.p
   (e) `slopeStart >= slopeEnd` é recusado com aviso `TOOL-xxx`.
 - **Selftest** (`apps/editor/selftest_render.cpp`): splat 100% na camada 2 devolve a cor da camada 2.
 - **Teste que abre a engine (não medido).** Roda com `ToolEditor.exe --project <teste> --console-server` e `tools/console_client.py` (mesmo caminho do plano 024). Cena de teste própria (não "Meu Jogo2", só medir): `play`,
-  `view.screenshot` com 1 e 4 camadas, câmera em encosta e em plano. Critério: com 1 camada, imagem igual à
+  `view.screenshot` com 1 e 4 camadas (dois terrenos gravados no projeto de teste, um com cada quantidade; a cena não muda durante o teste), câmera em encosta e em plano. Critério: com 1 camada, imagem igual à
   de hoje (diferença zero); com 4, cada camada pintada aparece com cor média próxima da camada (tolerância 15/255).
 - **Tempo de GPU (meta, não medido).** Terreno 512 m, 60 quadros, 1280x720: custo extra abaixo de 0,6 ms com 4 camadas.
 

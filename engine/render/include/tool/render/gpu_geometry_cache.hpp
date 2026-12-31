@@ -3,6 +3,7 @@
 // Extraido de GpuRenderer (processo 018, passo 2) para isolar a responsabilidade de upload e ciclo de vida da geometria.
 #pragma once
 #include "tool/render/frustum_cull.hpp"
+#include "tool/render/rt_triangle_normals.hpp"
 #include "tool/render/soft_renderer.hpp"
 #include "tool/rhi/rhi.hpp"
 
@@ -26,6 +27,7 @@ struct GpuMesh {
   u32 rev = 0;
   bool dynamic = false;
   bool rewritable = false;
+  std::vector<u32> triNormals;   // normais por triangulo para o ray tracing (vazio sem RT)
   SphereBounds bounds;
   Vec3 halfExtents{};
 };
@@ -60,6 +62,7 @@ public:
     packVertices(m, packBuf_);
     // Buffers estaticos ja nascem com BIND_RAY_TRACING quando a GPU tem ray tracing: ensureBlas usa esses mesmos buffers.
     const bool rt = dev.supportsRayTracing();
+    fillTriNormals(g, m, rt);
     g.vertex = dev.createBuffer({packBuf_.size() * sizeof(f32), rhi::BufferUsage::Vertex, false, 0u, false, rt},
                                 packBuf_.data());
     g.index = dev.createBuffer({m.idx.size() * sizeof(u32), rhi::BufferUsage::Index, false, 0u, false, rt},
@@ -189,6 +192,11 @@ public:
   }
 
 private:
+  static void fillTriNormals(GpuMesh& g, const Mesh& m, bool rt) {
+    g.triNormals.clear();
+    if (rt) RtTriangleNormals::append(g.triNormals, m.pos, m.idx);
+  }
+
   static void freeMesh(rhi::IDevice& dev, GpuMesh& g) {
     if (!g.vertex.isNull()) dev.destroy(g.vertex);
     if (!g.index.isNull()) dev.destroy(g.index);
@@ -205,6 +213,7 @@ private:
     const bool rt = dev.supportsRayTracing();
     dev.destroyAccel(g.blas);
     g.blas = {};
+    fillTriNormals(g, m, rt);
     const auto ensure = [&](rhi::BufferId& b, size_t& cap, size_t need, rhi::BufferUsage usage) {
       if (g.rewritable && !b.isNull() && need <= cap) return;
       if (!b.isNull()) dev.destroy(b);

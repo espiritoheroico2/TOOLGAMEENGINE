@@ -265,7 +265,10 @@ inline bool compileCppToDll(const std::string& source, std::filesystem::path& dl
 #else
   constexpr const char* kCppStdFlag = "/std:c++20";
 #endif
-  std::string keyText = std::string(kCppStdFlag) + "\n" + source;
+  // /EHsc de proposito: o vigia para um script preso em qualquer instrucao. Com /EHa os destrutores rodariam sobre objetos pela metade
+  // e corromperiam a memoria do editor (Editor.ScriptInterrupt); sem eles, o que o script tinha alocado vaza.
+  constexpr const char* kOptFlags = "/O2 /EHsc ";
+  std::string keyText = std::string(kOptFlags) + kCppStdFlag + "\n" + source;
   keyText += scriptHeadersText(incDir);   // mudou a camada: recompila
   const std::string key = hex64(scriptSourceHash(keyText)), stem = "script_" + key;
   dllOut = cacheDir / (stem + ".dll");
@@ -285,7 +288,7 @@ inline bool compileCppToDll(const std::string& source, std::filesystem::path& dl
     out << source;
   }
   const std::string incFlag = incDir.empty() ? std::string() : (" /I\"" + incDir.string() + "\"");
-  const DWORD exitCode = runHidden(cl.exe.c_str(), std::string("cl /nologo /LD /O2 /EHsc ") + kCppStdFlag + incFlag + " \"" + srcFile.string() + "\" /Fe:\"" +
+  const DWORD exitCode = runHidden(cl.exe.c_str(), std::string("cl /nologo /LD ") + kOptFlags + kCppStdFlag + incFlag + " \"" + srcFile.string() + "\" /Fe:\"" +
                                    part(".dll").string() + "\" /Fo:\"" + part(".obj").string() + "\"", part(".log"), 60000, cl.env);
   bool ok = exitCode == 0 && std::filesystem::exists(part(".dll"), ec);
   if (ok) {

@@ -449,3 +449,24 @@ Sentenças (uma por plano):
 Não verificado nesta sentença: nenhum build, teste, `check_bindings.py` ou `build_glsl.py`; nenhum teste do console rodou. Registradores livres de `pbr.hlsl` conferidos só pelo fecho de includes. Cabeçalhos de 036 e 037 ainda dizem "APROVADO" (fora do escopo desta rodada; a sentença acima vale). Soft renderer, RT e GI quanto a `roughnessMap`: não abertos.
 
 DENÚNCIA fora do processo: nenhuma nova nesta sentença.
+
+### Tabela final de registradores (31/12/2026, vale sobre todas as anteriores)
+
+Tirada do pré-processador do `dxc` sobre `pbr.hlsl`, com todos os arquivos incluídos, e não de leitura. Ocupados: t0 a t6 e t8 a t22. Livres: t7 e t23 em diante. `deferred_gbuf.hlsl` ocupa só t0, t17, t18 e t19.
+
+| Registrador | Dono |
+|---|---|
+| t7 | rugosidade e metálico por pixel (024 e etapa A do 044) |
+| t23 | textura de animação de vértices (029) |
+| t24, t25, t28 | camadas: normal, máscara e cor (038) |
+| t26 | cubo da sonda por objeto (037) |
+| t27 | pintura (034) |
+| t29 a t31 | terreno, se usar `pbr.hlsl` (030) |
+
+Para conferir de novo: `dxc -P -I assets/shaders/hlsl -I assets/shaders -Fi saida.txt assets/shaders/hlsl/pbr.hlsl` e listar `register(t`.
+
+**Comandos de teste que faltam** (035 pintura de vértice, 036 decalque, 037 sonda): criar em `apps/editor/console_render_cmds.cpp`, arquivo novo, junto do recurso de cada um: `paint.vertex`, `decal.stamp` e `probe.bake`. Comando que nasce com o recurso não segura o plano. **037:** a função nova sai de `gpu_renderer.hpp` e vai para arquivo próprio. **034:** a etapa A grava a pintura em PNG no projeto; a pintura durante o jogo é etapa B. Com isto, os dez planos devolvidos ficam liberados nos limites acima.
+
+## Segunda auditoria do Seeker (31/12/2026)
+
+Leu os dez planos corrigidos e o 044. Liberou 024, 029, 038 e 039. Devolveu 028, 030, 034, 035, 036, 037 e 044, todos por texto: registrador antigo (`t2` no lugar de `t27`, `t1` no lugar de `t7`), comando de teste sem nome ou no arquivo errado, chave fora do padrão camelCase e função do 037 dentro de `gpu_renderer.hpp`. Quem coordena conferiu cada linha no texto: as sete procediam e foram corrigidas. O Seeker não releu esta correção e não executou comando nenhum. Os 20 planos e o 044 estão liberados nos limites escritos acima.

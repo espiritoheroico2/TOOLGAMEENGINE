@@ -1,6 +1,7 @@
 # PLANO 038 — Mistura de materiais (grama que vira terra, pedra que vira musgo)
 
 Autor: Flow. Status: **APROVADO pelo Juiz na segunda rodada (processo 120, 31/12/2026)**, com a regra de `ATTRIB4` (cor ou peso, nunca os dois), a margem do atlas, como em 030, e o limite de 4 conjuntos de camadas (decisão 5 da segunda rodada). Juiz (31/12): código liberado (shader fixo, t7 é deste plano e o 024 não pode usá-lo). Nó "Layer Mix" entra na Etapa A só com albedo ([044](044_NOS_DE_SHADER_DOS_RECURSOS.md)); normal e máscara por camada esperam decisão sobre `kMaxTex`.
+Registradores: vale a "Tabela final de registradores" do [processo 120](../processos/120_RECURSOS_DA_LIGHT_PRISM.md).
 Commit-base: `ba3eedf`. Recurso 18 do processo 120.
 Fontes: `docs/processos/120_RECURSOS_DA_LIGHT_PRISM.md` (decisões 1, 2 e 4; conflito 3 e 4 da sentença).
 
@@ -36,12 +37,12 @@ camadas, **e isso não cabe**: `t3` a `t6` são as cascatas de sombra (`CsmMap0.
 Além disso, o RHI não tem `Texture2DArray` (`engine_sun_shadow.hlsli:4`), então "um Texture2DArray de cor, um de
 normal e uma máscara" não existe. Proposta, que cumpre a intenção da decisão:
 
-- `t7`: **atlas de cor** das 4 camadas (grade 2x2 de 1024 x 1024 = 2048 x 2048, RGBA8). Livre.
+- `t28`: **atlas de cor** das 4 camadas (grade 2x2 de 1024 x 1024 = 2048 x 2048, RGBA8). Livre.
 - `t24`: **atlas de normal** das 4 camadas (2048 x 2048, RG8 com reconstrução de Z). Livre.
 - `t25`: **máscara** RGBA (um peso por camada, canais R, G, B, A). Livre.
 
 Não usa `t23`: é o VAT (029), e o VS e o PS poderiam colidir no mesmo número em Vulkan. Por isso `t24` e `t25`.
-Os três registradores estão de acordo com a tabela corrigida da decisão 2 (processo 120): `t7`, `t24` e `t25` livres (conferido: nenhum `register(t24)` ou `register(t25)` em `assets/shaders`).
+Os três registradores estão de acordo com a tabela corrigida da decisão 2 (processo 120): `t28`, `t24` e `t25` livres (conferido: nenhum `register(t24)` ou `register(t25)` em `assets/shaders`).
 
 ## 4. Estudo de técnicas
 
@@ -72,7 +73,7 @@ Dono da mistura: `engine/render` (tipo e shader). O editor só configura.
    Atlas: margem de 4 texels em cada camada e leitura com `textureGrad` (mesma regra do plano 030, seção 4; **não verificado** no RHI).
 6. **Normal.** Cada camada tem normal em espaço de mundo; a mistura é sobre a normal já transformada. A malha
    não tem tangente (`soft_renderer.hpp:39-42`), por isso não se mistura normal tangente.
-7. **Máscara e cor.** `t25` (máscara) e `t7`/`t24` (atlas). O peso por vértice vem de `ATTRIB4` (plano 035) quando
+7. **Máscara e cor.** `t25` (máscara) e `t28`/`t24` (atlas). O peso por vértice vem de `ATTRIB4` (plano 035) quando
    a malha pintada tem cor; sem cor, vem da máscara; sem máscara, peso 1 na primeira camada.
    **Regra de `ATTRIB4`:** o canal tem um só sentido por malha. Se os bits 11 (cor, plano 035) e 12 (camadas) estiverem
    ligados juntos, `ATTRIB4` vale como **peso**, e a multiplicação de cor do 035 é ignorada nessa malha, com aviso `TOOL-xxx`.
@@ -145,7 +146,7 @@ Tempo: meta de até 0,15 ms a mais com duas camadas em tela cheia. **Não medido
 
 ## 12. Devoluções e dependências
 
-- **Decisão 2 (tabela corrigida):** `t3` a `t5` são CSM; as camadas usam `t7`, `t24` e `t25`, como na tabela corrigida. Nada a aprovar.
+- **Decisão 2 (tabela corrigida):** `t3` a `t5` são CSM; as camadas usam `t28`, `t24` e `t25`, como na tabela corrigida. Nada a aprovar.
 - **Devolvido ao planejador de malhas (035):** o peso vem de `ATTRIB4`; depende da cor de vértice estar pronta.
 - **Plano 024 (rugosidade por camada):** opcional, não neste plano.
 - **Plano 030 (terreno):** o terreno de voxel não tem UV; por isso usa A, e o terreno usa triplanar.

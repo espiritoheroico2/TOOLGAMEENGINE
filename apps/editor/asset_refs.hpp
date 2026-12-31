@@ -61,7 +61,7 @@ inline std::string materialOf(const std::string& rel) {
     return rel.size() >= suf.size() && rel.compare(rel.size() - suf.size(), suf.size(), suf) == 0;
   };
   if (endsWith(".shadernodes.json") || endsWith(".shadergraph.json")) return {};
-  const std::filesystem::path p(reinterpret_cast<const char8_t*>(rel.c_str()));
+  const std::filesystem::path p(std::u8string(rel.begin(), rel.end()));
   if (rel.rfind("Materials/", 0) != 0 || p.extension() != ".json") return {};
   const std::u8string s = p.stem().u8string();
   return std::string(s.begin(), s.end());

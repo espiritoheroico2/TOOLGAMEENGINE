@@ -42,6 +42,13 @@ inline ComponentId nextComponentId() {
 // Threads: modAt/logGen sao por indice (escritores concorrentes em indices distintos nao colidem); o log usa um spinlock curto e so e
 // tomado na PRIMEIRA mudanca da entidade na janela. Corridas com o consumidor seguem a regra das versoes: conservador, nunca resultado velho.
 struct ChangeTracker {
+  struct SpinGuard {
+    explicit SpinGuard(std::atomic_flag& f) : flag(f) { while (flag.test_and_set(std::memory_order_acquire)) cpuRelax(); }
+    ~SpinGuard() { flag.clear(std::memory_order_release); }
+    SpinGuard(const SpinGuard&) = delete;
+    SpinGuard& operator=(const SpinGuard&) = delete;
+    std::atomic_flag& flag;
+  };
   std::vector<u64> modAt;
   std::vector<u32> logGen;
   std::vector<u32> cur, prev;
@@ -57,6 +64,7 @@ struct ChangeTracker {
   void ensureSize(size_t n) {
     if (modAt.size() < n) { modAt.resize(n, 0); logGen.resize(n, 0); }
   }
+  void reserve(size_t n) { modAt.reserve(n); logGen.reserve(n); }
   // Gira as janelas: prev <- cur, cur vazia. `e` e o carimbo atual: o que for marcado DEPOIS tem carimbo >= e e o marcado ANTES tem
   // carimbo <= e; a base nova e e+1 (a garantia "modAt >= base esta no log" vale para cur).
   void rotate(u64 e) {
@@ -70,17 +78,16 @@ struct ChangeTracker {
     if (saturated.load(std::memory_order_relaxed)) return;
     if (modAt[i] != e) modAt[i] = e;      // so escreve se mudou (nao suja a linha de cache a toa)
     if (logGen[i] == gen.load(std::memory_order_relaxed)) return;   // ja esta no log desta janela
-    while (lock.test_and_set(std::memory_order_acquire)) {}
+    const SpinGuard guard(lock);          // solta tambem se push_back lancar
     const u32 g = gen.load(std::memory_order_relaxed);
     if (logGen[i] != g) {
-      logGen[i] = g; cur.push_back(i);
+      cur.push_back(i); logGen[i] = g;
       if (cur.size() >= limit) {
         bulkAt.store(e, std::memory_order_relaxed);
         saturated.store(true, std::memory_order_relaxed);
         satCount.fetch_add(1, std::memory_order_relaxed);
       }
     }
-    lock.clear(std::memory_order_release);
   }
   void markBulk(u64 e) { bulkAt.store(e, std::memory_order_relaxed); }
   // Chamado a cada World::changeMark: janela com 8 ou mais marcas gira, entao o log fica proporcional ao que mudou nos ultimos quadros.
@@ -128,6 +135,8 @@ public:
     tags_.reserve(totalEntities);
     dormant_.reserve(totalEntities);
     sim_.reserve(totalEntities);
+    ids_.reserve(totalEntities);
+    entTrack_.reserve(totalEntities);
   }
   template <class T> void reserveAdditional(size_t extra) {
     if (extra == 0) return;
@@ -529,9 +538,13 @@ private:
     }
   }
 
+  // Copia proibida: cada copia devolveria o mesmo vetor duas vezes.
   struct ScratchLease {
     World& w;
     std::vector<u32>& v;
+    ScratchLease(World& world, std::vector<u32>& vec) : w(world), v(vec) {}
+    ScratchLease(const ScratchLease&) = delete;
+    ScratchLease& operator=(const ScratchLease&) = delete;
     ~ScratchLease() { --w.scratchDepth_; }
   };
 

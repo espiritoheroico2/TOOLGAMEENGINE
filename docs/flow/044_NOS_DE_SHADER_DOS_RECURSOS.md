@@ -1,6 +1,7 @@
 # PLANO 044 — Nós de Shader dos recursos da Light Prism
 
 Autor: Flow. Status: **APROVADO pelo Juiz como plano (processo 120, 31/12/2026)**, com as decisões do coordenador sobre os blocos de shader aplicadas abaixo. Código liberado só na Fase 0 e na Etapa A (esta depois do 024 corrigido). Etapa B espera plano próprio. Nenhum código foi alterado. Escopo: os 9 planos de objeto ou material (024, 028, 029, 030, 034, 035, 036, 037, 038) e o 039 (céu). Fonte: `docs/processos/120_RECURSOS_DA_LIGHT_PRISM.md`, seção "Auditoria do Seeker (31/12)", item 4.
+Registradores: vale a "Tabela final de registradores" do [processo 120](../processos/120_RECURSOS_DA_LIGHT_PRISM.md).
 
 ## Resumo para quem nunca programou
 
@@ -54,15 +55,15 @@ Legenda: **Nó agora** = entra nesta leva; **Nó candidato** = especificado abai
 
 | Plano | Recurso | Decisão | Onde o usuário liga |
 |---|---|---|---|
-| 024 | Mapa de rugosidade | Nó candidato (Roughness Map) | Inspector do material: campo "Mapa de rugosidade" (t1) |
+| 024 | Mapa de rugosidade | Etapa A, com o 024 (Roughness Map) | Inspector do material: campo "Mapa de rugosidade" (t7) |
 | 028 | Impostores octaédricos | Sem nó | Entity Manager (objeto) |
 | 029 | Animação de vértices | Nó candidato (Vertex Offset) | Inspector do material e do objeto (quadro) |
 | 030 | Mistura de terreno | Sem nó | Terreno (`VoxelChunk`, `components.hpp:380`) |
-| 034 | Pintura em render target | Nó candidato (Paint Map) | Inspector do material: "Mapa de pintura" (t2) |
+| 034 | Pintura em render target | Etapa A só com textura salva; pintura em jogo na etapa B (Paint Map) | Inspector do material: "Mapa de pintura" (t27) |
 | 035 | Pintura de vértices | Nó candidato (Vertex Color) | Componente `MeshRenderer` (`components.hpp:91`) |
 | 036 | Decalques em malha | Sem nó | Componente Decalque |
 | 037 | Sonda de reflexo móvel | Sem nó | `LightProbeComp`: campos "Reflexo especular" e "Correção de paralaxe" |
-| 038 | Mistura de materiais | Nó candidato (Layer Mix) | Componente "Camadas de material" |
+| 038 | Mistura de materiais | Etapa A só com albedo (Layer Mix) | Componente "Camadas de material" |
 | 039 | Céu e atmosfera | Sem nó (é passe, não material) | Painel de cena, "Céu" (`skySource`) |
 
 ### 024 — Mapa de rugosidade (candidato: Roughness Map)
@@ -71,7 +72,7 @@ Legenda: **Nó agora** = entra nesta leva; **Nó candidato** = especificado abai
 - **Saída:** Roughness (float, canal R). Liga em `Material Output` entrada 2 (`kOutRoughness`).
 - **Padrão sem textura:** a rugosidade escalar do material (0.5, `kDefRoughness`). Aviso `TOOL-S` se a textura não existir.
 - **HLSL:** `float rN = gTexK.Sample(gSmpK, uv).r;` · **GLSL:** `texture(gTexK, uv).r`.
-- **Registrador:** o grafo não fixa registrador: usa `gTex0..3` pela ordem de `textureSlots()`. O `t1` do 024 **não está livre**: é `PointLightsBuffer` (`assets/shaders/lightprism/Common/LightBindings.hlsli:7`, incluído por `pbr.hlsl` via `engine_cluster_lighting.hlsli:10`). O 024 foi reprovado por isso; o registrador novo sai de `check_bindings.py`.
+- **Registrador:** o grafo não fixa registrador: usa `gTex0..3` pela ordem de `textureSlots()`. O 024 usa `t7`, que está livre (tabela final do processo 120); `t1` e `t2` são das luzes.
 - **Bloqueio:** o bake guarda só a média (`editor_render_helpers.cpp:331`). Entra na **Etapa A** (seção "Etapas A e B"): o bake grava a textura de rugosidade.
 - **Exemplo:** `Roughness Map(textura: "Pedra/rugosidade.png") -> Material Output.Roughness`.
 
@@ -91,7 +92,7 @@ Terreno é objeto (`VoxelChunk`), com VS próprio (`terrain_blend.hlsl`) e atlas
 ### 034 — Pintura em render target (candidato: Paint Map)
 - **Nome:** "Paint Map" / PT "Mapa de pintura". Entradas: UV. Saída: Color (vec4). **Padrão:** branco (1,1,1,1).
 - **HLSL:** `float4 p = gTexK.Sample(gSmpK, uv);`. A textura vem do render target, não de arquivo.
-- **Bloqueio:** o render target vive na GPU e muda por quadro. O bake CPU não vê. Candidato só com um caminho de textura de runtime no bake (plano próprio). Hoje: campo "Mapa de pintura" no material (t2, pelo plano 034).
+- **Bloqueio:** o render target vive na GPU e muda por quadro. O bake CPU não vê. Candidato só com um caminho de textura de runtime no bake (plano próprio). Hoje: campo "Mapa de pintura" no material (t27, pelo plano 034).
 
 ### 035 — Pintura de vértices (candidato: Vertex Color)
 - **Nome:** "Vertex Color" / PT "Cor de vértice". Sem entrada. Saída: Color (vec4 RGBA). **Padrão:** (1,1,1,1) se a malha não tem cor.

@@ -833,7 +833,11 @@ private:
   Vec3 rtSunColor_{1.f, 1.f, 1.f}, rtSkyColor_{0.25f, 0.35f, 0.5f};
   std::vector<RtInstInfo> rtInstCpu_;
   std::vector<RtLocalLight> rtLightsCpu_;
-  rhi::BufferId rtInstBuf_, rtLightsBuf_, rtReflBuf_;
+  rhi::BufferId rtInstBuf_, rtLightsBuf_, rtReflBuf_, triNormalsBuf_;
+  render::RtTriangleNormals triNormals_;
+  u32 triNormalsCap_ = 0;
+  bool uploadTriNormals();
+  void uploadRtInstances(u64 sig);
   rhi::BufferId lpEmBuf_;   // emissores para o GI do Light Prism (ver RtEmTri)
   u32 lpEmCap_ = 0, lpEmCount_ = 0;
   f32 lpEmTotalPower_ = 0.f;

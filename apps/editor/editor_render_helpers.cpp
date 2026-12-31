@@ -1,6 +1,7 @@
 // Helpers de renderizacao fora de renderScene(): malhas, bounds, frustum, sombras, sondas IBL e materiais (Processo 058).
 #include "editor_state.hpp"
 
+#include <bit>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -155,10 +156,11 @@ std::uint64_t Editor::casterHash(const tool::Camera& cam) {
 }
 
 namespace {
-// Hash espacial de uma luz pontual/spot: inclui apenas casters cuja esfera intersecta o volume da luz (BUG-011).
-std::uint64_t mixPointLightCasters(Editor& ed, const tool::ShadowLight& sl, std::uint64_t hs) {
-  auto mixu = [&](std::uint64_t v) { hs ^= v; hs *= 1099511628211ull; };
-  auto mixf = [&](float f) { std::uint32_t b; std::memcpy(&b, &f, 4); mixu(b); };
+struct PointCaster { tool::Entity e; tool::Vec3 center; float radius; };
+
+// Esferas de quem faz sombra: a conta por objeto e feita uma vez por quadro, e nao uma vez por luz.
+void collectPointCasters(Editor& ed, std::vector<PointCaster>& out) {
+  out.clear();
   const auto& cw = std::as_const(ed.scene.world());
   cw.eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
     if (!mr.castShadow || cw.has<Inactive>(e)) return;
@@ -166,18 +168,24 @@ std::uint64_t mixPointLightCasters(Editor& ed, const tool::ShadowLight& sl, std:
     if (!m || m->pos.empty()) return;
     const Editor::Bounds b = ed.meshBounds(*m);
     const tool::Mat4 wm = ed.worldMat(e);
-    const float sc = std::max({std::hypot(wm.m[0][0], wm.m[0][1], wm.m[0][2]),
-                               std::hypot(wm.m[1][0], wm.m[1][1], wm.m[1][2]),
-                               std::hypot(wm.m[2][0], wm.m[2][1], wm.m[2][2])});
-    const tool::Vec3 c = wm.transformPoint(b.center);
-    const float r = b.radius * sc;
-    const float dx = c.x - sl.position.x, dy = c.y - sl.position.y, dz = c.z - sl.position.z;
-    const float reach = sl.range + r;
-    if (dx * dx + dy * dy + dz * dz > reach * reach) return;
-    mixu(static_cast<std::uint64_t>(e.index));
-    mixu(static_cast<std::uint64_t>(e.generation));
-    for (int col = 0; col < 4; ++col) for (int row = 0; row < 4; ++row) mixf(wm.m[col][row]);
+    float sc2 = 0.f;
+    for (int i = 0; i < 3; ++i) sc2 = std::max(sc2, wm.m[i][0] * wm.m[i][0] + wm.m[i][1] * wm.m[i][1] + wm.m[i][2] * wm.m[i][2]);
+    out.push_back({e, wm.transformPoint(b.center), b.radius * std::sqrt(sc2)});
   });
+}
+
+// Hash espacial de uma luz pontual/spot: inclui apenas casters cuja esfera intersecta o volume da luz (BUG-011).
+std::uint64_t mixPointLightCasters(Editor& ed, const std::vector<PointCaster>& casters, const tool::ShadowLight& sl, std::uint64_t hs) {
+  auto mixu = [&](std::uint64_t v) { hs ^= v; hs *= 1099511628211ull; };
+  for (const PointCaster& pc : casters) {
+    const float dx = pc.center.x - sl.position.x, dy = pc.center.y - sl.position.y, dz = pc.center.z - sl.position.z;
+    const float reach = sl.range + pc.radius;
+    if (dx * dx + dy * dy + dz * dz > reach * reach) continue;
+    mixu(static_cast<std::uint64_t>(pc.e.index));
+    mixu(static_cast<std::uint64_t>(pc.e.generation));
+    const tool::Mat4 wm = ed.worldMat(pc.e);
+    for (int col = 0; col < 4; ++col) for (int row = 0; row < 4; ++row) mixu(std::bit_cast<std::uint32_t>(wm.m[col][row]));
+  }
   return hs;
 }
 }  // namespace
@@ -187,10 +195,12 @@ std::uint64_t Editor::pointShadowSignature(const tool::Camera&, const tool::Ligh
   auto mixu = [&](std::uint64_t v) { hs ^= v; hs *= 1099511628211ull; };
   auto mixf = [&](float f) { std::uint32_t b; std::memcpy(&b, &f, 4); mixu(b); };
   mixu(lf.pointShadowResolution); mixu(lf.shadowLights.size());
+  static std::vector<PointCaster> casters;   // so a thread principal desenha: guarda a memoria entre quadros
+  collectPointCasters(*this, casters);
   for (const tool::ShadowLight& sl : lf.shadowLights) {
     mixu(static_cast<std::uint64_t>(sl.type)); mixu(sl.faces); mixf(sl.range); mixf(sl.nearZ);
     for (tool::u32 f = 0; f < sl.faces; ++f) for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) mixf(sl.vp[f].m[c][r]);
-    hs = mixPointLightCasters(*this, sl, hs);
+    hs = mixPointLightCasters(*this, casters, sl, hs);
   }
   return hs;
 }

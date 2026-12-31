@@ -20,10 +20,14 @@ cbuffer RtReflCB : register(b0) {
   float4 emParams;     // x = totalEmPower precomputado na CPU (<= 0 desativa NEE de emissores)
 };
 
+#include "../lightprism/Rt/TriangleNormal.hlsli"
+
 struct RtInstInfo {
   float4 albedoRough;   // rgb = albedo linear, w = roughness
   float4 emissiveMetal; // rgb = emissive linear, w = metallic
-  float4 layer;         // x >= 0.5 => double-sided; y = asfloat(triOffset) em BvhVerts (0xFFFFFFFFu = ausente)
+  float doubleSided;    // >= 0.5 = dupla face
+  uint triOffset;       // primeira normal da malha em RtTriNormals (RT_NO_TRI_OFFSET = ausente)
+  float2 pad;
 };
 
 struct RtLocalLight {
@@ -46,22 +50,12 @@ RaytracingAccelerationStructure SceneTlas : register(t4);
 // Emissor para a amostragem direta do GI (mesmo layout de RtEmTri em gpu_renderer.hpp; lista vinda da BVH do Light Prism).
 struct LpEmTri { float4 v0; float4 e1; float4 e2; float4 emis; };
 StructuredBuffer<LpEmTri> LpEm : register(t5);
-StructuredBuffer<float4> BvhVerts : register(t6);
+StructuredBuffer<uint> RtTriNormals : register(t6);
 RWStructuredBuffer<RtPixelOut> RtReflOut : register(u0);
 
 float3 RtHitNormalWorld(uint triOffset, uint primIdx, float3x4 w2o, float3 rayDir) {
-  if (triOffset == 0xFFFFFFFFu) return -normalize(rayDir);
-  const uint tri = triOffset + primIdx;
-  const float3 v0 = BvhVerts[tri * 3u + 0u].xyz;
-  const float3 v1 = BvhVerts[tri * 3u + 1u].xyz;
-  const float3 v2 = BvhVerts[tri * 3u + 2u].xyz;
-  const float3 nObj = cross(v1 - v0, v2 - v0);
-  // Transposta da inversa para escala nao-uniforme: (W2O)^T * nObj == mul(nObj, W2O)
-  const float3 nW = mul(nObj, (float3x3)w2o);
-  const float len2 = dot(nW, nW);
-  float3 hitN = (len2 > 1e-20) ? (nW * rsqrt(len2)) : -normalize(rayDir);
-  if (dot(hitN, rayDir) > 0.0) hitN = -hitN;
-  return hitN;
+  if (triOffset == RT_NO_TRI_OFFSET) return -normalize(rayDir);
+  return RtTriangleNormalWorld(RtTriNormals[triOffset + primIdx], w2o, rayDir);
 }
 
 float SmoothStep01(float t) { t = saturate(t); return t * t * (3.0 - 2.0 * t); }
@@ -192,7 +186,7 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
 
         if (!usedScreen) {
           const RtInstInfo info = RtInst[hitInst];
-          const float3 hitN = RtHitNormalWorld(asuint(info.layer.y), rq.CommittedPrimitiveIndex(), rq.CommittedWorldToObject3x4(), R);
+          const float3 hitN = RtHitNormalWorld(info.triOffset, rq.CommittedPrimitiveIndex(), rq.CommittedWorldToObject3x4(), R);
           float sunVis = 1.0;
           if (sunColor.w > 0.5 && dot(hitN, sunDir.xyz) > 0.0) {
             RayDesc sray;
@@ -251,7 +245,7 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
         const float hitT = gq.CommittedRayT();
         const float3 hitP = gray.Origin + dir * hitT;
         const RtInstInfo info = RtInst[gq.CommittedInstanceID()];
-        const float3 hitN = RtHitNormalWorld(asuint(info.layer.y), gq.CommittedPrimitiveIndex(), gq.CommittedWorldToObject3x4(), dir);
+        const float3 hitN = RtHitNormalWorld(info.triOffset, gq.CommittedPrimitiveIndex(), gq.CommittedWorldToObject3x4(), dir);
         float sunVis = 1.0;
         if (sunColor.w > 0.5 && dot(hitN, sunDir.xyz) > 0.0) {
           RayDesc sray;

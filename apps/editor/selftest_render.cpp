@@ -1,6 +1,7 @@
 // Autoteste do editor (selftest.hpp), parte: camadas, materiais, FXAA nas tres APIs e BVH de ray tracing.
 #include "selftest_context.hpp"
 #include "selftest_render_layers.hpp"
+#include "selftest_rt_emissive.hpp"
 #include "console_commands.hpp"
 #include "shader_graph.hpp"
 #include "shader_bake.hpp"
@@ -497,7 +498,6 @@ void selfTestRender(SelfTestContext& t) {
 #ifdef TOOL_EDITOR_GPU
   // Sombra do sol por raio na GPU (sunvis + pbr): um bloco sobre o chao tem que escurecer a imagem. Referencia: sem sombra
   // alguma (shadows e rtShadows desligados). Com a sombra por raio: shadows ligado e rtShadows ligado, so o raio projeta a sombra.
-  // So roda no D3D12 com ray tracing; em outros backends o check nao se aplica.
   const int savedApiRt = ed.apiActive;
   // indice de apiName: 0 = CPU, 1 = Vulkan, 2 = OpenGL, 3 = Direct3D 12. A sombra por raio roda no D3D12 e no Vulkan.
   constexpr int kApisRt[] = {3, 1};
@@ -556,6 +556,7 @@ void selfTestRender(SelfTestContext& t) {
     }
     ed.destroy(block); ed.destroy(ground); ed.destroy(lightE);
     L.shadows = savedShadows; L.rtShadows = savedRt; L.rayTracing = savedRay;
+    selfTestRtEmissive(ed, check);
   }
   }
   if (ed.apiActive != savedApiRt) ed.applyApi(savedApiRt);

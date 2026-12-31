@@ -23,6 +23,7 @@ struct DevFlags {
   bool postFxCpu = false;      // TOOL_POSTFX_CPU: pos-processamento (exposicao, vinheta...) na CPU em vez da GPU (comparacao A/B)
   bool moverNoShadow = false;  // TOOL_MOVER_NOSHADOW: esferas sem sombra (A/B do --gpu-motion)
   bool incOff = false;         // TOOL_INC=0: desliga a atualizacao incremental (cache de matrizes e sync do EM)
+  bool dumpBug384 = false;     // TOOL_DUMP_BUG384: grava um pixel da vista Scene em build/diag (diagnostico do BUG-384)
   bool hierFast = false;       // TOOL_HIER_FAST=1: experimental, matriz local guardada (processo 114)
   bool emOff = false;          // TOOL_EM=0: desliga o caminho do Entity Manager
   bool fxMeshPrepass = false;   // TOOL_FX_MESH_PREPASS: particulas de malha tambem entram no prepasso de profundidade (diagnostico)
@@ -64,6 +65,7 @@ inline DevFlags readDevFlags() {
   f.postFxCpu = envRaw("TOOL_POSTFX_CPU") != nullptr;
   f.moverNoShadow = envRaw("TOOL_MOVER_NOSHADOW") != nullptr;
   f.incOff = envStarts("TOOL_INC", '0');
+  f.dumpBug384 = envRaw("TOOL_DUMP_BUG384") != nullptr;
   f.hierFast = envStarts("TOOL_HIER_FAST", '1');
   f.emOff = envStarts("TOOL_EM", '0');
   f.fxMeshPrepass = envRaw("TOOL_FX_MESH_PREPASS") != nullptr;   // "set": basta a variavel existir (mesma regra de antes)

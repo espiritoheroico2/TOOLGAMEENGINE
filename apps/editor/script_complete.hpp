@@ -9,6 +9,7 @@
 #include "help_content.hpp"
 #include "script_kit.hpp"
 
+#include <charconv>
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
@@ -135,6 +136,18 @@ inline TextEdit insertAt(const std::string& text, size_t cursor, const std::stri
 // Snippet = um exemplo do Help (aba "script_examples"): numero, titulo e codigo.
 struct Snippet { int n = 0; std::string title, code; };
 
+// "12. Titulo" -> numero 12 e titulo. Texto sem numero, ou numero que nao cabe em int, nao muda nada.
+inline bool parseNumberedHeading(const std::string& text, int& number, std::string& title) {
+  const size_t dot = text.find(". ");
+  if (dot == std::string::npos) return false;
+  int n = 0;
+  const auto [end, ec] = std::from_chars(text.data(), text.data() + dot, n);
+  if (ec != std::errc{} || end != text.data() + dot || n < 0) return false;
+  number = n;
+  title = text.substr(dot + 2);
+  return true;
+}
+
 // Exemplos do Help com ToolScript_ no codigo (os mesmos que o selftest compila). Titulo vem do "# N. Titulo" acima.
 inline std::vector<Snippet> scriptSnippets() {
   std::vector<Snippet> out;
@@ -158,12 +171,7 @@ inline std::vector<Snippet> scriptSnippets() {
       }
       if (inCode) { code += line + "\n"; continue; }
       if (line.rfind("# ", 0) == 0) {
-        // "# 12. Titulo" -> numero 12 e titulo
-        const std::string rest = line.substr(2);
-        const size_t dot = rest.find(". ");
-        if (dot != std::string::npos && dot > 0 && std::all_of(rest.begin(), rest.begin() + static_cast<std::ptrdiff_t>(dot), [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; })) {
-          headingNo = std::stoi(rest.substr(0, dot)); title = rest.substr(dot + 2);
-        }
+        (void)parseNumberedHeading(line.substr(2), headingNo, title);
       }
     }
   }

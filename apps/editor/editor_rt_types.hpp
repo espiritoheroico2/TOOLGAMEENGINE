@@ -1,6 +1,9 @@
 // Tipos de Ray Tracing (BVH achatada e dois niveis BLAS/TLAS) extraidos de editor_state.hpp (Plano 29, E-E1).
 #pragma once
 
+#include "tool/ecs/world.hpp"
+
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -11,6 +14,9 @@
 namespace editor {
 
 struct RtSigMesh { const tool::Mesh* m; unsigned revision; std::size_t pos, idx; };
+// Objetos que emitem luz para o GI por DXR. A cena inteira so e varrida quando a chave muda (objeto, material, camada); quem apenas
+// se move nao entra nela. Por quadro, confere-se so esta lista.
+struct RtEmissiveSet { bool valid = false; std::array<std::uint64_t, 17> key{}; std::vector<tool::Entity> items; std::uint64_t scans = 0; };
 
 struct RtBvhAsyncResult {
   std::unique_ptr<LightPrism::Rt::Bvh> bvh;

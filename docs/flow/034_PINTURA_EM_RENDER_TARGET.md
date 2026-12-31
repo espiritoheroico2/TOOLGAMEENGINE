@@ -1,6 +1,7 @@
 # PLANO 034 — Pintura em render target (pintar textura do jogo em tempo real)
 
-Autor: Flow. Status: **REPROVADO pelo Juiz (processo 120, 31/12/2026)**: `PaintMap` em `t2` colide com `SpotLightsBuffer` (`assets/shaders/lightprism/Common/LightBindings.hlsli:8`). Escolher registrador livre conferido por `check_bindings.py`. Nó "Paint Map": Etapa A só como textura salva do projeto, que este plano ainda não prevê (salvar a pintura em PNG); pintura ao vivo na Etapa B ([044](044_NOS_DE_SHADER_DOS_RECURSOS.md)).
+Autor: Flow. Status: **LIBERADO PARA CÓDIGO pelo coordenador (processo 120, 31/12/2026)**, depois da sentença do Juiz: registrador t27; etapa A só com PNG do projeto.
+Registradores: vale a "Tabela final de registradores" do [processo 120](../processos/120_RECURSOS_DA_LIGHT_PRISM.md).
 Commit-base: `ba3eedf`. Recurso 14 do processo 120.
 Fontes: `docs/processos/120_RECURSOS_DA_LIGHT_PRISM.md` (decisões 1, 2 e 7: objeto pintado ganha dado próprio; malha compartilhada não muda).
 
@@ -20,14 +21,14 @@ amostrada pelo material. Exemplo de script (não existe ainda): `parede.tinta.ca
 | Ordem de passes | `engine/render/include/tool/render/frame_graph.hpp:12` (`enum class FramePass`: Emission, Sss, Screen, Particles, ParticleGlow, Volumetric, Bloom, Upscale, Fxaa, PostFx) | o enum **não tem** o prepasso nem o opaco: o `PaintPass` entra antes do prepasso, fora do enum (ver seção 5) |
 | Ordem real | `engine/render/src/frame_graph.cpp:29-46` | confirmada na sentença |
 | Flag no buffer | `engine/render/include/tool/render/entity_manager.hpp:123` (`packShadowAndSss`) | **bit 10** = "tem superfície pintada" (decisão 1) |
-| Slot de textura | `assets/shaders/hlsl/pbr.hlsl` e `deferred_gbuf.hlsl` | **t2** (decisão 2), livre nos dois |
+| Slot de textura | `assets/shaders/hlsl/pbr.hlsl` e `deferred_gbuf.hlsl` | **t27** (tabela final do processo 120), livre nos dois |
 | Pincel de cor | `apps/editor/canvas_paint.hpp:6` | só pincel de sprite; não serve à superfície |
 | Probe de CPU (fora do caminho) | `apps/editor/editor_render_helpers.cpp:215-218` | não é usado por pintura |
 
 ## 3. Bits e registradores reservados
 
 - `receiveShadow` (`packShadowAndSss`): **bit 10**. Os bits 8 (024), 9 (029), 11 (035), 12 (038) são de outros planos.
-- `t2` = `PaintMap`, em `pbr.hlsl` e em `deferred_gbuf.hlsl` (os dois shaders que leem o material).
+- `t27` = `PaintMap`, em `pbr.hlsl` e em `deferred_gbuf.hlsl` (os dois shaders que leem o material).
 - Leitor de bits: o mesmo problema do plano 024 (`engine_cluster_lighting.hlsli:36` compara `> 0.5`). Correção obrigatória antes do bit 10 (ver 024, seção 2).
 
 ## 4. Técnica escolhida e por quê
@@ -69,13 +70,13 @@ o editor só usa. **Mudança em `third_party/` é devolvida ao planejador** (se�
    fixa do `gpu_renderer.hpp`, **antes da chamada do prepasso** (ponto exato: localizar no lote; a regra de ordem é esta).
 5. **Ordem com o terreno (030) e o decalque (036).** O terreno e o decalque rodam no passe opaco, depois da
    tinta. Sem conflito, porque a tinta não lê nada do quadro.
-6. **Ligação com o material.** `PaintMap` em `t2` (`pbr.hlsl` e `deferred_gbuf.hlsl`); amostra só com o bit 10
+6. **Ligação com o material.** `PaintMap` em `t27` (`pbr.hlsl` e `deferred_gbuf.hlsl`); amostra só com o bit 10
    ligado; desligado, custo zero.
 7. **Engine.** `GpuRenderer::paintSurface(id)` devolve a superfície. Sem lógica de jogo.
 8. **Editor.** Nada de botão de pintura nesta etapa. Campo "Mapa de pintura" no Inspector do material
    (seletor igual ao de `NormalMap`, `inspector_panel_object.cpp:106`). Texto em `pt-BR.json` e `es.json`.
 9. **Script e console.** O comando `.tinta.carimbar` é plano de sintaxe (019/020). Para o teste de tela, o
-   console precisa de um comando de carimbo: **a criar** (ex.: `paint.stamp`, em `console_host_cmds.cpp`). Não existe hoje.
+   console precisa de um comando de carimbo: **a criar** (ex.: `paint.stamp`, em `apps/editor/console_render_cmds.cpp`, arquivo novo). Não existe hoje.
 
 Vulkan: barreira entre escrita e leitura. D3D12: `RENDER_TARGET -> PIXEL_SHADER_RESOURCE`. OpenGL: `glFramebufferTexture2D`
 com o alvo alternado.
@@ -143,7 +144,7 @@ Tempo: até 0,2 ms com 50 carimbos por quadro (meta). Desligado: 0 ms, 0 MiB.
   Aval do plano 03 dado pelo coordenador (decisão 4 da segunda rodada) para passe em `FramePass`; o ponto exato do `PaintPass` ainda se confirma no código antes de codar.
 - **Devolvido ao planejador de passes (plano 03):** `gpu_renderer.hpp` (novo método e a etapa fixa),
   `frame_graph.hpp` (enum não muda: a etapa é fixa), testes de ordem de passes.
-- **Bits e slot:** `packShadowAndSss` (bit 10) e `pbr.hlsl`/`deferred_gbuf.hlsl` (`t2`), com a correção do
+- **Bits e slot:** `packShadowAndSss` (bit 10) e `pbr.hlsl`/`deferred_gbuf.hlsl` (`t27`), com a correção do
   leitor `> 0.5` (plano 024).
 - **Plano 024 (rugosidade)** e **plano 036 (decalques)**: usam a textura pintada ou o mesmo slot de material.
 - **Plano 030 (terreno):** a ordem não conflita (ver seção 5, passo 5).

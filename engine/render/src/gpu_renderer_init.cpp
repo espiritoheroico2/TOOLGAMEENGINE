@@ -525,7 +525,7 @@ void GpuRenderer::startRtWarm() {
     addCompute("sunvis.hlsl", "SunVisCS", "sunvis.cs", true, std::move(svp));
     addShader("sunvis_copy.hlsl", rhi::ShaderStage::Pixel, "SunVisCopyPS", "sunvis.copy.ps", false);
     rhi::PipelineDesc rrp; rrp.name = "rt_refl";
-    rrp.uniformNames = {"RtReflCB"}; rrp.textureNames = {"GBuf", "Src"}; rrp.storageNames = {"RtInst", "RtLights", "LpEm", "BvhVerts"};
+    rrp.uniformNames = {"RtReflCB"}; rrp.textureNames = {"GBuf", "Src"}; rrp.storageNames = {"RtInst", "RtLights", "LpEm", "RtTriNormals"};
     rrp.storageRWNames = {"RtReflOut"}; rrp.accelNames = {"SceneTlas"};
     addCompute("rt_refl.hlsl", "RtReflCS", "rt_refl.cs", true, std::move(rrp));
   }
@@ -591,7 +591,7 @@ void GpuRenderer::buildRtReflPipeline(rhi::IDevice& dev, const std::string& hlsl
     pipes_.rtReflCs = dev.createShader(rrs);
     if (!pipes_.rtReflCs.isNull()) {
       rhi::PipelineDesc rrp; rrp.cs = pipes_.rtReflCs; rrp.name = "rt_refl";
-      rrp.uniformNames = {"RtReflCB"}; rrp.textureNames = {"GBuf", "Src"}; rrp.storageNames = {"RtInst", "RtLights", "LpEm", "BvhVerts"};
+      rrp.uniformNames = {"RtReflCB"}; rrp.textureNames = {"GBuf", "Src"}; rrp.storageNames = {"RtInst", "RtLights", "LpEm", "RtTriNormals"};
       rrp.storageRWNames = {"RtReflOut"}; rrp.accelNames = {"SceneTlas"};
       pipes_.rtReflPipe = dev.createPipeline(rrp);
     }
@@ -745,7 +745,7 @@ void GpuRenderer::release() {
   mirrorReady_ = false; mirrors_.clear();
   for (auto* h : {&mvObjBuf_, &mvArgsBuf_, &cullBatchBuf_, &compactBuf_, &cullArgsBuf_, &occCompactBuf_, &occArgsBuf_, &emOccVis_, &emOccArgs_,
                   &defFwdInstBuf_, &identityInstBuf_, &instBuf_, &transInstBuf_, &shadowInstBuf_, &prepassInstBuf_, &shDepth_, &pointDepth_,
-                  &sunVisBuf_, &rtReflBuf_, &rtInstBuf_, &rtLightsBuf_, &lpBvhNodes_, &lpBvhVerts_, &lpBvhMats_, &lpTlasNodes_, &lpInst_, &lpEmBuf_}) {
+                  &sunVisBuf_, &rtReflBuf_, &rtInstBuf_, &triNormalsBuf_, &rtLightsBuf_, &lpBvhNodes_, &lpBvhVerts_, &lpBvhMats_, &lpTlasNodes_, &lpInst_, &lpEmBuf_}) {
     if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
   }
   pipes_.release(*dev_);
@@ -756,6 +756,7 @@ void GpuRenderer::release() {
   sunVisReady_ = false; sunVisCap_ = 0; sunTo_ = {0.f, 1.f, 0.f}; sunMaxDist_ = 60.f; rtSunSoftness_ = 0.02f; rtSunSamples_ = 1; sunVisActive_ = false;
   rtReflReady_ = false; rtReflActive_ = false; lpRtReady_ = false; lpRtActive_ = false; lpBvhValid_ = false; lpBvhSig_ = 0; lpEmValid_ = false; lpEmSig_ = 0;
   rtRefl_ = rtAo_ = rtGi_ = rtLocalShadows_ = false;
+  triNormals_.reset(); triNormalsCap_ = 0;
   rtReflCap_ = rtInstCap_ = rtInstSig_ = rtLightsCap_ = lpBvhNodesCap_ = lpBvhVertsCap_ = lpBvhMatsCap_ = lpTlasCap_ = lpInstCap_ = 0;
   lpTwoLevel_ = false; lpBlasGen_ = 0; lpMirrorNodes_.clear(); lpMirrorVerts_.clear(); lpMirrorMats_.clear(); lpMirrorTlas_.clear(); lpMirrorInst_.clear();
   lpEmCap_ = lpEmCount_ = 0; lpEmTotalPower_ = 0.f; rtLocalLightCount_ = 0; rtInstCpu_.clear(); rtLightsCpu_.clear();

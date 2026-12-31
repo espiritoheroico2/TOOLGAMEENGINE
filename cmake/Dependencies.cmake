@@ -88,6 +88,16 @@ if(TOOL_WITH_DILIGENT)
   # Consertar exigiria patch/upgrade do DiligentCore (mudanca grande e arriscada na dependencia fixada). O ganho de partida, se
   # desejado, deve vir de um cache de bytecode proprio na engine que NAO usa o archiver. Ate la, desligado mantem a engine verde.
   set(DILIGENT_NO_ARCHIVER ON CACHE BOOL "" FORCE)
+  # O DiligentCore liga /GL por conta propria: cada programa que o usa (29) refazia a otimizacao global na linkagem, com mais de
+  # 2 min e 2,3 GB de RAM cada um. Fora do preset de distribuicao, que ja pede LTO, fica desligado.
+  option(TOOL_DILIGENT_LTO "Otimizacao na linkagem dentro do DiligentCore (build bem mais lenta)" ${CMAKE_INTERPROCEDURAL_OPTIMIZATION})
+  if(MSVC)
+    if(TOOL_DILIGENT_LTO)
+      set(DILIGENT_MSVC_RELEASE_COMPILE_OPTIONS "/GL;/arch:AVX2" CACHE STRING "" FORCE)
+    else()
+      set(DILIGENT_MSVC_RELEASE_COMPILE_OPTIONS "/arch:AVX2" CACHE STRING "" FORCE)
+    endif()
+  endif()
   if(WIN32 AND TOOL_WITH_D3D11)
     set(DILIGENT_NO_DIRECT3D11 OFF CACHE BOOL "" FORCE)
   else()

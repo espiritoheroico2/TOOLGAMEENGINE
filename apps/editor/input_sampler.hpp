@@ -12,6 +12,9 @@ namespace editor {
 
 class InputSampler {
  public:
+  InputSampler() = default;
+  InputSampler(const InputSampler&) = delete;   // dono dos controles abertos
+  InputSampler& operator=(const InputSampler&) = delete;
   ~InputSampler() { for (auto& g : pads_) if (g.pad) SDL_CloseGamepad(g.pad); }
   // `allowKeyboard` = false quando a UI esta recebendo texto (nao pular enquanto digita um nome).
   void sample(tool::RawInput& raw, bool allowKeyboard) {

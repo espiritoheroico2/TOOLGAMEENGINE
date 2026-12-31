@@ -1,10 +1,12 @@
 // Shader Graph (shader_graph.hpp): tipos, valores inline, nos novos (textura, normal, ruido, movimento), parametros,
 // codigo HLSL/GLSL e avaliador CPU do preview. Sem janela e sem GPU.
 #include "shader_graph.hpp"
+#include "tool/core/log.hpp"
 
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <string_view>
 
 namespace {
 int run = 0, failed = 0;
@@ -435,6 +437,18 @@ int main() {
     const sg::Result r0 = sg::evaluate(tg, tpl, c0);
     const sg::Result r1 = sg::evaluate(tg, tpl, c1);
     CHECK(approx(r0.albedo[0], 0.0f) && approx(r1.albedo[0], 1.5f));
+  }
+
+  // Bloco que esta versao nao conhece (arquivo de versao mais nova): vira cor fixa, mas avisa com codigo e com o nome do bloco.
+  {
+    std::string log;
+    tool::Logger::get().setSink([&](tool::LogLevel, std::string_view msg) { log.append(msg).push_back('\n'); });
+    const auto newer = tool::Json::parse(R"({"nodes":[{"op":9999,"name":"BlocoNovo"},{"op":0,"name":"Cor"}]})");
+    CHECK(newer.has_value());
+    const sg::Graph g = sg::fromJson(*newer);
+    CHECK(g.nodes.size() == 2 && g.nodes[0].op == Op::Constant);
+    CHECK(has(log, "TOOL-W177") && has(log, "BlocoNovo") && has(log, "9999") && !has(log, "'Cor'"));
+    tool::Logger::get().setSink(nullptr);
   }
 
   std::printf("%d checks, %d failed\n", run, failed);

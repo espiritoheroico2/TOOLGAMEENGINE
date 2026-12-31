@@ -295,6 +295,12 @@ void TestHierOrderPersistence() {
     CHECK(!resaved.has("hierOrder"));
 }
 
+// Soltar um arquivo (texto que nao e id) derrubava o editor em std::stoull.
+void TestParseIdRejectsForeignPayload() {
+    CHECK(ParseId("42") == Id{42});
+    for (const char* bad : {"", "Models/Carro.glb", "12abc", "-3", "99999999999999999999999"}) CHECK(ParseId(bad) == NoId);
+}
+
 }  // namespace
 
 // O primeiro objeto da cena (indice 0, geracao 0) valia o mesmo que "nenhum": aparecia realcado sem selecao e nao selecionava.
@@ -347,6 +353,7 @@ int main() {
     TestReorderSiblingsAndFirstChild();
     TestHierOrderPersistence();
     TestUniqueEntityName();
+    TestParseIdRejectsForeignPayload();
 
     std::printf("hierarchy model: %d checks, %d failed\n", run, failed);
     return failed == 0 ? 0 : 1;

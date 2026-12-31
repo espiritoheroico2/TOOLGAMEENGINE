@@ -482,8 +482,8 @@ struct Editor {
   using RtSigMesh = editor::RtSigMesh;
   struct { bool valid = false; std::array<std::uint64_t, 17> key{}; std::uint64_t sig = 0, changes = 0; bool meshesValid = false; std::vector<RtSigMesh> meshes; } rtSigCache_;   // ver rtSignature
   std::uint64_t lpGpuSentSig_ = 0;
-  std::uint64_t lpEmSentSig_ = 0;
-  bool lpEmSentValid_ = false;
+  std::uint64_t lpEmSentSig_ = 0; bool lpEmSentValid_ = false;
+  RtEmissiveSet rtEmissive_;
   std::vector<LightPrism::Rt::Triangle> rtTris_;                       // buffer reutilizado entre quadros para evitar alocacoes
   // Dados por triangulo do BVH (cor base, normal e emissao) para os efeitos RT: mesma ordem dos triangulos do BVH.
   std::vector<tool::RtTriInfo> rtTriInfo_;

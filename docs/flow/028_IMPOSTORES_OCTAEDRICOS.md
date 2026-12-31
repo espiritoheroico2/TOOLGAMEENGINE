@@ -95,7 +95,7 @@ Dono: `engine/render` (`gpu_scene.hpp` e `entity_manager.hpp`). Biblioteca de im
 | `impostorHysteresis` (render) | `RenderSettings` (`project.hpp`) e `console_settings.hpp` | 0 a 0,3 | 0,1 | Configurações de render |
 
 Console: `settings.get impostorHysteresis` e `settings.set impostorHysteresis 0.1` (o `settings.set` e o `settings.get` são reais; a chave é nova). Não há
-comando para gerar o atlas: **a criar** (ex.: `obj.impostor.bake`, em `console_host_cmds.cpp`). Enquanto não
+comando para gerar o atlas: **a criar** (ex.: `obj.impostor.bake`, em `apps/editor/console_render_cmds.cpp`, arquivo novo dos comandos de render). Enquanto não
 existir, o teste de bake usa o selftest.
 
 Desligado = custo zero: `lodPixels3 = 0`, sem atlas, sem LOD 3.
@@ -131,7 +131,8 @@ o exemplo muda quando o plano de sintaxe (019) fechar o nome.
   tem o recorte esperado. Se falhar em OpenGL, o caminho B do passo 4 entra.
 - **Bake.** Atlas de um cubo com grade 8: 64 células preenchidas, nenhuma com cor preta (alfa 0 conta como vazia).
 - **Teste que abre a engine (não medido).** `ToolEditor.exe --console-server`, `tools/console_client.py`:
-  `play`, câmera a 5 m e 80 m (`camera.move`), `view.screenshot`, impostor ligado e desligado.
+  `play`, câmera a 5 m e 80 m (`camera.move`), `view.screenshot`, impostor ligado e desligado com `prop.set <alvo> impostor.enabled 1` e `0`
+  (o `prop.set` existe, `console_prop_cmds.cpp:241`; o campo nasce com este plano).
   Critério: a 80 m, diferença média de cor entre malha e impostor abaixo de 8% (0 a 255) na área do objeto;
   a 5 m, nenhuma troca para LOD 3.
 - **Tempo de GPU (meta).** Cena com 500 objetos, 60 quadros, 15 de aquecimento: queda de 30% ou mais no desenho.

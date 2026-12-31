@@ -1,6 +1,6 @@
 # PLANO 035 — Pintura de vértices (cor guardada em cada ponto da malha)
 
-Autor: Flow. Status: **REPROVADO pelo Juiz (processo 120, 31/12/2026)**: o teste que abre a engine não tem comando de pintura de vértice (`paint.vertex` não existe em `apps/editor/console_*.cpp`). O comando entra no mesmo lote e no teste, como item de código. Nó "Vertex Color": espera a Etapa B ([044](044_NOS_DE_SHADER_DOS_RECURSOS.md)).
+Autor: Flow. Status: **LIBERADO PARA CÓDIGO pelo coordenador (processo 120, 31/12/2026)**, depois da sentença do Juiz: comando `paint.vertex` nasce com o recurso; bloco na etapa B.
 Commit-base: `ba3eedf`. Recurso 15 do processo 120.
 Fontes: `docs/processos/120_RECURSOS_DA_LIGHT_PRISM.md` (decisão 1: bit 11; decisão 7: objeto pintado ganha cópia própria).
 
@@ -112,7 +112,7 @@ Exemplo (**não compilado**): `pedra.vertexColor = true;` — a sintaxe depende 
 - **Teste que abre a engine (não medido).** Roda com `ToolEditor.exe --project <teste> --console-server` e `tools/console_client.py` (mesmo caminho do plano 024). Cena de teste própria; `play`, `view.screenshot` com
   `settings.set vertexColorEnabled 1` e `0`, `stop`. Critério: a metade pintada com 0,5 fica pelo menos 15%
   mais escura; com `vertexColorEnabled 0`, imagem igual à de antes (diferença zero).
-  Nota: não há comando de console para pintar vértice; o teste usa cena pintada de arquivo, até existir `paint.vertex` (**a criar**): assinatura `paint.vertex <alvo> <x,y,z> <raio> <cor>`, em `apps/editor/console_paint_cmds.cpp` (arquivo novo, registrado junto de `registerPropCommands`, `console_scene_cmds.cpp:992`). Não existe hoje; não foi rodado.
+  Nota: não há comando de console para pintar vértice; o comando `paint.vertex` nasce neste lote (**a criar**) e o teste pinta com ele: assinatura `paint.vertex <alvo> <x,y,z> <raio> <cor>`, em `apps/editor/console_render_cmds.cpp` (arquivo novo, registrado junto de `registerPropCommands`, `console_scene_cmds.cpp:992`). Não existe hoje; não foi rodado.
 - **Tempo de GPU (meta).** Medir com 0 e 100 mil vértices pintados (`console_commands_perf.hpp:104`). **Não medido.**
 
 ## 10. Orçamento para RX 6500 XT 8 GB

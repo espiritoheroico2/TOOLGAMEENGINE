@@ -102,6 +102,7 @@ TEST(ddgi_pass_hardware_rays_need_no_software_bvh) {
   CHECK(r.pass.hardwareReady());
   r.scene.tlasNodes = r.scene.bvhNodes = r.scene.bvhVerts = r.scene.instances = kNullHandle;
   CHECK(!r.run());
+  r.scene.rayNormals = r.dev.createBuffer({64, rhi::BufferUsage::Storage, true, 4}, nullptr);
   r.scene.rayInstances = r.dev.createBuffer({64, rhi::BufferUsage::Storage, true, 16}, nullptr);
   r.scene.tlas = r.scene.rayInstances;   // o passe so confere se ha handle
   CHECK(r.run());

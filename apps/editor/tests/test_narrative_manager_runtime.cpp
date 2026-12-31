@@ -86,6 +86,52 @@ int main() {
 
   ed.saveScene();
   check(std::fabs(ed.vars["saved"] - 1.f) < 1e-4f, "Save disparou ao chamar saveScene()");
+
+  // 3b. BUG-437: evento emitido no ultimo quadro de um Play nao chega aos scripts do Play seguinte, mesmo sem grafo na cena nova.
+  {
+    std::string log;
+    tool::Logger::get().setSink([&](tool::LogLevel, std::string_view msg) { log.append(msg).push_back('\n'); });
+    const auto undelivered = [&](const char* ev) { return log.find(std::string("emit '") + ev + "'") != std::string::npos; };
+    const auto play = [&](const char* ev) {   // o alvo nao existe: a entrega aparece como aviso
+      ed.sceneInfo.narrative = "Assets/Narrative/Emit.narr.json";
+      check(editor::writeTextFile(tmpDir / ed.sceneInfo.narrative, std::string(R"({"version":1,"variables":{},"nodes":[{"id":"u","type":"update","x":0,"y":0},
+        {"id":"e","type":"emit","target":"Fantasma","x":100,"y":0,"event":")") + ev + R"("}],"links":[{"from":"u","to":"e"}]})"), "grafo com emit gravado");
+      ed.startNarrative();
+      ed.tickNarrative(1.f / 60.f, {});
+    };
+    play("sobra");
+    ed.sceneInfo.narrative.clear();
+    ed.startNarrative();
+    ed.deliverUiEvents({});
+    check(!undelivered("sobra"), "BUG-437: evento do Play anterior nao vaza para o seguinte");
+    play("mesmo_play");
+    ed.deliverUiEvents({});
+    check(undelivered("mesmo_play"), "BUG-437: no mesmo Play o evento e entregue (controle do teste)");
+    tool::Logger::get().setSink(nullptr);
+  }
+
+  // 3c. BUG-436: pedido de script que nao pode ser atendido avisa com codigo.
+  {
+    editor::Editor edCmd;
+    const tool::Entity box = edCmd.scene.world().create();
+    edCmd.scene.world().add<editor::Name>(box, editor::Name{"Vazio"});
+    edCmd.scene.world().add<editor::Transform>(box, editor::Transform{});
+    std::string log;
+    tool::Logger::get().setSink([&](tool::LogLevel, std::string_view msg) { log.append(msg).push_back('\n'); });
+    using K = editor::ScriptHost::CmdKind;
+    const auto warnsWith = [&](K kind, const char* b, const char* code) {
+      log.clear();
+      edCmd.scriptHost.cmds.push_back({kind, "Vazio", b, true});
+      edCmd.applyScriptCmds();
+      return log.find(code) != std::string::npos && (log.find("Vazio") != std::string::npos || log.find(b) != std::string::npos);
+    };
+    check(warnsWith(K::SetCanvasVisible, "", "TOOL-S011"), "BUG-436: show sem Canvas avisa");
+    check(warnsWith(K::SetParticlesPlaying, "", "TOOL-S011"), "BUG-436: particles sem Particle System avisa");
+    check(warnsWith(K::SetColor, "", "TOOL-S011"), "BUG-436: color sem malha avisa");
+    check(warnsWith(K::SetMat, "roughness", "TOOL-S011"), "BUG-436: material sem malha avisa");
+    check(warnsWith(K::AddComp, "Inexistente", "TOOL-S018"), "BUG-436: componente que nao se troca por script avisa");
+    tool::Logger::get().setSink(nullptr);
+  }
   std::filesystem::remove_all(tmpDir);
 
   // 4. resolveNarrativeTarget: #idx e id:idx vao pelo indice; prefixo nao-numerico ou indice inexistente tenta o nome completo

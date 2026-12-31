@@ -374,7 +374,7 @@ class HierarchyPanel {
     bool onUp(float x, float y);
 
     // Soltar: o alvo do vazio (handle 0) tira o objeto do pai; uma linha vira o novo pai.
-    void dropOn(const Dd::DropResult& result);
+    void dropOn(const Dd::DropResult& result, hierarchy_model::Id child);
 
     // Alvos do arraste: o vazio da lista (handle 0) e cada linha visivel (handle = linha + 1). Linha vence o vazio.
     [[nodiscard]] std::vector<Dd::DropTarget> buildTargets() const;

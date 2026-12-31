@@ -15,10 +15,12 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <functional>
 #include <mutex>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -68,6 +70,7 @@ class ParallelPool {
 public:
   // Teto de threads no total (chamador + workers).
   static constexpr unsigned kMaxThreads = 64;
+  static constexpr size_t kCacheLine = 64;   // fixo: std::hardware_destructive_interference_size muda com as opcoes do compilador
   // Blocos por thread: mais blocos que threads permite balancear carga irregular.
   static constexpr size_t kOversub = 4;
   // Espera ativa antes de dormir. Lacos como o solver da fisica fazem centenas de chamadas seguidas; dormir na
@@ -104,13 +107,15 @@ public:
     std::lock_guard<std::mutex> serial(callM_); // uma chamada por vez (o editor chama so da thread principal)
     struct WorkGuard { bool prev; WorkGuard() : prev(inParallelWork()) { inParallelWork() = true; } ~WorkGuard() { inParallelWork() = prev; } };
     const size_t per = (n + chunks - 1) / chunks;
-    MoveOnlyFn<void(size_t)> body = [&](size_t c) {
+    auto body = [&](size_t c) {
       WorkGuard wg;
       const size_t b = c * per, e = std::min(n, b + per);
       if (b < e) fn(b, e);
     };
     // Prepara o slot (nenhum worker esta dentro: a chamada anterior esperou active_ == 0) e abre a epoca (impar).
-    fn_ = &body;
+    ctx_ = &body;   // body vive ate o fim desta chamada: ponteiro direto, sem objeto que guarde a funcao
+    using Body = decltype(body);
+    call_ = [](void* ctx, size_t c) { (*static_cast<Body*>(ctx))(c); };
     total_ = chunks;
     err_ = nullptr;
     next_.store(0, std::memory_order_relaxed);
@@ -154,7 +159,13 @@ private:
   // Cria os workers (threadBudget() - 1, limitado a kMaxThreads - 1).
   ParallelPool() {
     const unsigned n = std::min(threadBudget(), kMaxThreads) - 1;
-    for (unsigned i = 0; i < n; ++i) workers_.emplace_back([this, i] { loop(i); });
+    workers_.reserve(n);
+    // O sistema pode negar uma thread: o pool segue com as que nasceram (lancar aqui destruiria threads vivas e fecharia o programa).
+    try {
+      for (unsigned i = 0; i < n; ++i) workers_.emplace_back([this, i] { loop(i); });
+    } catch (const std::system_error& e) {
+      std::fprintf(stderr, "ParallelPool: %zu de %u threads (%s)\n", workers_.size(), n, e.what());
+    }
   }
 
   // Reivindica blocos do job aberto ate acabarem. Uma excecao de bloco e guardada e o job segue, para todos terminarem antes do relancamento.
@@ -163,7 +174,7 @@ private:
     for (;;) {
       const size_t c = next_.fetch_add(1, std::memory_order_relaxed);
       if (c >= total) return;
-      try { (*fn_)(c); } catch (...) {
+      try { call_(ctx_, c); } catch (...) {
         std::lock_guard<std::mutex> l(errM_);
         if (!err_) err_ = std::current_exception();
       }
@@ -203,14 +214,16 @@ private:
   std::mutex m_, callM_, errM_;
   std::condition_variable cv_, doneCv_;
   // Slot do job atual: escrito pelo chamador com a epoca fechada (nenhum worker dentro), lido pelos workers com ela aberta.
-  MoveOnlyFn<void(size_t)>* fn_ = nullptr;
+  void (*call_)(void*, size_t) = nullptr;
+  void* ctx_ = nullptr;
   size_t total_ = 0;
   std::exception_ptr err_;                       // (errM_) primeira excecao lancada por um bloco
-  std::atomic<size_t> next_{0};                  // proximo bloco a reivindicar
-  std::atomic<size_t> done_{0};                  // blocos concluidos
-  std::atomic<size_t> active_{0};                // workers entre a entrada e a saida de uma epoca
-  std::atomic<std::uint64_t> epoch_{0};          // impar = job aberto, par = fechado
-  std::atomic<unsigned> sleepers_{0};            // workers dormindo (ou indo dormir) no cv_
+  // Uma linha de cache por contador disputado: todas as threads escrevem nestes tres, e o epoch_ e lido em espera ativa.
+  alignas(kCacheLine) std::atomic<size_t> next_{0};                  // proximo bloco a reivindicar
+  alignas(kCacheLine) std::atomic<size_t> done_{0};                  // blocos concluidos
+  alignas(kCacheLine) std::atomic<size_t> active_{0};                // workers entre a entrada e a saida de uma epoca
+  alignas(kCacheLine) std::atomic<std::uint64_t> epoch_{0};          // impar = job aberto, par = fechado
+  alignas(kCacheLine) std::atomic<unsigned> sleepers_{0};            // workers dormindo (ou indo dormir) no cv_
   std::atomic<bool> stop_{false};
   std::atomic<bool> burst_{false};               // a chamada atual veio logo depois da anterior (workers podem girar)
   std::atomic<size_t> maxActiveThreads_{0};      // 0 = usa todas as threads; >0 limita (ex.: determinismo 1/2/4/8)

@@ -57,6 +57,9 @@ inline std::uint64_t& SpriteUiDrawCalls() {
 
 class SpriteUiSdlRenderer {
  public:
+  SpriteUiSdlRenderer() = default;
+  SpriteUiSdlRenderer(const SpriteUiSdlRenderer&) = delete;   // dono das texturas do SDL
+  SpriteUiSdlRenderer& operator=(const SpriteUiSdlRenderer&) = delete;
   ~SpriteUiSdlRenderer() { destroy(); }
 
   // Backend GPU (Diligent): quando anexado, tudo que o SDL desenhava (pacotes, atlas, icones, miniaturas, vistas) vai para o

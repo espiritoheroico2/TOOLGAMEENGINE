@@ -18,6 +18,16 @@ TEST(ecs_add_get_remove) {
   CHECK(!w.has<Pos>(e));
 }
 
+// Reservar para N e criar N nao pode mover as tabelas (spawn em lote realocava as geracoes e o rastreador).
+TEST(ecs_handle_reserve_covers_growth) {
+  HandleAllocator ids;
+  ids.reserve(1000);
+  const size_t room = ids.reserved();
+  CHECK(room >= 1000);
+  for (int i = 0; i < 1000; ++i) (void)ids.create();
+  CHECK(ids.reserved() == room);
+}
+
 TEST(ecs_each_joins_components) {
   World w;
   Entity a = w.create(), b = w.create(), c = w.create();

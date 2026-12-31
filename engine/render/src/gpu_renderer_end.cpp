@@ -172,7 +172,7 @@ bool GpuRenderer::buildShadowQueuesForEnd(EndFrameCtx& ctx) {
 void GpuRenderer::renderCsmShadowPass(const EndFrameCtx& ctx) {
   if (!shadowOn_ || shadowSkip_) return;
   render::PassTimer timer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::CsmShadow)]};
-  GpuZoneScope gpuZone(dev_, "shadow");
+  GpuZoneScope gpuZone(dev_, "shadow_sun");
   for (u32 k = 0; k < shadowCount_; ++k) {
     if (!cascadeRender_[k]) continue;
     bool emSh = false;
@@ -227,7 +227,7 @@ void GpuRenderer::renderPointShadowPass(const EndFrameCtx& ctx) {
     for (u32 f = 0; f < pointFaces_[i]; ++f) anyDirty = anyDirty || ctx.pointFaceDirty[i][f];
   if (!pointOn_ || !anyDirty) return;
   render::PassTimer timer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::PointShadow)]};
-  GpuZoneScope gpuZone(dev_, "shadow");
+  GpuZoneScope gpuZone(dev_, "shadow_local");
   for (u32 i = 0; i < pointCount_; ++i) {
     for (u32 f = 0; f < pointFaces_[i]; ++f) {
       if (!ctx.pointFaceDirty[i][f]) continue;

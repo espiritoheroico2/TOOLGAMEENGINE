@@ -122,7 +122,8 @@ std::string duplicate(Editor& ed, const std::string& rel, std::string& outRel) {
   const std::string name(name8.begin(), name8.end());
   fs::path dst;
   for (int n = 1; n < 1000; ++n) {
-    dst = src.parent_path() / fs::path(reinterpret_cast<const char8_t*>(copyName(name, n, folder).c_str()));
+    const std::string next = copyName(name, n, folder);
+    dst = src.parent_path() / fs::path(std::u8string(next.begin(), next.end()));
     if (!fs::exists(dst, ec)) break;
   }
   if (folder) fs::copy(src, dst, fs::copy_options::recursive, ec);

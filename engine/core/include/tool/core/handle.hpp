@@ -78,6 +78,9 @@ public:
   // Os proximos create() pegam os slots livres do menor para o maior. Quem apaga tudo e recria mantem a ordem.
   void reuseInOrder() { std::sort(free_.begin(), free_.end(), std::greater<u32>()); }
 
+  void reserve(size_t n) { gen_.reserve(n); alive_.reserve(n); }
+  size_t reserved() const { return gen_.capacity(); }
+
   // Quantidade de objetos vivos.
   size_t liveCount() const { return liveCount_; }
   // Quantidade de slots ja alocados (vivos e livres).

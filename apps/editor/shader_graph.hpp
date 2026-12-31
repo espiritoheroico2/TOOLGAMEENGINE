@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "tool/debug/debug.hpp"
 #include "tool/core/json.hpp"   // salvar/carregar o grafo no projeto
 
 namespace editor::shader_graph {
@@ -1006,6 +1007,15 @@ inline tool::Json toJson(const Graph& g) {
   return root;
 }
 
+// Tipo do bloco. O que esta versao nao conhece (arquivo mais novo) vira cor fixa, com aviso.
+inline Op readOp(const tool::Json& o) {
+  const int op = static_cast<int>(o["op"].asNumber(0.0));
+  if (op >= 0 && op < kOpCount) return static_cast<Op>(op);
+  tool::debug().report("TOOL-W177", tool::Severity::Warning, "Shader Graph: esta versao nao conhece o bloco '" + o["name"].asString() +
+                       "' (tipo " + std::to_string(op) + "). Ele virou uma cor fixa, e salvar o grafo perde o bloco original.");
+  return Op::Constant;
+}
+
 // JSON -> grafo. Valores ausentes ficam nos padroes; ligacoes fora da faixa viram -1 (o validate() acusa o resto).
 // Arquivos antigos (5 entradas, sem inline) carregam normalmente: os padroes dos pinos entram no lugar.
 inline Graph fromJson(const tool::Json& root) {
@@ -1018,8 +1028,7 @@ inline Graph fromJson(const tool::Json& root) {
   for (std::size_t i = 0; i < count; ++i) {
     const tool::Json& o = root["nodes"].items()[i];
     Node n;
-    const int op = static_cast<int>(o["op"].asNumber(0.0));
-    n.op = (op < 0 || op >= kOpCount) ? Op::Constant : static_cast<Op>(op);
+    n.op = readOp(o);
     const PinList& pl = pins(n.op);
     for (int k = 0; k < pl.n; ++k) n.inl[k] = pl.p[k].def;
     n.name = o["name"].asString();

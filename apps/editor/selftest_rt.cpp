@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "selftest_p1.hpp"
+#include "selftest_rt_normals.hpp"
 #include "tool/render/motion_vectors.hpp"
 #include <algorithm>
 
@@ -101,20 +102,8 @@ void selfTestRt(SelfTestContext& t) {
         check(!gr.sunShadowPlan().cascades, (std::string("GPU RT completo (") + tag + "): cascades stay off while the sun shadow is ray-traced").c_str());
         check(gr.sunShadowActive() && gr.rtReflectionsActive(), (std::string("GPU RT completo (") + tag + "): SunSoft + Reflections + GI + AO + LocalShadows executam via RayQuery").c_str());
 
-        { // Regressao lpEmBuf_: DXR Reflexos sem GI/Sombras (e sem BVH Light Prism) executa limpo
-          tool::LightingSettings rlsReflOnly;
-          rlsReflOnly.rayTracing = true; rlsReflOnly.rtBackend = 0;
-          rlsReflOnly.rtReflections = true; rlsReflOnly.rtReflectionDistance = 40.f;
-          rlsReflOnly.rtGi = false; rlsReflOnly.rtShadows = false;
-          rig.configure(rlsReflOnly);
-          (void)rig.build(lights, {0.3f, 0.4f, 0.5f}, cam.eye, vm, pm.m[0][0], pm.m[1][1], cam.nearZ, cam.farZ);
-          gr.begin(cam, {0.2f, 0.3f, 0.4f});
-          gr.setLighting(rig, vm, pm, false);
-          gr.draw(ed.plane, tool::Mat4::identity(), floorMat);
-          gr.draw(ed.cube, tool::Mat4::translation({0.f, 1.f, 0.f}), boxMat);
-          gr.end();
-          check(gr.rtReflectionsActive(), (std::string("GPU RT DXR sem GI (") + tag + "): rtReflections executa limpo sem lpEmBuf_ nulo").c_str());
-        }
+        selfTestReflectionsOnly(gr, rig, lights, cam, ed.plane, floorMat, ed.cube, boxMat, tag, check);
+        selfTestRtNormals(gr, ed.plane, ed.cube, tag, check);
 
         { // Reflexos DXR com EntityManager: cubo sem bit "aparece no SSR" (reflBits=1) ainda reflete no DXR e obedece rtLayerMask.
           // Conta de espelho: camera em (0, 1.5, 4) olha para (0, 0, 0) no chao y = 0; o cubo esta em (0, 1, 0), logo acima do alvo

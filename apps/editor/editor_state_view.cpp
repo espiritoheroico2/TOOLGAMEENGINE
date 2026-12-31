@@ -11,7 +11,7 @@ namespace editor {
 namespace {
 // Gancho leve de diagnostico do BUG-384 (087-A): grava RGBA em (786, 368) da vista Scene quando TOOL_DUMP_BUG384=1.
 void dumpBug384Pixel(int vi, std::uint64_t serial, int w, int h, const tool::u8* px, const char* stage) {
-  if (vi != 0 || !px || w <= 786 || h <= 368 || !std::getenv("TOOL_DUMP_BUG384")) return;
+  if (vi != 0 || !px || w <= 786 || h <= 368 || !devFlags().dumpBug384) return;
   std::error_code ec;
   std::filesystem::create_directories("build/diag", ec);
   if (std::FILE* f = std::fopen("build/diag/bug384_pass_dump.txt", "a")) {

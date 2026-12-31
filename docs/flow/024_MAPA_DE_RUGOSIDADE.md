@@ -1,6 +1,7 @@
 # Plano 024 — Mapa de rugosidade (roughness map)
 
-Autor: Flow. Status: **REPROVADO pelo Juiz (processo 120, 31/12/2026)**: o registrador t1 não está livre (`assets/shaders/lightprism/Common/LightBindings.hlsli:7`, `PointLightsBuffer`, incluído por `pbr.hlsl` via `engine_cluster_lighting.hlsli:10`). Escolher registrador livre conferido por `check_bindings.py`. A Etapa A (textura de rugosidade do grafo) está em [044](044_NOS_DE_SHADER_DOS_RECURSOS.md), seção "Etapas A e B", e vem depois deste plano corrigido.
+Autor: Flow. Status: **LIBERADO PARA CÓDIGO pelo coordenador (processo 120, 31/12/2026)**, depois da sentença do Juiz: registrador t7.
+Registradores: vale a "Tabela final de registradores" do [processo 120](../processos/120_RECURSOS_DA_LIGHT_PRISM.md).
 Fontes: `docs/processos/120_RECURSOS_DA_LIGHT_PRISM.md` (sentença e decisões 1 e 2), `docs/140_LEIS_DE_ENGENHARIA.md`.
 
 ## 1. Resumo
@@ -44,12 +45,12 @@ iluminação de cluster, então **devolvido ao planejador** (ver seção 12).
   **Assinatura única** para 024, 029, 034, 035 e 038 (evita cinco assinaturas): `packShadowAndSss(bool receiveShadow,
   u8 sssProfileIdx = 0u, bool clampToRect = false, u32 matFlags = 0u, u32 vatFrame = 0u)`. `matFlags` usa só os bits
   8 (024), 9 (029), 10 (034), 11 (035) e 12 (038); `vatFrame` usa os bits 13 a 22 (029). Chamadas antigas continuam compilando.
-- **Registrador t1** (`Texture2D RoughnessMap`) em `pbr.hlsl` e em `deferred_gbuf.hlsl`. t1 está livre
+- **Registrador t7** (`Texture2D RoughnessMap`) em `pbr.hlsl` e em `deferred_gbuf.hlsl`. t7 está livre
   nos dois arquivos. Conferido pelo fecho de `#include` de `pbr.hlsl` (inclui `engine_cluster_lighting.hlsli`,
   `engine_sun_shadow.hlsli`, `engine_point_shadow.hlsli`, `lightprism/Common/Ibl.hlsli`, `engine_ao.hlsli`):
   `pbr.hlsl` usa t0, t3 a t6 (CSM), t8 e t9 (cluster), t10 a t13 (sombra de ponto), t14, t15, t16 (IBL),
-  t17, t18, t19, t20 (`engine_sun_shadow.hlsli:100`), t21, t22. Livre: t1, t2, t7, t23 e acima.
-  `deferred_gbuf.hlsl` usa t0, t17, t18, t19. Ou seja, **t1 está livre nos dois**. A amostragem usa `TexBilinear` (`deferred_gbuf.hlsl:33`) ou o sampler de
+  t17, t18, t19, t20 (`engine_sun_shadow.hlsli:100`), t21, t22. Também são das luzes: t1 e t2 (`LightBindings.hlsli:7-8`). Livre: t7, t23 e acima.
+  `deferred_gbuf.hlsl` usa t0, t17, t18, t19. Ou seja, **t7 está livre nos dois**. A amostragem usa `TexBilinear` (`deferred_gbuf.hlsl:33`) ou o sampler de
   `TOOL_COMBINED_SAMPLERS` (`pbr.hlsl:56`), como o `NormalMap`.
 - Quem confere: `python tools/shaders/check_bindings.py` (existe; conferido).
 
@@ -178,7 +179,7 @@ do passe não entra nele), 47 e 56 (teste que falha antes), 74 (medir antes e de
 
 ## 13. Não verificado
 
-- Se `check_bindings.py` aceita t1 nos dois shaders sem mais nada (não rodado).
+- Se `check_bindings.py` aceita t7 nos dois shaders sem mais nada (não rodado).
 - Se `glslangValidator` e `spirv-cross` estão instalados.
 - Ponto exato de inserção no Inspector (`inspector_panel_object.cpp`, não aberto em detalhe).
 - Categoria exata de `roughnessMapEnabled` na tela de configurações.

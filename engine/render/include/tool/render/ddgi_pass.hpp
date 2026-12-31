@@ -33,10 +33,10 @@ public:
   struct Sources { std::string clear, trace, traceRays, relocate, blendIrradiance, blendDistance, sample; };
   // Luzes e um dos dois conjuntos: BVH de dois niveis (software) ou `tlas` + `rayInstances` (hardware, que tem prioridade).
   struct Scene {
-    rhi::BufferId points, spots, tlasNodes, bvhNodes, bvhVerts, instances, rayInstances;
+    rhi::BufferId points, spots, tlasNodes, bvhNodes, bvhVerts, instances, rayInstances, rayNormals;
     rhi::AccelId tlas;
     u32 pointCount = 0, spotCount = 0, tlasNodeCount = 0;
-    bool hardware() const { return !tlas.isNull() && !rayInstances.isNull(); }
+    bool hardware() const { return !tlas.isNull() && !rayInstances.isNull() && !rayNormals.isNull(); }
     bool software() const { return !tlasNodes.isNull() && !bvhNodes.isNull() && !bvhVerts.isNull() && !instances.isNull(); }
     bool valid() const { return !points.isNull() && !spots.isNull() && (hardware() || software()); }
   };

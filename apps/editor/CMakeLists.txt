@@ -911,7 +911,7 @@ add_test(NAME Editor.InspectorCache COMMAND editor_inspector_cache_tests)
 # Q-212: Shader Graph (shader_graph.hpp): tipos, inline, nos novos, parametros, HLSL/GLSL e avaliador CPU do preview. Sem janela.
 add_executable(editor_shader_graph_tests tests/test_shader_graph.cpp)
 target_include_directories(editor_shader_graph_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(editor_shader_graph_tests PRIVATE tool::core)
+target_link_libraries(editor_shader_graph_tests PRIVATE tool::core tool::debug)
 add_test(NAME Editor.ShaderGraph COMMAND editor_shader_graph_tests)
 
 # T3: bake CPU de Shader Nodes em texturas (shader_bake.hpp) e compatibilidade de MaterialAsset. Sem janela.

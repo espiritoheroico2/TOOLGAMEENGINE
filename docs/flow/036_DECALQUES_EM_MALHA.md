@@ -1,6 +1,6 @@
 # PLANO 036 — Decalques em malha e em malha animada (marcas em paredes e personagens)
 
-Autor: Flow. Status: **APROVADO pelo Juiz (processo 120, 31/12), com as correções da sentença.**
+Autor: Flow. Status: **LIBERADO PARA CÓDIGO pelo coordenador (processo 120, 31/12/2026)**, depois da sentença do Juiz: comando `decal.stamp` nasce com o recurso.
 Commit-base: `ba3eedf`. Recurso 16 do processo 120.
 
 ## 1. Resumo
@@ -54,13 +54,13 @@ Vulkan e D3D12: a caixa é um draw indexado com cull invertido; a profundidade v
 
 ## 6. Configurações
 
-Quadro de quatro pontos (`console_settings.hpp:100`, `editor_settings_rows.cpp:418`, `project.hpp:807`/`:873`, `gi_sync.cpp:51`).
+Quadro de quatro pontos (`console_settings.hpp:100`, quadro novo "Decalques" em `editor_settings_rows.cpp`, `project.hpp:807`/`:873`, `gi_sync.cpp:51`).
 
 | Nome no JSON | Faixa | Padrão | Onde aparece | Custo se desligado |
 |---|---|---|---|---|
-| `render.decals.enabled` | 0 ou 1 | 0 | Configurações > Render > Decalques | zero |
-| `render.decals.maxOnScreen` | 0 a 256 | 64 | Configurações > Render > Decalques | zero |
-| `render.decals.skinned` | 0 ou 1 | 0 | Configurações > Render > Decalques | zero |
+| `decalsEnabled` | 0 ou 1 | 0 | Configurações > Render > Decalques | zero |
+| `decalsMaxOnScreen` | 0 a 256 | 64 | Configurações > Render > Decalques | zero |
+| `decalsSkinned` | 0 ou 1 | 0 | Configurações > Render > Decalques | zero |
 
 Desligado por padrão.
 
@@ -81,7 +81,7 @@ Desligado por padrão.
 
 - **Unidade** (`tests/test_decal_batch.cpp`): (a) decalque fora da caixa não escreve pixel; (b) decalque com ossos reescreve a matriz quando o osso se move; (c) lista cheia descarta o mais antigo. **Falha antes:** tipo inexistente.
 - **Selftest do editor**: cola um decalque em um cubo, gira o cubo e confere se a marca acompanha.
-- **Teste que abre a engine**: `ToolEditor.exe --project <teste> --console-server` + `console_client.py`, com `play` e `view.screenshot`, decalque ligado e desligado. Critério: pelo menos 300 pixels de diferença na área da marca; desligado igual ao baseline.
+- **Teste que abre a engine**: `ToolEditor.exe --project <teste> --console-server` + `console_client.py`, com `play`, `decal.stamp <alvo> <x,y,z> <tamanho>` (**a criar** neste lote, em `apps/editor/console_render_cmds.cpp`) e `view.screenshot`, com `settings.set decalsEnabled 1` e `0`. Critério: pelo menos 300 pixels de diferença na área da marca; desligado igual ao baseline.
 - **Tempo de GPU**: com 0, 16 e 64 decalques na tela (`console_commands_perf.hpp:104`).
 
 ## 10. Orçamento (RX 6500 XT 8 GB) — **META, não medido**
@@ -94,7 +94,7 @@ Desligado por padrão.
 - **Caixa grande demais** cobre a tela inteira; a conta é pixels × decalques. Limite de tamanho no editor.
 - **Normal mesclada** em G-buffer "precisa" dá resultado errado (Unity avisa). Mitigar: o decalque só mescla normal quando o usuário liga.
 - **Decalque em malha animada** sem ossos atravessa a pele; é o caso que a opção C resolve, com custo de CPU.
-- **Como reverter**: `render.decals.enabled = 0`.
+- **Como reverter**: `settings.set decalsEnabled 0`.
 
 ## 12. Dependências
 
@@ -107,4 +107,4 @@ Desligado por padrão.
 - Que a pele do rig é deformada na CPU (o processo 120 diz; eu não li `engine/anim`).
 - Formato do G-buffer: verificado em `deferred_gbuf.hlsl:63` (RGBA16F, normal em octaedro). Não verificado: o formato em OpenGL (modo compatível).
 - Números de VRAM e de tempo (metas).
-- Comandos de console para o teste de tela.
+- O comando `decal.stamp`, que ainda não existe.

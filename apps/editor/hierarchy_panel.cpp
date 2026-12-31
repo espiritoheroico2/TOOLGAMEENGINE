@@ -563,12 +563,12 @@ bool HierarchyPanel::onUp(float x, float y) {
     }
     if (drag_.Phase() == Dd::DragPhase::Idle) return contains(x, y) || inAnyMenu(x, y);
     const auto result = drag_.PointerUp(SU::Vec2{x - rect_.x - barW(), y - rect_.y}, buildTargets());
-    if (result) dropOn(*result);
+    const hm::Id child = result ? hm::ParseId(result->payload.data) : hm::NoId;   // NoId: o que foi arrastado nao e objeto da cena
+    if (child != hm::NoId) dropOn(*result, child);
     return true;
 }
 
-void HierarchyPanel::dropOn(const Dd::DropResult& result) {
-    const hm::Id child = std::stoull(result.payload.data);
+void HierarchyPanel::dropOn(const Dd::DropResult& result, hm::Id child) {
     if (result.target.index == 0) { pending_.push_back(Action{Act::Detach, child}); return; }
     if (result.target.index >= kTabHandle) {   // soltou numa aba: muda o objeto e os filhos de camada
         const std::vector<Tab> list = tabs();
@@ -908,7 +908,7 @@ void HierarchyPanel::addRow(std::size_t row, const sui::Box& list) {
         const std::uint32_t tidx = drag_.HoveredTarget()->index;
         if (tidx >= kZoneBase && tidx < kTabHandle && ((tidx - kZoneBase) / 3u) == row) {
             const int zone = static_cast<int>((tidx - kZoneBase) % 3u);
-            const hm::Id dragged = drag_.Payload().data.empty() ? hm::NoId : std::stoull(drag_.Payload().data);
+            const hm::Id dragged = hm::ParseId(drag_.Payload().data);
             if (zone == 1) {
                 list_.addSolid(0.f, y, list.w, rowH(), colors_.dropOn, 0.16f);
             } else if (!hm::IsElemId(dragged)) {
