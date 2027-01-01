@@ -40,7 +40,7 @@ Tabela "Plano pequeno" do [parecer](painter/001_SPRITE_EDITOR.md), com as respos
 | 4. Textos traduzidos | Julgar. A regra do projeto já manda traduzir texto novo; "Sprite" e "FPS" ficam |
 | 5. Lista da direita sem invadir | Julgar |
 
-E os dois itens de [`MELHORIAS_SPRITEUI.md`](../painter/MELHORIAS_SPRITEUI.md): (1) barra de ferramentas que sabe o que fazer quando falta espaço; (2) conta de contraste na biblioteca. João pediu que melhorias boas para todos entrem no código do SpriteUI, com avaliação do Juiz. Pergunta: as mudanças 1 e 2 do plano devem nascer já na biblioteca, com o editor só usando?
+E os dois itens de [`MELHORIAS_SPRITEUI.md`](../planos/ATIVOS_SPRITEUI.md): (1) barra de ferramentas que sabe o que fazer quando falta espaço; (2) conta de contraste na biblioteca. João pediu que melhorias boas para todos entrem no código do SpriteUI, com avaliação do Juiz. Pergunta: as mudanças 1 e 2 do plano devem nascer já na biblioteca, com o editor só usando?
 
 Arquivos liberados, se aprovado: `sprite_editor_panel.hpp`, `sprite_editor_topbar.hpp` (novo), `panel_frame.hpp`, `toolbar_row.hpp`, `theme_colors.hpp`, `tests/test_sprite_editor_layout.cpp` (novo), `CMakeLists.txt` do editor, os dois arquivos de idioma, e no SpriteUI só o cabeçalho e o teste de cada melhoria aprovada.
 

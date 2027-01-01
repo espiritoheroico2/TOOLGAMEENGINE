@@ -235,18 +235,18 @@ void Editor::shutdownGpu() {
 
 void Editor::fallbackToCpu(const std::string& reason) {
   if (gpuDev && gpuDev->isLost()) return;   // nao e falha do renderizador: applyPendingApi recria o dispositivo
+  tool::logWarn("TOOL-W212 " + reason);   // sem isto a queda de FPS aparecia sem explicacao no log
   gpuBadFrames = 0;
   if (uiGpuActive) {
     // Com UI no Diligent ativa, evita destruir uiGpu no meio da gravacao do quadro; aplica no inicio do proximo quadro.
-    fallbackReason_ = reason;
-    apiRequested = 0;
+    fallbackReason_ = reason;   // com motivo, a troca e automatica: applyApi nao mexe na escolha gravada
     apiPending = 0;
     apiPendingFrames = 1;
     apiStatus = reason;
     return;
   }
+  fallbackReason_ = reason;
   applyApi(0);
-  apiStatus = reason;
 }
 
 void Editor::beginRenderStatsFrame() {
@@ -257,6 +257,7 @@ void Editor::beginRenderStatsFrame() {
 
 void Editor::requestApi(int choice) {
   apiRequested = choice;
+  apiByUser = true;
   if (choice == apiChoice && apiPending < 0) return;   // ja e essa a API: nada a fazer
   apiPending = choice;
   apiPendingFrames = 0;

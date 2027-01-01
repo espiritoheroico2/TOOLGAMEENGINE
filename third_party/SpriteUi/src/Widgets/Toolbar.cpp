@@ -1,4 +1,5 @@
 #include "SpriteUi/Widgets/Toolbar.hpp"
+#include "SpriteUi/Widgets/ButtonRow.hpp"
 
 #include "SpriteUi/Elements/Paint.hpp"
 #include "SpriteUi/Rendering/Primitives.hpp"
@@ -325,25 +326,20 @@ void ToolbarRowLayout::Reset(Vec2 origin) noexcept {
     cursorX_ = origin.x;
 }
 
+// A mesma conta de LayoutButtonRow: a barra guarda so o cursor.
 ToolbarRowPlacement ToolbarRowLayout::NextButton(std::string_view label, bool hasIcon) {
-    const float h = std::max(0.0f, metrics_.buttonHeight);
-    const float textW = measureText_
-        ? std::max(0.0f, measureText_(label, metrics_.fontSize))
-        : static_cast<float>(label.size()) * metrics_.fontSize * 0.55f;
-    const float iconSlot = hasIcon ? h : 0.0f;
-    const float w = iconSlot + textW + std::max(0.0f, metrics_.textPadding);
-
-    ToolbarRowPlacement out;
-    out.buttonRect = {{cursorX_, origin_.y}, {w, h}};
-    if (hasIcon) {
-        const float inset = std::max(0.0f, metrics_.iconInset);
-        const float iconSide = std::max(0.0f, h - 2.0f * inset);
-        out.iconRect = {{cursorX_ + inset, origin_.y + inset * 0.5f}, {iconSide, iconSide}};
-    }
-    const float textOffsetX = hasIcon ? (h + 2.0f) : (metrics_.textPadding * 0.5f);
-    out.textPosition = {cursorX_ + textOffsetX, origin_.y + (h - metrics_.fontSize) * 0.5f};
-    cursorX_ += w + std::max(0.0f, metrics_.gap);
-    return out;
+    ButtonRowMetrics m;
+    m.height = std::max(0.0f, metrics_.buttonHeight);
+    m.fontSize = metrics_.fontSize;
+    m.padding = std::max(0.0f, metrics_.textPadding) * 0.5f;
+    m.iconSize = std::max(0.0f, m.height - 2.0f * std::max(0.0f, metrics_.iconInset));
+    m.iconGap = 2.0f * std::max(0.0f, metrics_.iconInset);
+    ButtonSpec spec;
+    spec.label = std::string(label);
+    spec.icon = hasIcon ? 0 : -1;
+    const ButtonPlacement p = PlaceInBox({{cursorX_, origin_.y}, {ButtonWidth(spec, m, measureText_), m.height}}, spec, m, measureText_);
+    cursorX_ += p.box.size.x + std::max(0.0f, metrics_.gap);
+    return {p.box, p.icon, p.text.position};
 }
 
 Rect ToolbarRowLayout::NextSeparator() noexcept {

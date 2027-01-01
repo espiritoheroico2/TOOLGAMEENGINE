@@ -17,6 +17,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace editor::start {
 
@@ -127,6 +128,11 @@ class Model {
     return OpenFolder(lastProject_);
   }
 
+  // Outros projetos recentes, do mais novo ao mais antigo (sem o ultimo, que tem cartao proprio).
+  void SetRecent(std::vector<std::string> paths) { recent_ = std::move(paths); }
+  [[nodiscard]] const std::vector<std::string>& recent() const { return recent_; }
+  bool OpenRecent(std::size_t i) { return i < recent_.size() && OpenFolder(recent_[i]); }
+
   // Troca o texto de um campo (ex.: pasta escolhida no dialogo nativo). Limpa desfazer.
   void SetText(Field f, std::string text) { fields_[idx(f)] = Edit::TextEditState{std::move(text)}; }
 
@@ -191,6 +197,7 @@ class Model {
   bool focused_ = true;
   std::string error_;
   std::string lastProject_;
+  std::vector<std::string> recent_;
   std::string clipboardOut_;
   std::string defaultLocation_;
   Field pendingBrowse_ = Field::Location;

@@ -13,7 +13,7 @@ Without light, nothing is seen. The engine's lighting system is called Light Pri
 2. For a lamp: + Create > Point Light. You see it light the nearby objects.
 3. Settings > Light changes the sun color, the ambient light (the light that fills the shadows) and the exposure (how bright the image is).
 # Advanced: shadows
-Settings > Shadows controls the sun shadows, how many point or spot lights cast shadows (0 to 4), their resolution, and ambient occlusion (soft shading in corners). GTAO works at half resolution on Vulkan and Direct3D 12. SSAO works at full resolution and is the only option on OpenGL and CPU. More shadows cost more memory and time.
+Settings > Shadows controls the sun shadows, how many point or spot lights cast shadows (0 to 4), their resolution, and ambient occlusion (soft shading in corners). GTAO works at half resolution on the GPU. SSAO works at full resolution and is the only option on CPU. More shadows cost more memory and time.
 # Advanced: global illumination and volumetric light
 Settings > Advanced Light > "Global illumination without ray tracing" makes light bounce between surfaces, using a grid of probes (points that measure light) around the camera. It needs Direct3D 12 or Vulkan. "Minimum ambient light" keeps closed rooms from going black (0 = physical). With it on, ray-traced illumination is not added. Volumetric light (visible beams) is in the same section, with "Dust speed" (0 freezes the dust).
 # Advanced: ray tracing and post-processing
@@ -30,7 +30,7 @@ Sem luz não se vê nada. O sistema de iluminação da engine se chama Light Pri
 2. Para uma lâmpada: + Criar > Luz pontual. Ela ilumina os objetos próximos.
 3. Configurações > Luz muda a cor do sol, a luz ambiente (a que preenche as sombras) e a exposição (o quanto a imagem é clara).
 # Avançado: sombras
-Configurações > Sombras controla as sombras do sol, quantas luzes pontuais ou spot fazem sombra (0 a 4), a resolução delas e a oclusão ambiente (sombreado suave nos cantos). O GTAO usa meia resolução no Vulkan e no Direct3D 12. O SSAO usa resolução cheia e é a única opção no OpenGL e na CPU. Mais sombras gastam mais memória e tempo.
+Configurações > Sombras controla as sombras do sol, quantas luzes pontuais ou spot fazem sombra (0 a 4), a resolução delas e a oclusão ambiente (sombreado suave nos cantos). O GTAO usa meia resolução na GPU. O SSAO usa resolução cheia e é a única opção na CPU. Mais sombras gastam mais memória e tempo.
 # Avançado: iluminação global e luz volumétrica
 Configurações > Advanced Light > "Iluminação global sem ray tracing" faz a luz rebater entre superfícies, com uma grade de sondas (pontos que medem a luz) em volta da câmera. Precisa de Direct3D 12 ou Vulkan. "Luz ambiente mínima" evita que salas fechadas fiquem pretas (0 = físico). Com ela ligada, a iluminação por ray tracing não é somada. A luz volumétrica (feixes visíveis) fica na mesma seção, com "Velocidade da poeira" (0 congela a poeira).
 # Avançado: ray tracing e pós-processamento
@@ -48,7 +48,7 @@ Sin luz no se ve nada. El sistema de iluminación de la engine se llama Light Pr
 2. Para una lámpara: + Create > Point Light. Ilumina los objetos cercanos.
 3. Settings > Light cambia el color del sol, la luz ambiental (la que rellena las sombras) y la exposición (el brillo de la imagen).
 # Avanzado: sombras
-Settings > Shadows controla las sombras del sol, cuántas luces Point o Spot proyectan sombra (0 a 4), su resolución y la oclusión ambiental (sombreado suave en las esquinas). GTAO usa media resolución en Vulkan y Direct3D 12. SSAO usa resolución completa y es la única opción en OpenGL y CPU. Más sombras consumen más memoria y tiempo.
+Settings > Shadows controla las sombras del sol, cuántas luces Point o Spot proyectan sombra (0 a 4), su resolución y la oclusión ambiental (sombreado suave en las esquinas). GTAO usa media resolución en la GPU. SSAO usa resolución completa y es la única opción en CPU. Más sombras consumen más memoria y tiempo.
 # Avanzado: iluminación global y luz volumétrica
 Settings > Advanced Light > "Global illumination without ray tracing" hace que la luz rebote entre superficies, con una cuadrícula de sondas alrededor de la cámara. Necesita Direct3D 12 o Vulkan. "Minimum ambient light" evita que las salas cerradas queden negras (0 = físico). Con ella activa, no se suma la iluminación por ray tracing. La luz volumétrica está en la misma sección, con "Dust speed" (0 congela el polvo).
 # Avanzado: ray tracing y posprocesado

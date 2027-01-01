@@ -258,3 +258,13 @@ Medição em todas: 400 zumbis, FPS, ms de CPU (`cpu:*` do painel de telemetria)
 - **Bug da engine (a corrigir):** ligar ou desligar pelo Inspector vale para a subárvore (`setHiddenTree`). Pelo script (`setActiveByName`) e pelo Narrative (ação `setActive`), ambos em `scene_logic.cpp`, vale só para o próprio objeto. Proposta: um caminho só, com `Inactive` guardando se a marca veio do pai, para que religar o pai não acenda filhos que já estavam apagados sozinhos. Teste que falha antes: filho some e volta pelos três caminhos, e o filho apagado sozinho continua apagado.
 - No jogo, até o conserto, o `GameManager` liga as 25 peças de cada zumbi pelo nome, quatro zumbis por quadro.
 - Medido de novo (Vulkan, build das 04:00, com uma compilação rodando ao mesmo tempo, por isso só uma referência): 12 zumbis, 99,6 FPS e 9,3 ms de CPU; 400 zumbis, 15,9 FPS e 61,6 ms de CPU, dos quais 31,5 ms na zona "Update (audio, pool)" e 16,5 ms em "GPU render/submit".
+
+### Passo 1 feito: um molde e as cópias (31/12/2026)
+
+- A cena Rua tem um `Boneco` desligado, e o `GameManager` cria as cópias com `spawn("Boneco")`. A cena caiu de 10.621 para 261 objetos (3,8 MB para 179 KB).
+- **A suposição sobre os números das peças foi abandonada.** No jogo, as peças da cópia guardam o nome do molde. O script acha a dele com `me.child("Coxa E")`, que procura só dentro do próprio objeto e confere o achado subindo pelos pais.
+- `spawn` devolve a cópia, que já aceita comandos. Os dois comandos entram na ABI 16, com `tool/core/script.hpp` e `easy/objects.hpp`.
+- **Defeito achado:** a copia de um boneco com lista de membros procurava os nomes do original, e a junta apontava para o original. Corrigido em `copy_links.hpp`, no jogo e no editor. Teste `TestCopyPointsToItsOwnParts`.
+- As vozes viraram 24 fontes de som da cena, divididas pela horda. Antes eram 800.
+- Consequência a saber: `obj("Coxa E")` no meio do jogo acha a peça de uma cópia qualquer. Para uma certa, use `child`.
+- Falta: medir, e a etapa 2 (não mostrar as cópias uma a uma na Hierarchy), que espera o Juiz.

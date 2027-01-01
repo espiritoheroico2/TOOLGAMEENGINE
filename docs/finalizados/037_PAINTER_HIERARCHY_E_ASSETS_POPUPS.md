@@ -10,7 +10,7 @@
 
 ## 1. Origem e achados (Varredura 004)
 
-Com base em `docs/painter/004_VARREDURA_UI_EDITOR.md`, este processo trata **3 bugs reais de sobreposicao, recorte e roteamento**:
+Com base em `docs/finalizados/painter/004_VARREDURA_UI_EDITOR.md`, este processo trata **3 bugs reais de sobreposicao, recorte e roteamento**:
 
 1. **Bug A (`HierarchyPanel::contextMenuBox` e `subMenuBox()`):**
    - `apps/editor/hierarchy_panel.hpp:335-339` (`contextMenuBox`) prende o menu de contexto a `rect_.w` e `rect_.h`.

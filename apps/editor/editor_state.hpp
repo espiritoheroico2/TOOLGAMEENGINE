@@ -310,7 +310,7 @@ struct Editor {
 
   // visualizacao
   tool::SoftRenderer rendererScene{640, 360}, rendererGame{640, 360};   // um por vista (ver renderView)
-  editor::game_grid::GameGrid gameGrid[2];                              // uma malha por camera do Game dividido
+  editor::game_grid::GameGrid gameGrid[4];                              // uma malha por camera do Game dividido
   tool::LightRig lightRig;       // Light Prism: luzes, clusters, cascatas e ambiente (um quadro para CPU e GPU)
   tool::Mesh cube = tool::Mesh::cube(0.5f), sphere = tool::Mesh::sphere(0.5f), plane = tool::Mesh::plane(0.5f);
   std::map<std::pair<int, int>, tool::Mesh> spriteMeshes_;   // quads de sprite por pivo (ver spriteMeshOf)
@@ -355,7 +355,7 @@ struct Editor {
 
   tool::Mesh cylinder = tool::Mesh::cylinder(0.5f, 1.f), cone = tool::Mesh::cone(0.5f, 1.f), capsule = tool::Mesh::capsule(0.35f, 1.f),
            wheel = tool::Mesh::wheel(), triPrism = tool::Mesh::prism(3, 0.5f, 1.f), hexPrism = tool::Mesh::prism(6, 0.5f, 1.f); // formas extras (shape 4..9)
-  ViewTex sceneTex, gameTex[2], meshTex;
+  ViewTex sceneTex, gameTex[4], meshTex;
   SceneCamera view;   // camera da janela Scene (orbita e voo): scene_camera.hpp
   bool showGridScene = true, showGridGame = false, showGizmos = true;
   SelectionStyle selectionStyle = SelectionStyle::Outline;   // destaque do selecionado na Scene (barra da Scene e Settings)
@@ -593,7 +593,7 @@ struct Editor {
 
   // API grafica: 0 = Software (CPU); 1 = Vulkan; 2 = OpenGL; 3 = D3D12 (so Windows)
   int apiChoice = 0, apiActive = 0;   // apiActive: API em uso; apiChoice: o que esta ativo agora (0 = CPU)
-  int apiRequested = 0;               // o que o usuario escolheu (radio e projeto); sobrevive a uma falha de inicializacao
+  int apiRequested = 0; bool apiByUser = false; std::vector<std::string> recentProjects;   // API gravada (sobrevive a uma falha) e se foi a pessoa que escolheu; ultimos projetos abertos
   int apiPending = -1;                // troca pedida que ainda nao foi aplicada (-1 = nenhuma)
   // Culling de frustum de objetos na GPU (compute + draw indireto, so passe opaco). Desligavel por --no-gpu-cull (A/B no bench).
   // Ver gpuCullKeepCpuFrustum: por padrao a CPU segue filtrando por objeto; com o drop, a GPU e a unica fonte do frustum.
@@ -792,7 +792,7 @@ struct Editor {
   bool renderViewHasCpuPost_ = false;
   bool needViewPixels = false;                 // --bench: desenha vistas proprias e le os pixels na CPU (sem zero-copy)
   bool skipGpuReadback = false;                // --bench sem hash/dump: pula leitura e flush mid-frame sem cair na CPU
-  tool::rhi::TextureId viewCopy_[4]{};         // copia por vista: 0 = Scene, 1 e 2 = Game, 3 = Mesh Editor
+  tool::rhi::TextureId viewCopy_[6]{};         // copia por vista: 0 = Scene, 1 a 4 = Game, 5 = Mesh Editor
   bool viewCopyFailed_ = false;
   // Liga a imagem recem-desenhada (lastGpuViewTex) na textura da vista, sem passar pela CPU.
   void attachView(ViewTex& t, int slot);
@@ -964,7 +964,7 @@ struct Editor {
   // Tags pre-definidas ("Principal", "player", "enemy") nao podem ser renomeadas.
   bool renameTag(tool::TagId id, const std::string& to);
   static bool ed_isBuiltin(const std::string& n) { return isBuiltinTag(n); }
-  std::vector<tool::Entity> principalCameras();
+  std::vector<tool::Entity> principalCameras(); void setSplitScreen(tool::Entity e, bool on);   // cameras do jogo na ordem dos jogadores
   bool isPrincipal(tool::Entity e) { return hasTagLinked(e, "Principal"); }
   void setPrincipal(tool::Entity e, bool on);
 

@@ -63,6 +63,10 @@ public:
   // So em cameras: angulo de visao em graus e aumento da luneta (1 = normal, 4 = quatro vezes maior).
   void fov(float degrees) const { if (v15()) ctx_->setCameraLens(ctx_->host, name_, degrees, 0.0f); }
   void zoom(float times) const { if (v15()) ctx_->setCameraLens(ctx_->host, name_, 0.0f, times); }
+  // Parte deste objeto pelo nome, em qualquer nivel: me.child("Arm"). Falso quando nao tem.
+  Object child(const char* name) const {
+    return Object(ctx_, ctx_->apiVersion >= 16u && name ? ctx_->childOf(ctx_->host, name_, name) : "");
+  }
   bool hasTag(const char* tag) const { return v8() && tag && ctx_->hasTag(ctx_->host, name_, tag); }
   // Objeto numero index com a tag, para percorrer: for (int i = 0; auto o = tool::Object::withTag(ctx, "Inimigo", i); ++i)
   static Object withTag(ToolScriptCtx* ctx, const char* tag, int index = 0) {

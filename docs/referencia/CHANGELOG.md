@@ -5,6 +5,18 @@
 
 > Nas entradas antigas, nomes e caminhos de documentos são históricos: os concluídos foram arquivados em 22/12/2026 (ver [`../00_INDICE.md`](../00_INDICE.md)).
 
+## Não lançado — 2026-12-31
+
+**Estado:** editor Release compilado às 21:52 (um build fechou com erro em 4 programas de teste, com o editor gerado e consertos em andamento). Selftests com 0 falhas (`play` 696, `project` 301, `content` 97, `world` 80, `render` 105, `light` 502, `rt` 158); `ctest` de CPU em 194 de 198 (4 falhas de teste ou ajuda desatualizados, em conserto); `ctest` de GPU em 19 de 20 (1 pulado: `window_api_switch`). `BUGCOUT` em 468 registrados, 435 corrigidos, 15 abertos e 18 parciais (conserto escrito, falta prova).
+
+- **No editor (compilado):**
+  - Tela inicial com os 5 últimos projetos e abertura com o símbolo da Malus Game Engine; horda do jogo FPS a partir de um molde único, sem centenas de cópias na Hierarchy.
+  - Ferramenta `tools/testes/bateria.py` para rodar testes e cenários e gerar mapa de resultados (mapa ainda não gerado).
+  - Compilado, falta conferência visual (não visto na tela): escolha automática da GPU na abertura; tela dividida para até 4 câmeras pela tag `SplitScreen`; retícula com lista de miras e controles de toque no Canvas (API de script versão 16); estilos de botão e ícones novos na SpriteUI; Direct3D 11 e GTAO no OpenGL.
+- **Cenários novos no editor (Vulkan):** ECS 10 mil e 100 mil objetos, ECS com física 2 mil e 10 mil corpos, World Builder small/medium e IA (60 carros, 250 pedestres) passaram. ECS de 1 milhão não rodou nesta rodada; FPS da rodada não vale (havia outra compilação no PC).
+- **Escrito, fora do editor compilado (próxima build):** componente `Actions`, macro `ACTION` e ações prontas nos botões do Canvas; Play abre a janela Game sozinho; leitor de JSON cerca de 5 vezes mais rápido (cena de 3,7 MB de cerca de 600 ms para 115 a 130 ms); casco de colisão correto para peças finas.
+- **Android e pendências:** APK abre no emulador com Vulkan, mas lento; causa provável: o perfil gráfico do Android era ignorado (`BUG-468`, aberto); não testado em aparelho real e sem exportação pelo menu do editor. Timeline de animação parada por decisão do autor até OpenGL estável e glTF importar ossos (janela Animator Graph existe). Exportação de executável para Windows e Linux segue só em plano.
+
 ## Não lançado — 2026-12-30 (fechamento dos bugs abertos, processo `104`)
 
 **Estado:** `ctest` 190 de 191 na CPU (o que falhou foi corrigido e passou sozinho) e 20 de 20 na GPU; autoteste com 1.677 checagens e 0 falhas; `BUGCOUT` em 415 de 419 (99,0%), 4 abertos (`385`, `386`, `387`, `408`). Detalhes e limites no [processo 104](../processos/104_FECHAMENTO_DOS_BUGS_ABERTOS.md).

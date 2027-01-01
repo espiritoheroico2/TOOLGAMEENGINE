@@ -43,7 +43,8 @@ inline constexpr Id kElemBit = Id{1} << 63;
 
 // Nomes dos tipos de elemento de UI, na ordem de UiKind (usados nos menus e nas linhas).
 inline constexpr const char* kElemKindNames[] = {"Text", "Panel", "Button", "Bar", "Image",
-                                                 "Window", "Menu", "List", "Inventory", "List container"};
+                                                 "Window", "Menu", "List", "Inventory", "List container",
+                                                 "Reticle", "Touch stick", "Touch D-pad", "Touch button"};
 // Quantidade de tipos de elemento de UI.
 inline constexpr int kElemKindCount = static_cast<int>(sizeof(kElemKindNames) / sizeof(kElemKindNames[0]));
 

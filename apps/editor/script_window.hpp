@@ -10,6 +10,7 @@
 // handleEvent.
 #pragma once
 
+#include "button_bar.hpp"
 #include "editor_state.hpp"
 #include "i18n.hpp"
 #include "script.hpp"
@@ -233,7 +234,6 @@ class Panel {
     cfg.fontSize = text_.layoutSize(size);
     return ST::LayoutText(utf8, ST::ShapeTruetype(utf8, atlas), atlas.metrics, cfg);
   }
-  float textWidth(const std::string& s) const { return layoutPlain(s, editor::ui_style::uiFont(kFont)).size.x; }
 
   // Layout do texto do campo com a largura atual (depois de cada edicao, para que cliques e setas usem o texto novo).
   ST::TextLayoutResult fieldLayout() const {
@@ -248,11 +248,13 @@ class Panel {
     layout_ = Layout{};
     const float top = b.y + kPad;
     float x = b.x + kPad;
-    layout_.save = rect(x, top, 56.f, kBtnH); x += 56.f + 6.f;
-    layout_.complete = rect(x, top, textWidth(T("Complete (Ctrl+Space)")) + 16.f, kBtnH);
-    x += layout_.complete.size.x + 6.f;
-    layout_.snippets = rect(x, top, textWidth(T("Snippets")) + 16.f, kBtnH);
-    layout_.close = rect(b.x + b.w - kPad - 56.f, top, 56.f, kBtnH);
+    const float fs = editor::ui_style::uiFont(kFont);
+    layout_.save = rect(x, top, button_bar::boxWidth(paintBody_, T("Save"), fs, true), kBtnH);
+    x += layout_.save.size.x + editor::ui_type::kGapIn;
+    layout_.complete = rect(x, top, button_bar::boxWidth(paintBody_, T("Complete (Ctrl+Space)"), fs), kBtnH);
+    x += layout_.complete.size.x + editor::ui_type::kGapIn;
+    layout_.snippets = rect(x, top, button_bar::boxWidth(paintBody_, T("Snippets"), fs), kBtnH);
+    layout_.close = rect(b.x + b.w - kPad - kBtnH, top, kBtnH, kBtnH);   // so o X, com dica
 
     const float editorTop = top + kBtnH + 8.f;
     layout_.showComplete = showComplete();
@@ -288,10 +290,10 @@ class Panel {
     view::ShapeList shapes;
     const float top = b.y + kPad;
     // Botoes.
-    button(shapes, layout_.save, T("Save"));
-    button(shapes, layout_.complete, T("Complete (Ctrl+Space)"), showAll_);
-    button(shapes, layout_.snippets, T("Snippets"), snippets_);
-    button(shapes, layout_.close, T("Close"));
+    paintBox(shapes, layout_.save, T("Save"), {.icon = tool_icons::Icon::Save});
+    paintBox(shapes, layout_.complete, T("Complete (Ctrl+Space)"), {.active = showAll_});
+    paintBox(shapes, layout_.snippets, T("Snippets"), {.active = snippets_});
+    paintBox(shapes, layout_.close, "", {.icon = tool_icons::Icon::Close, .tip = T("Close")});
     float statusX = layout_.snippets.position.x + layout_.snippets.size.x + 12.f;
     const float statusEnd = layout_.close.position.x - 10.f;
     if (dirty_) { shapes.text({statusX, top + 4.f}, T("(unsaved)"), editor::ui_style::uiFont(kFont), ink_.dim); statusX += 70.f; }
@@ -364,11 +366,10 @@ class Panel {
     }
   }
 
-  void button(view::ShapeList& shapes, const SU::Rect& r, const std::string& label, bool on = false) {
-    const view::Color fill = on ? ink_.buttonOn : ink_.button;
-    shapes.rectFilled({r.position.x, r.position.y}, {r.position.x + r.size.x, r.position.y + r.size.y}, fill, editor::ui_style::buttonRadius());
-    shapes.text({r.position.x + r.size.x * 0.5f, r.position.y + (r.size.y - editor::ui_style::uiFont(kFont)) * 0.5f - 1.f}, label, editor::ui_style::uiFont(kFont),
-                ink_.text, true);
+  void paintBox(view::ShapeList& shapes, const SU::Rect& r, const std::string& label, button_bar::InBox o) const {
+    o.font = editor::ui_style::uiFont(kFont);
+    button_bar::drawBox(shapes, paintBody_, {r.position.x, r.position.y, r.size.x, r.size.y}, label,
+                        {ink_.button, ink_.buttonOn, ink_.text, ink_.text, ink_.dim, ink_.text}, o);
   }
 
   // Itens do campo (fundo do texto ja pintado; aqui texto, selecao e caret) com o recorte da area do editor.

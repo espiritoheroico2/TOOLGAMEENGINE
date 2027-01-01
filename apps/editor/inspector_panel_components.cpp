@@ -107,10 +107,8 @@ void InspectorPanel::voxel() {
     drop(T("Brush"), brushes, static_cast<std::size_t>(std::clamp(voxelBrush_, 0, kBlockTypes - 1)),
          [this](std::size_t i) { voxelBrush_ = static_cast<int>(i); });
     if (voxelBrush_ > 0) swatch(T("Brush color"), vc.palette[voxelBrush_], true, &vc.palette[voxelBrush_][3]);
-    button(innerX_, T("Fill terrain"), [this] { hooks_.voxelFill(); }, Metrics::kButtonW);
-    tipKey_ = "Clear chunk";   // id proprio da dica (o rotulo "Clear" se repete)
-    button(innerX_ + Metrics::kButtonW + Metrics::kGap, T("Clear"), [this] { hooks_.voxelClear(); }, Metrics::kButtonW);
-    nextRow();
+    buttonRow(innerX_, {{T("Fill terrain"), [this] { hooks_.voxelFill(); }, tool_icons::Icon::Fill},
+                        {T("Clear"), [this] { hooks_.voxelClear(); }, tool_icons::Icon::Delete, "Clear chunk"}});
     std::vector<std::string> layers;
     for (int i = 0; i < kChunkSize; ++i) layers.push_back(std::to_string(i));
     drop(T("Layer (y)"), layers, static_cast<std::size_t>(std::clamp(voxelLayer_, 0, kChunkSize - 1)),
@@ -171,16 +169,13 @@ void InspectorPanel::particlesFx() {
     namespace fm = editor::fxmod;
     using MK = tool::particles::ModuleKind;
     if (!beginSection(im::Section::ParticlesFx, T("Particle FX"))) return;
-    button(innerX_, T("Play effect"), [&p] { p.cmd = 1; }, 84.f);
-    button(innerX_ + 88.f, T("Pause effect"), [&p] { p.cmd = 2; }, 84.f);
-    button(innerX_ + 176.f, T("Stop and clear"), [&p] { p.cmd = 3; }, 100.f);
-    nextRow();
-    button(innerX_, T("Burst now"), [&p] { p.cmd = 4; }, 84.f);
-    nextRow();
+    using I = tool_icons::Icon;
+    groupTitle(T("Playback"));
+    buttonRow(innerX_, {{T("Play effect"), [&p] { p.cmd = 1; }, I::Play}, {T("Pause effect"), [&p] { p.cmd = 2; }, I::Pause},
+                        {T("Stop and clear"), [&p] { p.cmd = 3; }, I::Stop}, {T("Burst now"), [&p] { p.cmd = 4; }}});
+    groupTitle(T("File"));
     textRow(T("Effect file"), p.file, sizeof p.file);
-    button(innerX_, T("Load effect"), [this] { hooks_.fxLoad(); }, 84.f);
-    button(innerX_ + 88.f, T("Save effect"), [this] { hooks_.fxSave(); }, 84.f);
-    nextRow();
+    buttonRow(innerX_, {{T("Load effect"), [this] { hooks_.fxLoad(); }, I::Import}, {T("Save effect"), [this] { hooks_.fxSave(); }, I::Save}});
     {
         std::size_t presetIdx = 0;
         for (int k = 0; k < tool::particles::kPresetCount; ++k) {
@@ -476,7 +471,7 @@ void InspectorPanel::canvasSection() {
     if (!beginSection(im::Section::Canvas, T("Canvas (game UI)"))) return;
     checkField(T("Visible in game"), &ui.visible);
     checkField(T("Show in Scene"), &ui.showInScene);
-    std::vector<std::string> options{T("(all Principal cameras)")};
+    std::vector<std::string> options{T("(every player)")};
     std::size_t selected = 0;
     for (const std::string& name : ctx_.cameraNames) {
         if (name == ui.camera) selected = options.size();
@@ -639,7 +634,8 @@ void InspectorPanel::uiElemSection() {
     textRow(T("Text"), it.text, sizeof it.text);
     std::vector<std::string> kinds;
     for (int k = 0; k < static_cast<int>(UiKind::Count); ++k) kinds.emplace_back(T(hm::kElemKindNames[k]));
-    drop(T("Kind"), std::move(kinds), static_cast<std::size_t>(kind), [&it](std::size_t t) { it.kind = static_cast<int>(t); });
+    drop(T("Kind"), std::move(kinds), static_cast<std::size_t>(kind), [&it](std::size_t t) { changeUiKind(it, static_cast<int>(t)); });
+    uiElemHudRows(it);
     canvas_.addText(innerX_, y_ + 5.f, F("%s: %s  (%s %d)", T("Id (unique, automatic)"), it.id, T("Region"), it.region),
                     Metrics::kFont, headingColor_, width_ - innerX_ - Metrics::kPad);
     nextRow();

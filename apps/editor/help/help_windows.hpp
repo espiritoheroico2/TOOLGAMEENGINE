@@ -221,7 +221,7 @@ The button with "Free", "16:9", "16:10" or "9:16" in the bar changes the shape o
 - For 4K, choose "3840 x 2160 (4K)" in Game resolution. It has four times the pixels of Full HD, so it is much heavier.
 - Changing the shape does not rearrange the Canvas: check your texts and buttons in each shape.
 # Advanced
-With two "Principal" cameras, the screen is split in two. The direction of the split is in Settings > Project. Pause freezes the game.)H",
+Local multiplayer: keep one main camera and turn on "Split screen (another player)" in the cameras of the other players (2 to 4). Choose how the screen is divided in the main camera or in Settings. Pause freezes the game.)H",
 R"H(# O básico
 Mostra a cena como o jogador vai ver, pela câmera marcada como "Principal".
 1. Aperte Tocar (Play). O jogo começa aqui.

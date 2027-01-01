@@ -15,6 +15,7 @@
 //   handleEvent: guarda o mouse e os cliques para o proximo draw (sem consumir nada).
 //   touch:       o mesmo para os dedos, cada um com o seu numero (quem aperta o que: game_pointers.hpp).
 
+#include "button_bar.hpp"
 #include "game_fullscreen.hpp"
 #include "game_pointers.hpp"
 #include "window_palette.hpp"
@@ -56,7 +57,6 @@ namespace Elm = ToolEngine::SpriteUi::Elements;
 inline constexpr float kToolbarH = 30.f;
 inline constexpr float kPad = sui::kPanelPadding;
 inline constexpr float kFont = 12.f;
-inline constexpr float kBtnH = 22.f;
 inline constexpr float kTitleFont = editor::ui_type::kTitle;   // titulo da janela (negrito por duas passadas)
 inline constexpr std::uint32_t kFirstCellSlot = 1;   // slot 0 e da Scene (SpriteUiSdlRenderer::setView)
 inline view::Color kPanelFill = view::Rgba(14, 19, 28, 250);
@@ -84,6 +84,7 @@ inline void refreshPalette() {
 struct UiHit {
   vm::Pixel a{}, b{};
   std::string action;
+  game_pointers::Pad pad = game_pointers::Pad::None;
 };
 
 // Uma camera principal: retangulo da celula, textura, modo de ajuste e as formas e botoes dela.
@@ -113,6 +114,7 @@ struct Requests {
   bool playToggle = false, pauseToggle = false, stepOnce = false, nextShape = false;
   game_pointers::Out screen;              // cliques nos botoes da UI do jogo e toques (so durante o Play)
   std::vector<std::string> heldActions;   // botoes da UI do jogo segurados agora (so durante o Play)
+  std::vector<game_pointers::PadHold> pads;   // alavancas e direcionais segurados agora (idem)
   bool close = false, help = false;     // X e "?" da moldura (o host fecha ou abre a Help)
 };
 
@@ -230,9 +232,11 @@ public:
     queue_.clear();
     if (std::exchange(cancel_, false)) pointers_.cancelAll(out.screen);
     out.heldActions = pointers_.held(v.cells);
+    out.pads = pointers_.pads(v.cells);
     if (!v.playing) {   // fora do Play o botao so muda de cor
       out.screen = {};
       out.heldActions.clear();
+      out.pads.clear();
     }
 
     const sui::Box rect = rect_;
@@ -385,35 +389,37 @@ private:
 
   // Monta a barra: Play/Stop, Pause/Resume (so jogando), Step (so pausado) e o texto das cameras.
   void buildToolbar(const Values& v, const sui::Box& bar, view::ShapeList& out) {
-    float x = bar.x + kPad;
-    const float y = bar.y + (bar.h - kBtnH) * 0.5f;
-    addButton(out, x, y, v.playing ? T("Stop") : T("Play"), Btn::PlayStop, v.playing);
-    if (v.playing) addButton(out, x, y, v.paused ? T("Resume") : T("Pause"), Btn::Pause, v.paused);
-    addButton(out, x, y, T("Full screen"), Btn::Full, gameFullscreen().armed() || gameFullscreen().on());
-    addButton(out, x, y, v.shapeLabel, Btn::Shape, false);
-    if (v.playing && v.paused) addButton(out, x, y, T("Step"), Btn::Step, false);
-    x += 10.f;
-    out.text({x, bar.y + (bar.h - kFont) * 0.5f}, v.cameraLabel, kFont, kTextDim);
+    using I = tool_icons::Icon;
+    button_bar::Row row;
+    row.icon(id(Btn::PlayStop), v.playing ? I::Stop : I::Play, v.playing ? T("Stop") : T("Play"), v.playing);
+    if (v.playing) addPause(row, v);
+    if (v.playing && v.paused) row.icon(id(Btn::Step), I::Step, T("Step"));
+    row.icon(id(Btn::Full), I::Fullscreen, T("Full screen"), gameFullscreen().armed() || gameFullscreen().on());
+    row.group().text(id(Btn::Shape), v.shapeLabel);
+    const float x = drawRow(out, bar, row) + 12.f;
+    out.text({x, bar.y + (bar.h - kFont) * 0.5f}, v.cameraLabel, kFont, kTextDim, false, std::max(1.f, bar.x + bar.w - kPad - x));
   }
 
   // Barra da tela cheia, por cima do jogo: so Pausar e Sair.
   void buildFullscreenBar(const Values& v, const sui::Box& rect, view::ShapeList& out) {
     out.rectFilled({rect.x, rect.y}, {rect.x + rect.w, rect.y + kToolbarH}, kPanelFill);
-    float x = rect.x + kPad;
-    const float y = rect.y + (kToolbarH - kBtnH) * 0.5f;
-    addButton(out, x, y, v.paused ? T("Resume") : T("Pause"), Btn::Pause, v.paused);
-    addButton(out, x, y, T("Exit full screen"), Btn::ExitFull, false);
+    button_bar::Row row;
+    addPause(row, v);
+    row.text(id(Btn::ExitFull), T("Exit full screen")).icon = static_cast<int>(tool_icons::Icon::Close);
+    drawRow(out, {rect.x, rect.y, rect.w, kToolbarH}, row);
   }
 
-  // Desenha um botao com largura do texto, registra a caixa para o clique e avanca o cursor.
-  void addButton(view::ShapeList& out, float& cursor, float y, const std::string& label, Btn id, bool active) {
-    const float w = painter_.measure(label, kFont) + 18.f;
-    const sui::Box b{cursor, y, w, kBtnH};
-    out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, active ? kButtonOn : kButtonFill, 4.f);
-    if (active) out.rectFilled({b.x + 6.f, b.y + b.h - 3.f}, {b.x + b.w - 6.f, b.y + b.h - 1.f}, kAccent, 1.f);   // sublinhado de 2 px: destaque nao depende so de cor
-    out.text({b.x + b.w * 0.5f, b.y + (b.h - kFont) * 0.5f}, label, kFont, active ? kOnText : kText, true);
-    buttons_.push_back({b, id});
-    cursor += w + 4.f;
+  static int id(Btn b) { return static_cast<int>(b); }
+  static void addPause(button_bar::Row& row, const Values& v) {
+    row.icon(id(Btn::Pause), v.paused ? tool_icons::Icon::Play : tool_icons::Icon::Pause, v.paused ? T("Resume") : T("Pause"), v.paused);
+  }
+
+  // Desenha a fila, guarda as caixas para o clique e devolve onde o ultimo botao termina.
+  float drawRow(view::ShapeList& out, const sui::Box& bar, const button_bar::Row& row) {
+    const sui::Box in{bar.x + kPad, bar.y, bar.w - 2.f * kPad, bar.h};
+    for (const button_bar::Placed& p : button_bar::draw(out, painter_, in, row, {kButtonFill, kButtonOn, kText, kOnText, kTextDim, kAccent}, {uianim::kGameBtn, mouse_.x, mouse_.y}))
+      buttons_.push_back({p.box, static_cast<Btn>(p.id)});
+    return buttons_.back().box.x + buttons_.back().box.w;
   }
 
   sui::Box rect_{};

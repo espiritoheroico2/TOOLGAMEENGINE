@@ -34,6 +34,14 @@ struct Tagged {
   int end() const { return 0; }
 };
 }  // namespace detail
+// Copia de um objeto da cena, que pode ficar desligado servindo de molde. A copia ja aceita comandos.
+inline Object spawn(const char* mold) {
+  return Object(detail::now, detail::now->apiVersion >= 16u ? detail::now->spawn(detail::now->host, mold, nullptr) : "");
+}
+inline Object spawn(const char* mold, Point at) {
+  const float p[3] = {at.x, at.y, at.z};
+  return Object(detail::now, detail::now->apiVersion >= 16u ? detail::now->spawn(detail::now->host, mold, p) : "");
+}
 inline detail::Tagged tagged(const char* tag) { return {tag}; }
 inline Object tagged(const char* tag, int index) {
   for (Object o : tagged(tag)) if (index-- == 0) return o;

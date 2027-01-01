@@ -1,5 +1,6 @@
 // Corpos de editor_play.hpp (um quadro do modo Play).
 #include "editor_play.hpp"
+#include "canvas_hud_play.hpp"
 #include "follow_target_cache.hpp"
 #include "editor_hier.hpp"
 #include "physics2d_events.hpp"
@@ -478,6 +479,7 @@ void Editor::stepPlay(float dt) {
   // 2) Tools
   const auto cams = principalCameras();
   stepPlayTools(*this, cams, dt);
+  canvas_hud_play::step(*this, cams, dt);
   // 3) fisica (2D primeiro: corpos RigidBody2DComp; depois o mundo 3D e sincronia 4)
   // dt da simulacao limitado a ~33 ms (2 passos de 60 Hz): o excedente de um quadro de 55 ms e descartado, nao acumulado.
   dt = std::min(dt, 1.f / 30.f);

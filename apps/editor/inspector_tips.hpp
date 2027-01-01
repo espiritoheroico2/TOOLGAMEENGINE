@@ -37,6 +37,18 @@ inline constexpr Tip kNewTips[] = {
     {"Hit event", "Event sent to the object that was hit. Empty sends nothing."},
     {"Max alive", "How many shots of this template can exist at the same time."},
     {"Recycle oldest", "When the limit is reached, the oldest shot gives its place to the new one. Off: the new shot is refused."},
+    {"Style", "Ready-made look from SpriteUI: modern, retro, pixel, neon, binary... The color of the element is the base of the style."},
+    {"Axes (Input Map)", "Start of the names of the two axes in the Input Map: move uses moveX and moveY."},
+    {"Active reticle", "The reticle on the screen now. A script changes it by name with setReticle."},
+    {"Full opening at (m/s)", "Speed of the player that opens the reticle all the way."},
+    {"Opens when moving", "How far the lines move away while the player runs."},
+    {"Opens in the air", "How far the lines move away while the player jumps or falls."},
+    {"Opens per shot", "How far the lines move away on each shot. The script calls reticleShot."},
+    {"Largest opening", "Limit of the opening, however many shots in a row."},
+    {"Closing speed", "How fast the reticle closes again. Higher is faster."},
+    {"Opening while aiming", "Part of the opening that is left while aiming. 0 = fully closed."},
+    {"Hide while aiming", "The reticle disappears while the camera zooms: the scope takes over."},
+    {"Split screen (another player)", "Shows this camera beside the main one, for a local player (up to 4 cameras). It adds the SplitScreen tag."},
 };
 
 // Dicas que moram fora da tabela grande: projetil, corpo da particula e pos-processamento (a lista dele guarda a propria dica).
@@ -192,7 +204,7 @@ inline const char* Lookup(std::string_view id) {
         {"Near", "Closest distance the camera can see. Closer things are cut off."},
         {"Far", "Farthest distance the camera can see. Farther things are cut off."},
         {"Principal (active game camera)", "This camera renders the game. With two or more, the screen is split."},
-        {"Split screen", "How the screen is divided when there are two or more Principal cameras."},
+        {"Split screen", "How the screen is divided between the players. The same option is in the Settings window."},
         {"Sound ear (audio listener)", "The game hears 3D sounds from this camera's position."},
         {"Master volume", "Overall volume heard through this camera."},
         // Pos-processamento

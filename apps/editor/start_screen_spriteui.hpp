@@ -135,7 +135,9 @@ class View {
 
   // Calcula o quadro: layout, roteamento, texto, caret e selecao. Retorna o pacote pronto para desenhar.
   // `actions` recebe o que foi clicado neste quadro (ver Action).
-  enum class Action { None, BrowseLocation, BrowseOpen, Create, Open, OpenLast };
+  enum class Action { None, BrowseLocation, BrowseOpen, Create, Open, OpenLast, OpenRecent };
+  [[nodiscard]] std::size_t recentClicked() const { return recentClicked_; }   // vale com Action::OpenRecent
+  [[nodiscard]] SU::UIHandle recentHandle(std::size_t i) const { return i < kRecentRows ? recentRows_[i] : SU::UIHandle{}; }
 
   SR::FramePacket Frame(float windowWidth, float windowHeight, const FrameInput& in, std::vector<Action>& actions) {
     actions.clear();
@@ -233,6 +235,8 @@ class View {
     openCard_ = tree_.Create(body_, cardStyle(kOpenGap));
     sectionOpen_ = tree_.Create(openCard_, labelStyle(24.f));
     if (hasLast_) openLast_ = tree_.Create(openCard_, bigButtonStyle());
+    recentCount_ = std::min(model_.recent().size(), kRecentRows);
+    for (std::size_t i = 0; i < recentCount_; ++i) recentRows_[i] = tree_.Create(openCard_, recentRowStyle());
     openLabel_ = tree_.Create(openCard_, labelStyle(Theme::kLabelHeight));
     makePathRow(openCard_, Field::OpenPath, 1);
     open_ = tree_.Create(openCard_, fullButtonStyle());
@@ -284,6 +288,11 @@ class View {
     s.width = {SU::SizeMode::Percent, 1.f};
     return s;
   }
+  static SU::FlexItem recentRowStyle() {
+    SU::FlexItem s = fullButtonStyle();
+    s.height = {SU::SizeMode::Fixed, kRecentRowHeight};
+    return s;
+  }
   static SU::FlexItem bigButtonStyle() {
     SU::FlexItem s = fullButtonStyle();
     s.height = {SU::SizeMode::Fixed, kBigButtonHeight};
@@ -329,6 +338,8 @@ class View {
   static constexpr float kHintHeight = 20.f;
   static constexpr float kSpacer = 8.f;
   static constexpr float kBigButtonHeight = 72.f;   // cartao "continuar": nome do projeto + caminho
+  static constexpr float kRecentRowHeight = 28.f;   // projetos recentes: nome a esquerda, caminho apagado a direita
+  static constexpr std::size_t kRecentRows = 4;
   static constexpr float kStackBelow = 640.f;   // painel mais estreito que isso empilha as colunas
   static constexpr float kRail = 3.f;           // assinatura: filete de acento do cartao "continuar"
   static inline const SU::Vec4 kClear{0.f, 0.f, 0.f, 0.f};   // no so de layout/clique: o fundo e desenhado a parte
@@ -342,7 +353,8 @@ class View {
   // Cartao ABRIR: titulo 24, [cartao continuar], rotulo, linha do caminho, botao Open folder.
   float openCardHeight() const {
     const float items = 24.f + Theme::kLabelHeight + Theme::kFieldHeight + Theme::kButtonHeight + (hasLast_ ? kBigButtonHeight : 0.f);
-    return 2.f * kCardPad + items + static_cast<float>(hasLast_ ? 4 : 3) * kOpenGap;
+    const float rows = static_cast<float>(recentCount_) * (kRecentRowHeight + kOpenGap);
+    return 2.f * kCardPad + items + rows + static_cast<float>(hasLast_ ? 4 : 3) * kOpenGap;
   }
   // Altura do corpo: lado a lado = o maior cartao; empilhado = os dois + divisor (1 px) e 2 espacos.
   float bodyHeight() const {
@@ -475,6 +487,7 @@ class View {
     for (const SU::UIHandle h : {browse_[0], browse_[1], modeBtns_[0], modeBtns_[1], modeBtns_[2], narrativeBtn_, create_, open_})
       bridge_.SetVisual(h, v);
     if (hasLast_) bridge_.SetVisual(openLast_, v);
+    for (std::size_t i = 0; i < recentCount_; ++i) bridge_.SetVisual(recentRows_[i], v);
     for (std::size_t i = 0; i < kFieldCount; ++i) bridge_.SetVisual(fields_[i], v);
   }
 
@@ -501,6 +514,8 @@ class View {
     else if (event.target == create_) actions.push_back(Action::Create);
     else if (event.target == open_) actions.push_back(Action::Open);
     else if (hasLast_ && event.target == openLast_) actions.push_back(Action::OpenLast);
+    for (std::size_t i = 0; i < recentCount_; ++i)
+      if (event.target == recentRows_[i]) { recentClicked_ = i; actions.push_back(Action::OpenRecent); }
   }
 
   // Rolagem horizontal de um campo: mantem o caret dentro da area util (largura menos o recuo dos dois lados).
@@ -529,6 +544,25 @@ class View {
 
   // Itens de desenho extras: texto, selecao, caret, divisores e borda do logo. Usam o no como dono (handle)
   // para o extrator aceitar os itens; zOrder define a ordem sobre os fundos (0) da SpriteUI.
+  // Projetos recentes: nome a esquerda, caminho apagado a direita, fundo so com o mouse em cima.
+  template <class Rounded, class Text>
+  void addRecentRows(Rounded& rounded, Text& text) {
+    for (std::size_t i = 0; i < recentCount_; ++i) {
+      const SU::Rect r = nodeRect(recentRows_[i]);
+      if (hovered_ == recentRows_[i]) rounded(recentRows_[i], r, Theme::kControlRadius, colors_.button, 0.2f);
+      const std::string& full = model_.recent()[i];
+      const std::string base = std::filesystem::path(full).filename().string();
+      const Shaped name = shape(shortPath(base.empty() ? full : base, 28), Theme::kFontSize);
+      // O caminho fica com o que sobra ao lado do nome (~7 px por caractere a 13 px).
+      const float room = r.size.x - 2.f * kRecentInset - name.layout.size.x - 16.f;
+      text(recentRows_[i], name, {r.position.x + kRecentInset, r.position.y + (r.size.y - name.layout.lineHeight) * 0.5f}, colors_.text, 0.9f);
+      if (room < 80.f) continue;
+      const Shaped where = shape(shortPath(full, static_cast<std::size_t>(room / 7.f)), 13.f);
+      text(recentRows_[i], where, {r.position.x + r.size.x - kRecentInset - where.layout.size.x, r.position.y + (r.size.y - where.layout.lineHeight) * 0.5f},
+           colors_.textDim, 0.9f);
+    }
+  }
+
   void addDecorations(std::vector<SR::UIRenderItem>& out, std::vector<SR::ClipRectGPU>& clips) {
     std::uint64_t paint = 1000;
     std::uint32_t clipNow = SR::NoClipIndex;   // recorte do campo sendo desenhado (NoClipIndex fora dos campos)
@@ -662,7 +696,7 @@ class View {
       text(openLast_, head, {x, y0 + kicker.layout.lineHeight}, colors_.text, 0.9f);
       text(openLast_, path, {x, y0 + kicker.layout.lineHeight + head.layout.lineHeight}, colors_.textDim, 0.9f);
     }
-
+    addRecentRows(rounded, text);
     if (!model_.error().empty()) {
       text(error_, shape(T(model_.error().c_str()), Theme::kFontSize), nodeRect(error_).position, colors_.error, 0.9f);
     }
@@ -689,6 +723,9 @@ class View {
   SU::UIHandle body_{}, openCard_{}, createCard_{}, openLabel_{}, modeRow_{};
   SU::UIHandle labels_[3]{}, fields_[kFieldCount]{};
   SU::UIHandle browse_[2]{}, modeBtns_[3]{}, narrativeBtn_{}, create_{}, open_{}, openLast_{}, error_{};
+  static constexpr float kRecentInset = 12.f;
+  SU::UIHandle recentRows_[kRecentRows]{};
+  std::size_t recentCount_ = 0, recentClicked_ = 0;
   bool hasLast_ = false;
   bool stacked_ = false;   // true: abrir em cima, criar embaixo (janela estreita)
   SU::UIHandle hovered_{};
@@ -698,6 +735,25 @@ class View {
 };
 
 using sui::SpriteUiSdlRenderer;
+
+// Executa um clique da tela. `browse` tem de viver mais que o dialogo de pasta.
+inline void runAction(View::Action action, const View& view, Model& model, SDL_Window* window, BrowseSlot& browse, const std::string& defaultLocation) {
+  switch (action) {
+    case View::Action::BrowseLocation:
+    case View::Action::BrowseOpen: {
+      const Field f = action == View::Action::BrowseOpen ? Field::OpenPath : Field::Location;
+      model.RequestBrowse(f);
+      const std::string cur = model.field(f).Text();
+      SDL_ShowOpenFolderDialog(onFolderPicked, &browse, window, cur.empty() ? nullptr : cur.c_str(), false);
+      break;
+    }
+    case View::Action::Create: model.CreateProject(defaultLocation); break;
+    case View::Action::Open: model.OpenPath(); break;
+    case View::Action::OpenLast: model.OpenLast(); break;
+    case View::Action::OpenRecent: model.OpenRecent(view.recentClicked()); break;
+    case View::Action::None: break;
+  }
+}
 
 // Laco da tela de inicio com SpriteUI. Retorna true quando o projeto foi criado ou aberto (model.done()).
 // closed = true quando a janela foi fechada antes disso (nada foi criado).
@@ -802,20 +858,7 @@ inline bool RunStartScreen(SDL_Window* window, SDL_Renderer* renderer, Model& mo
     const SR::FramePacket packet = view.Frame(static_cast<float>(width), static_cast<float>(height), in, actions);
 
     for (const auto action : actions) {
-      switch (action) {
-        case View::Action::BrowseLocation:
-        case View::Action::BrowseOpen: {
-          const Field f = action == View::Action::BrowseOpen ? Field::OpenPath : Field::Location;
-          model.RequestBrowse(f);
-          const std::string cur = model.field(f).Text();
-          SDL_ShowOpenFolderDialog(onFolderPicked, &browse, window, cur.empty() ? nullptr : cur.c_str(), false);
-          break;
-        }
-        case View::Action::Create: model.CreateProject(defaultLocation); break;
-        case View::Action::Open: model.OpenPath(); break;
-        case View::Action::OpenLast: model.OpenLast(); break;
-        case View::Action::None: break;
-      }
+      runAction(action, view, model, window, browse, defaultLocation);
     }
     if (model.done()) break;
 

@@ -175,8 +175,7 @@ void InspectorPanel::ragdollSection() {
 
 void InspectorPanel::ragdollMemberRows(RagdollComp& r) {
     r.members.reserve(RagdollComp::kMaxMembers);   // os campos guardam ponteiro para o nome: o vector nao pode realocar
-    rowLabel(innerX_, y_ + 5.f, T("Body parts"), headingColor_);
-    nextRow();
+    groupTitle(T("Body parts"));
     if (r.members.empty()) paragraph(T("No part listed: every child with a Physics body is used."));
     for (std::size_t i = 0; i < r.members.size(); ++i) {
         const std::string name = std::string(T("Part")) + " " + std::to_string(i + 1);
@@ -185,12 +184,9 @@ void InspectorPanel::ragdollMemberRows(RagdollComp& r) {
             if (i < r.members.size()) r.members.erase(r.members.begin() + static_cast<std::ptrdiff_t>(i));
         });
     }
-    button(innerX_, T("Add body part"), [&r] {
+    buttonRow(innerX_, {{T("Add body part"), [&r] {
         if (r.members.size() < RagdollComp::kMaxMembers) r.members.emplace_back();
-    }, Metrics::kRemoveW);
-    nextRow();
-    button(innerX_, T("Fill with the children"), [this] { if (hooks_.fillRagdoll) hooks_.fillRagdoll(); }, Metrics::kRemoveW + 60.f);
-    nextRow();
+    }, tool_icons::Icon::Plus}, {T("Fill with the children"), [this] { if (hooks_.fillRagdoll) hooks_.fillRagdoll(); }}});
 }
 
 }  // namespace editor::inspector_panel

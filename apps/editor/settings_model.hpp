@@ -5,6 +5,7 @@
 // Nao usa SDL. A janela (SpriteUI) so chama estas funcoes, para a regra ficar em
 // um lugar so. Roda no ctest como Editor.SettingsModel.
 
+#include <array>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -162,6 +163,11 @@ inline constexpr int kShadowQualityCount = 4;
 [[nodiscard]] inline std::uint32_t ShadowResolution(int index) noexcept {
     return 512u << ClampChoice(index, kShadowQualityCount);
 }
+
+// Divisao de tela com tres e quatro cameras, na ordem de game_view_model::SplitPlan. Settings e Inspector usam a mesma lista.
+inline constexpr std::array<const char*, 5> kSplitThreeNames = {"Two on top, one below", "One on top, two below", "Two on the left, one tall on the right",
+                                                                "One tall on the left, two on the right", "Three columns"};
+inline constexpr std::array<const char*, 3> kSplitFourNames = {"Grid 2 x 2", "Four columns", "Four rows"};
 
 // Divisao de tela: indice 0 = lado a lado (vertical), 1 = em cima e embaixo (horizontal).
 [[nodiscard]] inline int SplitIndex(bool vertical) noexcept {

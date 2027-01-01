@@ -1,4 +1,5 @@
 // Inspector: linhas e controles basicos (rotulo, secao, deslizante, numero, combo, cor, texto, recurso).
+#include "button_canvas.hpp"
 #include "inspector_panel.hpp"
 #include "inspector_tips.hpp"
 #include "ui_anim_color.hpp"
@@ -263,11 +264,42 @@ void InspectorPanel::textRowVal(const char* text, const char* cur, std::function
     nextRow();
 }
 
-void InspectorPanel::button(float x, const char* text, std::function<void()> onClick, float w) {
+void InspectorPanel::button(float x, const char* text, std::function<void()> onClick, float w, std::optional<tool_icons::Icon> icon) {
     tipAt(rect(x, y_, w, Metrics::kRowH), text);   // dica do botao
     Control& c = add(Kind::Button, rect(x, y_, w, Metrics::kRowH), nextKey());
     c.onClick = std::move(onClick);
-    canvas_.addText(x + 8.f, y_ + 5.f, text, Metrics::kFont, theme_.text, w - 12.f);   // rotulo: canvas do quadro
+    button_canvas::content(canvas_, {x, y_, w, Metrics::kRowH}, text, theme_.text, {.font = Metrics::kFont, .icon = icon});   // rotulo: canvas do quadro
+}
+
+void InspectorPanel::buttonRow(float x, const std::vector<RowButton>& items) {
+    namespace Wd = ToolEngine::SpriteUi::Widgets;
+    Wd::ButtonRowMetrics m;
+    m.height = Metrics::kRowH;
+    m.fontSize = Metrics::kFont;
+    m.lineGap = Metrics::kGap;
+    m.iconSize = 14.f;
+    m.wrap = true;
+    std::vector<Wd::ButtonSpec> specs(items.size());
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        specs[i].label = items[i].text;
+        if (items[i].icon) specs[i].icon = static_cast<int>(*items[i].icon);
+    }
+    const auto measure = [this](std::string_view t, float size) { return canvas_.layout(std::string(t), size).size.x; };
+    const float top = y_;
+    const auto places = Wd::LayoutButtonRow({{x, top}, {width_ - Metrics::kPad - x, Metrics::kRowH}}, specs, m, measure);
+    for (std::size_t i = 0; i < places.size(); ++i) {
+        y_ = places[i].box.position.y;
+        if (items[i].tipKey) tipKey_ = items[i].tipKey;
+        button(places[i].box.position.x, items[i].text, items[i].onClick, places[i].box.size.x, items[i].icon);
+    }
+    if (!items.empty()) nextRow();
+}
+
+void InspectorPanel::groupTitle(const char* text) {
+    canvas_.addText(innerX_, y_ + 2.f, text, Metrics::kFont, headingColor_, width_ - innerX_ - Metrics::kPad);
+    const float w = canvas_.layout(text, Metrics::kFont).size.x + 8.f, end = width_ - Metrics::kPad;
+    if (innerX_ + w < end) canvas_.addLine(innerX_ + w, y_ + 9.f, end, y_ + 9.f, 1.f, theme_.divider);
+    y_ += Metrics::kRowH;
 }
 
 void InspectorPanel::assetRowStr(const char* text, editor::AssetKind kind, const char* cur, std::function<void(const std::string&)> set) {

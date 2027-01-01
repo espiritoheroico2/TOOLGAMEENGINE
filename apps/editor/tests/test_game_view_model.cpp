@@ -68,7 +68,7 @@ void TestLetterboxMatchesSpriteUiContain() {
 
 // Duas cameras lado a lado: cada uma recebe metade, com a folga no meio.
 void TestSplitVerticalGivesHalfEach() {
-  const auto cells = splitCells({0.f, 0.f, 800.f, 500.f}, 2, true, 2.f);
+  const auto cells = splitCells({0.f, 0.f, 800.f, 500.f}, 2, {true}, 2.f);
   CHECK(cells.size() == 2u);
   CHECK(Near(cells[0].w, 399.f) && Near(cells[1].w, 399.f));
   CHECK(Near(cells[1].x, 401.f));
@@ -77,7 +77,7 @@ void TestSplitVerticalGivesHalfEach() {
 
 // Duas cameras em cima e embaixo: a altura e dividida e a segunda celula comeca depois da folga.
 void TestSplitHorizontalStacksCells() {
-  const auto cells = splitCells({0.f, 0.f, 800.f, 500.f}, 2, false, 2.f);
+  const auto cells = splitCells({0.f, 0.f, 800.f, 500.f}, 2, {false}, 2.f);
   CHECK(Near(cells[0].h, 249.f) && Near(cells[1].h, 249.f));
   CHECK(Near(cells[1].y, 251.f));
   CHECK(Near(cells[1].w, 800.f));
@@ -85,8 +85,41 @@ void TestSplitHorizontalStacksCells() {
 
 // Uma camera usa a area toda; zero camera nao tem celula.
 void TestSplitSingleAndNone() {
-  CHECK(splitCells({3.f, 4.f, 100.f, 50.f}, 1, true, 2.f).size() == 1u);
-  CHECK(splitCells({0.f, 0.f, 100.f, 50.f}, 0, true, 2.f).empty());
+  CHECK(splitCells({3.f, 4.f, 100.f, 50.f}, 1, {true}, 2.f).size() == 1u);
+  CHECK(splitCells({0.f, 0.f, 100.f, 50.f}, 0, {true}, 2.f).empty());
+}
+
+bool Overlap(const Rect& p, const Rect& o) { return p.x + p.w > o.x && o.x + o.w > p.x && p.y + p.h > o.y && o.y + o.h > p.y; }
+bool Inside(const Rect& p, const Rect& area) {
+  return p.x >= area.x - 0.1f && p.y >= area.y - 0.1f && p.x + p.w <= area.x + area.w + 0.1f && p.y + p.h <= area.y + area.h + 0.1f;
+}
+
+// Celulas dentro da area, sem sobrepor e sem buraco (fora a folga).
+void CheckTiling(const std::vector<Rect>& cells, const Rect& area) {
+  float sum = 0.f;
+  for (std::size_t a = 0; a < cells.size(); ++a) {
+    CHECK(Inside(cells[a], area));
+    sum += cells[a].w * cells[a].h;
+    for (std::size_t b = a + 1; b < cells.size(); ++b) CHECK(!Overlap(cells[a], cells[b]));
+  }
+  CHECK(sum > 0.98f * area.w * area.h);
+}
+
+// Tres e quatro cameras: toda divisao cobre a area, e a camera 1 fica sempre no canto de cima, a esquerda.
+void TestSplitThreeAndFour() {
+  const Rect area{10.f, 20.f, 1200.f, 800.f};
+  for (int k = 0; k < 8; ++k) {   // 5 divisoes de tres e 3 de quatro
+    const std::size_t n = k < 5 ? 3 : 4;
+    const auto cells = splitCells(area, n, {true, k, k - 5}, 2.f);
+    CHECK(cells.size() == n);
+    CHECK(Near(cells[0].x, 10.f) && Near(cells[0].y, 20.f));
+    CheckTiling(cells, area);
+  }
+  const auto top = splitCells(area, 3, {true, 0, 0}, 2.f);      // duas em cima, uma embaixo na largura toda
+  CHECK(Near(top[2].w, 1200.f) && Near(top[0].w, 599.f) && Near(top[2].y, 421.f));
+  const auto tall = splitCells(area, 3, {true, 2, 0}, 2.f);     // duas a esquerda, a terceira em pe a direita
+  CHECK(Near(tall[2].h, 800.f) && Near(tall[2].x, 611.f) && Near(tall[1].y, 421.f));
+  CHECK(splitCells(area, 3, {true, 99, 0}, 2.f).size() == 3u);  // valor estranho no arquivo nao derruba
 }
 
 // Preencher: imagem 16:9 numa area quadrada corta os lados; o recorte fica centrado e sem distorcer.
@@ -128,6 +161,7 @@ int main() {
   TestSplitVerticalGivesHalfEach();
   TestSplitHorizontalStacksCells();
   TestSplitSingleAndNone();
+  TestSplitThreeAndFour();
   TestFillCropsCenteredWithoutDistortion();
   TestZeroSizesAreSafe();
   std::printf("Editor.GameViewModel: %d checks, %d failed\n", run, failed);

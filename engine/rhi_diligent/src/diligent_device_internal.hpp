@@ -2,6 +2,8 @@
 
 #include "tool/rhi/diligent_device.hpp"
 
+#include <type_traits>   // antes do Diligent: HashUtils.hpp usa is_fundamental sem incluir (quebra na libc++ do NDK)
+
 #include "RefCntAutoPtr.hpp"
 #include "DeviceContext.h"
 #include "RenderDevice.h"
@@ -105,6 +107,14 @@ inline u32 bcBlockBytes(Format f) {
   }
 }
 
+// No Android o modo "otimo" do Diligent entrega a tela girada (retrato) e espera que o jogo desenhe de lado; a engine
+// desenha em pe, entao quem gira e o sistema. Nas outras plataformas nada muda.
+#if defined(__ANDROID__)
+inline constexpr dl::SURFACE_TRANSFORM kPresentTransform = dl::SURFACE_TRANSFORM_IDENTITY;
+#else
+inline constexpr dl::SURFACE_TRANSFORM kPresentTransform = dl::SURFACE_TRANSFORM_OPTIMAL;
+#endif
+
 class DiligentCommands;
 
 // Backend Diligent do RHI: guarda device, contexto imediato e swapchain, e mapeia handles para objetos do Diligent.
@@ -114,6 +124,7 @@ public:
   dl::RefCntAutoPtr<dl::IRenderDevice> device;
   dl::RefCntAutoPtr<dl::IDeviceContext> ctx;
   dl::RefCntAutoPtr<dl::ISwapChain> swapchain;
+  dl::SwapChainDesc presentDesc_{0, 0, dl::TEX_FORMAT_UNKNOWN, dl::TEX_FORMAT_UNKNOWN};   // guardada por rebindPresentWindow para refazer a swapchain
   dl::RefCntAutoPtr<dl::IBuffer> externalNudge;   // buffer auxiliar de d3d12EndExternal (so criado se o FFX rodar em D3D12)
 #if TOOL_HAS_OPENGL
   GlWindowTarget glWindow_;
@@ -256,7 +267,7 @@ public:
   TextureId backbuffer() override;
   Format backbufferFormat() const override;
   void backbufferSize(u32& w, u32& h) const override;
-  bool resizeSwapchain(u32 w, u32 h) override { if (!swapchain) return false; swapchain->Resize(w, h); return true; }
+  bool resizeSwapchain(u32 w, u32 h) override { if (!swapchain) return false; swapchain->Resize(w, h, kPresentTransform); return true; }
 
   enum class Kind : u8 { Buffer, Texture, Sampler, Shader, Pipeline, Backbuffer, Blas, Tlas };
   template <class T> T* obj(Handle h, Kind k) const {

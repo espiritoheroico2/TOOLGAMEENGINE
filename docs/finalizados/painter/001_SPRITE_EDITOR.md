@@ -22,7 +22,7 @@ Só leitura do código. O Painter entrega:
 2. O parecer do Sprite Editor, no formato da ficha, dentro deste arquivo, com até 5 mudanças pequenas em ordem de impacto.
 3. Pesquisa de dois ou três editores de sprite conhecidos, em `docs/painter/pesquisas/`, com links.
 
-4. O que pode virar melhoria do próprio SpriteUI, em `docs/painter/MELHORIAS_SPRITEUI.md`. O Juiz avalia cada item.
+4. O que pode virar melhoria do próprio SpriteUI, em `docs/planos/ATIVOS_SPRITEUI.md`. O Juiz avalia cada item.
 
 | Item | Aceite |
 |---|---|

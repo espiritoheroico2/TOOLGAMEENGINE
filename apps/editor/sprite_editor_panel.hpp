@@ -12,6 +12,7 @@
 //
 // O painel nao guarda o sprite: recebe `Values` e devolve `Requests` para o host (main.cpp / Editor).
 
+#include "button_bar.hpp"
 #include "panel_frame.hpp"
 #include "window_palette.hpp"
 #include "theme_colors.hpp"
@@ -407,8 +408,8 @@ private:
       if (b.w <= 0.f) continue;
       if (e.tool) buildTopTool(v, out, *e.tool, placed[i]);
       else if (e.id == tb::kStatus) buildTopStatus(v, out, b);
-      else if (e.id == tb::kZoomOut) drawZoomButton(out, zoomOutBox_ = b, e.label);
-      else if (e.id == tb::kZoomIn) drawZoomButton(out, zoomInBox_ = b, e.label);
+      else if (e.id == tb::kZoomOut) paintBox(out, zoomOutBox_ = b, e.label, {.tip = editor::T("Zoom out")});
+      else if (e.id == tb::kZoomIn) paintBox(out, zoomInBox_ = b, e.label, {.tip = editor::T("Zoom in")});
       else smallButton(out, b.x, b.y, b.w, b.h, e.label, static_cast<Action>(e.id), e.id == static_cast<int>(Action::ToggleDivs) && sheetView_.divs);
     }
   }
@@ -430,12 +431,18 @@ private:
     out.text({b.x + 4.f, b.y + (kBtnH - kFont) * 0.5f}, status, kFont, pf_.colors.textDim);
   }
 
-  // Botoes de zoom (- / +) no canto direito da barra superior.
-  void drawZoomButton(view::ShapeList& out, const sui::Box& b, const char* label) const {
-    const bool hot = b.contains(mouse_.x, mouse_.y);
-    out.rectFilled({b.x - 1.f, b.y - 1.f}, {b.x + b.w + 1.f, b.y + b.h + 1.f}, pf_.colors.border, 5.f);
-    out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, hot ? pf_.colors.buttonOn : pf_.colors.button, 4.f);
-    out.text({b.x + b.w * 0.5f, b.y + (b.h - kFont) * 0.5f}, label, kFont, pf_.colors.text, true);
+  // Desenho do botao numa caixa pronta (mesma conta das filas); o clique fica com quem chamou.
+  void paintBox(view::ShapeList& out, const sui::Box& b, const std::string& label, button_bar::InBox o) const {
+    o.font = kSmallFont;
+    o.hovered = b.contains(mouse_.x, mouse_.y);
+    button_bar::drawBox(out, painter_, b, label, {pf_.colors.button, pf_.colors.buttonOn, pf_.colors.text, pf_.colors.text, pf_.colors.textDim, pf_.colors.accent}, o);
+  }
+
+  static std::optional<tool_icons::Icon> actionIcon(Action a, const std::string& label) {
+    if (a == Action::PreviewPlay) return label == "Pause" ? tool_icons::Icon::Pause : tool_icons::Icon::Play;
+    if (a == Action::FitView) return tool_icons::Icon::Fit;
+    if (a == Action::ImportImage) return tool_icons::Icon::Import;
+    return std::nullopt;
   }
 
   // Barra lateral esquerda: apenas ferramentas de manipulacao (botoes 28x28, indicador ativo, hover e tooltip).
@@ -457,17 +464,13 @@ private:
   sui::Box smallButton(view::ShapeList& out, float x, float y, float w, float h,
                        const std::string& label, Action a, bool active = false, bool enabled = true) {
     const sui::Box b{x, y, w, h};
-    const bool hov = enabled && a != Action::None && b.contains(mouse_.x, mouse_.y);
-    const view::Color bg = active ? pf_.colors.buttonOn : (hov ? pf_.colors.buttonHover : pf_.colors.button);
-    out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, bg, ui_style::buttonRadius());
-    if (hov && !active) tool_icons::strokeRect(out, {b.x, b.y}, {b.x + b.w, b.y + b.h}, 1.f, pf_.colors.accent);
-    out.text({b.x + b.w * 0.5f, b.y + (b.h - kSmallFont) * 0.5f}, editor::T(label.c_str()), kSmallFont,
-             enabled ? pf_.colors.text : pf_.colors.textDim, true, b.w - 4.f);
+    paintBox(out, b, editor::T(label.c_str()), {.active = active, .enabled = enabled, .icon = actionIcon(a, label)});
     if (enabled && a != Action::None) buttons_.push_back({b, a});
     return b;
   }
 
   // Uma funcao por aba da direita (sprite_editor_right_tabs.hpp); cada uma avanca rows.y.
+  void groupTitle(view::ShapeList& out, RightRows& rows, const char* label) const;
   void appendSliceTab(const Values& v, view::ShapeList& out, RightRows& rows);
   void appendPivotTab(const Values& v, view::ShapeList& out, RightRows& rows);
   void appendColliderTab(const Values& v, view::ShapeList& out, RightRows& rows);

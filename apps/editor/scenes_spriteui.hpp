@@ -9,6 +9,7 @@
 // minimizar e X.
 #include "window_palette.hpp"
 #include "i18n.hpp"
+#include "button_bar.hpp"
 #include "scenes_model.hpp"
 #include "scenes_drag_helper.hpp"
 #include "ui_scrollbar.hpp"
@@ -335,6 +336,13 @@ class View {
     std::error_code ec;
     const bool eq = std::filesystem::equivalent(a, b, ec);
     return ec ? a == b : eq;
+  }
+
+  // Onde o texto do botao comeca: no meio, ou depois do icone (que e desenhado aqui).
+  float labelX(SU::UIHandle h, std::optional<tool_icons::Icon> icon, float textW, std::uint32_t clip, std::uint64_t& paint, std::vector<SR::UIRenderItem>& out) {
+    const SU::Rect r = nodeRect(h);
+    if (!icon) return r.position.x + (r.size.x - textW) * 0.5f;
+    return button_bar::iconLabel(painter_, *icon, {r.position.x, r.position.y, r.size.x, r.size.y}, textW, button_bar::themeInk(isEnabled(h)), h, clip, 0.9f, paint, out);
   }
 
   // Retangulo da engrenagem da linha visivel `i`: encostada a direita da linha, antes da barra de rolagem da lista.
@@ -963,12 +971,12 @@ class View {
       out.insert(out.end(), items.begin(), items.end());
     };
     // Texto centralizado no botao (cortado com "..." se nao cabe); apagado quando o botao esta desabilitado.
-    auto button = [&](SU::UIHandle h, const std::string& label) {
+    auto button = [&](SU::UIHandle h, const std::string& label, std::optional<tool_icons::Icon> icon = {}) {
       if ((h == confirm_ || h == cancel_) && model_.mode == NameMode::None) return;   // escondidos sem acao em curso
       const SU::Rect r = nodeRect(h);
       const Shaped s = shapeFit(label, Theme::kFontSize, r.size.x - 2.f * Theme::kGapIn);   // margem curta: 5 botoes dividem a linha
       if (s.utf8 != label) editor::tooltip::overflow().add(r.position.x, r.position.y, r.size.x, r.size.y, label);   // cortado: dica
-      text(h, s, {r.position.x + (r.size.x - s.layout.size.x) * 0.5f, r.position.y + (r.size.y - s.layout.lineHeight) * 0.5f},
+      text(h, s, {labelX(h, icon, s.layout.size.x, frameClip, paint, out), r.position.y + (r.size.y - s.layout.lineHeight) * 0.5f},
            isEnabled(h) ? colors_.text : colors_.textDim, 0.9f, frameClip);
     };
     // Texto alinhado a esquerda, centrado na altura da linha, cortado com "..." antes de `reserve` px do fim.
@@ -982,10 +990,10 @@ class View {
     line(label_, model_.current.empty() ? T("(none)") : model_.current, colors_.text, Theme::kLabelSize + 2.f);
 
     button(rename_, T("Rename"));
-    button(new_, T("New"));
+    button(new_, T("New"), tool_icons::Icon::Plus);
     button(open_, T("Open"));
-    button(save_, T("Save"));
-    button(delete_, T("Delete"));
+    button(save_, T("Save"), tool_icons::Icon::Save);
+    button(delete_, T("Delete"), tool_icons::Icon::Delete);
     button(reload_, T("Reload"));
     button(assign_, T("Assign asset"));
     button(confirm_, model_.mode == NameMode::New      ? T("Create scene")
@@ -1112,6 +1120,7 @@ class View {
 
   Model& model_;
   const sui::TextAtlasSet& text_;
+  view::ShapePainter painter_{text_};   // so os icones dos botoes
   Colors colors_;
   SU::Vec4 panelColor_{};
 

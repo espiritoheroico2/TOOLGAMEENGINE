@@ -4,6 +4,9 @@
 // e carregada via LoadLibraryW / GetProcAddress (ToolScript_Start, ToolScript_Update, ToolScript_OnEvent, ToolScript_Cleanup).
 // Zero ponte JS, zero interpretador, zero GC: o codigo do jogo roda em velocidade nativa C++20.
 #pragma once
+#if defined(__ANDROID__)
+#include <dlfcn.h>
+#endif
 #include "tool/core/log.hpp"
 #include "tool/core/native_script_api.hpp"
 #include "script_compiler.hpp"
@@ -84,6 +87,8 @@ public:
   struct DllModule {
 #if defined(_WIN32)
     HMODULE dll = nullptr;
+#elif defined(__ANDROID__)
+    void* dll = nullptr;
 #endif
     std::filesystem::path loadedDllPath;
     ToolScriptStartFn fnStart = nullptr;
@@ -100,6 +105,8 @@ public:
       if (!loadedDllPath.empty() && loadedDllPath.filename().string().find("_run_") != std::string::npos) {
         std::filesystem::remove(loadedDllPath, ec);
       }
+#elif defined(__ANDROID__)
+      if (dll) dlclose(dll);
 #endif
     }
   };
@@ -235,6 +242,13 @@ public:
     mod->fnUpdate = reinterpret_cast<ToolScriptUpdateFn>(GetProcAddress(mod->dll, "ToolScript_Update"));
     mod->fnEvent = reinterpret_cast<ToolScriptEventFn>(GetProcAddress(mod->dll, "ToolScript_OnEvent"));
     mod->fnCleanup = reinterpret_cast<ToolScriptCleanupFn>(GetProcAddress(mod->dll, "ToolScript_Cleanup"));
+#elif defined(__ANDROID__)
+    if (const char* why = openShipped(*mod, dllPath)) {
+      in->failed = true; in->error = why;
+      error(in.get(), mod->dll ? "TOOL-C003" : "TOOL-C002", in->error);
+      insts_.push_back(std::move(in));
+      return false;
+    }
 #endif
     dllCache_[codeHash] = mod;
     in->mod = mod;
@@ -245,6 +259,21 @@ public:
     insts_.push_back(std::move(in));
     return true;
   }
+
+#if defined(__ANDROID__)
+  // Script que veio no APK (lib/arm64-v8a): o sistema so deixa abrir codigo que chegou na instalacao. Nulo = abriu.
+  static const char* openShipped(DllModule& mod, const std::filesystem::path& name) {
+    mod.dll = dlopen(name.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!mod.dll) { const char* why = dlerror(); return why ? why : "dlopen failed for a script"; }
+    const auto version = reinterpret_cast<ToolScriptApiVersionFn>(dlsym(mod.dll, "ToolScript_ApiVersion"));
+    if (version && version() != TOOL_SCRIPT_API_VERSION) return "Incompatible script ABI version";
+    mod.fnStart = reinterpret_cast<ToolScriptStartFn>(dlsym(mod.dll, "ToolScript_Start"));
+    mod.fnUpdate = reinterpret_cast<ToolScriptUpdateFn>(dlsym(mod.dll, "ToolScript_Update"));
+    mod.fnEvent = reinterpret_cast<ToolScriptEventFn>(dlsym(mod.dll, "ToolScript_OnEvent"));
+    mod.fnCleanup = reinterpret_cast<ToolScriptCleanupFn>(dlsym(mod.dll, "ToolScript_Cleanup"));
+    return nullptr;
+  }
+#endif
 
   // Entidade destruida ou sem o componente: limpa enquanto o objeto ainda existe. Os comandos ficam na fila.
   // Nao chamar de dentro de um laco sobre instances().
@@ -424,6 +453,9 @@ public:
   std::function<bool(const ToolSceneRequest&)> requestScene;                     // false = a cena nao existe
   std::function<float()> readSceneProgress;
   std::function<bool(const std::string&, const std::string&, const std::string&)> writeCanvasText;   // canvas, elemento, texto
+  std::function<std::string(const std::string&, const std::string&)> readChild;   // dono, nome da parte -> referencia
+  std::string child_;   // texto devolvido por childOf e spawn
+  std::function<bool(const std::string&, const std::string&, int, float)> commandReticle;   // canvas, elemento, op, valor (canvas_hud_play)
   std::function<bool(int, tool::Touch&)> readTouch;                              // false = acabaram os toques
   ScriptWatchdog* watchdog = nullptr;   // do Editor; avisa quando um script nao volta
   ScriptFound found;   // nomes ja achados neste quadro: a aplicacao do comando nao varre a cena de novo
@@ -573,7 +605,27 @@ private:
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !in->host->writeCanvasText || !canvas || !element || !text) return;
     if (!in->host->writeCanvasText(canvas, element, text))
-      in->host->warn(in, "TOOL-S005", std::string("text: o Canvas '") + canvas + "' com o elemento '" + element + "' nao existe na cena");
+      in->host->warn(in, "TOOL-S005", std::string("text: o Canvas '") + canvas + "' com o elemento '" + element + "' nao existe na cena (numa reticula, confira tambem o nome da mira)");
+  }
+  static const char* cbChildOf(void* h, const char* parent, const char* name) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !in->host->readChild || !parent || !name) return "";
+    in->host->child_ = in->host->readChild(own(in, parent), name);
+    return in->host->child_.c_str();
+  }
+  static const char* cbSpawn(void* h, const char* src, const float* pos3) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !src || !in->host->checkTarget(in, own(in, src), "spawn")) return "";
+    // O texto cabe em 40 mesmo quando o molde tem um nome comprido.
+    in->host->child_ = in->host->labelOf(own(in, src)).substr(0, 28) + "#" + std::to_string(++in->host->spawnSeq);
+    cbSpawnCopy(h, src, in->host->child_.c_str(), pos3);
+    return in->host->child_.c_str();
+  }
+  static void cbReticleCommand(void* h, const char* canvas, const char* element, int op, float value) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !in->host->commandReticle || !canvas || !element) return;
+    if (!in->host->commandReticle(canvas, element, op, value))
+      in->host->warn(in, "TOOL-S005", std::string("reticle: o Canvas '") + canvas + "' com a reticula '" + element + "' nao existe na cena");
   }
   static void cbLockMouse(void* h, bool on) {
     auto* in = static_cast<Inst*>(h);
@@ -813,6 +865,9 @@ private:
     in.ctx.lockMouse = &cbLockMouse;
     in.ctx.setRenderLayer = &cbSetRenderLayer;
     in.ctx.setCameraLens = &cbSetCameraLens;
+    in.ctx.reticleCommand = &cbReticleCommand;
+    in.ctx.childOf = &cbChildOf;
+    in.ctx.spawn = &cbSpawn;
   }
 
   bool hasValidCompiledCache(std::uint64_t srcHash) const {

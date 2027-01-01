@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define TOOL_SCRIPT_API_VERSION 15u
+#define TOOL_SCRIPT_API_VERSION 16u
 
 #if defined(_WIN32)
   #define TOOL_SCRIPT_EXPORT __declspec(dllexport)
@@ -139,6 +139,13 @@ typedef struct ToolScriptCtx {
   // zoom 1 = normal, 4 = quatro vezes maior, 0 = nao muda. O Stop desfaz.
   void (*setRenderLayer)(void* host, const char* target, const char* layer);
   void (*setCameraLens)(void* host, const char* camera, float fovDegrees, float zoom);
+  // ABI 16. Reticula de um Canvas: op 0 = tiro (abre a mira), 1 = mirando (value 1) ou nao (0).
+  void (*reticleCommand)(void* host, const char* canvas, const char* element, int op, float value);
+  // Filho, neto... de `parent` com esse nome (as copias de um molde tem partes com o mesmo nome). Vazio = nao tem.
+  // Copia de um objeto: devolve o nome da copia, que ja aceita comandos; pos3 nulo = no lugar do original. Os dois textos
+  // valem ate a proxima chamada.
+  const char* (*childOf)(void* host, const char* parent, const char* name);
+  const char* (*spawn)(void* host, const char* source, const float* pos3);
   uint32_t structSize;   // sempre por ultimo: preserva offsets dos campos anteriores
 } ToolScriptCtx;
 

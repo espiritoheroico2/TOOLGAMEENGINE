@@ -118,8 +118,6 @@ struct MainRuntime {
   double lastDrawSec = 0.0, trailingAt = -1.0, settingsSaveAt = 0.0;
   PollSig lastPollSig{};
   bool gamepadStarted = false, quit = false;
-  editor::SplashState splash;
-  editor::splash_ui::Overlay splashOverlay;
   editor::QuitState quitState{};
   int frame = 0;
   Uint64 t0 = 0;

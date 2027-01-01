@@ -3,10 +3,12 @@
 // Persistencia de configuracoes e tema do editor (editor_settings.json e editor_theme.json) e localizacao da pasta de trabalho.
 #include "sprite_sheet_overlay.hpp"
 #include "components.hpp"
+#include "device_recovery.hpp"
 #include "editor_state.hpp"
 #include "free_values.hpp"
 #include "hierarchy_text_scale.hpp"
 #include "i18n.hpp"
+#include "recent_projects.hpp"
 #include "settings_model.hpp"
 #include "sui_palette.hpp"
 #include "theme.hpp"
@@ -42,7 +44,7 @@ inline bool saveSettings(Editor& ed) {
   tool::Json j = tool::Json::object();
   j.set("language", editor::I18n::get().code());
   j.set("showGridScene", ed.showGridScene); j.set("showGridGame", ed.showGridGame); j.set("showGizmos", ed.showGizmos); j.set("selectionStyle", kSelectionStyleIds[static_cast<int>(ed.selectionStyle)]);
-  j.set("graphicsApi", ed.apiRequested);
+  j.set("graphicsApi", ed.apiRequested); j.set("graphicsApiByUser", ed.apiByUser);
   j.set("screen", editor::screenJson(ed.projSettings.screen)); j.set("pixelFilter", ed.pixelFilter);
   j.set("vsync", ed.vsync);
   j.set("fpsMode", (ed.fpsMode >= 1 && ed.fpsMode <= 3) ? ed.fpsMode : 4);
@@ -66,7 +68,15 @@ inline bool saveSettings(Editor& ed) {
   j.set("drsOn", ed.drsOn); j.set("drsTargetMs", static_cast<double>(ed.drs.config().targetMs));   // DRS (Q-013)
   j.set("lastScene", ed.sceneInfo.name);
   bool saved = false;
-  { std::error_code ec; j.set("lastProject", std::filesystem::absolute(ed.project.root, ec).string()); }
+  {
+    std::error_code ec;
+    const std::string root = std::filesystem::absolute(ed.project.root, ec).string();
+    j.set("lastProject", root);
+    recent_projects::push(ed.recentProjects, root);
+    tool::Json list = tool::Json::array();
+    for (const std::string& p : ed.recentProjects) list.push(p);
+    j.set("recentProjects", list);
+  }
   {
     namespace fs = std::filesystem;
     const fs::path dstPath("editor_settings.json");
@@ -166,7 +176,10 @@ inline int loadSettings(Editor& ed, std::string& lastScene, std::string& lastPro
       ed.drsOn = editor::ser::flag(*j, "drsOn", false); ed.drs.setTarget(editor::ser::num(*j, "drsTargetMs", 16.6f));
       if (editor::ser::flag(*j, "renderScaleSet", false)) { ed.renderScaleSet = true; ed.renderScale = std::clamp(editor::ser::num(*j, "renderScale", 1.f), 0.25f, 2.f); }
       if ((*j)["graphicsApi"].isNumber()) api = static_cast<int>(editor::ser::num(*j, "graphicsApi", 0.f));   // ausente: -1 (auto)
+      ed.apiByUser = editor::ser::flag(*j, "graphicsApiByUser", false);
+      api = savedApiChoice(api, ed.apiByUser);
       lastScene = (*j)["lastScene"].asString(); lastProject = (*j)["lastProject"].asString();
+      ed.recentProjects = recent_projects::read((*j)["recentProjects"]);
     }
   }
   ed.theme.load("editor_theme.json");
@@ -186,6 +199,9 @@ inline void enterProjectRoot() {
   namespace fs = std::filesystem;
   std::error_code ec;
   auto isRoot = [&](const fs::path& p) { return fs::exists(p / "assets" / "shaders" / "hlsl" / "pbr.hlsl", ec); };
+#if defined(__ANDROID__)
+  if (const char* own = SDL_GetAndroidInternalStoragePath()) fs::current_path(own, ec);   // GameActivity.java abre o game.zip aqui
+#endif
   const char* base = SDL_GetBasePath();
   if (base && isRoot(fs::path(base))) { fs::current_path(fs::path(base), ec); return; }
 #ifdef TOOL_SOURCE_DIR

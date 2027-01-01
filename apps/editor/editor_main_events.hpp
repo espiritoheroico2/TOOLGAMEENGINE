@@ -2,6 +2,9 @@
 // Espera ociosa, roteamento de eventos SDL/teclado/paineis e atualizacao pos-eventos.
 #include "gamepad_start_policy.hpp"
 #include "mouse_lock.hpp"
+#if defined(__ANDROID__)
+#include "tool/rhi/present_rebind.hpp"
+#endif
 
 namespace editor::main_rt {
 
@@ -29,7 +32,7 @@ inline void waitForNextFrame(MainRuntime& rt, bool& idled) {
     in.anyViewBusy = !ed.viewsIdle();
     in.frameRequested = ed.frameRequested.load(std::memory_order_relaxed);
     in.alwaysRender = gameOnly(rt) || rt.cfg.scriptPlayer != nullptr || rt.frame < 30 || ed.view.freeFly ||
-                      ed.apiPending >= 0 || editor::consoleBusy(ed) || !rt.splash.done();
+                      ed.apiPending >= 0 || editor::consoleBusy(ed);
     in.nowSec = nowS;
     double deadline = editor::frame_pacing::kNoDeadline;
     if (rt.trailingAt > 0.0) deadline = std::min(deadline, rt.trailingAt);
@@ -392,6 +395,14 @@ inline WorkspacePanelResult handleWorkspaceAndNodePanels(MainRuntime& rt, const 
   return res;
 }
 
+// Android: a SDL para o laco enquanto o app esta minimizado; na volta a janela nativa e outra.
+inline void rebindAfterForeground([[maybe_unused]] MainRuntime& rt, [[maybe_unused]] const SDL_Event& e) {
+#if defined(__ANDROID__)
+  if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND && rt.ed.gpuDev && rt.ed.uiGpuActive)
+    tool::rhi::rebindPresentWindow(*rt.ed.gpuDev, rt.presentWindow.recreate(editor::presentParent(rt.window)));
+#endif
+}
+
 inline void handlePostViewAndGlobalEvents(MainRuntime& rt, const SDL_Event& e, bool sceneFrameHandled) {
   auto& ed = rt.ed;
   if (ed.logKeys && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP))
@@ -401,6 +412,7 @@ inline void handlePostViewAndGlobalEvents(MainRuntime& rt, const SDL_Event& e, b
   if (ed.logKeys && e.type == SDL_EVENT_TEXT_INPUT) tool::logInfo(std::string("[keys] text '") + (e.text.text ? e.text.text : "") + "'");
   if (e.type == SDL_EVENT_MOUSE_MOTION && ed.view.freeFly) { ed.view.mouseDX += e.motion.xrel; ed.view.mouseDY += e.motion.yrel; }
   if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED) editor::touchAssets();
+  rebindAfterForeground(rt, e);
   if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(rt.window)))
     editor::requestQuit(ed, rt.quitState.wants, !rt.cfg.headless && rt.cfg.bo.maxFrames <= 0 && !rt.cfg.playerMode ? modalConfirm() : editor::ConfirmFn{});
   if (e.type == SDL_EVENT_DROP_FILE && e.drop.data) {
@@ -430,14 +442,9 @@ struct PanelRouteResult {
   bool sceneFrameHandled = false;
 };
 
-// Trata splash, toque em tela cheia e entrada direta em Game-only antes do roteamento de paineis.
+// Trata toque em tela cheia e entrada direta em Game-only antes do roteamento de paineis.
 inline bool handleEarlyEventBypass(MainRuntime& rt, const SDL_Event& e) {
   auto& ed = rt.ed;
-  if (!rt.splash.done() && (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_KEY_DOWN)) {
-    rt.splash.skip();
-    ed.requestFrame();
-    return true;
-  }
   if (editor::fullscreenEscape(e) || forwardTouch(ed, e, rt.window, gameOnly(rt) || dockShown(editor::dock_host::Kind::Game, ed.showGame)))
     return true;
   editor::frameInput().onEvent(e);

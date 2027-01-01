@@ -119,6 +119,31 @@ public:
 
   // Acrescenta as formas de outra lista, no fim (ordem de pintura preservada).
   void append(const ShapeList& other) { shapes_.insert(shapes_.end(), other.shapes_.begin(), other.shapes_.end()); }
+  // Formas desenhadas por um elemento da SpriteUI (reticula, estilos, toque), na mesma ordem.
+  void append(const ToolEngine::SpriteUi::Rendering::ShapeList& other) {
+    using From = ToolEngine::SpriteUi::Rendering::ShapeKind;
+    const auto kind = [](From k) {
+      switch (k) {
+        case From::Line: return ShapeKind::Line;
+        case From::RoundRect: return ShapeKind::RoundRect;
+        case From::RoundRectTop: return ShapeKind::RoundRectTop;
+        case From::CircleFilled: return ShapeKind::CircleFilled;
+        case From::Ring: return ShapeKind::Ring;
+        case From::Triangle: return ShapeKind::Triangle;
+        case From::Text: return ShapeKind::Text;
+        case From::Panel: return ShapeKind::Panel;
+        case From::Image: return ShapeKind::Image;
+        case From::PushClip: return ShapeKind::PushClip;
+        case From::PopClip: break;
+      }
+      return ShapeKind::PopClip;
+    };
+    for (const auto& s : other.Shapes()) {
+      Shape t{kind(s.kind), {s.a.x, s.a.y}, {s.b.x, s.b.y}, {s.c.x, s.c.y}, s.r, s.thickness, s.radius, s.size, s.centered, s.color, s.text, s.edge, s.middle, s.wrap};
+      t.alignX = s.alignX; t.alignY = s.alignY; t.fit = s.fit;
+      add(std::move(t));
+    }
+  }
   // Multiplica a opacidade das formas a partir de `first`.
   void fadeFrom(std::size_t first, float f) {
     const auto dim = [f](Color c) { return (c & 0x00FFFFFFu) | (static_cast<Color>(static_cast<float>(c >> 24) * f + 0.5f) << 24); };

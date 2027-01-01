@@ -14,6 +14,7 @@
 // Exportar gera <nome>.hlsl e <nome>.glsl na mesma pasta do arquivo .shadernodes.json (ou .shadergraph.json).
 // Zoom abaixo de ~70%: os rotulos dos pinos e os campos somem e o balao de dica mostra o rotulo ao passar o mouse.
 
+#include "button_canvas.hpp"
 #include "color_popup.hpp"
 #include "elm_theme.hpp"
 #include "framed_window.hpp"
@@ -389,6 +390,11 @@ private:
     }
   }
 
+  float groupTitle(float x, float y, float w, const std::string& label) {
+    canvas_.addText(x, y, label, kFontSize, theme_.textDim, w);
+    return y + 18.f;
+  }
+
   float paramProperties(float rx, float py, float rw) {
     sg::Param& p = graph_.params[static_cast<std::size_t>(paramSel_)];
     canvas_.addText(rx, py, std::string("Parameter: ") + sg::paramKindName(p.kind), kFontSize, theme_.accent, rw);
@@ -410,6 +416,7 @@ private:
     }
     canvas_.addParagraph(rx, py, editor::T("Texture and node fields read this by name; the material Inspector can override it."), kFontSize - 1.f, theme_.textDim, rw);
     py += 44.f;
+    py = groupTitle(rx, py, rw, editor::T("Node"));
     if (p.kind != sg::PKind::Texture) {
       button(rx, py, rw, 24.f, editor::T("Add Parameter node"), "pnode");
       py += 30.f;
@@ -473,8 +480,8 @@ private:
       py += 28.f;
     }
     if (nd.op != sg::Op::Output) {
-      button(rx, py + 4.f, rw, 24.f, editor::T("Delete node"), "delete", false, true);
-      py += 36.f;
+      py = groupTitle(rx, py + 4.f, rw, editor::T("Node"));
+      button(rx, py, rw, 24.f, editor::T("Delete node"), "delete", false, true); py += 32.f;
     }
     return py;
   }
@@ -492,10 +499,8 @@ private:
 
   void graphButton(float x, float y, float w, float h, const std::string& label, const std::string& key) {
     const bool hot = mouseIn({x, y, w, h});
-    graphCanvas_.addSolid(x - 1.f, y - 1.f, w + 2.f, h + 2.f, hot ? theme_.accent : theme_.divider, 0.74f, 5.f);
-    graphCanvas_.addSolid(x, y, w, h, hot ? theme_.accent : theme_.panel, 0.75f, 4.f);
     graphCanvas_.setTextZ(0.76f);
-    graphCanvas_.addText(x + 8.f, y + 3.f, label, kFontSize, theme_.text, w - 8.f);
+    button_canvas::draw(graphCanvas_, {x, y, w, h}, label, {hot ? theme_.accent : theme_.panel, hot ? theme_.accent : theme_.divider, theme_.text}, {.z = 0.75f});
     hits_.push_back({{x, y, w, h}, Hit::Button, key, -1, -1});
   }
 
@@ -544,9 +549,7 @@ private:
     const bool hot = hitBox.w > 0.f && hitBox.h > 0.f && mouseIn(hitBox);
     const SU::Vec4 border = (hot || active) ? (danger ? theme_.error : theme_.accent) : theme_.divider;
     const SU::Vec4 fill = (hot || active) ? (danger ? theme_.error : theme_.accent) : theme_.panel;
-    cv.addSolid(x - 1.f, y - 1.f, w + 2.f, h + 2.f, border, 0.28f, 5.f);
-    cv.addSolid(x, y, w, h, fill, 0.3f, 4.f);
-    cv.addText(x + 7.f, y + (h - 14.f) * 0.5f, label, kFontSize, theme_.text, w - 14.f);
+    button_canvas::draw(cv, full, label, {fill, border, theme_.text});
     if (hitBox.w > 0.f && hitBox.h > 0.f) hits_.push_back({hitBox, Hit::Button, key, -1, -1});
   }
   void button(float x, float y, float w, float h, const std::string& label, const std::string& key, bool active = false, bool danger = false) {

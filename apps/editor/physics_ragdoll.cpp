@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace editor {
 namespace physics_links {
@@ -420,6 +421,12 @@ void applyHumanStyle(Editor& ed, Doll& r) {
   if (forward.SqrMagnitude() > 1e-8f) Newtoon::ApplyHumanLimits(r.control.parts, centers, Newtoon::Normalized(forward));
 }
 
+static void setHitSpeed(PlayRuntime& play, const Newtoon::RagdollController& control, const RagdollComp& comp) {
+  // Um golpe so derruba com massa x velocidade >= hitForce: mais devagar que isso, dois bonecos encostados nao custam par.
+  const float fallSpeed = comp.onHit ? comp.hitForce / std::max(1e-3f, control.TotalMass()) : std::numeric_limits<float>::max();
+  for (const Newtoon::RagdollPart& p : control.parts) play.rb[p.body].animatedHitSpeed = std::min(fallSpeed, 1e6f);
+}
+
 void buildRagdoll(Editor& ed, Doll& r) {
   PlayRuntime& play = ed.play;
   const tool::World& w = ed.scene.world();
@@ -457,6 +464,7 @@ void buildRagdoll(Editor& ed, Doll& r) {
   r.control.wake.onHit = comp.onHit;
   r.control.wake.onScenery = comp.hitScenery;
   r.control.wake.minImpulse = comp.hitForce;
+  setHitSpeed(play, r.control, comp);
   if (r.mover >= 0) r.control.wake.mover = static_cast<Newtoon::Entity>(r.mover);
   if (comp.startLoose) setRagdoll(ed, r.root, true);
 }

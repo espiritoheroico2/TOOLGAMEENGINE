@@ -1,6 +1,6 @@
 #pragma once
 
-// Splash screen de abertura da MALUS GAME ENGINE: curva deterministica de fade + overlay SpriteUI.
+// Splash screen de abertura da MALUS GAME ENGINE: curva deterministica de fade + overlay SpriteUI. Quem mostra: boot_splash.hpp.
 #include "image_io.hpp"
 #include "spriteui_host.hpp"
 #include "sui_panel.hpp"
@@ -21,9 +21,9 @@ class SplashState {
  public:
   enum class Phase : std::uint8_t { FadeIn, Hold, FadeOut, Done };
 
-  static constexpr float kDefaultFadeIn = 0.45f;
-  static constexpr float kDefaultHold = 0.90f;
-  static constexpr float kDefaultFadeOut = 0.45f;
+  static constexpr float kDefaultFadeIn = 0.30f;
+  static constexpr float kDefaultHold = 2.00f;
+  static constexpr float kDefaultFadeOut = 0.60f;
   static constexpr float kMaxTotalSec = 3.0f;
 
   explicit SplashState(float fadeInSec = kDefaultFadeIn, float holdSec = kDefaultHold, float fadeOutSec = kDefaultFadeOut)

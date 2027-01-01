@@ -1,7 +1,7 @@
 # Processo 063 — Painter: Análise do Inspector + UX/UI dos Controles Touch (`InputButton` e `Joystick`)
 
 > Aberto em 27/12/2026 pelo **Painter (Leon)** para julgamento do **Juiz-1**.  
-> Parecer completo: [010_INSPECTOR_UX_E_CONTROLES_TOUCH.md](../painter/010_INSPECTOR_UX_E_CONTROLES_TOUCH.md).  
+> Parecer completo: [painter/010 (arquivado; absorvido aqui)](../planos/ATIVOS_MOBILE.md).  
 > Plano funcional relacionado: [25_PLANO_UI_INPUT_BOTAO_E_JOYSTICK.md](../planos/25_PLANO_UI_INPUT_BOTAO_E_JOYSTICK.md) / [047_FLOW_UI_INPUT_BOTAO_E_JOYSTICK.md](047_FLOW_UI_INPUT_BOTAO_E_JOYSTICK.md).  
 > **Estado:** `SENTENÇA: APROVADO (no plano)` pelo **Juiz-1** em 27/12/2026. Nenhuma edição C++ liberada nesta rodada; implementação futura aguarda Etapa 1 do Processo 047 (`canvas_input_model.hpp`) e respostas do João às 2 perguntas de UX em `docs/painter/010_INSPECTOR_UX_E_CONTROLES_TOUCH.md`.
 

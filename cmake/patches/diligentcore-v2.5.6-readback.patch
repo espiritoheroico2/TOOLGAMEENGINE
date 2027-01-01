@@ -1,0 +1,27 @@
+--- a/Graphics/GraphicsEngineVulkan/src/BufferVkImpl.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/BufferVkImpl.cpp
+@@ -270,6 +270,10 @@
+                     {
+                         // Use non-coherent memory
+                         vkMemoryFlags &= ~VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
++                        // Host-cached memory is optional; host-visible + host-coherent is guaranteed by the spec.
++                        // The Android Emulator driver only has the latter.
++                        if (PhysicalDevice.GetMemoryTypeIndex(MemReqs.memoryTypeBits, vkMemoryFlags) == InvalidMemoryTypeIndex)
++                            vkMemoryFlags = (vkMemoryFlags & ~VK_MEMORY_PROPERTY_HOST_CACHED_BIT) | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+                     }
+                     break;
+ 
+--- a/Graphics/GraphicsEngineVulkan/src/TextureVkImpl.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/TextureVkImpl.cpp
+@@ -473,6 +473,11 @@
+     VkMemoryRequirements StagingBufferMemReqs = LogicalDevice.GetBufferMemoryRequirements(m_StagingBuffer);
+     VERIFY(IsPowerOfTwo(StagingBufferMemReqs.alignment), "Alignment is not power of 2!");
+ 
++    // Host-cached memory is optional; host-visible + host-coherent is guaranteed by the spec.
++    // The Android Emulator driver only has the latter.
++    if (GetDevice()->GetPhysicalDevice().GetMemoryTypeIndex(StagingBufferMemReqs.memoryTypeBits, MemProperties) == VulkanUtilities::VulkanPhysicalDevice::InvalidMemoryTypeIndex)
++        MemProperties = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
++
+     m_MemoryAllocation = GetDevice()->AllocateMemory(StagingBufferMemReqs, MemProperties);
+     if (!m_MemoryAllocation)
+         LOG_ERROR_AND_THROW("Failed to allocate memory for staging texture '", m_Desc.Name, "'.");

@@ -294,6 +294,16 @@ if(SPRITEUI_BUILD_TESTS)
     target_link_libraries(spriteui_panel_input_session_tests PRIVATE SpriteUi::SpriteUI)
     add_test(NAME SpriteUI.PanelInputSession COMMAND spriteui_panel_input_session_tests)
 
+    # Estilos de controle, reticula e controles de toque (ControlSkin, Reticle, TouchControls).
+    add_executable(spriteui_game_hud_tests tests/test_game_hud.cpp)
+    target_link_libraries(spriteui_game_hud_tests PRIVATE SpriteUi::SpriteUI)
+    add_test(NAME SpriteUI.GameHud COMMAND spriteui_game_hud_tests)
+
+    # Fila de botoes: vao, centro, quebra de linha e barra estreita (ButtonRow, ToolbarRowLayout).
+    add_executable(spriteui_button_row_tests tests/test_button_row.cpp)
+    target_link_libraries(spriteui_button_row_tests PRIVATE SpriteUi::SpriteUI)
+    add_test(NAME SpriteUI.ButtonRow COMMAND spriteui_button_row_tests)
+
     # Camada L4 (campo de texto): edicao, selecao, UTF-8, desfazer e persistencia do texto.
     add_executable(spriteui_text_edit_tests tests/test_text_edit.cpp)
     target_link_libraries(spriteui_text_edit_tests PRIVATE SpriteUi::SpriteUI)

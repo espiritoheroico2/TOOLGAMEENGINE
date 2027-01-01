@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace editor {
@@ -29,10 +30,13 @@ inline std::string_view stripNumericSuffix(std::string_view s) {
 // Nomes ja usados na cena, lidos uma vez. Para dar nome a varios objetos seguidos sem varrer a cena a cada um.
 class NameIndex {
 public:
-  explicit NameIndex(const tool::World& w) {
-    w.eachAlive([&](tool::Entity e) {   // inclui os dormentes: eles tambem estao na cena
-      if (const Name* n = w.get<Name>(e)) used_.emplace(n->text);
-    });
+  NameIndex() = default;
+  explicit NameIndex(const tool::World& w) { read(w); }
+
+  // Para usar durante o Play inteiro: so rele a cena na primeira vez, em outra cena, ou quando os nomes de quem ja morreu
+  // passam de metade da lista. Nome de morto continua reservado ate la: o proximo ganha um numero maior, nunca um repetido.
+  void keep(const tool::World& w) {
+    if (&w != world_ || used_.size() > 2 * read_ + 4096) read(w);
   }
   // Nome livre: "Cube", "Cube(1)", "Cube(2)"... no limite de Name::text. O nome devolvido passa a contar como usado.
   std::string take(std::string_view desired) {
@@ -40,8 +44,8 @@ public:
     const std::string initial(desired.substr(0, kMaxLen));
     if (used_.insert(initial).second) return initial;
     const std::string_view base = stripNumericSuffix(desired);
-    for (int i = 1; i < 100000; ++i) {
-      const std::string suffix = "(" + std::to_string(i) + ")";
+    for (int& i = next_[std::string(base)]; i < 100000;) {   // continua do ultimo numero dado a este nome
+      const std::string suffix = "(" + std::to_string(++i) + ")";
       std::string candidate = std::string(base.substr(0, kMaxLen - suffix.size())) + suffix;
       if (used_.insert(candidate).second) return candidate;
     }
@@ -49,7 +53,20 @@ public:
   }
 
 private:
+  void read(const tool::World& w) {
+    used_.clear();
+    next_.clear();
+    w.eachAlive([&](tool::Entity e) {   // inclui os dormentes: eles tambem estao na cena
+      if (const Name* n = w.get<Name>(e)) used_.emplace(n->text);
+    });
+    world_ = &w;
+    read_ = used_.size();
+  }
+
   std::unordered_set<std::string> used_;
+  std::unordered_map<std::string, int> next_;
+  const tool::World* world_ = nullptr;
+  std::size_t read_ = 0;
 };
 
 inline std::string uniqueEntityName(const tool::World& w, std::string_view desired) { return NameIndex(w).take(desired); }

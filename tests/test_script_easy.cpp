@@ -45,6 +45,15 @@ ToolScriptCtx fakeCtx(Host& h) {
   c.findByTag = [](void*, const char*, int i) { static const char* const all[] = {"A", "B", "C"}; return i < 3 ? all[i] : ""; };
   c.hasTag = [](void*, const char* n, const char* tag) { return std::string(n) == "Muro" && std::string(tag) == "Parede"; };
   c.getParam = [](void*, const char* n, const char*, float* out) { *out = std::string(n) == "B" ? 0.f : 1.f; return true; };
+  c.childOf = [](void*, const char* owner, const char* n) {
+    static std::string ref;
+    return (ref = std::string(n) == "Nada" ? "" : std::string(owner) + "/" + n).c_str();
+  };
+  c.spawn = [](void* p, const char* mold, const float* at) {
+    static std::string born;
+    for (int i = 0; i < 3; ++i) of(p).speed[i] = at ? at[i] : -1.f;
+    return (born = std::string(mold) + "#1").c_str();
+  };
   c.castPhysics = [](void* p, const ToolCastQuery* q, ToolCastHit* hit) {
     of(p).cast = *q;
     std::snprintf(hit->ref, sizeof hit->ref, "Muro");
@@ -68,6 +77,20 @@ TEST(easy_macros_export_the_script_functions) {
   CHECK(c.pos[0] < 0.61f);
   ToolScript_OnEvent(&c, "go");
   CHECK(h.vars["went"] == 1.0f);
+}
+
+TEST(easy_child_and_spawn_give_an_object_to_command) {
+  Host h;
+  ToolScriptCtx c = fakeCtx(h);
+  detail::Frame f(&c);
+  obj("Zumbi").child("Braco").sound.play();
+  CHECK(h.last == "Zumbi/Braco on");
+  CHECK(!obj("Zumbi").child("Nada"));
+  spawn("Molde", {1, 2, 3}).child("Voz").sound.play();
+  CHECK(h.last == "Molde#1/Voz on" && h.speed[2] == 3.f);
+  CHECK(static_cast<bool>(spawn("Molde")) && h.speed[0] == -1.f);
+  c.apiVersion = 15u;   // host antigo: nada acontece e nada quebra
+  CHECK(!spawn("Molde") && !obj("Zumbi").child("Braco"));
 }
 
 TEST(easy_game_variables_copy_the_value) {

@@ -18,7 +18,7 @@ using K = Event::Kind;
 using T = TouchEvent::Kind;
 
 struct P { float x, y; };
-struct Hit { P a, b; std::string action; };
+struct Hit { P a, b; std::string action; editor::game_pointers::Pad pad = editor::game_pointers::Pad::None; };
 struct Rect { float x, y, w, h; };
 struct Cell { std::vector<Hit> hits; Rect image; };
 using Cells = std::vector<Cell>;

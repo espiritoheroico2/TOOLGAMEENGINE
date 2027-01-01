@@ -1,5 +1,6 @@
 // Fabrica de objetos da cena (Passo 1b do Processo 017): criacao, copia e script de objetos.
 #include "editor_state.hpp"
+#include "copy_links.hpp"
 
 #include <utility>
 
@@ -152,9 +153,12 @@ tool::Entity ObjectFactory::duplicate(Editor& ed, tool::Entity e, bool shareScri
   std::vector<tool::Entity> clones(order.size());
   tool::TagMask principal;
   for (const tool::TagId id : ed.tagIdsFor("Principal")) principal.set(id);
-  NameIndex names(w);   // lido antes de copiar: o nome do original ja conta como usado
+  NameIndex fresh;
+  NameIndex& names = ed.playing ? ed.play.names : fresh;
+  names.keep(w);   // lido antes de copiar: o nome do original ja conta como usado
   for (std::size_t i = 0; i < order.size(); ++i) {
     clones[i] = cloneEntity(w, order[i], principal);
+    if (ed.playing && i > 0) continue;   // no jogo as partes guardam o nome: o script acha com me.child("Arm")
     if (auto* nm = w.get<Name>(clones[i])) {
       const std::string u = names.take(nm->text);
       std::snprintf(nm->text, sizeof nm->text, "%s", u.c_str());
@@ -169,6 +173,7 @@ tool::Entity ObjectFactory::duplicate(Editor& ed, tool::Entity e, bool shareScri
   for (std::size_t i = 1; i < clones.size(); ++i) {
     ed.setParent(clones[i], clones[static_cast<std::size_t>(parentIdx[i])], false);
   }
+  copy_links::retarget(w, order, clones);
   return c;
 }
 

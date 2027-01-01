@@ -24,10 +24,11 @@
 namespace editor {
 
 struct BuiltinTag { const char* name; const char* meaning; };
-inline constexpr std::array<BuiltinTag, 3> kBuiltinTags = {{
-  {"Principal", "Active game camera (two = split screen)"},
+inline constexpr std::array<BuiltinTag, 4> kBuiltinTags = {{
+  {"Principal", "Main game camera (player 1)"},
   {"player", "The player object"},
   {"enemy", "Enemies / things that attack the player"},
+  {"SplitScreen", "Camera of another local player: shares the screen with the main camera (up to 4)"},
 }};
 inline bool isBuiltinTag(const std::string& n) { for (auto& b : kBuiltinTags) if (n == b.name) return true; return false; }
 

@@ -27,7 +27,9 @@
 #include "profiler_model.hpp"
 #include "project_start.hpp"
 #include "selftest.hpp"
-#include "splash_state.hpp"
+#include "boot_splash.hpp"
+#include "device_recovery.hpp"
+#include "recent_projects.hpp"
 #include "viewport_tools.hpp"
 #include "script_window.hpp"
 editor::script_window::Panel* gScriptPanel = nullptr;   // janela de script (SpriteUI); dono: main
@@ -141,7 +143,14 @@ static editor::ConfirmFn modalConfirm() {
 #include "editor_main_events.hpp"
 #include "editor_main_frame.hpp"
 
+#if defined(__ANDROID__)
+#include <SDL3/SDL_main.h>   // a tela em Java chama SDL_main, nao main
+#include "android_log.hpp"
+#endif
 int main(int argc, char** argv) {
+#if defined(__ANDROID__)
+  editor::sendStdioToLogcat();
+#endif
 #if defined(_WIN32)
   // --mcp: ponte MCP por stdio para um editor ja aberto (--console-server). Sai antes de SDL/janela/GPU.
   if (hasFlag(argc, argv, "--mcp")) {

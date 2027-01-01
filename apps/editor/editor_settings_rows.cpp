@@ -23,11 +23,16 @@ void addGameRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
       ? "The custom resolution sets the shape. Pick another Game resolution to use this option."
       : "16:9 and 16:10 are computer screens; 9:16 is a phone held upright. Saved with the project, so the exported game uses it too.")));
   rows.push_back(Head(T("Split screen")));
-  rows.push_back(Drop(kGameSplit, T("Split screen"),
+  std::vector<std::string> three, four;
+  for (const char* n : gs::kSplitThreeNames) three.emplace_back(T(n));
+  for (const char* n : gs::kSplitFourNames) four.emplace_back(T(n));
+  rows.push_back(Drop(kGameSplit, T("Two players"),
                       {std::string(T("Vertical split (side by side)")), std::string(T("Horizontal split (top / bottom)"))},
                       ::editor::settings_model::SplitIndex(ed.sceneInfo.splitVertical)));
-  rows.push_back(Dim(T("Used when two cameras have the 'Principal' tag. Saved with the scene.")));
-  rows.push_back(Check(kGameSplitFill, T("Fill each half (no black bars)"), ed.sceneInfo.splitFill));
+  rows.push_back(Drop(kGameSplit3, T("Three players"), three, ed.sceneInfo.splitThree));
+  rows.push_back(Drop(kGameSplit4, T("Four players"), four, ed.sceneInfo.splitFour));
+  rows.push_back(Dim(T("The main camera is player 1. Give the 'SplitScreen' tag to the cameras of the other players (up to 4 on screen). Saved with the scene.")));
+  rows.push_back(Check(kGameSplitFill, T("Fill each part (no black bars)"), ed.sceneInfo.splitFill));
   rows.push_back(Dim(T("Each camera renders into its whole half, so a 16:9 resolution no longer leaves black bars. The camera keeps its vertical field of view; the sides are cropped.")));
   rows.push_back(Dim(T("Off: the whole camera image fits the half, with black bars when the proportions differ.")));
   rows.push_back(Head(T("Skybox")));
@@ -329,7 +334,7 @@ void addShadowsRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   }
 
   rows.push_back(Head(T("Ambient Occlusion (GTAO / SSAO)")));
-  const bool canGtao = ed.apiActive != 0 && ed.gpuDev && ed.gpuDev->backend() != tool::rhi::Backend::GLES && ed.gpu.gtaoAvailable();
+  const bool canGtao = ed.apiActive != 0 && ed.gpuDev && ed.gpu.gtaoAvailable();
   rows.push_back(Check(kLitSsao, T("Ambient occlusion"), L.ssao));
   if (ed.apiActive != 0) {
     const auto& g = ed.gpu;

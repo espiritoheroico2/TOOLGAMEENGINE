@@ -15,6 +15,7 @@
 
 #include "mesh_edit.hpp"
 #include "mesh_face_pick.hpp"
+#include "button_bar.hpp"
 #include "panel_frame.hpp"
 #include "window_palette.hpp"
 #include "theme_colors.hpp"
@@ -471,13 +472,16 @@ private:
   sui::Box smallButton(view::ShapeList& out, float x, float y, float w, float h,
                        const std::string& label, int act, bool active = false, bool enabled = true) {
     const sui::Box b{x, y, w, h};
-    const bool hov = enabled && act >= 0 && b.contains(mouse_.x, mouse_.y);
-    const view::Color bg = active ? pf_.colors.buttonOn : (hov ? pf_.colors.accent : pf_.colors.button);
-    out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, bg, ui_style::buttonRadius());
-    out.text({b.x + b.w * 0.5f, b.y + (b.h - kSmallFont) * 0.5f}, label, kSmallFont,
-             enabled ? pf_.colors.text : pf_.colors.textDim, true, b.w - 4.f);
+    paintBox(out, b, label, {.active = active, .enabled = enabled});
     if (act >= 0) actions_.push_back({b, act, enabled});
     return b;
+  }
+
+  // Desenho do botao numa caixa pronta (mesma conta das filas); o clique fica com quem chamou.
+  void paintBox(view::ShapeList& out, const sui::Box& b, const std::string& label, button_bar::InBox o) const {
+    o.font = kSmallFont;
+    o.hovered = b.contains(mouse_.x, mouse_.y);
+    button_bar::drawBox(out, painter_, b, label, {pf_.colors.button, pf_.colors.buttonOn, pf_.colors.text, pf_.colors.text, pf_.colors.textDim, pf_.colors.accent}, o);
   }
 
   // Topo: modos (Vertice/Aresta/Face) + acoes de Arquivo, Undo/Redo, Gizmos e Vistas lidos do registro unico.
@@ -510,14 +514,8 @@ private:
     // Botoes de zoom (- / +) no canto direito da barra superior.
     zoomOutBox_ = {bar.x + bar.w - 56.f, y, 24.f, kBtnH};
     zoomInBox_ = {bar.x + bar.w - 28.f, y, 24.f, kBtnH};
-    auto drawZoomBtn = [&](const sui::Box& b, const char* lbl) {
-      const bool hot = b.contains(mouse_.x, mouse_.y);
-      out.rectFilled({b.x - 1.f, b.y - 1.f}, {b.x + b.w + 1.f, b.y + b.h + 1.f}, pf_.colors.border, 5.f);
-      out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, hot ? pf_.colors.buttonOn : pf_.colors.button, 4.f);
-      out.text({b.x + b.w * 0.5f, b.y + (b.h - kFont) * 0.5f}, lbl, kFont, pf_.colors.text, true);
-    };
-    drawZoomBtn(zoomOutBox_, "-");
-    drawZoomBtn(zoomInBox_, "+");
+    paintBox(out, zoomOutBox_, "-", {.tip = editor::T("Zoom out")});
+    paintBox(out, zoomInBox_, "+", {.tip = editor::T("Zoom in")});
   }
 
   // Esquerda: trilho vertical de manipulacao (botoes 28x28, indicador ativo, hover e tooltip com atalho).
@@ -557,66 +555,66 @@ private:
   void buildRightPropsTab(const Values& v, view::ShapeList& out, float cx, float cw, float& y, VisFn&& vis) {
     if (vis(y, 16.f)) out.text({cx, y}, "Views", kSmallFont, pf_.colors.textDim);
     y += 18.f;
-    if (vis(y, 22.f)) {
-      const float bw = (cw - 6.f) / 3.f;
-      smallButton(out, cx, y, bw, 22.f, "Front", kActViewFront, false, v.hasMesh);
-      smallButton(out, cx + bw + 3.f, y, bw, 22.f, "Right", kActViewRight, false, v.hasMesh);
-      smallButton(out, cx + (bw + 3.f) * 2.f, y, bw, 22.f, "Top", kActViewTop, false, v.hasMesh);
+    if (vis(y, 24.f)) {
+      const float bw = (cw - 8.f) / 3.f;
+      smallButton(out, cx, y, bw, 24.f, "Front", kActViewFront, false, v.hasMesh);
+      smallButton(out, cx + bw + 4.f, y, bw, 24.f, "Right", kActViewRight, false, v.hasMesh);
+      smallButton(out, cx + (bw + 4.f) * 2.f, y, bw, 24.f, "Top", kActViewTop, false, v.hasMesh);
     }
     y += 28.f;
     if (vis(y, 16.f)) out.text({cx, y}, "Transform & Pivot", kSmallFont, pf_.colors.textDim);
     y += 18.f;
-    if (vis(y, 22.f)) {
+    if (vis(y, 24.f)) {
       const float bw = (cw - 4.f) * 0.5f;
-      smallButton(out, cx, y, bw, 22.f, "Move -", kActMoveNeg, false, v.hasMesh);
-      smallButton(out, cx + bw + 4.f, y, bw, 22.f, "Move +", kActMovePos, false, v.hasMesh);
+      smallButton(out, cx, y, bw, 24.f, "Move -", kActMoveNeg, false, v.hasMesh);
+      smallButton(out, cx + bw + 4.f, y, bw, 24.f, "Move +", kActMovePos, false, v.hasMesh);
     }
-    y += 26.f;
-    if (vis(y, 22.f)) {
+    y += 28.f;
+    if (vis(y, 24.f)) {
       const float bw = (cw - 4.f) * 0.5f;
-      smallButton(out, cx, y, bw, 22.f, "Scale -", kActScaleDown, false, v.hasMesh);
-      smallButton(out, cx + bw + 4.f, y, bw, 22.f, "Scale +", kActScaleUp, false, v.hasMesh);
+      smallButton(out, cx, y, bw, 24.f, "Scale -", kActScaleDown, false, v.hasMesh);
+      smallButton(out, cx + bw + 4.f, y, bw, 24.f, "Scale +", kActScaleUp, false, v.hasMesh);
     }
-    y += 26.f;
-    if (vis(y, 22.f)) smallButton(out, cx, y, cw, 22.f, "Rotate 15", kActRotatePos, false, v.hasMesh);
-    y += 26.f;
+    y += 28.f;
+    if (vis(y, 24.f)) smallButton(out, cx, y, cw, 24.f, "Rotate 15", kActRotatePos, false, v.hasMesh);
+    y += 28.f;
     static constexpr const char* kPivNames[3] = {"Pivot: Median", "Pivot: Cursor 3D", "Pivot: Indiv"};
     static constexpr const char* kMirNames[4] = {"Mirror: Off", "Mirror: X", "Mirror: Y", "Mirror: Z"};
-    if (vis(y, 22.f)) smallButton(out, cx, y, cw, 22.f, kPivNames[std::clamp(v.pivotMode, 0, 2)], kActCyclePivot);
-    y += 26.f;
-    if (vis(y, 22.f)) {
+    if (vis(y, 24.f)) smallButton(out, cx, y, cw, 24.f, kPivNames[std::clamp(v.pivotMode, 0, 2)], kActCyclePivot);
+    y += 28.f;
+    if (vis(y, 24.f)) {
       const float bw = (cw - 4.f) * 0.5f;
-      smallButton(out, cx, y, bw, 22.f, "Cursor -> Sel", kActCursorToSel, false, v.hasMesh);
-      smallButton(out, cx + bw + 4.f, y, bw, 22.f, "Cursor -> 0", kActCursorToOrigin);
+      smallButton(out, cx, y, bw, 24.f, "Cursor -> Sel", kActCursorToSel, false, v.hasMesh);
+      smallButton(out, cx + bw + 4.f, y, bw, 24.f, "Cursor -> 0", kActCursorToOrigin);
     }
-    y += 26.f;
-    if (vis(y, 22.f)) smallButton(out, cx, y, cw, 22.f, kMirNames[std::clamp(v.mirrorAxis + 1, 0, 3)], kActCycleMirrorAxis, v.mirrorAxis >= 0);
+    y += 28.f;
+    if (vis(y, 24.f)) smallButton(out, cx, y, cw, 24.f, kMirNames[std::clamp(v.mirrorAxis + 1, 0, 3)], kActCycleMirrorAxis, v.mirrorAxis >= 0);
     y += 28.f;
     if (vis(y, 16.f)) out.text({cx, y}, "Selection & Cleanup", kSmallFont, pf_.colors.textDim);
     y += 18.f;
-    if (vis(y, 22.f)) {
-      const float bw = (cw - 6.f) / 3.f;
-      smallButton(out, cx, y, bw, 22.f, "Link", kActSelectLinked, false, v.hasMesh);
-      smallButton(out, cx + bw + 3.f, y, bw, 22.f, "More", kActSelectMore, false, v.hasMesh);
-      smallButton(out, cx + (bw + 3.f) * 2.f, y, bw, 22.f, "Less", kActSelectLess, false, v.hasMesh);
+    if (vis(y, 24.f)) {
+      const float bw = (cw - 8.f) / 3.f;
+      smallButton(out, cx, y, bw, 24.f, "Link", kActSelectLinked, false, v.hasMesh);
+      smallButton(out, cx + bw + 4.f, y, bw, 24.f, "More", kActSelectMore, false, v.hasMesh);
+      smallButton(out, cx + (bw + 4.f) * 2.f, y, bw, 24.f, "Less", kActSelectLess, false, v.hasMesh);
     }
-    y += 26.f;
-    if (vis(y, 22.f)) {
-      const float bw = (cw - 4.f) * 0.5f;
-      smallButton(out, cx, y, bw, 22.f, "Smooth", kActShadeSmooth, false, v.hasMesh);
-      smallButton(out, cx + bw + 4.f, y, bw, 22.f, "Flat", kActShadeFlat, false, v.hasMesh);
-    }
-    y += 26.f;
-    if (vis(y, 22.f)) {
-      const float bw = (cw - 4.f) * 0.5f;
-      smallButton(out, cx, y, bw, 22.f, "Recalc Nrm", kActRecalcNormals, false, v.hasMesh);
-      smallButton(out, cx + bw + 4.f, y, bw, 22.f, "Del Loose", kActDeleteLoose, false, v.hasMesh);
-    }
-    y += 26.f;
-    if (vis(y, 22.f)) smallButton(out, cx, y, cw, 22.f, "Remove Doubles", kActRemoveDoubles, false, v.hasMesh);
-    y += 26.f;
-    if (vis(y, 22.f)) smallButton(out, cx, y, cw, 22.f, "Apply Transform", kActApplyTransform, false, v.hasMesh);
     y += 28.f;
+    if (vis(y, 24.f)) {
+      const float bw = (cw - 4.f) * 0.5f;
+      smallButton(out, cx, y, bw, 24.f, "Smooth", kActShadeSmooth, false, v.hasMesh);
+      smallButton(out, cx + bw + 4.f, y, bw, 24.f, "Flat", kActShadeFlat, false, v.hasMesh);
+    }
+    y += 28.f;
+    if (vis(y, 24.f)) {
+      const float bw = (cw - 4.f) * 0.5f;
+      smallButton(out, cx, y, bw, 24.f, "Recalc Nrm", kActRecalcNormals, false, v.hasMesh);
+      smallButton(out, cx + bw + 4.f, y, bw, 24.f, "Del Loose", kActDeleteLoose, false, v.hasMesh);
+    }
+    y += 28.f;
+    if (vis(y, 24.f)) smallButton(out, cx, y, cw, 24.f, "Remove Doubles", kActRemoveDoubles, false, v.hasMesh);
+    y += 28.f;
+    if (vis(y, 24.f)) smallButton(out, cx, y, cw, 24.f, "Apply Transform", kActApplyTransform, false, v.hasMesh);
+    y += 30.f;
     if (v.bounds.valid && vis(y, 34.f)) {
       char buf[96];
       std::snprintf(buf, sizeof(buf), "Box: %.2f x %.2f x %.2f m", v.bounds.size.x, v.bounds.size.y, v.bounds.size.z);
@@ -627,26 +625,33 @@ private:
     y += 38.f;
   }
 
+  template <class VisFn>
+  void groupTitle(view::ShapeList& out, float x, float& y, VisFn&& vis, const char* label) const {
+    if (vis(y, 16.f)) out.text({x, y}, label, kSmallFont, pf_.colors.textDim);
+    y += 18.f;
+  }
+
   // Aba Modificadores do painel direito (<= 80L, Lei 34).
   template <class VisFn>
   void buildRightModTab(const Values& v, view::ShapeList& out, float cx, float cw, float& y, VisFn&& vis) {
-    if (vis(y, 22.f)) {
-      const float bw = (cw - 6.f) / 3.f;
-      smallButton(out, cx, y, bw, 22.f, "+Mirror", kActModAddMirror, false, v.hasMesh);
-      smallButton(out, cx + bw + 3.f, y, bw, 22.f, "+Decim", kActModAddDecimate, false, v.hasMesh);
-      smallButton(out, cx + (bw + 3.f) * 2.f, y, bw, 22.f, "+Tri", kActModAddTriangulate, false, v.hasMesh);
+    groupTitle(out, cx, y, vis, editor::T("Add modifier"));
+    if (vis(y, 24.f)) {
+      const float bw = (cw - 8.f) / 3.f;
+      smallButton(out, cx, y, bw, 24.f, "+Mirror", kActModAddMirror, false, v.hasMesh);
+      smallButton(out, cx + bw + 4.f, y, bw, 24.f, "+Decim", kActModAddDecimate, false, v.hasMesh);
+      smallButton(out, cx + (bw + 4.f) * 2.f, y, bw, 24.f, "+Tri", kActModAddTriangulate, false, v.hasMesh);
     }
-    y += 26.f;
-    if (vis(y, 22.f)) {
+    y += 28.f;
+    if (vis(y, 24.f)) {
       const float bw = (cw - 4.f) * 0.5f;
       const bool hasM = v.modifiers && !v.modifiers->empty();
-      smallButton(out, cx, y, bw, 22.f, "Apply All", kActModApplyAll, false, v.hasMesh && hasM);
-      smallButton(out, cx + bw + 4.f, y, bw, 22.f, "Clear", kActModClear, false, hasM);
+      smallButton(out, cx, y, bw, 24.f, "Apply All", kActModApplyAll, false, v.hasMesh && hasM);
+      smallButton(out, cx + bw + 4.f, y, bw, 24.f, "Clear", kActModClear, false, hasM);
     }
     y += 28.f;
     if (v.modifiers && !v.modifiers->empty()) {
       for (std::size_t i = 0; i < v.modifiers->size(); ++i) {
-        if (vis(y, 22.f)) {
+        if (vis(y, 24.f)) {
           const auto& mod = (*v.modifiers)[i];
           const char* name = mod.kind == mesh_edit::ModifierKind::Mirror ? "Mirror"
                            : mod.kind == mesh_edit::ModifierKind::Decimate ? "Decimate (50%)" : "Triangulate";
@@ -665,26 +670,28 @@ private:
   template <class VisFn>
   void buildRightMatStatsTab(const Values& v, view::ShapeList& out, float cx, float cw, float& y, VisFn&& vis) {
     if (rightTab_ == 2) {
-      if (vis(y, 22.f)) smallButton(out, cx, y, cw, 22.f, v.uvChecker ? "UV Checker: ON" : "UV Checker: OFF", kActToggleUvChecker, v.uvChecker, v.hasMesh);
+      groupTitle(out, cx, y, vis, editor::T("UV tools"));
+      if (vis(y, 24.f)) smallButton(out, cx, y, cw, 24.f, v.uvChecker ? "UV Checker: ON" : "UV Checker: OFF", kActToggleUvChecker, v.uvChecker, v.hasMesh);
       y += 28.f;
-      if (vis(y, 22.f)) {
+      if (vis(y, 24.f)) {
         const float bw = (cw - 4.f) * 0.5f;
-        smallButton(out, cx, y, bw, 22.f, "Rot UV 90", kActUvRotate90, false, v.hasMesh);
-        smallButton(out, cx + bw + 4.f, y, bw, 22.f, "Scale UV +", kActUvScaleUp, false, v.hasMesh);
+        smallButton(out, cx, y, bw, 24.f, "Rot UV 90", kActUvRotate90, false, v.hasMesh);
+        smallButton(out, cx + bw + 4.f, y, bw, 24.f, "Scale UV +", kActUvScaleUp, false, v.hasMesh);
       }
       y += 28.f;
     } else if (rightTab_ == 3) {
-      if (vis(y, 22.f)) {
-        const float bw = (cw - 6.f) / 3.f;
-        smallButton(out, cx, y, bw, 22.f, "+Slot", kActMatAddSlot, false, v.hasMesh);
-        smallButton(out, cx + bw + 3.f, y, bw, 22.f, "Assign", kActMatAssign, false, v.hasMesh);
-        smallButton(out, cx + (bw + 3.f) * 2.f, y, bw, 22.f, "Select", kActMatSelect, false, v.hasMesh);
+      groupTitle(out, cx, y, vis, editor::T("Material slots"));
+      if (vis(y, 24.f)) {
+        const float bw = (cw - 8.f) / 3.f;
+        smallButton(out, cx, y, bw, 24.f, "+Slot", kActMatAddSlot, false, v.hasMesh);
+        smallButton(out, cx + bw + 4.f, y, bw, 24.f, "Assign", kActMatAssign, false, v.hasMesh);
+        smallButton(out, cx + (bw + 4.f) * 2.f, y, bw, 24.f, "Select", kActMatSelect, false, v.hasMesh);
       }
       y += 28.f;
       if (v.materials) for (std::size_t i = 0; i < v.materials->slots.size(); ++i) {
-        if (vis(y, 22.f)) {
+        if (vis(y, 24.f)) {
           const auto& sl = v.materials->slots[i];
-          const sui::Box mb{cx, y, cw, 22.f};
+          const sui::Box mb{cx, y, cw, 24.f};
           out.rectFilled({mb.x, mb.y}, {mb.x + mb.w, mb.y + mb.h},
                          static_cast<int>(i) == v.activeMatSlot ? pf_.colors.buttonOn : pf_.colors.button, 3.f);
           out.rectFilled({mb.x + 4.f, mb.y + 4.f}, {mb.x + 18.f, mb.y + 18.f},
@@ -694,7 +701,7 @@ private:
           out.text({mb.x + 24.f, mb.y + 5.f}, sl.name, kSmallFont, pf_.colors.text, false, mb.w - 28.f);
           matSlotButtons_.push_back({mb, static_cast<int>(i)});
         }
-        y += 26.f;
+        y += 28.f;
       }
     } else {
       auto line = [&](const std::string& t, bool warn = false) {
@@ -765,9 +772,7 @@ private:
     for (const tool_shell::ToolSpec* spec : botTools) {
       const bool on = isActionActive(v, spec->id);
       const sui::Box b{x, y, 98.f, 24.f};
-      out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, on ? pf_.colors.buttonOn : pf_.colors.button, ui_style::buttonRadius());
-      tool_icons::drawIcon(out, static_cast<tool_icons::Icon>(spec->icon), {b.x + 3.f, b.y + 2.f, 20.f, 20.f}, pf_.colors.text);
-      out.text({b.x + 26.f, b.y + 6.f}, spec->label, kSmallFont, pf_.colors.text);
+      paintBox(out, b, spec->label, {.active = on, .icon = static_cast<tool_icons::Icon>(spec->icon)});
       actions_.push_back({b, spec->id, v.hasMesh});
       x += 106.f;
     }

@@ -36,3 +36,14 @@ Aberto em 2026-12-31, commit-base `ba3eedf`. Situação: **em andamento**.
 | 28 | Desfoque mais fraco nos objetos distantes: seria mais realista? | respondido: a engine não tem desfoque de profundidade |
 
 Regras do pedido: no máximo 4 subagentes (2 Seeker, Juiz e Flow), todos em Haiku; quem coordena confere tudo.
+
+## Pedido de 31/12/2026, 22:20
+
+> "não faz sentido aparecer um X ao acertar o inimigo, o correto seria trocar a cor da reticula(adiciona esse recurso na reticula) e as vezes aparece um quadrado branco no jogo quando dá os primeiros disparos na arma, talvez um erro. ou usar outro indicador para demonstrar que matou o inimigo, essa forma ficou ruim. o sangue tá uma merda, enfim, trabalhe no desempenho do android"
+
+| Item | Decisão | Estado |
+|---|---|---|
+| X ao acertar | Sai. A retícula ganha cor de acerto (laranja) e de morte (vermelho, com um pulso de abertura) | programando na cópia |
+| Quadrado branco | BUG-471: sprite sem imagem pronta não é desenhado, e o Play carrega as imagens antes | programando na cópia |
+| Sangue | BUG-472: ver na tela primeiro, depois refazer gotas, névoa e mancha | na fila, depois da build |
+| Desempenho do Android | prioridade da frente Android (BUG-468 e medidas) | em andamento |

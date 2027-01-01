@@ -11,6 +11,7 @@
 //
 // Campos numericos: clique para editar, Enter aplica (valor cortado na faixa 0..1). Esc cancela.
 
+#include "button_canvas.hpp"
 #include "framed_window.hpp"
 #include "i18n.hpp"
 #include "panel_common.hpp"
@@ -190,8 +191,7 @@ private:
     canvas_.addLine(kLeftW - 1.f, topBarH, kLeftW - 1.f, bodyBottom, 1.f, theme_.divider, 0.15f);
     canvas_.addLine(W - kRightW, topBarH, W - kRightW, bodyBottom, 1.f, theme_.divider, 0.15f);
 
-    button(pad, pad, 110.f, 24.f, active().enabled ? editor::T("Enabled") : editor::T("Disabled"), "enabled", active().enabled);
-    button(pad + 116.f, pad, 80.f, 24.f, editor::T("Reset"), "reset");
+    topActions(pad);
     canvas_.addText(pad, pad + 32.f, editor::T("Off = plain diffuse (albedo x N.L). On = albedo x tone curve."), kFontSize, dim, W - 2 * pad);
 
     // Esquerda: cores dos tons em cards com amostra de cor viva.
@@ -257,6 +257,15 @@ private:
     }
   }
 
+  // Grupo do topo, com titulo: liga/desliga e restaurar.
+  void topActions(float pad) {
+    const float titleW = canvas_.layout(editor::T("Subsurface"), kLabelSize).size.x + 2.f;
+    canvas_.addText(pad, pad + 5.f, editor::T("Subsurface"), kLabelSize, theme_.text, titleW);
+    const float x = pad + titleW + 10.f;
+    button(x, pad, 110.f, 24.f, active().enabled ? editor::T("Enabled") : editor::T("Disabled"), "enabled", active().enabled);
+    button(x + 114.f, pad, 80.f, 24.f, editor::T("Reset"), "reset");
+  }
+
   // Campo numerico com rotulo (uma linha inteira). Devolve a linha de baixo.
   float numberField(float x, float y, float w, const std::string& label, const std::string& key) {
     numberCell(x, y, w, label, key);
@@ -278,9 +287,7 @@ private:
 
   void button(float x, float y, float w, float h, const std::string& label, const std::string& key, bool active = false) {
     const bool hot = mouseIn({x, y, w, h});
-    canvas_.addSolid(x - 1.f, y - 1.f, w + 2.f, h + 2.f, (hot || active) ? theme_.accent : theme_.divider, 0.28f, 5.f);
-    canvas_.addSolid(x, y, w, h, (hot || active) ? theme_.accent : theme_.panel, 0.3f, 4.f);
-    canvas_.addText(x + 7.f, y + (h - 14.f) * 0.5f, label, kFontSize, theme_.text, w - 14.f);
+    button_canvas::draw(canvas_, {x, y, w, h}, label, {(hot || active) ? theme_.accent : theme_.panel, (hot || active) ? theme_.accent : theme_.divider, theme_.text});
     hits_.push_back({{x, y, w, h}, Hit::Button, key});
   }
 

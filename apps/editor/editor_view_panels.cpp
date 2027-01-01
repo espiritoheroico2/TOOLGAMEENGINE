@@ -35,7 +35,7 @@ void applyGameRequests(Editor& ed, const game_panel::Requests& r) {
     saveGameScreen(ed);
   }
   if (!editor::scene_flow::covering(ed)) for (const std::string& a : r.screen.clicks) ed.uiEvents.push_back(a);
-  ed.screenInput.feed(r.screen, r.heldActions, ed.paused);
+  ed.screenInput.feed(r.screen, r.heldActions, ed.paused, r.pads);
 }
 
 // Textura de uma camera do jogo: renderiza (ou reusa) e sobe para o SDL_Texture da celula.
@@ -50,7 +50,7 @@ editor::sui::ViewImage updateGameTexture(Editor& ed, SDL_Renderer* sdl, std::siz
     const tool::u8* raw = ed.renderView(cam, rw, rh, editor::Zone::GameRender, &fx, i, layerMask);
     ed.fsrOutW = ed.fsrOutH = 0;
     if (!raw && !ed.lastGpuViewTex.isNull()) {
-      ed.attachView(ed.gameTex[i], 1 + static_cast<int>(std::min<std::size_t>(i, 1)));
+      ed.attachView(ed.gameTex[i], 1 + static_cast<int>(std::min<std::size_t>(i, 3)));
       tw = ed.viewOutW; th = ed.viewOutH;
     } else if (raw) {
       const tool::u8* pixels = soft ? ed.finishView(ed.gameUp[i], raw, ed.viewOutW, ed.viewOutH, w, h) : raw;
@@ -122,11 +122,10 @@ void drawGameSui(Editor& ed, SDL_Renderer* sdl, bool player) {
   if (cams.empty()) {
     v.message = T("No camera has the 'Principal' tag. Create a camera (Hierarchy > + Create > Main Camera) or tick 'Principal' on a camera in the Inspector.");
   } else {
-    const std::size_t n = std::min<std::size_t>(2, cams.size());
-    const bool vertical = ed.sceneInfo.splitVertical;
-    v.cameraLabel = F("Principal cameras: %zu%s", cams.size(), cams.size() >= 2 ? (vertical ? " (vertical split)" : " (horizontal split)") : "");
-    const std::vector<gm::Rect> cells = gm::splitCells(area, n, vertical, 2.f);
-    const bool fill = n == 2 && ed.sceneInfo.splitFill;   // split "preencher": cada metade usa a propria area
+    const std::size_t n = std::min<std::size_t>(gm::kMaxSplit, cams.size());
+    v.cameraLabel = F("Players on screen: %zu", n);
+    const std::vector<gm::Rect> cells = gm::splitCells(area, n, {ed.sceneInfo.splitVertical, ed.sceneInfo.splitThree, ed.sceneInfo.splitFour}, 2.f);
+    const bool fill = n >= 2 && ed.sceneInfo.splitFill;   // split "preencher": cada parte usa a propria area
     for (std::size_t i = 0; i < n; ++i) {
       game_panel::Cell out;
       buildGameCell(ed, sdl, i, cams[i], cells[i], fill, out);

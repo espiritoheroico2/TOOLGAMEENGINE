@@ -1,5 +1,6 @@
 // Autoteste do editor (selftest.hpp), parte: projeto, cenas, cameras, modelos, sol e scripts.
 #include "selftest_context.hpp"
+#include "selftest_split_screen.hpp"
 #include "audio_hint.hpp"
 #include "tool/debug/debug.hpp"
 #include "dev_flags.hpp"
@@ -301,10 +302,11 @@ void selfTestProject(SelfTestContext& t) {
   check(ed.principalCameras().size() == 1, "a plain camera is not Principal");
   ed.setPrincipal(cam2, true);
   check(ed.principalCameras().size() == 2, "two Principal cameras -> split screen (2 views)");
+  checkSplitScreenTag(ed, cam2, check);
   ed.sceneInfo.splitVertical = false;  // valor unico compartilhado pelas duas
   check(ed.saveScene(), "save with horizontal split");
-  ed.sceneInfo.splitVertical = true;
-  check(ed.openScene("Main", false) && !ed.sceneInfo.splitVertical, "split orientation persists in the scene file");
+  ed.sceneInfo.splitVertical = true; ed.sceneInfo.splitThree = ed.sceneInfo.splitFour = 0;
+  check(ed.openScene("Main", false) && splitScreenKept(ed), "split orientation persists in the scene file");
   check(ed.principalCameras().size() == 2, "Principal tags persist after reload");
   { // split preenchendo + skybox: salvos na cena e lidos de volta
     {   // tela do jogo: volta igual do project.json; projeto antigo, sem o bloco, fica com a ultima escolhida

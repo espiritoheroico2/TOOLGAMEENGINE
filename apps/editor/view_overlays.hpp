@@ -18,6 +18,7 @@
 #include "audio_debug_overlay.hpp"
 #include "config_canvas_runtime.hpp"
 #include "editor_hier.hpp"
+#include "canvas_hud.hpp"
 #include "canvas_text_place.hpp"
 #include "canvas_edit.hpp"
 #include "canvas_elems_model.hpp"
@@ -227,6 +228,58 @@ inline void drawCanvasComposite(Editor& ed, view::ShapeList& out, const UiElem& 
   }
 }
 
+// Registra o elemento como alvo do ponteiro e devolve o visual com hover e pressionado.
+inline canvas_hud::Look canvasHit(const UiElem& it, vm::Pixel a, vm::Pixel b, canvas_hud::Look look, bool interactive, int hoverIdx,
+                                  std::span<const int> pressed, gp::Cell& cell) {
+  using Pad = game_pointers::Pad;
+  const UiKind kind = static_cast<UiKind>(it.kind);
+  const int id = static_cast<int>(cell.hits.size());
+  cell.hits.push_back({a, b, it.action, kind == UiKind::Stick ? Pad::Stick : kind == UiKind::DPad ? Pad::Cross : Pad::None});
+  look.hover = interactive && hoverIdx == id;
+  look.down = interactive && std::find(pressed.begin(), pressed.end(), id) != pressed.end();
+  return look;
+}
+
+// Desenha no estilo pronto escolhido no elemento (it.skin).
+inline void drawCanvasSkin(Editor& ed, view::ShapeList& out, const UiElem& it, vm::Pixel a, vm::Pixel b, const canvas_hud::Look& look,
+                           const std::string& txt, const canvas_text_place::Place& place) {
+  switch (static_cast<UiKind>(it.kind)) {
+    case UiKind::Menu: {
+      const auto entries = formatUiEntries(ed, it);
+      canvas_hud::drawSkinnedMenu(out, it, a, b, look, entries, static_cast<int>(entries.size()));
+      return;
+    }
+    case UiKind::Window: canvas_hud::drawSkinnedWindow(out, it, a, b, look, txt); return;
+    case UiKind::Bar: {
+      const auto v = ed.vars.find(it.action);
+      canvas_hud::drawSkinnedBar(out, it, a, b, look, v == ed.vars.end() ? 0.f : v->second / it.maxValue);
+      return;
+    }
+    default: break;
+  }
+  const auto t = canvas_hud::drawSkin(out, it, a, b, look);
+  if (!txt.empty()) out.textAligned({place.at.x + t.offset.x, place.at.y + t.offset.y}, txt, look.font, t.color, place.ax, place.ay, place.room, 0.f);
+}
+
+// Elemento com estilo pronto, reticula ou controle de toque. Falso = o elemento usa o desenho classico.
+inline bool drawCanvasHud(Editor& ed, const UiElem& it, vm::Pixel a, vm::Pixel b, canvas_hud::Look look, const std::string& txt,
+                          const canvas_text_place::Place& place, bool interactive, int hoverIdx, std::span<const int> pressed, gp::Cell& cell) {
+  const UiKind kind = static_cast<UiKind>(it.kind);
+  if (kind == UiKind::Reticle) { canvas_hud::drawReticle(cell.overlay, it, a, b, look.k); return true; }
+  if (canvas_hud::isTouch(it.kind)) {
+    look = canvasHit(it, a, b, look, interactive, hoverIdx, pressed, cell);
+    canvas_hud::drawTouch(cell.overlay, it, a, b, look, interactive ? ed.screenInput.pad(it.action) : nullptr, txt);
+    return true;
+  }
+  if (it.skin <= 0 || !canvas_hud::acceptsSkin(it.kind)) return false;
+  if (kind == UiKind::Button) {
+    if (it.image[0]) return false;   // botao com imagem: a imagem manda
+    look = canvasHit(it, a, b, look, interactive, hoverIdx, pressed, cell);
+  }
+  drawCanvasSkin(ed, cell.overlay, it, a, b, look, txt, place);
+  return true;
+}
+
 inline void drawCanvasButton(const UiElem& it, vm::Pixel a, vm::Pixel b, float k, const std::string& imgPath,
                              bool interactive, int hoverIdx, std::span<const int> pressed, gp::Cell& cell) {
   view::ShapeList& out = cell.overlay;
@@ -336,6 +389,23 @@ inline void drawConfigCanvasOverlay(Editor& ed, tool::canvas::Rect r, view::Shap
   config_canvas::drawInteractive(ed, r, false, -1, {}, cell);
 }
 
+// Animacao do elemento (Fade, ScalePulse, Shake...): mexe na caixa e devolve a opacidade.
+inline float animateCanvasBox(Editor& ed, const UiElem& it, float k, vm::Pixel& a, vm::Pixel& b) {
+  float animAlpha = it.color[3];
+  if (it.animName[0] != 0) {
+    static const ToolEngine::SpriteUi::Animation::AnimRegistry kAnimReg;
+    ToolEngine::SpriteUi::Animation::AnimState st;
+    const float tNorm = ed.playing ? std::fmod(std::max(0.f, static_cast<float>(ed.time)), 1.f) : 0.5f;
+    if (kAnimReg.evaluate(it.animName, tNorm, 1.f, ToolEngine::SpriteUi::Animation::Easing::EaseInOutCubic, st)) {
+      const float cx = (a.x + b.x) * 0.5f + st.offsetX * k, cy = (a.y + b.y) * 0.5f + st.offsetY * k;
+      const float hw = (b.x - a.x) * 0.5f * st.scaleX, hh = (b.y - a.y) * 0.5f * st.scaleY;
+      a = {cx - hw, cy - hh}; b = {cx + hw, cy + hh};
+      animAlpha = std::clamp(animAlpha * st.opacity, 0.f, 1.f);
+    }
+  }
+  return animAlpha;
+}
+
 // Um canvas no retangulo r (pixels de janela): fundo, borda e elementos (fracoes do canvas). Os botoes viram acertos
 // em cell.hits quando interactive; a previa da Scene desenha sem acertos.
 inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool interactive, int hoverIdx, std::span<const int> pressed,
@@ -358,18 +428,7 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
     const float sc = editor::ui_element_scale::clampScale(it.scale);
     vm::Pixel a{}, b{}, clipA{}, clipB{};
     const bool clipped = elemBox(cv, i, layoutR, a, b, &clipA, &clipB);
-    float animAlpha = it.color[3];
-    if (it.animName[0] != 0) {
-      static const ToolEngine::SpriteUi::Animation::AnimRegistry kAnimReg;
-      ToolEngine::SpriteUi::Animation::AnimState st;
-      const float tNorm = ed.playing ? std::fmod(std::max(0.f, static_cast<float>(ed.time)), 1.f) : 0.5f;
-      if (kAnimReg.evaluate(it.animName, tNorm, 1.f, ToolEngine::SpriteUi::Animation::Easing::EaseInOutCubic, st)) {
-        const float cx = (a.x + b.x) * 0.5f + st.offsetX * k, cy = (a.y + b.y) * 0.5f + st.offsetY * k;
-        const float hw = (b.x - a.x) * 0.5f * st.scaleX, hh = (b.y - a.y) * 0.5f * st.scaleY;
-        a = {cx - hw, cy - hh}; b = {cx + hw, cy + hh};
-        animAlpha = std::clamp(animAlpha * st.opacity, 0.f, 1.f);
-      }
-    }
+    const float animAlpha = animateCanvasBox(ed, it, k, a, b);
     if (clipped) out.pushClip(clipA, clipB);
     const std::string txt = uiFormat(ed, it.text);
     const float fs = kUiFont * it.fontScale * std::max(0.5f, r.h / 600.f) * sc;
@@ -386,6 +445,11 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
     const UiKind kind = static_cast<UiKind>(it.kind);
     if (kind == UiKind::Panel || kind == UiKind::Button || kind == UiKind::Image || kind == UiKind::Window) {
       canvas_paint::drawShadowBox(out, a, b, kind == UiKind::Image ? 0.f : it.radius * k, sh);   // sombra fica embaixo do elemento
+    }
+    const canvas_hud::Look look{k * sc, fs, ed.playing ? static_cast<float>(ed.time) : 0.f, false, false, col};
+    if (drawCanvasHud(ed, it, a, b, look, txt, place, interactive, hoverIdx, pressed, cell)) {
+      if (clipped) out.popClip();
+      continue;
     }
     switch (kind) {
       case UiKind::Text:
@@ -439,7 +503,7 @@ inline void buildUi(Editor& ed, tool::Entity camEnt, sui::Box area, bool interac
     if (!cv.visible || w.has<Inactive>(ce)) return;   // olho da hierarquia desligado: o canvas some do jogo
     if (cv.camera[0]) {
       if (!cn || std::string(cv.camera) != cn->text) return;
-    } else if (!ed.isPrincipal(camEnt)) {
+    } else if (!ed.isPrincipal(camEnt) && !ed.hasTagLinked(camEnt, "SplitScreen")) {   // canvas da tela: aparece para todos os jogadores
       return;
     }
     // O canvas se calcula na area da camera; refaz so quando o layout ou a area mudam (cache).

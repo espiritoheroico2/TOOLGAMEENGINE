@@ -1,7 +1,9 @@
 #include "diligent_device_internal.hpp"
 #include <cstdlib>
+#include <filesystem>
 
 #include "tool/rhi/env_u32_policy.hpp"
+#include "tool/rhi/present_rebind.hpp"
 
 namespace tool::rhi {
 
@@ -11,6 +13,8 @@ void fillWindow(dl::NativeWindow& w, const DeviceInfo& info) {
 #if defined(_WIN32)
   w.hWnd = info.nativeWindow;
   (void)info.nativeDisplay;
+#elif defined(__ANDROID__)   // antes de __linux__, que o NDK tambem define
+  w.pAWindow = info.nativeWindow;   // ANativeWindow*
 #elif defined(__linux__)
   w.WindowId = static_cast<dl::Uint32>(reinterpret_cast<uintptr_t>(info.nativeWindow));
   w.pDisplay = info.nativeDisplay;
@@ -57,6 +61,12 @@ std::string initVulkanDevice(DiligentDevice& dev, const DeviceInfo& info, const 
                              const dl::NativeWindow& win, bool wantSwap) {
 #if TOOL_HAS_VULKAN
   auto* f = dl::GetEngineFactoryVk();
+#if defined(__ANDROID__)
+  // O Diligent so abre caminho relativo (os shaders da Light Prism) depois de saber a pasta base: a mesma da engine.
+  std::error_code cwdError;
+  const std::string base = std::filesystem::current_path(cwdError).string();
+  f->InitAndroidFileSystem(nullptr, base.c_str(), base.c_str());
+#endif
   dl::EngineVkCreateInfo ci;
   // Permite A/B em runtime da heap dinamica e dos pools/paginas Vulkan (default 32 MB vindo de rhi.hpp).
   const u32 dynamicHeapMB = readEnvU32("TOOL_DYNAMIC_HEAP_MB", info.dynamicHeapMB, 8u, 256u);
@@ -80,7 +90,9 @@ std::string initVulkanDevice(DiligentDevice& dev, const DeviceInfo& info, const 
   ci.Features.TimestampQueries = dl::DEVICE_FEATURE_STATE_OPTIONAL;
   ci.Features.NativeMultiDraw = dl::DEVICE_FEATURE_STATE_OPTIONAL;
   ci.Features.RayTracing = dl::DEVICE_FEATURE_STATE_OPTIONAL;
+#if !defined(__ANDROID__)   // no Android nao ha DXC: o HLSL passa pelo glslang embutido
   ci.pDxCompilerPath = "spv_dxcompiler.dll";
+#endif
   if (!info.validation) debug().report("TOOL-I201", Severity::Info, "Vulkan sem validacao: erros do driver podem passar sem aviso (ligue em Configuracoes > Graficos)");
   dl::IDeviceContext* ctxs[1] = {};
   f->CreateDeviceAndContextsVk(ci, &dev.device, ctxs);
@@ -154,6 +166,7 @@ std::string initD3D11Device(DiligentDevice& dev, const DeviceInfo& info, const d
   auto* f = dl::GetEngineFactoryD3D11();
   dl::EngineD3D11CreateInfo ci;
   ci.EnableValidation = info.validation;
+  requestTextureFeatures(ci);
   if (!info.validation) debug().report("TOOL-I204", Severity::Info, "D3D11 sem validacao: erros do driver podem passar sem aviso");
   dl::IDeviceContext* ctxs[1] = {};
   f->CreateDeviceAndContextsD3D11(ci, &dev.device, ctxs);
@@ -213,6 +226,7 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
   scd.Width = info.width; scd.Height = info.height;
   scd.ColorBufferFormat = info.srgbSwapchain ? dl::TEX_FORMAT_RGBA8_UNORM_SRGB : dl::TEX_FORMAT_RGBA8_UNORM;
   scd.DepthBufferFormat = dl::TEX_FORMAT_D32_FLOAT;
+  scd.PreTransform = kPresentTransform;
   // 4 imagens no Vulkan (como no D3D12) reduzem bloqueios de vkAcquireNextImageKHR em MAILBOX/DWM (A/B via TOOL_VK_SWAPCHAIN_BUFFERS).
   if (info.backend == Backend::D3D12) scd.BufferCount = 4;
   else if (info.backend == Backend::Vulkan) scd.BufferCount = readEnvU32("TOOL_VK_SWAPCHAIN_BUFFERS", 4u, 2u, 6u);
@@ -236,6 +250,25 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
   dev->initByteCache();
   if (info.gpuTimers) dev->setGpuTimers(true);
   return dev;
+}
+
+bool rebindPresentWindow(IDevice& dev, void* nativeWindow) {
+#if TOOL_HAS_VULKAN
+  auto* d = asVulkan(dev);
+  if (!d || !nativeWindow || !d->presentToWindow_) return false;
+  if (d->swapchain) d->presentDesc_ = d->swapchain->GetDesc();   // a superficie antiga sai antes: uma janela so aceita uma
+  if (d->presentDesc_.ColorBufferFormat == dl::TEX_FORMAT_UNKNOWN) return false;
+  d->swapchain.Release();
+  DeviceInfo info; info.nativeWindow = nativeWindow;
+  dl::NativeWindow win; fillWindow(win, info);
+  dl::GetEngineFactoryVk()->CreateSwapChainVk(d->device, d->ctx, d->presentDesc_, win, &d->swapchain);
+  if (d->swapchain) return true;
+  debug().report("TOOL-E156", Severity::Error, "Vulkan: a janela voltou, mas a swapchain nao pode ser recriada nela");
+  return false;
+#else
+  (void)dev; (void)nativeWindow;
+  return false;
+#endif
 }
 
 #if TOOL_HAS_VULKAN

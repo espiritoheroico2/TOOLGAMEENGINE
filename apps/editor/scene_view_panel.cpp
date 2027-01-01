@@ -713,89 +713,17 @@ void ScenePanel::appendImage(const Values& v, const sui::Box& img, view::PaintLi
   list.items.insert(list.items.end(), built.begin(), built.end());
 }
 
-void ScenePanel::splitKey(const std::string& full, std::string& label, std::string& key) {
-  const std::size_t open = full.rfind(" (");
-  if (open != std::string::npos && full.back() == ')' && full.size() - open - 3 <= 5 && full.size() - open > 3) {
-    label = full.substr(0, open);
-    key = full.substr(open + 2, full.size() - open - 3);
-  } else {
-    label = full;
-    key.clear();
-  }
-}
+button_bar::Look ScenePanel::look() const { return {editor::uianim::kSceneBtn, mouse_.x, mouse_.y}; }
 
-float ScenePanel::buttonWidth(const std::string& full, float pad) const {
-  std::string label, key;
-  splitKey(full, label, key);
-  float w = painter_.measure(label, kFont);
-  if (!key.empty()) w += 6.f + keycap::width(key, [&](const std::string& k) { return painter_.measure(k, keycap::kFont); });
-  return w + pad * 2.f;
-}
-
-void ScenePanel::addButton(view::ShapeList& out, float& cursor, float y, float h, const std::string& full, Btn id, bool active, bool enabled, float pad) {
-  std::string label, key;
-  splitKey(full, label, key);
-  const float w = buttonWidth(full, pad);
-  const sui::Box b{cursor, y, w, h};
-  const bool hot = enabled && b.contains(mouse_.x, mouse_.y);
-  const std::uint64_t k0 = static_cast<std::uint64_t>(id);
-  const float on = editor::uianim::level(editor::uianim::key(editor::uianim::kSceneBtn, k0, 1), active, true);
-  const float hv = editor::uianim::level(editor::uianim::key(editor::uianim::kSceneBtn, k0, 2), hot);
-  const view::Color fill = mixColor(mixColor(kButtonFill, kButtonOn, on), kText, 0.08f * hv);
-  out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, fill, 4.f);
-  const view::Color ink = !enabled ? kTextDim : mixColor(kText, kOnText, on);
-  if (on > 0.01f) out.rectFilled({b.x + 8.f, b.y + b.h - 4.f}, {b.x + b.w - 8.f, b.y + b.h - 2.f}, mixColor(fill, kAccent, on), 1.f);   // sublinhado de 2 px: o destaque como sinal
-  const float tx = b.x + pad;
-  const float labelW = painter_.measure(label, kFont);
-  out.text({tx + labelW * 0.5f, b.y + (b.h - kFont) * 0.5f}, label, kFont, ink, true);
-  if (!key.empty()) keycap::draw(out, painter_, tx + labelW + 6.f, b.y + b.h * 0.5f, key);
-  buttons_.push_back({b, id, enabled});
-  cursor += w + 4.f;
-}
-
-// Icone de camadas (tres losangos empilhados) e o nome. A folga dos dois lados guarda o lugar do icone.
-void ScenePanel::addSpotlightButton(view::ShapeList& out, float& cursor, float y, const Values& v) {
-  const float x0 = cursor;
-  addButton(out, cursor, y, kBtnH, T("Layers"), Btn::Spotlight, v.spotlight, v.spotlightReady, kLayersPad);
-  const view::Color ink = !v.spotlightReady ? kTextDim : v.spotlight ? kOnText : kText;
-  const float cx = x0 + kLayersPad * 0.5f + 1.f, cy = y + kBtnH * 0.5f;
-  for (int i = 0; i < 3; ++i) {
-    const float top = cy - 3.f + static_cast<float>(i) * 3.f;
-    if (i == 0) {
-      out.line({cx - 6.f, top}, {cx, top - 3.f}, 1.2f, ink);
-      out.line({cx, top - 3.f}, {cx + 6.f, top}, 1.2f, ink);
-    }
-    out.line({cx - 6.f, top}, {cx, top + 3.f}, 1.2f, ink);
-    out.line({cx, top + 3.f}, {cx + 6.f, top}, 1.2f, ink);
-  }
-  editor::tooltip::overflow().add(x0, y, cursor - 4.f - x0, kBtnH,
-                                  v.spotlightReady ? T("Highlight the open layer: everything outside it fades. Only here, never in the game.")
-                                                   : T("Open a layer tab in the Hierarchy to use this. \"All\" has nothing to highlight."));
+float ScenePanel::drawRow(view::ShapeList& out, const sui::Box& bar, const button_bar::Row& row) {
+  for (const button_bar::Placed& p : button_bar::draw(out, painter_, bar, row, {kButtonFill, kButtonOn, kText, kOnText, kTextDim, kAccent}, look()))
+    buttons_.push_back({p.box, static_cast<Btn>(p.id), p.enabled});
+  return buttons_.empty() ? bar.x : buttons_.back().box.x + buttons_.back().box.w;
 }
 
 void ScenePanel::buildToolbar(const Values& v, view::ShapeList& out) {
   buttons_.clear();
-  float x = rect_.x + kPad;
-  const float y = rect_.y + (kToolbarH - kBtnH) * 0.5f;
-  addButton(out, x, y, kBtnH, v.playing ? T("Stop") : T("Play"), Btn::PlayStop, v.playing, true, 9.f);
-  if (v.playing) {
-    addButton(out, x, y, kBtnH, v.paused ? T("Resume") : T("Pause"), Btn::Pause, v.paused, true, 9.f);
-    if (v.paused) addButton(out, x, y, kBtnH, T("Step"), Btn::Step, false, true, 9.f);
-  }
-  addButton(out, x, y, kBtnH, T("Full screen"), Btn::Full, gameFullscreen().armed() || gameFullscreen().on(), true, 9.f);
-  x += 8.f;   // entre grupos 12 px (4 do botao + 8); dentro do grupo 4
-  addButton(out, x, y, kBtnH, T("Grid"), Btn::Grid, v.showGrid, true, 9.f);
-  addButton(out, x, y, kBtnH, T("Gizmos"), Btn::Gizmos, v.showGizmos, true, 9.f);
-  addButton(out, x, y, kBtnH, T("Culled"), Btn::Culled, v.showCulled, true, 9.f);
-  addButton(out, x, y, kBtnH, T("Post-fx"), Btn::PostFx, v.showPostFx, true, 9.f);
-  addButton(out, x, y, kBtnH, std::string(T("Selection")) + ": " + T(editor::kSelectionStyleNames[static_cast<int>(editor::styleAt(v.selectionStyle))]), Btn::SelStyle, v.selectionStyle != 2, true, 9.f);
-  if (v.canEditMesh) {   // elemento da malha: Object = modo normal; Vertex/Edge/Face editam a malha na posicao real da cena
-    x += 8.f;
-    addButton(out, x, y, kBtnH, T("Object"), Btn::MeshObj, !v.meshEdit, true, 9.f);
-    addButton(out, x, y, kBtnH, T("Vertex (1)"), Btn::MeshVert, v.meshEdit && v.mesh.mode == 0, !v.playing, 9.f);
-    addButton(out, x, y, kBtnH, T("Edge (2)"), Btn::MeshEdge, v.meshEdit && v.mesh.mode == 1, !v.playing, 9.f);
-    addButton(out, x, y, kBtnH, T("Face (3)"), Btn::MeshFace, v.meshEdit && v.mesh.mode == 2, !v.playing, 9.f);
-  }
+  const float x = drawRow(out, {rect_.x + kPad, rect_.y, rect_.w - 2.f * kPad, kToolbarH}, topRow(v));
   // Dica de navegacao da Scene vai para o "?" da moldura (sem 3o "?" pontilhado na barra).
   const float right = rect_.x + rect_.w - kPad;
   if (v.freeFly) {
@@ -815,51 +743,23 @@ void ScenePanel::buildFloatingBar(const Values& v, const sui::Box& img, view::Sh
   char val[32];
   std::snprintf(val, sizeof val, "%.2f m", static_cast<double>(v.snapStep));
   const float valW = painter_.measure(val, kFont);
-  const float totalW = floatingBarWidth(v);
-  const float row2W = 8.f + kSliderW + 6.f + valW + 10.f + buttonWidth(T("Snap to contact"), 8.f) + 4.f + 8.f +
-                      buttonWidth(T("GameMode"), 8.f) + 4.f;
-  const float row1W = std::max(0.f, totalW - 26.f - row2W - 4.f);
+  const button_bar::Row row1 = toolRow(v), row2 = snapRow(v);
+  const float row2W = 8.f + kSliderW + 6.f + valW + 10.f + button_bar::width(painter_, row2) + 4.f;
+  const float row1W = button_bar::width(painter_, row1) + 8.f;
   const FloatingBarLayout lay = ComputeFloatingBarLayout(row1W, row2W, img, floatOffset_.x, floatOffset_.y);
   const float x0 = lay.x0;
   const float y = lay.y;
   view::ShapeList bar;
-  float x = x0 + 26.f;
-  const float by = y + (kFloatH - kBtnH) * 0.5f;
-  const int mode = std::clamp(v.gizmoMode, 0, 2);
-  addButton(bar, x, by, kBtnH, T("Move (W)"), Btn::Mode0, mode == 0, true, 8.f);
-  addButton(bar, x, by, kBtnH, T("Rotate (E)"), Btn::Mode1, mode == 1, true, 8.f);
-  addButton(bar, x, by, kBtnH, T("Scale (R)"), Btn::Mode2, mode == 2, true, 8.f);
-  x += 8.f;
-  addButton(bar, x, by, kBtnH, T("Magnet"), Btn::Magnet, v.snapOn, true, 8.f);
-  addButton(bar, x, by, kBtnH, T("View collision shape"), Btn::Colliders, v.showColliders, true, 8.f);   // liga/desliga o desenho dos colisores
-  addSpotlightButton(bar, x, by, v);
-  const float canvasX = x;
-  addButton(bar, x, by, kBtnH, T("Canvas"), Btn::CanvasShown, v.canvasShown, true, 8.f);
-  editor::tooltip::overflow().add(canvasX, by, x - 4.f - canvasX, kBtnH, T("Shows or hides every Canvas in this window. With a Canvas selected, only that one is drawn. The game does not change."));
-  x += 8.f;
-  addButton(bar, x, by, kBtnH, v.localSpace ? T("Local (Q)") : T("World (Q)"), Btn::Space, v.localSpace, true, 8.f);
-  if (v.selCanvas) addButton(bar, x, by, kBtnH, T("Edit canvas"), Btn::EditCanvas, v.canvasEdit, true, 8.f);
-  constexpr bool kDiv = canvas_division::kDivisionPointsEnabled;   // botoes de divisao so com a chave ligada
-  if (kDiv && v.selCanvas && v.canvasEdit) addButton(bar, x, by, kBtnH, T("Add point"), Btn::AddPoint, v.divisionAdd, true, 8.f);
-  if (kDiv && v.selCanvas && v.canvasEdit && v.selDivision >= 0) addButton(bar, x, by, kBtnH, T("Remove point"), Btn::RemovePoint, false, true, 8.f);
-  if (kDiv && v.selCanvas && v.canvasEdit) addButton(bar, x, by, kBtnH, T("Line"), Btn::AddLine, v.divisionLine, true, 8.f);
-  if (kDiv && v.selCanvas && v.canvasEdit && v.divisionLine) addButton(bar, x, by, kBtnH, T("Dotted"), Btn::DottedLine, v.dottedLine, true, 8.f);
-  if (kDiv && v.selCanvas && v.canvasEdit && v.selLine >= 0) addButton(bar, x, by, kBtnH, T("Remove line"), Btn::RemoveLine, false, true, 8.f);
-  float right = x + 4.f;
+  drawRow(bar, {x0 + 26.f, y, row1W, kFloatH}, row1);
   const float y2 = lay.row2Y;
-  const float by2 = y2 + (kFloatH - kBtnH) * 0.5f;
-  x = lay.row2X + 8.f;
-  sliderBox_ = {x, y2 + (kFloatH - 8.f) * 0.5f, kSliderW, 8.f};
+  sliderBox_ = {lay.row2X + 8.f, y2 + (kFloatH - 8.f) * 0.5f, kSliderW, 8.f};
   const float t = stm::sliderFromSnapStep(v.snapStep);
   bar.rectFilled({sliderBox_.x, sliderBox_.y}, {sliderBox_.x + sliderBox_.w, sliderBox_.y + sliderBox_.h}, kField, 4.f);
   bar.rectFilled({sliderBox_.x, sliderBox_.y}, {sliderBox_.x + sliderBox_.w * t, sliderBox_.y + sliderBox_.h}, kAccent, 4.f);
   const float valX = sliderBox_.x + sliderBox_.w + 6.f;
   bar.text({valX, y2 + (kFloatH - kFont) * 0.5f}, val, kFont, kText);
-  x = valX + valW + 10.f;
-  addButton(bar, x, by2, kBtnH, T("Snap to contact"), Btn::SnapContact, false, v.sel.present && !v.sel.locked, 8.f);
-  x += 8.f;
-  addButton(bar, x, by2, kBtnH, T("GameMode"), Btn::GameMode, v.gameMode, true, 8.f);
-  right = std::max(right, x - 4.f + 8.f);
+  drawRow(bar, {valX + valW + 10.f, y2, img.w, kFloatH}, row2);
+  const float right = x0 + lay.w;
   floatRect_ = {x0, y, right - x0, lay.h};
   floatDragHandle_ = {x0 + 2.f, y + 3.f, 18.f, lay.h - 6.f};
   out.panel({x0, y}, {right, y + lay.h}, 6.f, kFloatFill, kPanelEdge);
@@ -870,35 +770,65 @@ void ScenePanel::buildFloatingBar(const Values& v, const sui::Box& img, view::Sh
   out.append(bar);
 }
 
-float ScenePanel::floatingBarWidth(const Values& v) const {
-  float cursor = 26.f;
-  const auto addWidth = [&](const std::string& label, float pad) {
-    cursor += buttonWidth(label, pad) + 4.f;
-  };
-  addWidth(T("Move (W)"), 8.f);
-  addWidth(T("Rotate (E)"), 8.f);
-  addWidth(T("Scale (R)"), 8.f);
-  cursor += 8.f;
-  addWidth(T("Magnet"), 8.f);
-  addWidth(T("View collision shape"), 8.f);   // mesma regra do botao
-  addWidth(T("Layers"), kLayersPad);
-  cursor += 8.f;
-  addWidth(v.localSpace ? T("Local (Q)") : T("World (Q)"), 8.f);
-  if (v.selCanvas) addWidth(T("Edit canvas"), 8.f);
-  constexpr bool kDiv = canvas_division::kDivisionPointsEnabled;   // mesma regra dos botoes
-  if (kDiv && v.selCanvas && v.canvasEdit) addWidth(T("Add point"), 8.f);
-  if (kDiv && v.selCanvas && v.canvasEdit && v.selDivision >= 0) addWidth(T("Remove point"), 8.f);
-  if (kDiv && v.selCanvas && v.canvasEdit) addWidth(T("Line"), 8.f);
-  if (kDiv && v.selCanvas && v.canvasEdit && v.divisionLine) addWidth(T("Dotted"), 8.f);
-  if (kDiv && v.selCanvas && v.canvasEdit && v.selLine >= 0) addWidth(T("Remove line"), 8.f);
-  cursor += 8.f + kSliderW + 6.f;
-  char val[32];
-  std::snprintf(val, sizeof val, "%.2f m", static_cast<double>(v.snapStep));
-  cursor += painter_.measure(val, kFont) + 10.f;
-  addWidth(T("Snap to contact"), 8.f);
-  cursor += 8.f;
-  addWidth(T("GameMode"), 8.f);
-  return cursor + 4.f;
+// Barra do topo: tocar, janela cheia, o que aparece na cena e o elemento da malha.
+button_bar::Row ScenePanel::topRow(const Values& v) {
+  using I = tool_icons::Icon;
+  const auto id = [](Btn b) { return static_cast<int>(b); };
+  button_bar::Row r;
+  r.icon(id(Btn::PlayStop), v.playing ? I::Stop : I::Play, v.playing ? T("Stop") : T("Play"), v.playing);
+  if (v.playing) r.icon(id(Btn::Pause), v.paused ? I::Play : I::Pause, v.paused ? T("Resume") : T("Pause"), v.paused);
+  if (v.playing && v.paused) r.icon(id(Btn::Step), I::Step, T("Step"));
+  r.icon(id(Btn::Full), I::Fullscreen, T("Full screen"), gameFullscreen().armed() || gameFullscreen().on());
+  r.group().icon(id(Btn::Grid), I::Grid, T("Grid"), v.showGrid);
+  r.icon(id(Btn::Gizmos), I::Gizmos, T("Gizmos"), v.showGizmos);
+  r.icon(id(Btn::PostFx), I::PostFx, T("Post-fx"), v.showPostFx);
+  r.text(id(Btn::Culled), T("Culled"), v.showCulled);
+  r.text(id(Btn::SelStyle), std::string(T("Selection")) + ": " + T(editor::kSelectionStyleNames[static_cast<int>(editor::styleAt(v.selectionStyle))]), v.selectionStyle != 2);
+  if (!v.canEditMesh) return r;
+  // Object = modo normal; Vertex/Edge/Face editam a malha na posicao real da cena.
+  r.group().text(id(Btn::MeshObj), T("Object"), !v.meshEdit);
+  r.icon(id(Btn::MeshVert), I::Vertex, T("Vertex (1)"), v.meshEdit && v.mesh.mode == 0, !v.playing);
+  r.icon(id(Btn::MeshEdge), I::Edge, T("Edge (2)"), v.meshEdit && v.mesh.mode == 1, !v.playing);
+  r.icon(id(Btn::MeshFace), I::Face, T("Face (3)"), v.meshEdit && v.mesh.mode == 2, !v.playing);
+  return r;
+}
+
+// Barra flutuante, primeira metade: gizmo, ima, colisores, camadas e Canvas.
+button_bar::Row ScenePanel::toolRow(const Values& v) {
+  using I = tool_icons::Icon;
+  const auto id = [](Btn b) { return static_cast<int>(b); };
+  const int mode = std::clamp(v.gizmoMode, 0, 2);
+  button_bar::Row r;
+  r.icon(id(Btn::Mode0), I::Move, T("Move (W)"), mode == 0);
+  r.icon(id(Btn::Mode1), I::Rotate, T("Rotate (E)"), mode == 1);
+  r.icon(id(Btn::Mode2), I::Scale, T("Scale (R)"), mode == 2);
+  r.group().icon(id(Btn::Magnet), I::Snap, T("Magnet"), v.snapOn);
+  r.icon(id(Btn::Colliders), I::Collider, T("View collision shape"), v.showColliders);
+  Wd::ButtonSpec& layers = r.icon(id(Btn::Spotlight), I::Layers, v.spotlightReady ? T("Highlight the open layer: everything outside it fades. Only here, never in the game.")
+                                                                                 : T("Open a layer tab in the Hierarchy to use this. \"All\" has nothing to highlight."), v.spotlight, v.spotlightReady);
+  layers.label = T("Layers");
+  r.text(id(Btn::CanvasShown), T("Canvas"), v.canvasShown).tooltip = T("Shows or hides every Canvas in this window. With a Canvas selected, only that one is drawn. The game does not change.");
+  r.group().text(id(Btn::Space), v.localSpace ? T("Local (Q)") : T("World (Q)"), v.localSpace);
+  if (v.selCanvas) r.text(id(Btn::EditCanvas), T("Edit canvas"), v.canvasEdit);
+  if (canvas_division::kDivisionPointsEnabled && v.selCanvas && v.canvasEdit) addDivisionButtons(r, v);   // so com a chave ligada
+  return r;
+}
+
+void ScenePanel::addDivisionButtons(button_bar::Row& r, const Values& v) {
+  const auto id = [](Btn b) { return static_cast<int>(b); };
+  r.text(id(Btn::AddPoint), T("Add point"), v.divisionAdd);
+  if (v.selDivision >= 0) r.text(id(Btn::RemovePoint), T("Remove point"));
+  r.text(id(Btn::AddLine), T("Line"), v.divisionLine);
+  if (v.divisionLine) r.text(id(Btn::DottedLine), T("Dotted"), v.dottedLine);
+  if (v.selLine >= 0) r.text(id(Btn::RemoveLine), T("Remove line"));
+}
+
+// Segunda metade, depois do passo do ima.
+button_bar::Row ScenePanel::snapRow(const Values& v) {
+  button_bar::Row r;
+  r.text(static_cast<int>(Btn::SnapContact), T("Snap to contact"), false, v.sel.present && !v.sel.locked);
+  r.group().text(static_cast<int>(Btn::GameMode), T("GameMode"), v.gameMode);
+  return r;
 }
 
 void ScenePanel::buildPopup(const sui::Box& img, view::ShapeList& out) {

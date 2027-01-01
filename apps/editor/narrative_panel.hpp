@@ -12,6 +12,7 @@
 // Teclado: a digitacao so entra quando um campo esta focado; Delete apaga o no selecionado; Esc cancela.
 // Os alvos de clique sao registrados a cada quadro e testados do ultimo desenhado para o primeiro (o de cima ganha).
 
+#include "button_canvas.hpp"
 #include "framed_window.hpp"
 #include "i18n.hpp"
 #include "narrative_model.hpp"
@@ -283,10 +284,8 @@ private:
 
   void graphButton(float x, float y, float w, float h, const std::string& label, const std::string& key) {
     const bool hot = mouseIn({x, y, w, h});
-    graphCanvas_.addSolid(x - 1.f, y - 1.f, w + 2.f, h + 2.f, hot ? theme_.accent : theme_.divider, 0.74f, 5.f);
-    graphCanvas_.addSolid(x, y, w, h, hot ? theme_.accent : theme_.panel, 0.75f, 4.f);
     graphCanvas_.setTextZ(0.76f);
-    graphCanvas_.addText(x + 8.f, y + 3.f, label, kFontSize, theme_.text, w - 8.f);
+    button_canvas::draw(graphCanvas_, {x, y, w, h}, label, {hot ? theme_.accent : theme_.panel, hot ? theme_.accent : theme_.divider, theme_.text}, {.z = 0.75f});
     hits_.push_back({{x, y, w, h}, Hit::Button, key, 0, ""});
   }
 
@@ -301,13 +300,11 @@ private:
   // Botao com rotulo centralizado; registra o alvo.
   void button(float x, float y, float w, float h, const std::string& label, const std::string& key) {
     const bool hot = mouseIn({x, y, w, h});
-    canvas_.addSolid(x, y, w, h, hot ? theme_.accent : theme_.surface, 0.3f, 4.f);
-    canvas_.addText(x + 6.f, y + (h - 14.f) * 0.5f, label, kFontSize, theme_.text, w - 12.f);
+    button_canvas::draw(canvas_, {x, y, w, h}, label, {hot ? theme_.accent : theme_.surface, {}, theme_.text});
     hits_.push_back({{x, y, w, h}, Hit::Button, key, 0, ""});
   }
   void smallButton(float x, float y, float w, float h, const std::string& label) {
-    canvas_.addSolid(x, y, w, h, theme_.surface, 0.3f, 4.f);
-    canvas_.addText(x + 7.f, y + 4.f, label, kFontSize, theme_.textDim, w - 8.f);
+    button_canvas::draw(canvas_, {x, y, w, h}, label, {theme_.surface, {}, theme_.textDim});
   }
 
   // Campo de texto: caixa + valor (com cursor quando focado). Registra o alvo de foco.

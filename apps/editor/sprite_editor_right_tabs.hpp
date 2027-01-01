@@ -7,12 +7,18 @@
 
 namespace editor::sprite_editor_panel {
 
+inline void SpriteEditorPanel::groupTitle(view::ShapeList& out, RightRows& rows, const char* label) const {
+  if (rows.visible(rows.y, 16.f)) out.text({rows.contentX, rows.y}, label, kSmallFont, pf_.colors.textDim);
+  rows.y += 18.f;
+}
+
 // Fatiamento e lista de recortes.
 inline void SpriteEditorPanel::appendSliceTab(const Values& v, view::ShapeList& out, RightRows& rows) {
   float& y = rows.y;
   const float contentX = rows.contentX;
   const float contentW = rows.contentW;
   auto visibleRow = [&](float ry, float rh) { return rows.visible(ry, rh); };
+    groupTitle(out, rows, editor::T("Image"));
     if (visibleRow(y, 20.f)) {   // Q-213: a imagem do sprite vem do disco (dialogo) ou do asset selecionado no painel Assets
       smallButton(out, contentX, y, contentW * 0.48f, 20.f, "Import...", Action::ImportImage);
       smallButton(out, contentX + contentW * 0.52f, y, contentW * 0.48f, 20.f, "Use asset", Action::UseAssetImage);
@@ -146,6 +152,7 @@ inline void SpriteEditorPanel::appendColliderTab(const Values& v, view::ShapeLis
     const auto activeKind = (v.sheet && v.sheet->activeIndex >= 0 && v.sheet->activeIndex < static_cast<int>(v.sheet->slices.size()))
         ? v.sheet->slices[static_cast<std::size_t>(v.sheet->activeIndex)].collider.kind
         : sprite_slicing::ColliderKind::None;
+    groupTitle(out, rows, editor::T("Shape"));
     if (visibleRow(y, 20.f)) {
       const float bw = (contentW - 6.f) / 3.f;
       smallButton(out, contentX, y, bw, 20.f, "Off", Action::ColliderNone, activeKind == sprite_slicing::ColliderKind::None);

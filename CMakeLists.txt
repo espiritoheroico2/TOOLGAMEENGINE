@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.25)  # presets usam schema 6 (CMake 3.25+) e o README ja pede 3.25 (auditoria 11.1)
 project(ToolEngine VERSION 1.0.0 LANGUAGES CXX)
+if(ANDROID)
+  unset(WIN32)   # CMake 4.5.0-rc1 no Windows mantem WIN32=1 ao compilar para Android, e o DiligentCore testa WIN32 primeiro
+endif()
 
 # CMake 4+ recusa projetos de terceiros que declaram versao minima < 3.5; esta variavel os aceita.
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
@@ -121,7 +124,9 @@ if(TOOL_WITH_EDITOR)
   # TUDO que o editor precisa para rodar fica na pasta "Projeto Final" (qualquer gerador/configuracao):
   #   Projeto Final/ToolEditor.exe + assets/ (shaders, idiomas, temas, exemplos) + LEIA-ME.txt
   # Ao abrir o editor, ele cria "Projeto Final/Project/" (suas cenas e assets) e grava as configuracoes ali tambem.
-  set_target_properties(tool_editor PROPERTIES OUTPUT_NAME ToolEditor RUNTIME_OUTPUT_DIRECTORY "$<1:${TOOL_FINAL_DIR}>")
+  if(NOT ANDROID)   # la o nome e libmain.so, o que a tela em Java carrega
+    set_target_properties(tool_editor PROPERTIES OUTPUT_NAME ToolEditor RUNTIME_OUTPUT_DIRECTORY "$<1:${TOOL_FINAL_DIR}>")
+  endif()
   set_target_properties(tool_editor PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${TOOL_FINAL_DIR}")
 endif()
 if(TOOL_WITH_DILIGENT AND TOOL_WITH_SDL3)

@@ -19,7 +19,7 @@ Os demais concluídos foram arquivados em `C:\Notused\docs\` (lista em `C:\Notus
 | [32_PLANO_MIGRACAO_CPP23.md](32_PLANO_MIGRACAO_CPP23.md) | Plano 32: migração opt-in `TOOL_CXX23` (C++23 Release `205/205 ctest`, `third_party/*` em C++17/20) (arquivado em 29/12) | contrato de compatibilidade C++20/C++23 |
 | Processos `051`, `072`, `074`–`085`, `090`, `091`, `099` | Lote de processos 100% validados em C++23 Release (`205/205 ctest`, `37/37 SpriteUI.Upstream099`, `10/10 occlusion_test vulkan`) (arquivados em 29/12) | histórico de execução e auditoria encerrado |
 | [087](087_BUG_384_DETERMINISMO_SCENE.md) e [105](105_FLOW_NARRATIVE_CODIGO_IGUAL_AO_PLAY.md) | `BUG-384` (cena sempre igual) e `BUG-411` (código do Narrative igual ao Play), fechados em 30/12 | provas dos dois consertos |
-| [`flow/`](flow/) | Dez pareceres do Flow já entregues: 001, 003, 006 a 009, 011 a 013 e 016 | citados pelos processos; os números são do Flow, não do Juiz |
-| [`painter/`](painter/) | Oito planos do Painter já entregues: 001 a 003 e 005 a 009 | citados pelos processos; os números são do Painter, não do Juiz |
+| [`flow/`](flow/) | Onze pareceres do Flow já entregues: 001, 003, 006 a 009, 011 a 013 e 016, e o diário 017 (criação do Pong 3D, registro de decisões) | citados pelos processos; os números são do Flow, não do Juiz |
+| [`painter/`](painter/) | Nove planos do Painter já entregues: 001 a 009 (o 004 é a varredura de UI do editor, entregue em 26/12) | citados pelos processos; os números são do Painter, não do Juiz |
 
 **Versões dos planos anteriores à reestruturação de 23/12/2026:** pasta [`planos_antes_2026-12-23/`](planos_antes_2026-12-23/). Só para consulta; valem os de `docs/planos/`.

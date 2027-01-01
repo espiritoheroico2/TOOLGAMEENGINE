@@ -18,7 +18,7 @@ Fora: o que acontece com os arquivos no disco (renomear, duplicar, apagar) e as 
 1. Parecer no formato da ficha, neste arquivo (seção 8), com até 5 mudanças pequenas em ordem de impacto.
 2. A parte desta janela no `MAPA_DA_UI.md`.
 3. Pesquisa de dois ou três navegadores de arquivos de engines conhecidas, em `pesquisas/`, com links.
-4. O que servir a todos, em `MELHORIAS_SPRITEUI.md`.
+4. O que servir a todos, em `ATIVOS_SPRITEUI.md (item absorvido)`.
 
 Tarefas a percorrer: achar um arquivo entre centenas; distinguir imagem, folha, `.toolsprite`, material, modelo, som e script só de olhar; importar; criar material e sprite; arrastar para a cena ou para o Inspector; pasta vazia; nome comprido; janela estreita e no dock.
 
@@ -236,7 +236,7 @@ Editor nao aberto; os achados 3, 4 e 5 sao por leitura; a altura da faixa (973x2
 
 ### ENTREGA
 
-Commit-base `a06e68c` mais mudancas locais. Escrito so em `docs/painter/` (este parecer, `MAPA_DA_UI.md` secao 7, `pesquisas/2026-12-25_navegadores_de_arquivos.md`) e na pasta temporaria. Nenhum codigo do projeto mudou. Nada novo em `MELHORIAS_SPRITEUI.md`: o item 1 (barra com prioridade) serviria aqui, mas o plano nao depende dele. Na temporaria ficam `as.cpp` e `ut2.py`, para medir o depois. Uma vez compilei com um `cl.exe` ainda rodando (parou na ligacao, nada foi medido), contra a regra do pedido. Reverter: apagar esses textos.
+Commit-base `a06e68c` mais mudancas locais. Escrito so em `docs/painter/` (este parecer, `MAPA_DA_UI.md` secao 7, `pesquisas/2026-12-25_navegadores_de_arquivos.md`) e na pasta temporaria. Nenhum codigo do projeto mudou. Nada novo em `ATIVOS_SPRITEUI.md (item absorvido)`: o item 1 (barra com prioridade) serviria aqui, mas o plano nao depende dele. Na temporaria ficam `as.cpp` e `ut2.py`, para medir o depois. Uma vez compilei com um `cl.exe` ainda rodando (parou na ligacao, nada foi medido), contra a regra do pedido. Reverter: apagar esses textos.
 
 ### CONTRASTE POR PAR (processo 031, mudanca 4)
 

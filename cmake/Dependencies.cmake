@@ -103,6 +103,9 @@ if(TOOL_WITH_DILIGENT)
   else()
     set(DILIGENT_NO_DIRECT3D11 ON CACHE BOOL "" FORCE)
   endif()
+  if(ANDROID)
+    set(DILIGENT_NO_OPENGL ON CACHE BOOL "" FORCE)   # so Vulkan no celular
+  endif()
   set(DILIGENT_NO_METAL ON CACHE BOOL "" FORCE)
   set(DILIGENT_NO_WEBGPU ON CACHE BOOL "" FORCE)
   # D3D12 so entra se pedido (Windows). Desligado, o Diligent nem compila esse backend: build mais rapido.
@@ -124,7 +127,9 @@ if(TOOL_WITH_DILIGENT)
   #            API: sem o patch ela nem compila.
   #   tlas:    atualizar a cena de ray tracing usa a posicao da instancia, sem calcular o hash de cada nome duas vezes por quadro.
   find_package(Git REQUIRED)
-  foreach(tool_patch_name present opengl vulkan tlas)
+  #   descriptors: ponteiros sem uso do VkWriteDescriptorSet zerados; o driver do emulador Android copia todos e caia.
+  #   readback: leitura da placa em memoria coerente quando o driver nao tem memoria com cache (emulador Android).
+  foreach(tool_patch_name present opengl vulkan tlas descriptors readback)
     set(tool_patch "${CMAKE_SOURCE_DIR}/cmake/patches/diligentcore-v2.5.6-${tool_patch_name}.patch")
     execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${tool_patch}"
       WORKING_DIRECTORY "${diligentcore_SOURCE_DIR}" RESULT_VARIABLE tool_patch_result OUTPUT_QUIET ERROR_QUIET)   # 0 = ja aplicado

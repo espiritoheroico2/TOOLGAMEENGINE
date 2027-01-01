@@ -91,7 +91,7 @@ struct LightingSettings {
   u32 pointShadowLights = 2;            // 0..kMaxPointShadowLights: quantas luzes projetam sombra (as mais proximas da camera)
   u32 pointShadowResolution = 512;      // por face, potencia de 2 entre 64 e 1024 (GPU: 6 faces x R x R por luz)
   bool useShadowAtlas = false;          // A5: atlas virtual de sombras (opt-in; false usa os 4 slots atuais)
-  // Oclusao ambiente: GTAO em meia resolucao na GPU (Light Prism Post/Gtao), SSAO no OpenGL e na CPU. Escurece so a luz ambiente.
+  // Oclusao ambiente: GTAO em meia resolucao na GPU (Light Prism Post/Gtao), SSAO na CPU. Escurece so a luz ambiente.
   // Os nomes ssao* ficam pelos projetos ja salvos.
   bool ssao = true;
   int aoMethod = 0;                     // 0 = GTAO, 1 = SSAO

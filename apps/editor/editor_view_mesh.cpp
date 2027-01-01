@@ -39,7 +39,7 @@ editor::sui::ViewImage updateMeshTexture(Editor& ed, SDL_Renderer* sdl, const to
     raw = ed.renderView(cam, w, h, editor::Zone::SceneRender, nullptr);
   }
   if (!raw && !ed.lastGpuViewTex.isNull()) {
-    ed.attachView(ed.meshTex, 3);
+    ed.attachView(ed.meshTex, 5);
     tw = ed.viewOutW; th = ed.viewOutH;
   } else if (raw) {
     const tool::u8* pixels = soft ? ed.finishView(ed.sceneUp, raw, ed.viewOutW, ed.viewOutH, w, h) : raw;

@@ -6,6 +6,7 @@
 #include "../editor/ui_gpu_backend.hpp"
 #include "SpriteUi/Rendering/DrawList.hpp"
 #include "tool/rhi/diligent_device.hpp"
+#include "tool/rhi/present_rebind.hpp"
 #include <SDL3/SDL.h>
 #include <cstdio>
 #include <memory>
@@ -52,18 +53,36 @@ static bool shows(HWND h, int r, int g, int b, const char* what, bool top = fals
   }
   return ok;
 }
+static bool screenReadable() {
+  HDC s = GetDC(nullptr); const COLORREF v = GetPixel(s, 0, 0); ReleaseDC(nullptr, s);
+  if (v == CLR_INVALID) std::printf("tela ilegivel (sessao bloqueada?): teste pulado\n");
+  return v != CLR_INVALID;
+}
+
+static int finish(int bad) {
+  if (!bad && covered) { std::printf("%d ponto(s) cobertos por outro programa: teste pulado, nada foi aprovado\n", covered); return 77; }
+  return bad ? 1 : 0;
+}
+
+static bool swapNativeWindow(rhi::IDevice& dev, rhi::Backend b, SDL_Window* win, editor::PresentWindow& pw, editor::PresentWindow& back) {
+  if (b != rhi::Backend::Vulkan) return true;
+  const bool ok = rhi::rebindPresentWindow(dev, back.recreate(hwnd(win)));
+  pw.destroy();
+  if (!ok) std::printf("  Vulkan: rebindPresentWindow falhou\n");
+  return ok;
+}
+
 int main(int argc, char** argv) {
   setvbuf(stdout, nullptr, _IONBF, 0);
   const bool child = argc < 2;
   SDL_Init(SDL_INIT_VIDEO);
   SDL_Window* win = SDL_CreateWindow("janela", 480, 320, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_ALWAYS_ON_TOP);
-  editor::PresentWindow pw; int bad = 0, size = 0;
+  editor::PresentWindow pw, back; int bad = 0, size = 0;
   auto sdl = [&](const char* what) { pw.destroy(); SDL_Renderer* r = SDL_CreateRenderer(win, "direct3d11");
     if (!r) { std::printf("[FALHA] %s: %s\n", what, SDL_GetError()); ++bad; return; }
     for (int i = 0; i < 5; ++i) { SDL_PumpEvents(); SDL_SetRenderDrawColor(r, 200, 200, 0, 255); SDL_RenderClear(r); SDL_RenderPresent(r); }
     const bool ok = shows(hwnd(win), 200, 200, 0, what); bad += !ok; std::printf("[%s] %s\n", ok ? "OK" : "FALHA", what); SDL_DestroyRenderer(r); };
-  { HDC s = GetDC(nullptr); const COLORREF v = GetPixel(s, 0, 0); ReleaseDC(nullptr, s);
-    if (v == CLR_INVALID) { std::printf("tela ilegivel (sessao bloqueada?): teste pulado\n"); return 77; } }
+  if (!screenReadable()) return 77;
   sdl("SDL Direct3D 11");
   const struct { rhi::Backend b; const char* n; int c[3]; } seq[] = {
     {rhi::Backend::GLES, "OpenGL", {200, 40, 40}}, {rhi::Backend::D3D12, "D3D12", {40, 200, 40}}, {rhi::Backend::Vulkan, "Vulkan", {40, 40, 200}},
@@ -79,15 +98,16 @@ int main(int argc, char** argv) {
       const std::uint8_t px[4] = {(std::uint8_t)kStrip[0], (std::uint8_t)kStrip[1], (std::uint8_t)kStrip[2], 255}; ui.setSlice(1, 1, 1, px, false);
       for (int f = 0; f < 24 && ok; ++f) {
         if (f == 8) { ++size; SDL_SetWindowSize(win, 480 + 70 * (size % 3), 320 + 50 * (size % 2)); }
-        SDL_PumpEvents(); SDL_GetWindowSizeInPixels(win, &w, &h); pw.fit();
+        // Como no Android ao voltar do segundo plano: janela nativa nova, mesmo dispositivo e as mesmas texturas.
+        if (f == 16 && child && !swapNativeWindow(*dev, s.b, win, pw, back)) { ok = false; break; }
+        SDL_PumpEvents(); SDL_GetWindowSizeInPixels(win, &w, &h); pw.fit(); back.fit();
         dev->beginFrame(); ui.beginFrame(w, h, w, h); ui.setUiMaterials({}); ok = ui.drawPacket(strip((float)w)); ui.flush(s.c[0] / 255.f, s.c[1] / 255.f, s.c[2] / 255.f); dev->endFrame(); ui.endFrame();
       }
       ok = ok && shows(hwnd(win), s.c[0], s.c[1], s.c[2], s.n, true); bad += !ok; std::printf("[%s] %s %dx%d\n", ok ? "OK" : "FALHA", s.n, w, h); }
-    dev.reset();
+    dev.reset(); back.destroy();
   }
   sdl("SDL Direct3D 11 de volta");
   std::printf("%d falha(s), %d erro(s) da RHI\n", bad, (int)debug().count(Severity::Error));
   pw.destroy(); SDL_DestroyWindow(win); SDL_Quit();
-  if (!bad && covered) { std::printf("%d ponto(s) cobertos por outro programa: teste pulado, nada foi aprovado\n", covered); return 77; }
-  return bad ? 1 : 0;
+  return finish(bad);
 }

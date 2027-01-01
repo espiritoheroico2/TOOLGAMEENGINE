@@ -11,6 +11,7 @@
 // Campos numericos: clique para editar, Enter aplica (valor limitado a faixa do parametro). Esc cancela.
 // A simulacao so anda quando Play esta ligado; tick(dt) e chamado pelo loop do editor a cada quadro.
 
+#include "button_canvas.hpp"
 #include "fluid_mechanics.hpp"
 #include "framed_window.hpp"
 #include "i18n.hpp"
@@ -271,18 +272,18 @@ private:
 
   void button(float x, float y, float w, float h, const std::string& label, const std::string& key, bool active = false) {
     const bool hot = mouseIn({x, y, w, h});
-    canvas_.addSolid(x - 1.f, y - 1.f, w + 2.f, h + 2.f, (hot || active) ? theme_.accent : theme_.divider, 0.28f, 5.f);
-    canvas_.addSolid(x, y, w, h, (hot || active) ? theme_.accent : theme_.panel, 0.3f, 4.f);
-    canvas_.addText(x + 7.f, y + (h - 14.f) * 0.5f, label, kFontSize, theme_.text, w - 14.f);
+    const SU::Vec4 lit = theme_.accent;
+    button_canvas::Options look;
+    if (key == "play") look.icon = active ? tool_icons::Icon::Pause : tool_icons::Icon::Play;
+    if (key == "step") look.icon = tool_icons::Icon::Step;
+    button_canvas::draw(canvas_, {x, y, w, h}, label, {(hot || active) ? lit : theme_.panel, (hot || active) ? lit : theme_.divider, theme_.text}, look);
     hits_.push_back({{x, y, w, h}, Hit::Button, key});
   }
   void smallButton(float x, float y, float w, float h, const std::string& label, const std::string& key, bool active = false, bool danger = false) {
     const bool hot = mouseIn({x, y, w, h});
     const SU::Vec4 border = (hot || active) ? (danger ? theme_.error : theme_.accent) : theme_.divider;
     const SU::Vec4 fill = (hot || active) ? (danger ? theme_.error : theme_.accent) : theme_.panel;
-    canvas_.addSolid(x - 1.f, y - 1.f, w + 2.f, h + 2.f, border, 0.28f, 4.f);
-    canvas_.addSolid(x, y, w, h, fill, 0.3f, 3.f);
-    canvas_.addText(x + 5.f, y + 3.f, label, kFontSize, theme_.text, w - 8.f);
+    button_canvas::draw(canvas_, {x, y, w, h}, label, {fill, border, theme_.text});
     const bool isRemove = key.rfind("remove:", 0) == 0;
     hits_.push_back({{x, y, w, h}, isRemove ? Hit::Remove : Hit::Toggle, key});
   }

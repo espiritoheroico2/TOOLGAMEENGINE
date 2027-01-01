@@ -1,5 +1,6 @@
 // Camada L4b (tela de inicio, sem janela): estado dos campos, foco, selecao e acoes do modelo.
 // Nao usa SDL. Roda no ctest como EditorStartScreenModel.
+#include "recent_projects.hpp"
 #include "start_screen_model.hpp"
 
 #include <cstdio>
@@ -192,9 +193,38 @@ void TestShortPathKeepsEndsAndFitsLimit() {
   CHECK(s.find("...") != std::string::npos);
 }
 
+void TestRecentProjectsKeepFiveNewestWithoutRepeats() {
+  current = "TestRecentProjectsKeepFiveNewestWithoutRepeats";
+  namespace rp = editor::recent_projects;
+  std::vector<std::string> list;
+  for (const char* p : {"a", "b", "c", "d", "e", "f"}) rp::push(list, p);
+  CHECK((list == std::vector<std::string>{"f", "e", "d", "c", "b"}));
+  rp::push(list, "d/");                                 // a mesma pasta com barra no fim
+  CHECK(list.size() == 5 && list.front() == "d/" && list[1] == "f" && list[2] == "e");
+  rp::push(list, "");
+  CHECK(list.size() == 5);
+}
+
+void TestRecentRowOpensThatProject() {
+  current = "TestRecentRowOpensThatProject";
+  const std::string root = TempRoot();
+  std::string err;
+  const auto a = editor::createProjectFolder("A", "", root, err, editor::ProjectMode::Mode3D, true).string();
+  const auto b = editor::createProjectFolder("B", "", root, err, editor::ProjectMode::Mode3D, true).string();
+  const std::vector<std::string> saved{a, b, root + "/sumiu"};
+  const auto rows = editor::recent_projects::others(saved, a);
+  CHECK(rows == std::vector<std::string>{b});           // o ultimo tem cartao proprio e o que saiu do disco nao aparece
+  Model m(a, root);
+  m.SetRecent(rows);
+  CHECK(!m.OpenRecent(1) && !m.done());
+  CHECK(m.OpenRecent(0) && m.done() && std::filesystem::equivalent(m.result(), b));
+}
+
 } // namespace
 
 int main() {
+  TestRecentProjectsKeepFiveNewestWithoutRepeats();
+  TestRecentRowOpensThatProject();
   TestStartsWithNameFocused();
   TestTypingOnlyGoesToFocusedField();
   TestBackspaceRemovesWholeUtf8Codepoint();

@@ -73,16 +73,13 @@ void InspectorPanel::materialRows(MeshRenderer& m) {
         const std::string n = dragref::materialNameOf(rel);
         if (!n.empty()) m.setMaterialName(n);
     });
-    button(ctrlX_, T("Create from object"), [this] { if (hooks_.materialFromObject) hooks_.materialFromObject(); }, Metrics::kButtonW + 24.f);
-    tipKey_ = "Clear material";   // "Clear" tambem existe no Voxel: id proprio da dica
-    button(ctrlX_ + Metrics::kButtonW + 30.f, T("Clear"), [&m] { m.setMaterialName(""); }, 54.f);
+    std::vector<RowButton> actions{{T("Create from object"), [this] { if (hooks_.materialFromObject) hooks_.materialFromObject(); }, tool_icons::Icon::Material},
+                                   {T("Clear"), [&m] { m.setMaterialName(""); }, tool_icons::Icon::Close, "Clear material"}};   // "Clear" tambem existe no Voxel
     if (m.materialId != 0 && hooks_.deleteMaterial) {
         const std::string matToDel = m.materialName();
-        button(ctrlX_ + Metrics::kButtonW + 88.f, T("Delete"), [this, matToDel] {
-            if (hooks_.deleteMaterial) hooks_.deleteMaterial(matToDel);
-        }, 58.f);
+        actions.push_back({T("Delete"), [this, matToDel] { if (hooks_.deleteMaterial) hooks_.deleteMaterial(matToDel); }, tool_icons::Icon::Delete});
     }
-    nextRow();
+    buttonRow(ctrlX_, actions);
     if (m.materialId == 0) return;
     const int flags = hooks_.materialFlags ? hooks_.materialFlags(m.materialName()) : 0;
     auto note = [&](const char* key) {
@@ -98,11 +95,9 @@ void InspectorPanel::advancedMaterialRows(MeshRenderer& m, bool hasMat) {
     const bool prevDisabled = disabled_;
     assetRowStr(T("Normal map"), editor::AssetKind::Image, m.normalMapPath(), [&m](const std::string& s) { m.setNormalMapPath(s); });
     // Gerar normal map a partir do modelo/textura do objeto ou excluir o normal map atual.
-    button(ctrlX_, T("Generate normal"), [this] { if (hooks_.generateNormalMap) hooks_.generateNormalMap(); }, Metrics::kButtonW + 18.f);
-    if (m.normalMapId != 0) {
-        button(ctrlX_ + Metrics::kButtonW + 24.f, T("Delete"), [this] { if (hooks_.deleteNormalMap) hooks_.deleteNormalMap(); }, 60.f);
-    }
-    nextRow();
+    std::vector<RowButton> actions{{T("Generate normal"), [this] { if (hooks_.generateNormalMap) hooks_.generateNormalMap(); }, tool_icons::Icon::Normals}};
+    if (m.normalMapId != 0) actions.push_back({T("Delete"), [this] { if (hooks_.deleteNormalMap) hooks_.deleteNormalMap(); }, tool_icons::Icon::Delete});
+    buttonRow(ctrlX_, actions);
     slider(T("Normal strength"), &m.normalStrength, {0.f, 2.f}, m.normalMapId != 0);
     // Tiling (> 0) e offset: dois campos numericos por linha (U e V).
     const float cell = (ctrlW_ - Metrics::kGap) / 2.f;
@@ -207,14 +202,8 @@ void InspectorPanel::materialShaderGraphRows(material_asset::MaterialAsset& ma) 
         ma.bakeRes = kBakeRes[std::min<std::size_t>(i, 3)];
         saveNow();
     });
-    button(ctrlX_, T("Open in Shader Nodes"), [this, &ma] {
-        if (hooks_.openShaderGraph) hooks_.openShaderGraph(ma.shaderGraph);
-    }, Metrics::kButtonW + 46.f);
-    button(ctrlX_ + Metrics::kButtonW + 52.f, T("Clear"), [&ma, saveNow] {
-        ma.shaderGraph.clear();
-        saveNow();
-    }, 54.f);
-    nextRow();
+    buttonRow(ctrlX_, {{T("Open in Shader Nodes"), [this, &ma] { if (hooks_.openShaderGraph) hooks_.openShaderGraph(ma.shaderGraph); }, tool_icons::Icon::Pencil},
+                       {T("Clear"), [&ma, saveNow] { ma.shaderGraph.clear(); saveNow(); }, tool_icons::Icon::Close}});
     canvas_.addText(innerX_, y_, T("Shader Nodes bake on CPU (Time = 0). Roughness/metallic/emission use graph average."),
                     Metrics::kSmallFont, theme_.textDim, width_ - innerX_ - Metrics::kPad);
     nextRow();
@@ -380,9 +369,9 @@ void InspectorPanel::meshSlotRows() {
             if (hooks_.syncMeshSlots) hooks_.syncMeshSlots();
         });
     }
-    button(ctrlX_, T("Add slot"), [this] { if (hooks_.addMeshSlot) hooks_.addMeshSlot(); }, Metrics::kButtonW);
-    if (ms->materials.size() > 1) button(ctrlX_ + Metrics::kButtonW + 6.f, T("Remove last slot"), [this] { if (hooks_.removeMeshSlot) hooks_.removeMeshSlot(); }, Metrics::kButtonW + 60.f);
-    nextRow();
+    std::vector<RowButton> slots{{T("Add slot"), [this] { if (hooks_.addMeshSlot) hooks_.addMeshSlot(); }, tool_icons::Icon::Plus}};
+    if (ms->materials.size() > 1) slots.push_back({T("Remove last slot"), [this] { if (hooks_.removeMeshSlot) hooks_.removeMeshSlot(); }, tool_icons::Icon::Minus});
+    buttonRow(ctrlX_, slots);
 }
 
 void InspectorPanel::meshImportFixRows() {
@@ -556,20 +545,34 @@ void InspectorPanel::camera() {
     numberRow(T("Near"), &c.nearZ, 2, {0.01f, 10.f});
     numberRow(T("Far"), &c.farZ, 1, {1.f, 50000.f});
     check(T("Principal (active game camera)"), ctx_.principal, [this](bool on) { hooks_.setPrincipal(on); });
-    if (ctx_.principal) {
-        if (ctx_.principalCount >= 2) {
-            canvas_.addText(innerX_, y_, F("%zu Principal cameras: split screen is on.", ctx_.principalCount), Metrics::kSmallFont, okColor_,
-                            width_ - innerX_ - Metrics::kPad);
-            nextRow();
-        }
-        drop(T("Split screen"), tr({"Vertical split (side by side)", "Horizontal split (top / bottom)"}), ctx_.splitVertical ? 0 : 1,
-             [this](std::size_t i) { hooks_.setSplitVertical(i == 0); });
-    }
+    if (!ctx_.principal) check(T("Split screen (another player)"), ctx_.splitCamera, [this](bool on) { hooks_.setSplitCamera(on); });
+    if ((ctx_.principal || ctx_.splitCamera) && ctx_.principalCount >= 2) splitScreenRows();
     checkField(T("Sound ear (audio listener)"), &c.soundEar);
     if (c.soundEar) slider(T("Master volume"), &c.earVolume, {0.f, 2.f});
     cameraRenderLayers(c);
     postFx(c.post);
     endSection();
+}
+
+// Divisao da tela para o numero de cameras que a cena tem agora. Le e escreve os mesmos campos da janela Settings.
+void InspectorPanel::splitScreenRows() {
+    namespace gs = ::editor::settings_model;
+    const std::size_t n = std::min<std::size_t>(ctx_.principalCount, 4);
+    canvas_.addText(innerX_, y_, F("%zu players: split screen is on.", n), Metrics::kSmallFont, okColor_, width_ - innerX_ - Metrics::kPad);
+    nextRow();
+    std::vector<std::string> names;
+    std::size_t selected = 0;
+    if (n == 2) {
+        names = tr({"Vertical split (side by side)", "Horizontal split (top / bottom)"});
+        selected = ctx_.splitVertical ? 0 : 1;
+    } else if (n == 3) {
+        for (const char* s : gs::kSplitThreeNames) names.emplace_back(T(s));
+        selected = static_cast<std::size_t>(ctx_.splitThree);
+    } else {
+        for (const char* s : gs::kSplitFourNames) names.emplace_back(T(s));
+        selected = static_cast<std::size_t>(ctx_.splitFour);
+    }
+    drop(T("Split screen"), names, selected, [this, n](std::size_t i) { hooks_.setSplit(n, static_cast<int>(i)); });
 }
 
 void InspectorPanel::cameraRenderLayers(CameraComp& c) {

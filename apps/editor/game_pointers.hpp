@@ -9,6 +9,8 @@
 
 #include "tool/input/touch.hpp"
 
+#include "SpriteUi/Elements/TouchControls.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -38,6 +40,17 @@ struct Out {
   std::vector<std::string> clicks;    // apertou e soltou no mesmo botao
   std::vector<std::string> pressed;   // botoes que foram apertados agora, mesmo que ja soltos
   std::vector<TouchEvent> touches;
+};
+
+// O que o dedo aciona. Stick e Cross leem a posicao do dedo dentro da caixa e nao clicam.
+enum class Pad : std::uint8_t { None, Stick, Cross };
+
+// Alavanca ou direcional com o dedo em cima agora.
+struct PadHold {
+  std::string action;
+  float x = 0.f, y = 0.f;          // eixos, -1 a 1; y para cima
+  float knobX = 0.f, knobY = 0.f;  // bolinha, em fracao do raio (tela: y para baixo)
+  std::uint8_t bits = 0;           // direcoes do direcional (SpriteUi PadBits)
 };
 
 struct HitRef {
@@ -80,8 +93,32 @@ class Pointers {
       return p.hit.cell >= cells.size() || p.hit.index >= cells[p.hit.cell].hits.size() || cells[p.hit.cell].hits[p.hit.index].action != p.action;
     });
     std::vector<std::string> names;
-    for (const Press& p : presses_) names.push_back(p.action);
+    for (const Press& p : presses_) if (p.pad == Pad::None) names.push_back(p.action);
     return names;
+  }
+
+  // Alavancas e direcionais seguros agora. Chamar depois de held(), que tira os que sumiram da tela.
+  template <class Cells>
+  [[nodiscard]] std::vector<PadHold> pads(const Cells& cells) const {
+    namespace SE = ToolEngine::SpriteUi::Elements;
+    std::vector<PadHold> all;
+    for (const Press& p : presses_) {
+      if (p.pad == Pad::None || p.hit.cell >= cells.size() || p.hit.index >= cells[p.hit.cell].hits.size()) continue;
+      const auto& h = cells[p.hit.cell].hits[p.hit.index];
+      const ToolEngine::SpriteUi::Rect box{{h.a.x, h.a.y}, {h.b.x - h.a.x, h.b.y - h.a.y}};
+      PadHold out{p.action};
+      if (p.pad == Pad::Cross) {
+        out.bits = SE::PadFromPointer(box, {p.x, p.y});
+        out.x = static_cast<float>(((out.bits & SE::PadRight) != 0) - ((out.bits & SE::PadLeft) != 0));
+        out.y = static_cast<float>(((out.bits & SE::PadUp) != 0) - ((out.bits & SE::PadDown) != 0));
+      } else {
+        const SE::StickValue v = SE::StickFromPointer(box, {p.x, p.y});
+        const float r = std::max(1.f, 0.5f * std::min(box.size.x, box.size.y));
+        out.x = v.axis.x; out.y = v.axis.y; out.knobX = v.knob.x / r; out.knobY = v.knob.y / r;
+      }
+      all.push_back(std::move(out));
+    }
+    return all;
   }
 
   // Indices dos botoes apertados na celula, para o desenho.
@@ -92,7 +129,7 @@ class Pointers {
   }
 
  private:
-  struct Press { std::uint64_t id; HitRef hit; std::string action; };
+  struct Press { std::uint64_t id; HitRef hit; std::string action; Pad pad = Pad::None; float x = 0.f, y = 0.f; };
   struct Touching { std::uint64_t id; std::size_t cell; };
 
   template <class Cells>
@@ -109,9 +146,9 @@ class Pointers {
   void down(const Event& ev, const Cells& cells, Out& out) {
     drop(ev.id, out);   // um soltar perdido nao deixa o botao antigo preso
     if (const auto hit = hitAt(cells, ev.x, ev.y)) {
-      const std::string& action = cells[hit->cell].hits[hit->index].action;
-      presses_.push_back({ev.id, *hit, action});
-      out.pressed.push_back(action);
+      const auto& target = cells[hit->cell].hits[hit->index];
+      presses_.push_back({ev.id, *hit, target.action, target.pad, ev.x, ev.y});
+      if (target.pad == Pad::None) out.pressed.push_back(target.action);
       return;
     }
     for (std::size_t c = 0; c < cells.size(); ++c) {
@@ -125,6 +162,7 @@ class Pointers {
 
   template <class Cells>
   void moveTouch(const Event& ev, const Cells& cells, Out& out) {
+    for (Press& p : presses_) if (p.id == ev.id) { p.x = ev.x; p.y = ev.y; }
     for (const Touching& t : touches_) if (t.id == ev.id) out.touches.push_back(at(TouchEvent::Kind::Move, ev, cells, t.cell));
   }
 
@@ -132,7 +170,7 @@ class Pointers {
   void up(const Event& ev, const Cells& cells, Out& out) {
     if (ev.kind == Event::Kind::Up) {
       for (const Press& p : presses_) {
-        if (p.id == ev.id && hitAt(cells, ev.x, ev.y) == p.hit) out.clicks.push_back(p.action);
+        if (p.id == ev.id && p.pad == Pad::None && hitAt(cells, ev.x, ev.y) == p.hit) out.clicks.push_back(p.action);
       }
       moveTouch(ev, cells, out);
     }

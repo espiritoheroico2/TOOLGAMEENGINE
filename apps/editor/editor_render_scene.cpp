@@ -220,7 +220,7 @@ struct RenderSceneCtx {
   ctx.proj = ctx.cam.projection(static_cast<tool::f32>(ctx.w), static_cast<tool::f32>(ctx.h));
   ctx.lf = &ed.lightRig.build(ctx.lights, ctx.ambient, ctx.cam.eye, ctx.view, ctx.proj.m[0][0], ctx.proj.m[1][1], ctx.cam.nearZ, ctx.cam.farZ);
   if (ctx.vi == 1 && ed.showGridGame) {
-    ctx.depthGrid = &ed.gameGrid[std::min<std::size_t>(ctx.gameGridSlot, 1u)];
+    ctx.depthGrid = &ed.gameGrid[std::min<std::size_t>(ctx.gameGridSlot, 3u)];
     ctx.depthGrid->Sync(ctx.cam, ctx.h);
   }
   ctx.shadows = ctx.lf->shadows();

@@ -131,6 +131,10 @@ inline int Add(CanvasComp& c, int kind, int& selected, int parentIdx = kNone) {
     e.radius = 4.f; e.color[0] = e.color[1] = e.color[2] = 0.1f; e.color[3] = 0.6f; e.text[0] = 0;
   } else if (kind == static_cast<int>(UiKind::Bar)) {
     e.w = 0.3f; e.h = 0.03f; e.color[1] = 0.8f; e.color[2] = 0.2f; e.text[0] = 0;
+  } else if (kind == static_cast<int>(UiKind::Reticle)) {
+    e.x = 0.5f - e.w * 0.5f; e.y = 0.5f - e.h * 0.5f;   // meio da tela
+  } else if (kind >= static_cast<int>(UiKind::Stick)) {   // toque: transparente, nos cantos de baixo, ao alcance dos polegares
+    e.color[3] = 0.45f; e.y = 0.94f - e.h; e.x = kind == static_cast<int>(UiKind::TouchButton) ? 0.96f - e.w : 0.04f;
   }
   selected = c.count;
   return c.count++;

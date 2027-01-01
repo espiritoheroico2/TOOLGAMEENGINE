@@ -54,7 +54,7 @@ public:
     const sui::Box b{p.buttonRect.position.x, p.buttonRect.position.y, p.buttonRect.size.x, p.buttonRect.size.y};
     const view::Color ink = o.dim ? c_.textDim : c_.text;
     out_.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, o.active ? c_.fillOn : c_.fill, editor::ui_style::buttonRadius());
-    tool_icons::drawIcon(out_, icon, {b.x + 2.f, b.y + 1.f, kButtonH - 2.f, kButtonH - 2.f}, ink);
+    tool_icons::drawIcon(out_, icon, {p.iconRect.position.x, p.iconRect.position.y, p.iconRect.size.x, p.iconRect.size.y}, ink);
     out_.text({p.textPosition.x, p.textPosition.y}, text, kFontSize, ink);
     return b;
   }

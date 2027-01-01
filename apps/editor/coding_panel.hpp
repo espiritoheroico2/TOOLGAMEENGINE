@@ -10,6 +10,7 @@
 // abre o clicado. Ctrl+S salva.
 #pragma once
 
+#include "button_bar.hpp"
 #include "framed_window.hpp"
 #include "coding_panel_files.hpp"
 #include "coding_panel_syntax.hpp"
@@ -444,11 +445,12 @@ class Panel {
   // Divide a area da janela entre barra (Save, nome, slider de tamanho, Pastas/Lista, mostrar lista), lista, editor e diagnosticos.
   void layoutAll(const sui::Box& b) {
     layout_ = Layout{};
-    layout_.save = rect(b.x + kPad, b.y + 4.f, 56.f, kBar - 8.f);
-    const float tw = textWidth(toggleLabel()) + 16.f;
+    const float fs = editor::ui_style::uiFont(kFont);
+    layout_.save = rect(b.x + kPad, b.y + 4.f, button_bar::boxWidth(paintBody_, T("Save"), fs, true), kBar - 8.f);
+    const float tw = button_bar::boxWidth(paintBody_, toggleLabel(), fs);
     layout_.toggle = rect(b.x + b.w - kPad - tw, b.y + 4.f, tw, kBar - 8.f);
-    const float vw = textWidth(viewModeLabel()) + 16.f;
-    layout_.viewMode = rect(layout_.toggle.position.x - 6.f - vw, b.y + 4.f, vw, kBar - 8.f);
+    const float vw = button_bar::boxWidth(paintBody_, viewModeLabel(), fs);
+    layout_.viewMode = rect(layout_.toggle.position.x - editor::ui_type::kGapIn - vw, b.y + 4.f, vw, kBar - 8.f);
     layout_.sizeBox = rect(layout_.viewMode.position.x - 10.f - kBoxW, b.y + 5.f, kBoxW, kBar - 10.f);   // campo numerico do tamanho do codigo
     const float sliderRight = layout_.sizeBox.position.x - 6.f;
     layout_.slider = rect(sliderRight - kSliderW, b.y + 8.f, kSliderW, kBar - 16.f);
@@ -475,13 +477,12 @@ class Panel {
     const float bannerH = (externalConflict_ || externalNotice_) ? std::min(28.f, areaH) : 0.f;
     if (bannerH > 0.f) {
       layout_.banner = rect(paneX, top, paneW, bannerH);
-      const float fs = editor::ui_style::uiFont(kFont);
-      const float keepW = textWidth(externalConflict_ ? T("Keep my edit") : "OK", fs) + 16.f;
+      const float keepW = button_bar::boxWidth(paintBody_, externalConflict_ ? T("Keep my edit") : "OK", fs);
       layout_.bannerKeep = rect(paneX + paneW - kPad - keepW, top + 3.f, keepW, std::max(0.f, bannerH - 6.f));
       if (externalConflict_) {
-        const float relW = textWidth(T("Reload"), fs) + 16.f;
+        const float relW = button_bar::boxWidth(paintBody_, T("Reload"), fs);
         layout_.bannerReload =
-            rect(layout_.bannerKeep.position.x - 6.f - relW, top + 3.f, relW, std::max(0.f, bannerH - 6.f));
+            rect(layout_.bannerKeep.position.x - editor::ui_type::kGapIn - relW, top + 3.f, relW, std::max(0.f, bannerH - 6.f));
       }
     }
     const float paneTop = top + bannerH;
@@ -508,9 +509,10 @@ class Panel {
   }
 
   // ---------- Pintura ----------
-  void button(view::ShapeList& s, const SU::Rect& r, const std::string& label) {
-    s.rectFilled({r.position.x, r.position.y}, {r.position.x + r.size.x, r.position.y + r.size.y}, ink_.button, editor::ui_style::buttonRadius());
-    s.text({r.position.x + r.size.x * 0.5f, r.position.y + (r.size.y - editor::ui_style::uiFont(kFont)) * 0.5f - 1.f}, label, editor::ui_style::uiFont(kFont), ink_.text, true);
+  void paintBox(view::ShapeList& s, const SU::Rect& r, const std::string& label, std::optional<tool_icons::Icon> icon = {}) const {
+    const sui::Box box{r.position.x, r.position.y, r.size.x, r.size.y};
+    button_bar::drawBox(s, paintBody_, box, label, {ink_.button, ink_.buttonOn, ink_.text, ink_.text, ink_.dim, ink_.text},
+                        {.hovered = box.contains(px_, py_), .font = editor::ui_style::uiFont(kFont), .icon = icon});
   }
 
   // Desenha a barra do topo e o separador entre lista e editor.
@@ -521,9 +523,9 @@ class Panel {
       s.rectFilled({layout_.list.position.x + layout_.list.size.x, b.y + kBar},
                    {layout_.pane.position.x, b.y + b.h}, ink_.border, 0.f);
     }
-    button(s, layout_.save, T("Save"));
-    button(s, layout_.viewMode, viewModeLabel());
-    button(s, layout_.toggle, toggleLabel());
+    paintBox(s, layout_.save, T("Save"), tool_icons::Icon::Save);
+    paintBox(s, layout_.viewMode, viewModeLabel());
+    paintBox(s, layout_.toggle, toggleLabel());
 
     const float nameX = layout_.save.position.x + layout_.save.size.x + kPad;
     const std::string name = current_ >= 0 ? files_[static_cast<std::size_t>(current_)].rel + (dirty_ ? " *" : "")
@@ -635,13 +637,13 @@ class Panel {
         const float maxW = std::max(10.f, layout_.bannerReload.position.x - bn.position.x - kPad * 2.f);
         s.text({bn.position.x + kPad, bn.position.y + (bn.size.y - fs) * 0.5f - 1.f},
                T("The MCP agent changed this file on disk"), fs, ink_.warning, false, maxW);
-        button(s, layout_.bannerReload, T("Reload"));
-        button(s, layout_.bannerKeep, T("Keep my edit"));
+        paintBox(s, layout_.bannerReload, T("Reload"));
+        paintBox(s, layout_.bannerKeep, T("Keep my edit"));
       } else {
         const float maxW = std::max(10.f, layout_.bannerKeep.position.x - bn.position.x - kPad * 2.f);
         s.text({bn.position.x + kPad, bn.position.y + (bn.size.y - fs) * 0.5f - 1.f},
                "Atualizado pelo agente MCP", fs, ink_.ok, false, maxW);
-        button(s, layout_.bannerKeep, "OK");
+        paintBox(s, layout_.bannerKeep, "OK");
       }
     }
     if (current_ < 0) {

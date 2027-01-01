@@ -1,5 +1,6 @@
 // Corpos de editor_scripts.hpp (scripts durante o Play).
 #include "editor_scripts.hpp"
+#include "canvas_hud_play.hpp"
 #include "frame_input.hpp"
 #include "physics2d_events.hpp"
 #include "play_body_active.hpp"
@@ -7,6 +8,7 @@
 #include "play_queries.hpp"
 #include "play_sound.hpp"
 #include "scene_flow.hpp"
+#include "script_children.hpp"
 
 #include <SDL3/SDL.h>
 #include "script_check.hpp"
@@ -17,6 +19,7 @@
 #include <cstddef>
 #include <cstring>
 #include <iterator>
+#include <memory>
 #include <set>
 #include <string_view>
 #include <unordered_map>
@@ -81,6 +84,13 @@ static void bindScenes(Editor& ed) {
   host.readSceneProgress = [&ed] { return scene_flow::progress(ed); };
   host.writeCanvasText = [&ed](const std::string& canvas, const std::string& element, const std::string& text) {
     return scene_flow::setCanvasText(ed, canvas, element, text);
+  };
+  // O indice e desta ligacao: cada Play liga de novo e comeca vazio.
+  host.readChild = [&ed, parts = std::make_shared<ScriptChildren>()](const std::string& owner, const std::string& name) {
+    return parts->find(ed, owner, name);
+  };
+  host.commandReticle = [&ed](const std::string& canvas, const std::string& element, int op, float value) {
+    return canvas_hud_play::command(ed, canvas, element, op, value);
   };
 }
 

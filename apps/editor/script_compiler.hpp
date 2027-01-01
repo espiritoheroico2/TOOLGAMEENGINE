@@ -143,7 +143,13 @@ inline std::uint64_t scriptSourceHash(const std::string& source) {
 
 // Pasta com as DLLs que vieram com o jogo exportado; vazia no editor. Escrita uma vez, antes do primeiro Play.
 inline std::filesystem::path& shippedScripts() { static std::filesystem::path dir; return dir; }
-inline std::string shippedName(const std::string& source) { return "script_" + hex64(scriptSourceHash(source)) + ".dll"; }
+inline std::string shippedName(const std::string& source) {
+#if defined(__ANDROID__)
+  return "libscript_" + hex64(scriptSourceHash(source)) + ".so";   // montado por tools/android/build_apk.py com a mesma conta
+#else
+  return "script_" + hex64(scriptSourceHash(source)) + ".dll";
+#endif
+}
 
 #if defined(_WIN32)
 // Roda e espera. `logFile` recebe a saida; vazio = descartada. `env` = bloco de ambiente; vazio = o deste processo. Passado o tempo, encerra o processo que abriu.
@@ -300,6 +306,9 @@ inline bool compileCppToDll(const std::string& source, std::filesystem::path& dl
   for (const char* ext : {".dll", ".obj", ".lib", ".exp", ".log"}) std::filesystem::remove(part(ext), ec);
   if (ok) std::filesystem::remove(srcFile, ec);
   return ok;
+#elif defined(__ANDROID__)
+  dllOut = shippedName(source);   // nome puro: o dlopen procura na pasta de bibliotecas do aplicativo
+  return true;
 #else
   (void)source; (void)dllOut;
   errMsg = "Native C++ DLL hot-reload is currently implemented for Windows (MSVC).";

@@ -78,6 +78,14 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float d
 # Advanced
 - Hide a whole screen at the start: turn off "Visible in game". The "action" node ui_show (argument: the Canvas name) shows it, ui_hide hides it.
 - Other kinds: Panel, Image, Window (can hold child elements), Menu, List, Inventory and List container.
+- Style: Button, Panel, Bar, Window and Menu have ready-made looks (Modern, Retro, Pixel, Neon, Glow, Binary...). The color of the element is the base.
+- Touch stick and Touch D-pad: "Axes" = move drives moveX and moveY of the Input Map. Touch button works like a Button. They also answer to the mouse, for testing.
+# Reticle
+1. Add element > Reticle. It is born in the middle of the screen, with one entry in the list.
+2. "New" creates another one, "Copy" repeats the active one, "Delete" removes it. Give each one the name of a weapon.
+3. In the script: setReticle("Hud", "Reticle", "Rifle"); on each shot, reticleShot("Hud", "Reticle"); The first name is the Canvas, the second is the element.
+It opens by itself when the player runs, jumps or falls, and closes with the zoom of the camera. In split screen, make one Canvas for each camera, each one with its own Reticle.
+# More about text
 - Text in its box: "Text horizontal" and "Text vertical" choose left, center or right and top, middle or bottom; "Text margin" keeps it away from the edge. To line text up with an icon, give both the same "Position Y" and "Height" and set "Text vertical" to Middle.)H";
 
 static const char* const kHelp2dCanvasPt = R"H(# O básico
@@ -120,6 +128,14 @@ extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float d
 # Avançado
 - Tela escondida no começo: desligue "Visível no jogo". O nó "action" ui_show (argumento: o nome do Canvas) mostra, ui_hide esconde.
 - Outros tipos: Painel, Imagem, Janela (aceita elementos filhos), Menu, Lista, Inventory e List container.
+- Estilo: Botão, Painel, Barra, Janela e Menu têm visuais prontos (Moderno, Retrô, Pixel, Neon, Brilho, Binário...). A cor do elemento é a base.
+- Alavanca de toque e Direcional de toque: "Eixos" = move aciona moveX e moveY do Mapa de botões. O Botão de toque funciona como um Botão. Todos respondem ao mouse, para testar.
+# Retícula
+1. Adicionar elemento > Retícula. Ela nasce no meio da tela, com uma mira na lista.
+2. "Nova" cria outra, "Copiar" repete a ativa, "Excluir" apaga. Dê a cada uma o nome de uma arma.
+3. No script: setReticle("Hud", "Reticle", "Rifle"); a cada tiro, reticleShot("Hud", "Reticle"); O primeiro nome é o do Canvas, o segundo é o do elemento.
+Ela abre sozinha quando o jogador corre, pula ou cai, e fecha com o zoom da câmera. Na tela dividida, faça um Canvas para cada câmera, cada um com a sua Retícula.
+# Mais sobre texto
 - Texto na caixa: "Texto na horizontal" e "Texto na vertical" escolhem esquerda, centro ou direita e topo, meio ou base; "Margem do texto" afasta da borda. Para alinhar com um ícone, dê aos dois a mesma "Posição Y" e "Altura" e deixe "Texto na vertical" em Meio.)H";
 
 inline HelpTopic help2dCanvasTopic() {

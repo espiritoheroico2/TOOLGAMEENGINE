@@ -1,0 +1,14 @@
+--- a/Graphics/GraphicsEngineVulkan/src/PipelineResourceSignatureVkImpl.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/PipelineResourceSignatureVkImpl.cpp
+@@ -663,6 +663,11 @@
+ 
+         WriteDescrSetIt->sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+         WriteDescrSetIt->pNext = nullptr;
++        // The array is not zero-initialized. The spec says unused pointers are ignored, but the Android Emulator driver
++        // (gfxstream) deep-copies every non-null one and crashes on garbage.
++        WriteDescrSetIt->pImageInfo       = nullptr;
++        WriteDescrSetIt->pBufferInfo      = nullptr;
++        WriteDescrSetIt->pTexelBufferView = nullptr;
+         VERIFY(SetResources.GetVkDescriptorSet() == VK_NULL_HANDLE, "Dynamic descriptor set must not be assigned to the resource cache");
+         WriteDescrSetIt->dstSet = vkDynamicDescriptorSet;
+         VERIFY(WriteDescrSetIt->dstSet != VK_NULL_HANDLE, "Vulkan descriptor set must not be null");

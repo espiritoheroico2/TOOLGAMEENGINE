@@ -158,11 +158,11 @@ bool GpuRenderer::initGiAndAoPipelines(rhi::IDevice& dev, const std::string& sha
   pipes_.pointClearPipe = dev.createPipeline(clearDesc);
 
   aoPass_.initSsao(dev, ssaoSrc, pipes_.fsVs, mk);
-  if (!gl) {
-    std::string aoSrc;
-    if (loadHlsl(hlslDir, "gtao.hlsl", aoSrc)) aoPass_.initGtao(dev, aoSrc, pipes_.fsVs, mk);
-    if (!aoPass_.gtaoReady()) debug().report("TOOL-W155", Severity::Warning, "GTAO indisponivel (gtao.hlsl nao carregou ou o pipeline falhou); usando o SSAO");
+  std::string aoSrc;
+  if (loadHlsl(hlslDir, "gtao.hlsl", aoSrc)) aoPass_.initGtao(dev, aoSrc, pipes_.fsVs, mk);
+  if (!aoPass_.gtaoReady()) debug().report("TOOL-W155", Severity::Warning, "GTAO indisponivel (gtao.hlsl nao carregou ou o pipeline falhou); usando o SSAO");
 
+  if (!gl) {
     if (dev.supportsCompute()) {
       const std::string dir = shaderDir + "/lightprism/Rt/Ddgi2";
       render::DdgiPass::Sources src;

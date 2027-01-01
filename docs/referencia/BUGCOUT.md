@@ -8,37 +8,39 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 
 | Medida | Valor |
 |---|---:|
-| **Bugs identificados** | **449** |
-| **Bugs corrigidos** | **435** (96,9%) |
-| Corrigidos em parte | 4 |
-| Abertos | 10 |
+| **Bugs identificados** | **472** |
+| **Bugs corrigidos** | **435** (92,2%) |
+| Corrigidos em parte | 19 |
+| Abertos | 18 |
 | Antigos, a reconferir | 0 |
 | Suspeitas sem prova (fora da conta) | 12 |
-| **Taxa de ocorrência por dia de trabalho** | **9,8** (46 dias com commit) |
-| **Taxa de ocorrência a cada 100 commits** | **133,2** (337 commits) |
+| **Taxa de ocorrência por dia de trabalho** | **10,3** (46 dias com commit) |
+| **Taxa de ocorrência a cada 100 commits** | **139,2** (339 commits) |
 
 ### Por área
 
 | Área | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
-| Editor e UI | 107 | 105 | 0 | 2 | 0 | 98,1% |
-| Render | 88 | 84 | 0 | 4 | 0 | 95,5% |
-| Scripts e Narrative | 58 | 55 | 1 | 2 | 0 | 94,8% |
+| Editor e UI | 109 | 105 | 2 | 2 | 0 | 96,3% |
+| Render | 91 | 84 | 0 | 7 | 0 | 92,3% |
+| Scripts e Narrative | 60 | 55 | 2 | 3 | 0 | 91,7% |
+| Física | 47 | 42 | 3 | 2 | 0 | 89,4% |
 | Cena e arquivos | 45 | 45 | 0 | 0 | 0 | 100,0% |
-| Física | 44 | 42 | 1 | 1 | 0 | 95,5% |
-| Testes e build | 34 | 33 | 0 | 1 | 0 | 97,1% |
+| Testes e build | 37 | 33 | 1 | 3 | 0 | 89,2% |
 | Light Prism e RT | 27 | 27 | 0 | 0 | 0 | 100,0% |
 | Partículas | 11 | 11 | 0 | 0 | 0 | 100,0% |
+| Editor | 6 | 4 | 2 | 0 | 0 | 66,7% |
 | Exportação | 6 | 6 | 0 | 0 | 0 | 100,0% |
 | Sprite Editor | 6 | 6 | 0 | 0 | 0 | 100,0% |
-| Editor | 4 | 4 | 0 | 0 | 0 | 100,0% |
+| Cena | 5 | 0 | 5 | 0 | 0 | 0,0% |
+| Android | 4 | 0 | 3 | 1 | 0 | 0,0% |
 | Importação | 3 | 3 | 0 | 0 | 0 | 100,0% |
-| Cena | 2 | 0 | 2 | 0 | 0 | 0,0% |
 | Interface | 2 | 2 | 0 | 0 | 0 | 100,0% |
 | Jogos 2D | 2 | 2 | 0 | 0 | 0 | 100,0% |
 | Som | 2 | 2 | 0 | 0 | 0 | 100,0% |
 | Animação | 2 | 2 | 0 | 0 | 0 | 100,0% |
 | Canvas | 2 | 2 | 0 | 0 | 0 | 100,0% |
+| Script | 1 | 0 | 1 | 0 | 0 | 0,0% |
 | Narrative | 1 | 1 | 0 | 0 | 0 | 100,0% |
 | World Builder | 1 | 1 | 0 | 0 | 0 | 100,0% |
 | Física 2D | 1 | 1 | 0 | 0 | 0 | 100,0% |
@@ -49,7 +51,7 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Período | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
 | Versões 0.4 a 1.0 | 91 | 91 | 0 | 0 | 0 | 100,0% |
-| 2026-12 | 358 | 344 | 4 | 10 | 0 | 96,1% |
+| 2026-12 | 381 | 344 | 19 | 18 | 0 | 90,3% |
 
 <!-- numeros: fim -->
 
@@ -96,6 +98,29 @@ python tools/docs/bugcout.py
 | BUG-447 | 2026-12-31 | Cena | Desligar um objeto por script ou pelo Narrative não desligava os filhos: 400 zumbis "desligados" continuavam na física e no desenho. Teste novo `checkActiveTree`; falta rodar no editor compilado. | Parcial | [Plano 025](../arch/025_MULTIDAO_A_PARTIR_DE_UM_MOLDE.md) |
 | BUG-448 | 2026-12-31 | Física | O ragdoll procurava cada corpo na lista inteira e refazia a pose de mundo várias vezes por quadro. Com 400 zumbis de pé custava metade da CPU. Teste novo `checkRagdollPair`; falta medir depois do conserto. | Parcial | [Plano 025](../arch/025_MULTIDAO_A_PARTIR_DE_UM_MOLDE.md) |
 | BUG-449 | 2026-12-31 | Cena | Criar um objeto com nome repetido lia todos os nomes da cena a cada tentativa: o custo crescia com o quadrado do número de cópias. | Parcial | [Plano 025](../arch/025_MULTIDAO_A_PARTIR_DE_UM_MOLDE.md) |
+| BUG-450 | 2026-12-31 | Física | Bonecos animados encostados geravam par de contato entre todas as peças, sem que nada se movesse com isso. Numa horda amontoada a física passava de 5,7 para 43 ms. Teste em `test_newtoon_kinematic`; falta medir. | Parcial | [Processo 124](../processos/124_HORDA_NIVEL_DE_DETALHE.md) |
+| BUG-451 | 2026-12-31 | Cena | A cópia de um boneco com lista de membros procurava os nomes do original, e a junta copiada prendia no original. Teste `TestCopyPointsToItsOwnParts`. | Parcial | [Plano 025](../arch/025_MULTIDAO_A_PARTIR_DE_UM_MOLDE.md) |
+| BUG-452 | 2026-12-31 | Script | Procurar um objeto pelo nome refazia o índice inteiro a cada nascimento ou morte: 7,3% do quadro com 400 zumbis. Teste `test_script_name_index`. | Parcial | [Processo 124](../processos/124_HORDA_NIVEL_DE_DETALHE.md) |
+| BUG-453 | 2026-12-31 | Editor | Uma falha da GPU gravava a API de CPU nas preferências, e o editor passava a abrir sempre nela. Agora procura uma GPU sozinho. | Parcial | [Mudanças](CHANGELOG.md) |
+| BUG-454 | 2026-12-31 | Física | "Auto (from mesh)" envolve todo modelo importado numa caixa: tiros batem no vão do poste e o jogador pisa no ar. Relatado pelo João. | Aberto | [Plano 030](../arch/030_COLISAO_PELA_MALHA_E_PERSONAGEM.md) |
+| BUG-455 | 2026-12-31 | Editor | Com o Play ligado e a aba Scene aberta, o Canvas aparece igual ao do jogo, mas o clique seleciona um objeto em vez de apertar o botão. Reproduzido no editor das 15:26. Conserto escrito: o Play pedido pela pessoa abre a aba Game (opção em Settings > Interface). Autoteste `runClickActionChecks`; falta compilar e ver na tela. | Parcial | [Plano 047](../flow/047_BOTAO_COM_ACOES.md) |
+| BUG-456 | 2026-12-31 | Física | O casco convexo descartava as faces estreitas de peças finas (chapa, placa, haste): o corpo ficava aberto de lado. De 100 caixas finas medidas, 34 saíam erradas; com o conserto, 15, que ganham uma face a mais. Teste `hull_of_a_thin_box_keeps_its_six_sides` falhava antes. | Parcial | [Plano 030](../arch/030_COLISAO_PELA_MALHA_E_PERSONAGEM.md) |
+| BUG-457 | 2026-12-31 | Scripts e Narrative | `loadScene` com fade não troca de cena nem avisa: só prepara. O nome enganou quem escreveu os três scripts do FPS, e nenhum botão trocava de cena. Scripts corrigidos; a engine continua calada. | Aberto | [Plano 047](../flow/047_BOTAO_COM_ACOES.md) |
+| BUG-458 | 2026-12-31 | Scripts e Narrative | O Animator tem gatilhos e parâmetros, mas nada no jogo conseguia mudá-los: a troca de animação por gatilho nunca acontecia. Ação `play_animation` escrita para botão, componente Actions e Narrative; falta compilar e ver na tela. | Parcial | [Plano 047](../flow/047_BOTAO_COM_ACOES.md) |
+| BUG-459 | 2026-12-31 | Testes e build | Os testes vinham sendo rodados pelo `ctest` direto: o histórico `out/test_history.json` não existia, nenhum mapa de resultado era gerado, e os cenários de ECS, ECS com física e World Builder dentro do editor ficavam de fora. | Aberto | [Testes](TESTES.md) |
+| BUG-460 | 2026-12-31 | Testes e build | `test_console_features.cpp` não compilava: a função nova usava um apelido declarado só dentro do `main`. Conserto escrito e conferido na cópia; falta a build. | Parcial | [Testes](TESTES.md) |
+| BUG-461 | 2026-12-31 | Cena | Ler JSON é lento demais: 668 ms na cena Rua (3,7 MB), contra 152 ms do Python. Cada valor criava um mapa vazio no heap, e toda lista que crescia era copiada em vez de movida. Conserto na cópia: cerca de 115 ms, mesma saída byte a byte; falta a build. | Parcial | [Plano 032](../arch/032_FORMATO_DOS_ARQUIVOS.md) |
+| BUG-462 | 2026-12-31 | Android | O jogo caía no primeiro desenho: o DiligentCore deixava lixo nos ponteiros que o Vulkan manda ignorar, e o driver do emulador os lia. Patch `descriptors`. Não testado em aparelho. | Parcial | [Plano 30](../planos/30_PLANO_EXPORTACAO_ANDROID.md) |
+| BUG-463 | 2026-12-31 | Android | A GPU era abandonada e o jogo caía para a CPU quando o driver não tem memória com cache para leitura. Patch `readback`; no emulador a placa foi mantida. | Parcial | [Plano 30](../planos/30_PLANO_EXPORTACAO_ANDROID.md) |
+| BUG-464 | 2026-12-31 | Android | Os arquivos da Light Prism não eram achados dentro do APK, e a imagem saía girada no Vulkan. Consertos escritos; a imagem ainda precisa ser conferida. | Parcial | [Plano 30](../planos/30_PLANO_EXPORTACAO_ANDROID.md) |
+| BUG-465 | 2026-12-31 | Cena | Objeto que perdia o Level of Detail durante o Play ficava com o corte de longe (sombra, som e script) até o Stop. Achado pelo Juiz. Testes em `checkDetailLevel`; falta rodar no editor compilado. | Parcial | [Processo 124](../processos/124_HORDA_NIVEL_DE_DETALHE.md) |
+| BUG-466 | 2026-12-31 | Editor e UI | A largura da barra da Scene repetia a lista de botões à mão e esquecia o "Canvas"; e botão só com ícone ficava 5 px fora do centro. Falta ver na tela. | Parcial | [Processo 125](../processos/125_BOTOES_ICONES_E_CABECALHOS.md) |
+| BUG-467 | 2026-12-31 | Render | Bloco de shader desconhecido (arquivo de versão mais nova) vira "Constante" sem aviso. Ainda não corrigido. | Aberto | [Plano 044](../flow/044_NOS_DE_SHADER_DOS_RECURSOS.md) |
+| BUG-468 | 2026-12-31 | Android | Os perfis gráficos do Android (escala, sombras, luzes, sem RT) eram salvos e mostrados em Settings, mas nenhum código do jogo os lia: o APK rodava com os gráficos do PC em 2400x1080. Achado depois de o João avisar que o APK estava lento até no Treino. Ainda não provado que é a única causa. | Aberto | [Plano 30](../planos/30_PLANO_EXPORTACAO_ANDROID.md) |
+| BUG-469 | 2026-12-31 | Testes e build | Quatro programas de teste (abertura e exportação, widgets nativos, configuração e registro de animação da SpriteUI; 113 verificações) passavam sem verificar nada: usavam `assert`, que o Release apaga com `NDEBUG`. Conserto em andamento, com uma regra que reprova teste assim. | Aberto | [Testes](TESTES.md) |
+| BUG-470 | 2026-12-31 | Editor e UI | A Malus aparecia duas vezes ao abrir: logo preto e branco na abertura e colorido no carregamento. Agora é um desenho só, colorido. Escrito na cópia; falta a build e ver na tela. | Parcial | [Processo 125](../processos/125_BOTOES_ICONES_E_CABECALHOS.md) |
+| BUG-471 | 2026-12-31 | Render | Quadrado branco nos primeiros tiros: a imagem de um sprite só começava a carregar no primeiro uso e, até ficar pronta, a engine desenhava o quadro sem imagem. Visto pelo João no FPS. Conserto em andamento. | Aberto | [Processo 119](../processos/119_FPS_COMO_REFERENCIA.md) |
+| BUG-472 | 2026-12-31 | Render | Sangue do tiro sem realismo (preset `blood_hit` e a mancha). Reprovado pelo João no FPS; já tinha sido refeito uma vez. Falta olhar na tela e refazer. | Aberto | [Processo 119](../processos/119_FPS_COMO_REFERENCIA.md) |
 
 ## 5. Antigos, a reconferir
 
@@ -112,9 +137,9 @@ python tools/docs/bugcout.py
 | BUG-426 | 2026-12-30 | Scripts e Narrative | A batida física não chega ao bloco `collision` do grafo no Play: `deliverContacts` (`editor_scripts.cpp`) entrega só aos scripts. No C++ gerado, chega. Lido no código, não reproduzido. Conserto escrito (30/12): o contato vai ao bloco, com campo de objeto no Inspector. **Provado** na build das 01:39 de 31/12. | Corrigido | [Plano dos blocos](../flow/021_BLOCOS_DA_SINTAXE_INTUITIVA.md) |
 | BUG-427 | 2026-12-30 | Scripts e Narrative | O C++ gerado ignora o modo do bloco `trigger` (uma vez ou várias): `narrative_codegen.hpp` nunca lê `mode`. No Play, o grafo respeita. Lido no código, não reproduzido. Conserto escrito (30/12). **Provado** na build das 01:39 de 31/12. | Corrigido | [Plano dos blocos](../flow/021_BLOCOS_DA_SINTAXE_INTUITIVA.md) |
 | BUG-428 | 2026-12-30 | Física | Raycast 2D não achava nada quando o mundo 2D estava parado (só chão e paredes), e via a posição antiga de uma parede movida por script. O passo parado saía antes de montar as formas. Achado pelo autoteste `queries`; conserto escrito em `newtoon_2d.hpp`, teste `raycast_2d_sees_a_world_at_rest` O Juiz achou o caso do quadro sem passo fixo, também corrigido. **Provado** na build das 01:39 de 31/12. | Corrigido | [Processo 111](../processos/111_PROXIMA_LEVA_SOM_CONSULTAS_E_BIBLIOTECAS.md) |
-| BUG-429 | 2026-12-30 | Interface | O Canvas avisava TOOL-W171 ("variável não existe") no primeiro quadro da cena, antes do `ON_START` que cria a variável. Visto no Pong ao trocar de cena. Conserto escrito em `fx.hpp`, teste `canvas_unknown_variable_warns_once`. **Provado** na build das 01:39 de 31/12. | Corrigido | [Diário do Pong](../flow/017_DIARIO_CRIACAO_PONG_3D.md) |
-| BUG-430 | 2026-12-30 | Scripts e Narrative | TOOL-W019 reclamava de `static` marcado com `//[visible]`, a forma que a própria ajuda ensina. Conserto escrito em `script_compiler.hpp`, teste em `test_splash_and_export_name.cpp` O Juiz achou o caso do `static` dentro da função, também corrigido. **Provado** na build das 01:39 de 31/12. | Corrigido | [Diário do Pong](../flow/017_DIARIO_CRIACAO_PONG_3D.md) |
-| BUG-431 | 2026-12-30 | Interface | Texto do botão do Canvas era sempre preto, ilegível em botão escuro. Agora escolhe preto ou branco pelo contraste. Conserto escrito em `canvas_paint.hpp`, teste em `test_canvas_radius.cpp`. **Provado** na build das 01:39 de 31/12. | Corrigido | [Diário do Pong](../flow/017_DIARIO_CRIACAO_PONG_3D.md) |
+| BUG-429 | 2026-12-30 | Interface | O Canvas avisava TOOL-W171 ("variável não existe") no primeiro quadro da cena, antes do `ON_START` que cria a variável. Visto no Pong ao trocar de cena. Conserto escrito em `fx.hpp`, teste `canvas_unknown_variable_warns_once`. **Provado** na build das 01:39 de 31/12. | Corrigido | [Diário do Pong](../finalizados/flow/017_DIARIO_CRIACAO_PONG_3D.md) |
+| BUG-430 | 2026-12-30 | Scripts e Narrative | TOOL-W019 reclamava de `static` marcado com `//[visible]`, a forma que a própria ajuda ensina. Conserto escrito em `script_compiler.hpp`, teste em `test_splash_and_export_name.cpp` O Juiz achou o caso do `static` dentro da função, também corrigido. **Provado** na build das 01:39 de 31/12. | Corrigido | [Diário do Pong](../finalizados/flow/017_DIARIO_CRIACAO_PONG_3D.md) |
+| BUG-431 | 2026-12-30 | Interface | Texto do botão do Canvas era sempre preto, ilegível em botão escuro. Agora escolhe preto ou branco pelo contraste. Conserto escrito em `canvas_paint.hpp`, teste em `test_canvas_radius.cpp`. **Provado** na build das 01:39 de 31/12. | Corrigido | [Diário do Pong](../finalizados/flow/017_DIARIO_CRIACAO_PONG_3D.md) |
 | BUG-432 | 2026-12-30 | Scripts e Narrative | O C++ gerado trava o bloco `onvar` depois do primeiro disparo mesmo no modo `reactivable`, e ignora a histerese; no Play do editor ele rearma. Achado ao corrigir o BUG-427, por leitura. Conserto escrito (30/12) junto com `group`, que o C++ também ignorava. **Provado** na build das 01:39 de 31/12. | Corrigido | [Processo 113](../processos/113_SINTAXE_INTUITIVA.md) |
 | BUG-433 | 2026-12-30 | Scripts e Narrative | [P1] No C++ gerado, o bloco `delay` nunca terminava depois de `start`, `trigger`, `onvar`, `input` ou `timer`: a espera só somava tempo no quadro do disparo (`dt = 0` no Start). Achado pelo Arch, conferido no código. Conserto escrito em `narrative_codegen.hpp`, testes `codegen_delay_keeps_waiting_after_start` e `narrative timing parity`. **Provado** na build das 01:39 de 31/12. | Corrigido | [Processo 113](../processos/113_SINTAXE_INTUITIVA.md) |
 | BUG-435 | 2026-12-30 | Scripts e Narrative | `destroy(segundos)` guardava o nome do objeto. Se ele sumia antes e outro com o mesmo nome nascia, o novo era apagado. Achado pelo Seeker, conferido no código. Conserto escrito em `editor_scripts.cpp`, com autoteste. **Provado** na build das 01:39 de 31/12. | Corrigido | [Processo 113](../processos/113_SINTAXE_INTUITIVA.md) |

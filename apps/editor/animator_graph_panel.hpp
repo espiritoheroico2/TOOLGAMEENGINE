@@ -6,6 +6,7 @@
 // O painel nao toca em disco: open() recebe o texto e consumeSave() entrega o texto a gravar (o main grava e invalida o cache).
 // shortcut: lista de parametros/condicoes sem rolagem (cabem ~14 linhas), edicao de clipes e blend tree ficam fora; subir se pedirem.
 
+#include "button_canvas.hpp"
 #include "animator_graph_model.hpp"
 #include "framed_window.hpp"
 #include "i18n.hpp"
@@ -246,9 +247,10 @@ private:
 
   void button(float x, float y, float w, float h, const std::string& label, const std::string& key, bool active = false) {
     const bool hot = sui::Box{x, y, w, h}.contains(lastX_, lastY_);
-    canvas_.addSolid(x - 1.f, y - 1.f, w + 2.f, h + 2.f, (hot || active) ? theme_.accent : theme_.divider, 0.28f, 5.f);
-    canvas_.addSolid(x, y, w, h, active ? theme_.accent : theme_.panel, 0.3f, 4.f);
-    canvas_.addText(x + 7.f, y + (h - 14.f) * 0.5f, label, kFont, theme_.text, w - 14.f);
+    button_canvas::Options look;
+    if (key == "save") look.icon = tool_icons::Icon::Save;
+    if (key == "fit") look.icon = tool_icons::Icon::Fit;
+    button_canvas::draw(canvas_, {x, y, w, h}, label, {active ? theme_.accent : theme_.panel, (hot || active) ? theme_.accent : theme_.divider, theme_.text}, look);
     hits_.push_back({{x, y, w, h}, Hit::Button, key});
   }
 

@@ -298,6 +298,7 @@ bool setCanvasText(Editor& ed, const std::string& canvas, const std::string& ele
   for (int i = 0; i < c->count; ++i) {
     UiElem& it = c->items[i];
     if (element != it.name && element != it.id) continue;
+    if (it.kind == static_cast<int>(UiKind::Reticle)) return it.reticle.Select(text);   // o texto de uma reticula e a mira ativa; "" esconde
     std::size_t n = std::min(text.size(), sizeof it.text - 1);
     while (n > 0 && n < text.size() && (static_cast<unsigned char>(text[n]) & 0xC0u) == 0x80u) --n;   // nao corta no meio de um acento
     if (n < text.size())

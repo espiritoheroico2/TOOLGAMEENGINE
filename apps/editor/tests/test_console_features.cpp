@@ -25,6 +25,12 @@ struct World {
 };
 }  // namespace
 
+void checkStoppedGame(World& w) {
+  cf::Ctx stopped = w.ctx();
+  stopped.game = nullptr;   // fora do Play
+  Check(!cf::set(stopped, "physics", "off").empty() && w.game.physics && cf::find("physics")->get(stopped) == "n/a", "parte do jogo e recusada fora do Play, sem mudar nada");
+}
+
 int main() {
   namespace cf = editor::console_features;
   namespace cc = editor::console_cmd;
@@ -49,15 +55,11 @@ int main() {
       if (f.onValue.empty()) continue;   // so valor (rt.backend, renderScale...)
       World ref;
       cf::Ctx rc = ref.ctx();
-      const std::string before = f.get(rc);
       if (!cf::set(rc, f.name, f.onValue).empty() || f.get(rc) != f.onValue) { std::printf("  on falhou: %s\n", f.name.c_str()); all = false; }
       if (!cf::set(rc, f.name, f.offValue).empty() || f.get(rc) != f.offValue) { std::printf("  off falhou: %s\n", f.name.c_str()); all = false; }
-      (void)before;
     }
     Check(all, "toda feature com on/off: ligar e desligar muda o estado como dito");
-    cf::Ctx stopped = w.ctx();
-    stopped.game = nullptr;   // fora do Play
-    Check(!cf::set(stopped, "physics", "off").empty() && w.game.physics && cf::find("physics")->get(stopped) == "n/a", "parte do jogo e recusada fora do Play, sem mudar nada");
+    checkStoppedGame(w);
     Check(cf::set(c, "rt", "off").empty() && !w.rs.lighting.rayTracing && cf::find("rt")->get(c) == "off", "rt off desliga lighting.rayTracing");
     Check(cf::set(c, "rt", "on").empty() && w.rs.lighting.rayTracing && cf::find("rt")->get(c) == "on", "rt on liga");
     Check(cf::set(c, "gi.probes", "true").empty() && w.rs.lighting.probeGi && cf::set(c, "gi.probes", "0").empty() && !w.rs.lighting.probeGi, "bool aceita true/0");

@@ -147,6 +147,17 @@ Pergunte exists() quando o objeto pode ter sumido. Para um objeto que não exist
 easy_code::kTagged,
 R"H(Coloque a tag no Inspetor. Objetos desligados são pulados.
 Para pegar só um, use tagged("Enemy", 0). Dá falso quando não há nenhum.
+# Fazer cópias durante o jogo
+)H",
+easy_code::kSpawn,
+R"H(Deixe um só Enemy na cena, desligado. Ele é o molde. Cada spawn cria um novo, já ligado.
+spawn("Enemy") põe no lugar do molde. spawn("Enemy", {x, y, z}) escolhe o lugar.
+Você já pode mandar na cópia: spawn("Enemy").send("angry").
+# As partes de um objeto
+)H",
+easy_code::kChild,
+R"H(child procura só dentro deste objeto, em qualquer nível. Assim 400 cópias podem ter, todas, um Shield.
+Dá falso quando não há parte com esse nome.
 # Mudar a aparência
 )H",
 easy_code::kLook,
@@ -253,6 +264,13 @@ easy_code::kCanvas,
 R"H(- show e hide usam o nome do objeto do Canvas.
 - text muda um elemento: Canvas, elemento e o texto novo.
 - Para números você não precisa de text. Escreva {score} no elemento e use game("score").
+# Retícula (mira)
+)H",
+easy_code::kReticle,
+R"H(- Um elemento Reticle guarda uma lista de miras. Crie no Inspetor e dê um nome a cada uma.
+- setReticle(canvas, elemento, nome) escolhe uma da lista.
+- reticleShot abre a mira por um instante. aimReticle fecha enquanto o jogador mira.
+- Em tela dividida, use um Canvas para cada câmera, cada um com a sua Reticle.
 # Som e partículas
 )H",
 easy_code::kSound,

@@ -15,6 +15,7 @@
 //
 // Eventos que caem no painel ficam com ele (handleEvent devolve true). Teclado so e consumido com um campo
 // focado; o campo liga o texto do SDL (SDL_StartTextInput) e desliga ao perder o foco.
+#include "button_bar.hpp"
 #include "window_frame.hpp"
 #include "window_help_icon.hpp"
 #include "text_atlas_set.hpp"
@@ -266,6 +267,7 @@ class ConsolePanel {
     std::string label;
     SU::Vec4 textColor{};
     bool on = false;
+    int icon = -1;   // tool_icons::Icon; -1 = so texto
   };
 
   // Linha de log ja quebrada e medida. y e a altura na lista, sem rolagem.
@@ -638,28 +640,37 @@ class ConsolePanel {
     return boxes_.back();
   }
 
-  // Botao com rotulo. Retorna a posicao x do proximo.
-  float addButton(Target t, const char* label, float x, float y, bool on = false) {
-    const float w = textWidth(label, Theme::kFont) + 2.f * Theme::kBtnPad;
-    Box& b = pushBox(t, -1, x, y, w, Theme::kBtnH);
-    b.label = label;
-    b.textColor = colors_.text;
-    b.on = on;
-    return x + w + Theme::kBtnGap;
+  // Fila de acoes do topo: larguras, vaos e centro pela SpriteUI (ButtonRow). Devolve onde a fila termina.
+  float actionRow() {
+    using I = editor::tool_icons::Icon;
+    struct Action { Target target; const char* label; int icon; };
+    const Action actions[] = {{Target::Clear, T("Clear"), static_cast<int>(I::Delete)},
+                              {Target::Check, T("Check scripts"), static_cast<int>(I::Check)},
+                              {Target::Copy, T("Copy"), static_cast<int>(I::Copy)},
+                              {Target::Follow, T("Auto-scroll"), -1}};
+    std::vector<SW::ButtonSpec> specs;
+    for (const Action& a : actions) specs.push_back({.label = a.label, .icon = a.icon});
+    SW::ButtonRowMetrics m = editor::button_bar::boxMetrics(Theme::kBtnH, Theme::kFont);
+    m.padding = Theme::kBtnPad;
+    m.gap = Theme::kBtnGap;
+    const auto measure = [this](std::string_view s, float size) { return textWidth(std::string(s), size); };
+    const auto places = SW::LayoutButtonRow({{Theme::kPad, 0.f}, {1e6f, Theme::kRowH}}, specs, m, measure);
+    for (std::size_t i = 0; i < places.size(); ++i) {
+      const auto& r = places[i].box;
+      Box& b = pushBox(actions[i].target, -1, r.position.x, r.position.y, r.size.x, r.size.y);
+      b.label = actions[i].label;
+      b.textColor = colors_.text;
+      b.on = actions[i].target == Target::Follow && model_.follow();
+      b.icon = actions[i].icon;
+    }
+    return places.back().box.position.x + places.back().box.size.x;
   }
 
   // Monta a barra do topo: titulo, botoes (limpar, seguir...) e o campo de filtro.
   void buildChrome(const Source& src) {
     boxes_.clear();
     const float pad = Theme::kPad;
-    const float buttonRowY = 0.f;
-    const float btnY = buttonRowY + (Theme::kRowH - Theme::kBtnH) * 0.5f;
-
-    float x = addButton(Target::Clear, T("Clear"), pad, btnY);
-    x = addButton(Target::Check, T("Check scripts"), x, btnY);
-    x = addButton(Target::Copy, T("Copy"), x, btnY);
-    x = addButton(Target::Follow, T("Auto-scroll"), x, btnY, model_.follow());
-    const float buttonsEnd = x - Theme::kBtnGap;
+    const float buttonsEnd = actionRow();
 
     visibleCount_ = model_.visibleIndices(src.entries).size();
     rightText_ = F("%zu of %zu", visibleCount_, src.entries.size()) + "   " +
@@ -814,7 +825,13 @@ class ConsolePanel {
     const float k = uianim::level(uianim::key(uianim::kConsBtn, static_cast<std::uint64_t>(b.target), static_cast<std::uint64_t>(b.index + 1)), hot);
     const SU::Vec4 bg = pressed ? backgroundOf(b, hot, pressed) : uianim::mix(backgroundOf(b, false, false), backgroundOf(b, true, false), k);
     addSolid(x, y, b.w, b.h, bg, 0.2f, clip);
-    addText(x + b.w * 0.5f, y + b.h * 0.5f, b.label, Theme::kFont, b.textColor, b.w, 0.3f, clip, HAlign::Center);
+    if (b.icon < 0) {
+      addText(x + b.w * 0.5f, y + b.h * 0.5f, b.label, Theme::kFont, b.textColor, b.w, 0.3f, clip, HAlign::Center);
+      return;
+    }
+    const float textX = editor::button_bar::iconLabel(painter_, static_cast<editor::tool_icons::Icon>(b.icon), {x, y, b.w, b.h}, textWidth(b.label, Theme::kFont),
+                                                      editor::button_bar::themeInk(), panel_, clip, 0.3f, paint_, items_);
+    addText(textX, y + b.h * 0.5f, b.label, Theme::kFont, b.textColor, b.w, 0.3f, clip);
   }
 
   // Cor de fundo do controle conforme estado (pressionado, ligado, hover).
@@ -899,6 +916,7 @@ class ConsolePanel {
   }
 
   const sui::TextAtlasSet& text_;
+  view::ShapePainter painter_{text_};   // so os icones dos botoes
   Colors colors_;
   cm::ConsoleModel model_;
   sui::SpriteUiSdlRenderer& sdl_;

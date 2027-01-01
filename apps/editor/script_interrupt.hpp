@@ -5,6 +5,10 @@
 // como qualquer falha do script. Fora da DLL (engine, Windows, alocador) nada e feito: ali pode haver trava tomada.
 // Entre pausar e soltar nao se aloca nem se trava nada: a thread pausada pode ser a dona da trava.
 #pragma once
+namespace editor {
+// Fora do bloco do Windows: script_host.hpp compara com ele em toda plataforma.
+inline constexpr unsigned long kScriptInterruptCode = 0x80000004UL;   // EXCEPTION_SINGLE_STEP
+}
 #if defined(_WIN32) && defined(_M_X64)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -15,7 +19,7 @@
 
 namespace editor {
 
-inline constexpr unsigned long kScriptInterruptCode = EXCEPTION_SINGLE_STEP;
+static_assert(kScriptInterruptCode == EXCEPTION_SINGLE_STEP);
 
 class ScriptInterrupt {
 public:

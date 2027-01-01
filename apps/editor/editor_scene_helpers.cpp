@@ -260,13 +260,18 @@ bool Editor::renameTag(tool::TagId id, const std::string& to) {
 }
 
 std::vector<tool::Entity> Editor::principalCameras() {
-  std::vector<tool::Entity> out;
-  const auto ids = tagIdsFor("Principal");
+  // Jogador 1 = tag Principal; os outros = tag SplitScreen. Cena antiga com varias Principais continua dividindo a tela.
+  std::vector<tool::Entity> out, others;
+  const auto ids = tagIdsFor("Principal"), splitIds = tagIdsFor("SplitScreen");
   scene.world().eachRead<CameraComp, Transform>([&](tool::Entity e, const CameraComp&, const Transform&) {
     const tool::TagMask m = scene.world().tagMask(e);
     for (auto id : ids) if (m.test(id)) { out.push_back(e); return; }
+    for (auto id : splitIds) if (m.test(id)) { others.push_back(e); return; }
   });
-  std::sort(out.begin(), out.end(), [](tool::Entity a, tool::Entity b) { return a.index < b.index; });
+  const auto byIndex = [](tool::Entity a, tool::Entity b) { return a.index < b.index; };
+  std::sort(out.begin(), out.end(), byIndex);
+  std::sort(others.begin(), others.end(), byIndex);
+  out.insert(out.end(), others.begin(), others.end());
   return out;
 }
 
@@ -283,6 +288,11 @@ void Editor::focusOn(tool::Entity e) {
 void Editor::setPrincipal(tool::Entity e, bool on) {
   if (on) { scene.world().addTag(e, scene.tag("Principal")); return; }
   for (auto id : tagIdsFor("Principal")) scene.world().removeTag(e, id);
+}
+
+void Editor::setSplitScreen(tool::Entity e, bool on) {
+  if (on) { scene.world().addTag(e, scene.tag("SplitScreen")); return; }
+  for (auto id : tagIdsFor("SplitScreen")) scene.world().removeTag(e, id);
 }
 
 void Editor::applyProjectModeDefaults() {

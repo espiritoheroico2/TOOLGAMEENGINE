@@ -22,12 +22,9 @@ void InspectorPanel::script() {
     canvas_.addText(ctrlX_, y_ + 5.f, ctx_.scriptPath.empty() ? std::string(T("(no file)")) : ctx_.scriptPath, Metrics::kSmallFont + 1.f,
                     theme_.textDim, ctrlW_);
     nextRow();
-    button(ctrlX_, T("Edit script"), [this] { hooks_.openScriptWindow(); }, Metrics::kEditW);
-    if (!ctx_.scriptPath.empty()) {
-        button(ctrlX_ + Metrics::kEditW + Metrics::kGap, T("Edit external"), [this] { hooks_.openScriptExternal(ctx_.scriptPath); },
-               Metrics::kExternalW);
-    }
-    nextRow();
+    std::vector<RowButton> edit{{T("Edit script"), [this] { hooks_.openScriptWindow(); }, tool_icons::Icon::Pencil}};
+    if (!ctx_.scriptPath.empty()) edit.push_back({T("Edit external"), [this] { hooks_.openScriptExternal(ctx_.scriptPath); }, tool_icons::Icon::Export});
+    buttonRow(ctrlX_, edit);
     if (ctx_.playing) {
         canvas_.addText(innerX_, y_ + 5.f, std::string(T("Script status")) + ": " + ctx_.scriptStatus, Metrics::kSmallFont + 1.f,
                         theme_.textDim, width_ - innerX_ - Metrics::kPad);
@@ -180,11 +177,8 @@ void InspectorPanel::audio() {
         slider(T("Max distance (m, silent beyond Sound Ear)"), &a.maxDistance, {1.f, 1000.f});
         if (!ctx_.audioSilent.empty()) note(ctx_.audioSilent.c_str(), theme_.error);
     }
-    button(ctrlX_, T("Preview"), [this, &a] {
-        if (a.clip[0]) hooks_.previewSound(a.clip);
-    });
-    button(ctrlX_ + Metrics::kButtonW + Metrics::kGap, T("Stop"), [this] { hooks_.stopSound(); });
-    nextRow();
+    buttonRow(ctrlX_, {{T("Preview"), [this, &a] { if (a.clip[0]) hooks_.previewSound(a.clip); }, tool_icons::Icon::Play},
+                       {T("Stop"), [this] { hooks_.stopSound(); }, tool_icons::Icon::Stop}});
     endSection();
 }
 

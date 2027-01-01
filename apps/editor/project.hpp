@@ -743,6 +743,7 @@ inline void clampPhysicsSettings(PhysicsSettings& p) {
 struct SceneFile {
   std::string name = "Main";
   bool splitVertical = true;
+  int splitThree = 0, splitFour = 0;   // divisao com tres e quatro cameras (game_view_model::SplitPlan)
   bool splitFill = false;          // split screen: a camera preenche cada metade (corta a vista) em vez de encaixar com barras
   SkyboxSettings sky;              // skybox de 6 imagens (skybox.hpp)
   std::vector<std::string> assets; // assets "alocados" nesta cena (carregados ao abrir)
@@ -1093,6 +1094,7 @@ inline void upgradeSceneSchemaV1ToV2(tool::Json& j) {
 inline tool::Json sceneFileHeader(const SceneFile& info) {
   tool::Json j = tool::Json::object(), as = tool::Json::array();
   j.set("version", kSceneSchemaVersion); j.set("name", info.name); j.set("splitVertical", info.splitVertical); j.set("splitFill", info.splitFill);
+  j.set("splitThree", info.splitThree); j.set("splitFour", info.splitFour);
   j.set("skybox", saveSkybox(info.sky));
   for (auto& a : info.assets) as.push(a);
   j.set("assets", as); j.set("render", saveRenderSettings(info.render)); j.set("physics", savePhysicsSettings(info.physics));
@@ -1170,6 +1172,8 @@ inline bool loadSceneFile(const Project& proj, tool::Scene& sc, const std::strin
   info.name = name;
   info.splitVertical = ser::flag(*j, "splitVertical", true);
   info.splitFill = ser::flag(*j, "splitFill", false);
+  info.splitThree = std::clamp(static_cast<int>(ser::num(*j, "splitThree", 0.f)), 0, 4);
+  info.splitFour = std::clamp(static_cast<int>(ser::num(*j, "splitFour", 0.f)), 0, 2);
   if (j->has("skybox")) info.sky = loadSkybox((*j)["skybox"]);   // cena antiga (sem a chave) fica sem skybox
   for (auto& a : (*j)["assets"].items()) if (a.isString()) info.assets.push_back(a.asString());
   if (j->has("render")) info.render = loadRenderSettings((*j)["render"]);

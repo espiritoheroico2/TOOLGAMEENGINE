@@ -196,9 +196,7 @@ inline void registerDockWindows(MainRuntime& rt) {
 }
 
 inline void createEditorMainPanels(int argc, char** argv, MainRuntime& rt) {
-  rt.fontReady = (!rt.cfg.headless || !rt.cfg.bo.screenshotPath.empty()) &&
-                 rt.uiText.load("assets/fonts/Xmind-Regular.ttf", SDL_GetWindowDisplayScale(rt.window));
-  rt.uiRenderer.setTextSet(&rt.uiText);
+  ensureUiFont(rt);
   rt.uiReady = rt.fontReady && !rt.cfg.playerMode;
   if (rt.uiReady) rt.panels.prof = std::make_unique<editor::profiler_panel::ProfilerPanel>(rt.uiText, rt.uiRenderer);
   bindConsoleHostCallbacks(argc, argv, rt);

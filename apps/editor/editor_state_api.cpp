@@ -1,5 +1,6 @@
 // Corpos de editor_state.hpp: troca da API grafica em execucao.
 #include "editor_state.hpp"
+#include "device_recovery.hpp"
 #ifdef TOOL_EDITOR_GPU
 #include "tool/rhi/diligent_device.hpp"
 #endif
@@ -10,7 +11,7 @@ void Editor::applyApi(int choice) {
   // Diagnostico: se a troca travar, a ultima linha do console mostra ate onde chegou.
   tool::logInfo(std::string("Graphics API: switching to ") + apiName(choice) + "...");
   shutdownGpu();
-  apiRequested = choice;
+  apiRequested = requestedAfterSwitch(apiRequested, choice, !fallbackReason_.empty());
   apiChoice = choice;
   if (choice == 0) {
     apiStatus = fallbackReason_.empty() ? "Software (CPU)" : std::move(fallbackReason_);
@@ -21,8 +22,8 @@ void Editor::applyApi(int choice) {
   }
   fallbackReason_.clear();
 #ifdef TOOL_EDITOR_GPU
-  // UI no Diligent (so Windows por enquanto): o dispositivo nasce na janela principal, sem a janela oculta.
-#if defined(_WIN32)
+  // UI no Diligent (Windows e Android): o dispositivo nasce na janela principal, sem a janela oculta.
+#if defined(_WIN32) || defined(__ANDROID__)
   const bool uiOnDevice = uiGpuWanted && uiHook && mainWindow != nullptr;
 #else
   const bool uiOnDevice = false;

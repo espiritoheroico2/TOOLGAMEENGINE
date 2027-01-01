@@ -17,6 +17,7 @@
 //   handleEvent: guarda o evento na fila (mouse, Esc para fechar o menu).
 //   draw:        trata a fila (botoes, gizmo, menu), monta as formas e desenha: imagem, sobreposicoes, barras e menu.
 
+#include "button_bar.hpp"
 #include "window_palette.hpp"
 #include "theme_colors.hpp"
 #include "i18n.hpp"
@@ -67,7 +68,6 @@ inline constexpr float kPad = sui::kPanelPadding;
 inline constexpr float kFont = editor::ui_type::kBody;
 inline constexpr float kTitleFont = editor::ui_type::kTitle;   // titulo da janela (negrito por duas passadas)
 inline constexpr float kBtnH = editor::ui_type::kControlH;
-inline constexpr float kLayersPad = 24.f;   // folga do botao Layers: o icone fica na da esquerda
 inline constexpr float kFloatH = editor::ui_type::kBarH;
 inline constexpr float kFloatMargin = 12.f;
 inline constexpr float kSliderW = 110.f;
@@ -399,31 +399,19 @@ private:
   void appendImage(const Values& v, const sui::Box& img, view::PaintList& list) const;
 
   // ---------- Barra de ferramentas (topo) e barra flutuante (embaixo, sobre a imagem) ----------
-  // Q-198: "Move (W)" vira rotulo "Move" + tecla "W" (keycap); funciona tambem com o rotulo traduzido.
-  // A tecla e o ultimo "(...)" curto no fim do texto; sem ele, key fica vazio e label e o texto inteiro.
-  static void splitKey(const std::string& full, std::string& label, std::string& key);
-
-  // Largura de um botao (a mesma conta para desenhar e para somar a barra flutuante).
-  float buttonWidth(const std::string& full, float pad) const;
-
-  static view::Color mixColor(view::Color a, view::Color b, float t) {
-    auto ch = [&](int s) { return static_cast<int>(static_cast<float>((a >> s) & 255u) * (1.f - t) + static_cast<float>((b >> s) & 255u) * t + 0.5f); };
-    return view::Rgba(ch(0), ch(8), ch(16), ch(24));
-  }
-
-  // Botao: fundo neutro; ligado = um degrau de superficie com texto na cor do destaque (nao preenche com o destaque).
-  // Hover e liga/desliga andam pelo mesmo ui_anim (mesma curva em todo o editor). Largura pelo texto + margem.
-  void addSpotlightButton(view::ShapeList& out, float& cursor, float y, const Values& v);
-  void addButton(view::ShapeList& out, float& cursor, float y, float h, const std::string& full, Btn id, bool active, bool enabled, float pad);
+  // Um lugar so por fila: a mesma lista serve para medir e para desenhar (button_bar.hpp).
+  static button_bar::Row topRow(const Values& v);
+  static button_bar::Row toolRow(const Values& v);
+  static button_bar::Row snapRow(const Values& v);
+  static void addDivisionButtons(button_bar::Row& r, const Values& v);
+  button_bar::Look look() const;
+  float drawRow(view::ShapeList& out, const sui::Box& bar, const button_bar::Row& row);   // devolve onde o ultimo botao termina
 
   // Monta a barra fixa do topo (Play/Stop, Pause, Step, grade, gizmos, modos...).
   void buildToolbar(const Values& v, view::ShapeList& out);
 
   // Monta a barra flutuante sobre a imagem (arrastavel), se a imagem for grande o bastante.
   void buildFloatingBar(const Values& v, const sui::Box& img, view::ShapeList& out);
-
-  // Largura total da barra flutuante, somando os botoes conforme o estado.
-  float floatingBarWidth(const Values& v) const;
 
   // Menu de contexto (modelo Wd::MenuControl): fundo de painel, linhas e destaque.
   void buildPopup(const sui::Box& img, view::ShapeList& out);

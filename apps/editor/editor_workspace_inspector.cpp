@@ -75,7 +75,7 @@ std::uint64_t inspectorSignature(Editor& ed, float width, float scrollY) {
   s.add(static_cast<std::uint64_t>(ed.selectedUiElem.index + 1)).add(ed.materials.serial()).add(ed.lib.serial()).add(static_cast<std::uint64_t>(gCompClip.id + 2))
       .add(editor::theme_colors::Signature()).add(bits(editor::ui_style::textScale())).add(bits(editor::ui_style::buttonRadius()))
       .add(std::hash<std::string>{}(editor::I18n::get().code())).add(bits(width)).add(bits(scrollY)).add(ed_::assetsRevision())
-      .add(ed.scene.tags().size()).add(ed.sceneInfo.splitVertical ? 1u : 0u).add(bits(static_cast<float>(ed.sceneInfo.physics.gravity[0])))
+      .add(ed.scene.tags().size()).add(ed.sceneInfo.splitVertical ? 1u : 0u).add(static_cast<std::uint64_t>(ed.sceneInfo.splitThree * 8 + ed.sceneInfo.splitFour)).add(bits(static_cast<float>(ed.sceneInfo.physics.gravity[0])))
       .add(bits(static_cast<float>(ed.sceneInfo.physics.gravity[1]))).add(bits(static_cast<float>(ed.sceneInfo.physics.gravity[2])))
       .add(ed.principalCameras().size()).add(ed.projSettings.renderLayers.layers.size());
   const tool::TagMask mask = cw.tagMask(ed.selected);
@@ -174,6 +174,9 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   c.principal = ed.isPrincipal(e);
   c.principalCount = ed.principalCameras().size();
   c.splitVertical = ed.sceneInfo.splitVertical;
+  c.splitThree = ed.sceneInfo.splitThree;
+  c.splitFour = ed.sceneInfo.splitFour;
+  for (const auto id : ed.tagIdsFor("SplitScreen")) c.splitCamera = c.splitCamera || ed.scene.world().tagMask(ed.selected).test(id);
   c.audio = w.get<ed_::AudioSource>(e); c.audioSilent = editor::silentReason(ed, e, c.audio);
   c.projectile = w.get<tool::scene::ProjectileComp>(e);
   c.detail = w.get<tool::scene::DetailLevelComp>(e);
@@ -461,6 +464,16 @@ static void setGameplayResource(tool::World& w, tool::Entity e, editor::inspecto
   else set(tool::scene::DetailLevelComp{});
 }
 
+// Camera principal, jogadores da tela dividida e a divisao (os mesmos campos da janela Settings).
+static void bindCameraHooks(Editor& ed, editor::inspector_panel::Hooks& h) {
+  h.setPrincipal = [&ed](bool on) { ed.setPrincipal(ed.selected, on); };
+  h.setSplitCamera = [&ed](bool on) { ed.setSplitScreen(ed.selected, on); };
+  h.setSplit = [&ed](std::size_t cameras, int option) {
+    if (cameras <= 2) ed.sceneInfo.splitVertical = option == 0;
+    else (cameras == 3 ? ed.sceneInfo.splitThree : ed.sceneInfo.splitFour) = option;
+  };
+}
+
 editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
   editor::inspector_panel::Hooks h;
   h.assets = [&ed](ed_::AssetKind k) { return assetsOfKind(ed, k); };
@@ -617,8 +630,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     }
     ed.statusLine = "Normal map removed";
   };
-  h.setPrincipal = [&ed](bool on) { ed.setPrincipal(ed.selected, on); };
-  h.setSplitVertical = [&ed](bool vertical) { ed.sceneInfo.splitVertical = vertical; };
+  bindCameraHooks(ed, h);
   h.addTagNamed = [&ed](const std::string& name) {
     const tool::TagId id = ed.scene.tag(name.c_str());
     if (id == tool::kInvalidIndex) return false;

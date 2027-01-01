@@ -90,7 +90,7 @@ target_compile_definitions(tool_fidelityfx PUBLIC TOOL_WITH_FIDELITYFX=${TOOL_WI
 if(TOOL_WITH_FIDELITYFX)
   # headers do SDK so para o .cpp interno; nao vazam para quem consome o alvo (SYSTEM: sem avisos de codigo de terceiros)
   target_include_directories(tool_fidelityfx SYSTEM PRIVATE ${TOOL_FIDELITYFX_DIR}/include
-    ${CMAKE_SOURCE_DIR}/third_party/DiligentCore/ThirdParty/Vulkan-Headers/include) # vulkan.h (ffx_api_vk.h)
+    ${diligentcore_SOURCE_DIR}/ThirdParty/Vulkan-Headers/include) # vulkan.h (ffx_api_vk.h)
   # O loader (amd_fidelityfx_loader_vk.dll) e carregado em tempo de execucao: ao lado do exe ou nesta pasta do SDK.
   target_compile_definitions(tool_fidelityfx PRIVATE TOOL_FIDELITYFX_BIN_DIR="${TOOL_FIDELITYFX_DIR}/bin")
 endif()
@@ -133,12 +133,17 @@ if(TOOL_WITH_DILIGENT)
     rhi_diligent/src/lightprism_bridge.cpp)
   target_include_directories(tool_rhi_diligent PUBLIC rhi_diligent/include)
   target_link_libraries(tool_rhi_diligent PUBLIC tool_rhi)
-  set(_dl_libs Diligent-GraphicsEngineVk-static Diligent-GraphicsEngineOpenGL-static)
-  target_compile_definitions(tool_rhi_diligent PRIVATE TOOL_HAS_VULKAN=1 TOOL_HAS_OPENGL=1)
-  find_package(OpenGL REQUIRED)   # gl_window_target.hpp chama glEnable/glDisable
-  target_link_libraries(tool_rhi_diligent PRIVATE OpenGL::GL)
+  set(_dl_libs Diligent-GraphicsEngineVk-static)
+  if(ANDROID)   # so Vulkan: o OpenGL daqui e o 4.3 de computador, que o celular nao tem
+    target_compile_definitions(tool_rhi_diligent PRIVATE TOOL_HAS_VULKAN=1 TOOL_HAS_OPENGL=0)
+  else()
+    list(APPEND _dl_libs Diligent-GraphicsEngineOpenGL-static)
+    target_compile_definitions(tool_rhi_diligent PRIVATE TOOL_HAS_VULKAN=1 TOOL_HAS_OPENGL=1)
+    find_package(OpenGL REQUIRED)   # gl_window_target.hpp chama glEnable/glDisable
+    target_link_libraries(tool_rhi_diligent PRIVATE OpenGL::GL)
+  endif()
   # vulkan.h para os handles nativos (VkDevice/VkImage/VkCommandBuffer) entregues ao FidelityFX
-  target_include_directories(tool_rhi_diligent SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/DiligentCore/ThirdParty/Vulkan-Headers/include)
+  target_include_directories(tool_rhi_diligent SYSTEM PRIVATE ${diligentcore_SOURCE_DIR}/ThirdParty/Vulkan-Headers/include)
   if(WIN32 AND TOOL_WITH_D3D11)
     target_compile_definitions(tool_rhi_diligent PRIVATE TOOL_HAS_D3D11=1)
     list(APPEND _dl_libs Diligent-GraphicsEngineD3D11-static)

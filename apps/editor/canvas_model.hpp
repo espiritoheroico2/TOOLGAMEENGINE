@@ -1,6 +1,7 @@
 // ToolEngine Editor - modelo do Canvas (UI do jogo): tipos de elemento, CanvasComp e JSON do Canvas.
 // Tirado de components.hpp (plano 21, passo 1.13): so mover, sem mudar comportamento.
 #pragma once
+#include "canvas_hud_json.hpp"
 #include "canvas_text_place.hpp"
 #include "canvas_division.hpp"
 #include "canvas_regions.hpp"
@@ -22,7 +23,8 @@ namespace editor {
 // Os quatro primeiros valores sao os antigos (arquivos salvos dependem deles): nao reordenar.
 // Image = imagem do projeto; Window = painel com faixa de titulo; Menu = botoes em coluna; List = linhas de texto;
 // Inventory = grade de slots (rows x cols); ListContainer = regiao com rolagem (linhas cortadas pela caixa).
-enum class UiKind : int { Text = 0, Panel, Button, Bar, Image, Window, Menu, List, Inventory, ListContainer, Count };
+// Reticle = lista de miras; Stick, DPad e TouchButton = controles de toque (canvas_hud.hpp).
+enum class UiKind : int { Text = 0, Panel, Button, Bar, Image, Window, Menu, List, Inventory, ListContainer, Reticle, Stick, DPad, TouchButton, Count };
 // Maximo de textos (itens de Menu/List/ListContainer, rotulos de slots do Inventory) por elemento.
 constexpr int kMaxUiEntries = 12;
 // Tamanho de cada texto de entrada, com o zero final.
@@ -57,9 +59,13 @@ struct UiElem {
   int anchor9 = 0;               // PN-10: indice 0..8 (TopLeft..BottomRight)
   bool useAnchor9 = false;       // PN-10: false = comportamento legado; true = resolveAnchoredRect
   char animName[32] = "";        // PN-17: animacao SpriteUI opcional (Fade, ScalePulse, Shake, Rotate, Slide)
+  int skin = 0;                  // estilo pronto da SpriteUI: 0 = classico, n = ControlSkin n - 1
+  ToolEngine::SpriteUi::Elements::ReticleSet reticle;   // Reticle: as miras e a ativa
+  float reticleLast[3] = {};     // so no Play: camera do quadro anterior, para medir a velocidade
+  bool reticleSeen = false, reticleAim = false;
 };
 // Maximo de elementos de UI por canvas.
-constexpr int kMaxUi = 16;
+constexpr int kMaxUi = 200;
 // Painel e botao sempre tiveram o texto no centro; o elemento Text nascia no canto.
 inline bool textCentered(int kind) { return kind == static_cast<int>(UiKind::Panel) || kind == static_cast<int>(UiKind::Button); }
 // Poe o tamanho padrao (fracao do canvas), o raio e as entradas de exemplo de um tipo de elemento novo. Nao mexe em
@@ -79,8 +85,20 @@ inline void initUiKind(UiElem& e, int kind) {
     case UiKind::Inventory: e.w = 0.25f; e.h = 0.25f; e.radius = 3.f; e.rows = 3; e.cols = 4; e.text[0] = 0; break;
     case UiKind::ListContainer: e.w = 0.25f; e.h = 0.35f; e.radius = 4.f; e.text[0] = 0;
       for (int i = 1; i <= 8; ++i) { char b[kUiEntryLen]; std::snprintf(b, sizeof b, "Row %d", i); entry(b); } break;
+    case UiKind::Reticle: e.w = 0.06f; e.h = 0.1f; e.text[0] = 0; e.maxValue = 6.f;
+      if (e.reticle.items.empty()) (void)e.reticle.Add(ToolEngine::SpriteUi::Elements::MakeReticle(ToolEngine::SpriteUi::Elements::ReticlePattern::Cross, "Cross"));
+      break;
+    case UiKind::Stick: e.w = 0.16f; e.h = 0.28f; e.text[0] = 0; std::snprintf(e.action, sizeof e.action, "%s", "move"); break;
+    case UiKind::DPad: e.w = 0.15f; e.h = 0.27f; e.text[0] = 0; std::snprintf(e.action, sizeof e.action, "%s", "move"); break;
+    case UiKind::TouchButton: e.w = 0.08f; e.h = 0.14f; std::snprintf(e.text, sizeof e.text, "%s", "A"); std::snprintf(e.action, sizeof e.action, "%s", "jump"); break;
     default: break;
   }
+}
+
+// Troca o tipo de um elemento que ja existe. Uma reticula sem miras nao teria o que mostrar: recebe a primeira.
+inline void changeUiKind(UiElem& e, int kind) {
+  e.kind = kind;
+  if (kind == static_cast<int>(UiKind::Reticle) && e.reticle.items.empty()) initUiKind(e, kind);
 }
 
 // Canvas: a UI de jogo. Fica sobre a camera escolhida (camera vazia = todas as Principais), com ancora e tamanho
@@ -104,7 +122,7 @@ struct CanvasComp {
   std::vector<canvas_division::Line> divisionLines;   // linhas entre pontos de divisao
   canvas_regions::Regions regions;   // regioes cortadas pelas linhas, com numero (ver canvas_regions.hpp)
   int count = 0;
-  UiElem items[kMaxUi];
+  std::vector<UiElem> items = std::vector<UiElem>(static_cast<std::size_t>(kMaxUi));   // tamanho fixo: o endereco de um elemento nao muda ao criar outro
 };
 
 // Canvas que cobre a camera inteira e acompanha a tela: o padrao de um canvas novo e de uma UI migrada.
@@ -147,6 +165,8 @@ inline tool::Json itemsJson(const CanvasComp& c) {
     tool::Json ents = tool::Json::array();
     for (int e = 0; e < it.entryCount && e < kMaxUiEntries; ++e) ents.push(std::string(it.entries[e]));
     q.set("entries", ents);
+    if (it.skin > 0) q.set("skin", static_cast<double>(it.skin));
+    if (it.kind == static_cast<int>(UiKind::Reticle)) q.set("reticle", canvas_hud_json::write(it.reticle));
     arr.push(q);
   }
   return arr;
@@ -232,6 +252,8 @@ inline void readItems(const tool::Json& arr, CanvasComp& c) {
     it.anchor9 = std::clamp(static_cast<int>(ser::num(q, "anchor9", 0.f)), 0, 8);
     ser::copyStr(it.animName, sizeof it.animName, q["animName"].asString());
     it.rows = std::clamp(static_cast<int>(ser::num(q, "rows", 3.f)), 1, 16); it.cols = std::clamp(static_cast<int>(ser::num(q, "cols", 4.f)), 1, 16);
+    it.skin = std::clamp(static_cast<int>(ser::num(q, "skin", 0.f)), 0, canvas_hud_json::kSkins);
+    if (q.has("reticle")) canvas_hud_json::read(q["reticle"], it.reticle);
     it.entryCount = 0;
     for (const auto& en : q["entries"].items()) {
       if (it.entryCount >= kMaxUiEntries) break;

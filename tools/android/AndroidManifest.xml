@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Preenchido por build_apk.py: @PACKAGE@, @LABEL@, @VERSION_CODE@, @VERSION_NAME@, @ORIENTATION@, @DEBUG@. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="@PACKAGE@" android:versionCode="@VERSION_CODE@" android:versionName="@VERSION_NAME@">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+  <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400003" android:required="true" />
+  <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+  <uses-feature android:name="android.hardware.gamepad" android:required="false" />
+  <uses-permission android:name="android.permission.VIBRATE" />
+  <!-- extractNativeLibs: os scripts sao abertos por dlopen e a SDL procura libmain.so em disco. -->
+  <application android:label="@LABEL@" android:hasCode="true" android:extractNativeLibs="true" android:allowBackup="false"
+      android:isGame="true" android:debuggable="@DEBUG@" android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+    <activity android:name="com.malus.toolengine.GameActivity" android:exported="true" android:launchMode="singleInstance"
+        android:screenOrientation="@ORIENTATION@" android:preferMinimalPostProcessing="true"
+        android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

@@ -34,6 +34,8 @@ No Console, clique numa linha que comeca com `[Nome]` para selecionar o objeto. 
 | TOOL-S018 | `addComponent` ou `removeComponent` com um componente que script não pode trocar durante o Play. |
 | TOOL-S019 | `lockMouse()`: o sistema não deixou prender o mouse na janela. O jogo segue com o cursor solto. |
 | TOOL-S020 | `layer("nome")`: o projeto não tem uma camada de renderização com esse nome. Crie a camada no Inspector. |
+| TOOL-S021 | Componente Actions: ações demais no mesmo quadro; o resto foi descartado. Veja se um evento chama a si mesmo. |
+| TOOL-S022 | Actions ou botão: a ação não foi preenchida, o objeto não existe, ou o script dele não tem `ACTION(nome)`. |
 | TOOL-S050 | `Projectile`: a direção do molde é zero ou não é número. O tiro não saiu. |
 | TOOL-S051 | `Projectile`: já existem tantos tiros vivos quanto `Max alive`, e `Recycle oldest` está desligado. O tiro novo foi recusado. |
 | TOOL-S052 | `Projectile`: o molde tem script, que não roda nos tiros. Use o evento do acerto no objeto atingido. |

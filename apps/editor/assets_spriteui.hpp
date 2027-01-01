@@ -17,6 +17,7 @@
 #include "assets_keys.hpp"
 #include "assets_layout.hpp"
 #include "assets_model.hpp"
+#include "button_bar.hpp"
 #include "i18n.hpp"
 #include "spriteui_host.hpp"
 #include "window_frame.hpp"
@@ -324,7 +325,7 @@ class View {
   void addContent(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint);
   void emitSolid(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, SU::UIHandle owner, SU::Rect r, SU::Vec4 color, float z);
   void emitText(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, SU::UIHandle owner, const Shaped& shaped, SU::Vec2 origin, SU::Vec4 color, float z);
-  void emitButtonLabel(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, SU::UIHandle h, const std::string& label);
+  void emitButtonLabel(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, SU::UIHandle h, const std::string& label, std::optional<tool_icons::Icon> icon = {});
   void addBars(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint);
   void addNameRow(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint);
   void addStatus(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint);
@@ -420,6 +421,7 @@ class View {
 
   AM::State& state_;
   const sui::TextAtlasSet& text_;
+  view::ShapePainter painter_{text_};   // so os icones dos botoes
   ThumbProvider thumb_;   // miniaturas de material (opcional; ver setThumbProvider)
   Colors colors_;
   SU::Vec4 panelColor_{};

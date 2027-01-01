@@ -35,21 +35,30 @@ bool applyConfigFormRequest(editor::Editor& ed, int id, const std::string& text)
   }
 }
 
+// Divisao da tela para 2, 3 e 4 cameras: grava na cena, o mesmo lugar que o Inspector da camera usa.
+bool applySplitRequest(editor::Editor& ed, int id, bool on, int index) {
+  namespace gs = ::editor::settings_model;
+  auto& s = ed.sceneInfo;
+  if (id == kGameSplit) s.splitVertical = gs::SplitIsVertical(index);
+  else if (id == kGameSplit3) s.splitThree = gs::ClampChoice(index, static_cast<int>(gs::kSplitThreeNames.size()));
+  else if (id == kGameSplit4) s.splitFour = gs::ClampChoice(index, static_cast<int>(gs::kSplitFourNames.size()));
+  else if (id == kGameSplitFill) s.splitFill = on;
+  else return false;
+  ed.settingsDirty = true;
+  return true;
+}
+
 bool applyGameFormRequest(editor::Editor& ed, int id, float value, bool on, int index) {
+  if (applySplitRequest(ed, id, on, index)) return true;
   switch (id) {
     case kGameGridScene: ed.showGridScene = on; ed.settingsDirty = true; return true;
     case kGameGridGame: ed.showGridGame = on; ed.settingsDirty = true; return true;
     case kGameGizmos: ed.showGizmos = on; ed.settingsDirty = true; return true;
     case kGameSelOutline: ed.selectionStyle = editor::styleAt(index); ed.settingsDirty = true; return true;
-    case kGameSplit:
-      ed.sceneInfo.splitVertical = ::editor::settings_model::SplitIsVertical(index);
-      ed.settingsDirty = true;
-      return true;
     case kGameShape:
       ed.projSettings.screen.shape = std::clamp(index, 0, ::editor::settings_model::kScreenShapeCount - 1);
       saveGameScreen(ed);
       return true;
-    case kGameSplitFill: ed.sceneInfo.splitFill = on; ed.settingsDirty = true; return true;
     case kGameSkyEnabled: ed.sceneInfo.sky.enabled = on; ed.settingsDirty = true; return true;
     case kGameSkyRed: ed.sceneInfo.sky.solid[0] = value; ed.settingsDirty = true; return true;
     case kGameSkyGreen: ed.sceneInfo.sky.solid[1] = value; ed.settingsDirty = true; return true;

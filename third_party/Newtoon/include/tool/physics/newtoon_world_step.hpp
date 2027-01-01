@@ -582,7 +582,10 @@ inline bool PhysicsWorld::IdleAnimatedPair(const StepIO& io, Entity a, Entity b)
   const Rigidbody &x = io.rb[a], &y = io.rb[b];
   if ((x.animatedGroup | y.animatedGroup) == 0 || x.IsDynamic() || y.IsDynamic()) return false;
   if (io.col[a].isTrigger || io.col[b].isTrigger) return false;
-  return x.animatedGroup == y.animatedGroup || x.IsStatic() || y.IsStatic();
+  if (x.animatedGroup == y.animatedGroup || x.IsStatic() || y.IsStatic()) return true;
+  if (x.animatedGroup == 0 || y.animatedGroup == 0) return false;
+  const float need = std::min(x.animatedHitSpeed, y.animatedHitSpeed);
+  return (x.velocity - y.velocity).SqrMagnitude() < need * need;
 }
 
 inline void PhysicsWorld::QueryBroadChunk(const StepIO& io, size_t c, BroadShared& shared) {

@@ -218,6 +218,9 @@ struct Rigidbody {
   // Cinematico que e parte de um personagem animado (0 = nao e). Ele nao gera par com o que e parado nem com outra
   // parte do mesmo grupo: nenhum dos dois se move com o contato. Raio, trigger e corpo dinamico continuam a acertar.
   uint32_t animatedGroup = 0;
+  // Entre personagens animados diferentes, o contato so serve para um golpe derrubar o outro. Abaixo desta velocidade
+  // relativa (m/s) nenhum dos dois cairia, e o par nem nasce. 0 = todo encontro interessa.
+  float animatedHitSpeed = 0.f;
 
   // Eixo 0 = X, 1 = Y, 2 = Z. `freezeRotation` vale pelos tres de rotacao.
   bool RotationLocked(int axis) const noexcept { return freezeRotation || (lockedAxes & (kLockRotationX << axis)) != 0; }

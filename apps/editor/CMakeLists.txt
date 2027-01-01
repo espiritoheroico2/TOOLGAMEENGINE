@@ -5,7 +5,7 @@ target_link_libraries(tool_editor_engine INTERFACE tool_cxx_standard tool::scene
 
 # Metodos do Editor que sairam dos cabecalhos (plano 14, lote E1). Os defines e links sao PUBLIC de proposito: o layout de
 # Editor muda com TOOL_EDITOR_GPU, entao quem liga esta biblioteca tem de compilar igual a ela.
-add_library(tool_editor_state STATIC editor_scene_file.cpp editor_hier.cpp hier_fast.cpp object_factory.cpp em_sync.cpp editor_play.cpp play_detail.cpp play_body_sync.cpp play_body_active.cpp play_animation.cpp physics_links.cpp physics_vehicle.cpp physics_ragdoll.cpp scene_logic.cpp sprite_play.cpp editor_scripts.cpp play_sound.cpp play_queries.cpp fx_meshes.cpp play_projectiles.cpp play_start.cpp scene_loader.cpp scene_flow.cpp ecs_test.cpp gi_sync.cpp
+add_library(tool_editor_state STATIC editor_scene_file.cpp editor_hier.cpp hier_fast.cpp object_factory.cpp em_sync.cpp editor_play.cpp canvas_hud_play.cpp play_detail.cpp play_body_sync.cpp play_body_active.cpp play_animation.cpp physics_links.cpp physics_vehicle.cpp physics_ragdoll.cpp scene_logic.cpp sprite_play.cpp editor_scripts.cpp play_sound.cpp play_queries.cpp fx_meshes.cpp play_projectiles.cpp play_start.cpp scene_loader.cpp scene_flow.cpp ecs_test.cpp gi_sync.cpp
   console_scene_cmds.cpp console_host_cmds.cpp console_host_mcp.cpp console_game_cmds.cpp console_script_cmds.cpp console_diag_cmds.cpp console_prop_cmds.cpp console_asset_cmds.cpp   # ecs_test.cpp usa o ConsoleHost
   editor_state_api.cpp scene_organize.cpp editor_state_view.cpp editor_state_light.cpp editor_state_rt.cpp editor_state_sss.cpp editor_rt_sync.cpp editor_play_lifecycle.cpp editor_api_init.cpp editor_scene_helpers.cpp editor_render_helpers.cpp editor_render_scene.cpp fx_particles.cpp
   image_io.cpp)   # editor_state.hpp chama loadImageFile. Sem estes a biblioteca nao liga sozinha
@@ -24,7 +24,7 @@ if(TOOL_WITH_SPRITEUI)
   # Paineis que sairam dos cabecalhos (plano 14, lote E3).
   target_sources(tool_editor_state PRIVATE
     settings_panel.cpp settings_panel_form.cpp settings_panel_input.cpp
-    inspector_panel.cpp inspector_panel_rows.cpp inspector_panel_object.cpp inspector_panel_components.cpp
+    inspector_panel.cpp inspector_panel_rows.cpp inspector_panel_object.cpp inspector_panel_components.cpp inspector_panel_hud.cpp
     inspector_panel_components_extra.cpp inspector_panel_physics.cpp inspector_panel_vehicle.cpp)
 endif()
 
@@ -33,8 +33,14 @@ target_precompile_headers(tool_editor_state PRIVATE editor_pch.hpp)
 set_source_files_properties(image_io.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)   # implementacao do stb, nao usa o editor
 
 # Autoteste (--selftest): um arquivo por tema, para mexer num teste sem recompilar o main.cpp (plano 14, lote E2).
-add_executable(tool_editor main.cpp selftest.cpp selftest_project.cpp selftest_play.cpp selftest_world.cpp selftest_render.cpp
+set(TOOL_EDITOR_SOURCES main.cpp selftest.cpp selftest_project.cpp selftest_play.cpp selftest_world.cpp selftest_render.cpp
   selftest_light.cpp selftest_rt.cpp selftest_content.cpp)
+if(ANDROID)   # o jogo exportado e este mesmo programa com --player; no Android ele e uma biblioteca (libmain.so)
+  add_library(tool_editor SHARED ${TOOL_EDITOR_SOURCES})
+  set_target_properties(tool_editor PROPERTIES OUTPUT_NAME main)
+else()
+  add_executable(tool_editor ${TOOL_EDITOR_SOURCES})
+endif()
 # Versao e metadados do .exe (Windows). O .rc so entra no build do MSVC/Windows.
 if(WIN32)
   target_sources(tool_editor PRIVATE tool_editor.rc)
@@ -460,7 +466,7 @@ add_executable(editor_drs_tests tests/test_drs.cpp)
 target_include_directories(editor_drs_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME Editor.Drs COMMAND editor_drs_tests)
 
-# Indicador circular de carregamento da abertura (load_spinner.hpp): so geometria, sem janela.
+# Simbolo da Malus na tela de carregamento (load_spinner.hpp): so geometria, sem janela.
 add_executable(editor_load_spinner_tests tests/test_load_spinner.cpp)
 target_include_directories(editor_load_spinner_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME Editor.LoadSpinner COMMAND editor_load_spinner_tests)
@@ -561,7 +567,7 @@ add_test(NAME Editor.MainMenuModel COMMAND editor_mainmenu_model_tests)
 # Mouse e varios dedos na tela do jogo (game_pointers.hpp): botoes do Canvas ao mesmo tempo e toques soltos. Sem SDL.
 add_executable(editor_game_pointers_tests tests/test_game_pointers.cpp)
 target_include_directories(editor_game_pointers_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(editor_game_pointers_tests PRIVATE tool::input)
+target_link_libraries(editor_game_pointers_tests PRIVATE tool::input $<TARGET_NAME_IF_EXISTS:SpriteUi::SpriteUI>)
 add_test(NAME Editor.GamePointers COMMAND editor_game_pointers_tests)
 
 # Estado da tela cheia do jogo (game_fullscreen.hpp): entrar, sair, tamanho anterior e barra do topo. Sem SDL.
@@ -725,6 +731,18 @@ target_link_libraries(editor_canvas_radius_tests PRIVATE SpriteUi::SpriteUI tool
 add_test(NAME Editor.CanvasRadius COMMAND editor_canvas_radius_tests)
 
 # Recursos novos do Canvas (canvas_text/widgets/paint + components): campos no JSON, quebra de linha, sombra e elementos compostos.
+# Indice de nomes dos scripts: a busca certa nao remonta o indice quando nascem e morrem objetos.
+add_executable(editor_script_name_index_tests tests/test_script_name_index.cpp)
+target_include_directories(editor_script_name_index_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(editor_script_name_index_tests PRIVATE tool_editor_state)
+add_test(NAME Editor.ScriptNameIndex COMMAND editor_script_name_index_tests)
+
+# Estilos, reticula e toque no Canvas (canvas_hud.hpp): JSON, velocidade da camera e o dedo virando eixo.
+add_executable(editor_canvas_hud_tests tests/test_canvas_hud.cpp)
+target_include_directories(editor_canvas_hud_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(editor_canvas_hud_tests PRIVATE tool_editor_state)
+add_test(NAME Editor.CanvasHud COMMAND editor_canvas_hud_tests)
+
 add_executable(editor_canvas_widgets_tests tests/test_canvas_widgets.cpp)
 target_include_directories(editor_canvas_widgets_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(editor_canvas_widgets_tests PRIVATE tool_editor_state)
@@ -887,10 +905,12 @@ add_test(NAME editor_selftest COMMAND tool_editor --selftest WORKING_DIRECTORY $
 set_tests_properties(editor_selftest PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 400)
 
 # Copia o que o editor precisa para rodar para "Projeto Final" (ver CMakeLists.txt da raiz)
+if(NOT ANDROID)
 add_custom_command(TARGET tool_editor POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets" "${TOOL_FINAL_DIR}/assets"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/docs/referencia/LEIA_ME_PROJETO_FINAL.txt" "${TOOL_FINAL_DIR}/LEIA-ME.txt"
   COMMAND_EXPAND_LISTS VERBATIM)
+endif()
 
 # Elementos de UI do Canvas na Hierarchy (canvas_elems_model.hpp): linhas filhas, renomear, duplicar, mover, apagar e valores iniciais.
 add_executable(editor_canvas_elems_tests tests/test_canvas_elems.cpp)

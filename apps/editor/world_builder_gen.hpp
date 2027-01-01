@@ -38,7 +38,8 @@ inline int32_t addNode(Plan& p, int32_t parent, NodeKind kind, const char* fmt, 
     PlanNode& n = p.nodes.back();
     n.parent = parent;
     n.kind = kind;
-    std::snprintf(n.name, sizeof n.name, fmt, a...);
+    if constexpr (sizeof...(a) == 0) std::snprintf(n.name, sizeof n.name, "%s", fmt);   // sem argumentos, fmt e so o nome
+    else std::snprintf(n.name, sizeof n.name, fmt, a...);
     return int32_t(p.nodes.size() - 1);
 }
 

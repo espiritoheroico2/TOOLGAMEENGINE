@@ -1,6 +1,6 @@
 # Índice da documentação
 
-Atualizado em 2026-12-31. Os processos vão até o 123 e os pareceres do Flow até o 044. O que já foi feito está no [`CHANGELOG`](referencia/CHANGELOG.md), no [`BOOK.md`](../BOOK.md) e no [`Engine_Book.docx`](livro/Engine_Book.docx). Processos e planos concluídos ficam em [`finalizados/`](finalizados/README.md), com os pareceres do Flow e do Painter em subpastas. O que não tem mais uso fica fora do projeto, em `C:\Notused\`.
+Atualizado em 2026-12-31. Os processos vão até o 127 e os pareceres do Flow até o 049. O que já foi feito está no [`CHANGELOG`](referencia/CHANGELOG.md), no [`BOOK.md`](../BOOK.md) e no [`Engine_Book.docx`](livro/Engine_Book.docx). Processos e planos concluídos ficam em [`finalizados/`](finalizados/README.md), com os pareceres do Flow e do Painter em subpastas. O que não tem mais uso fica fora do projeto, em `C:\Notused\`.
 
 ## Regras
 
@@ -10,6 +10,20 @@ Atualizado em 2026-12-31. Os processos vão até o 123 e os pareceres do Flow at
 | [`referencia/CONFORMIDADE_LEIS.md`](referencia/CONFORMIDADE_LEIS.md) | O que a engine cumpre, o que não cumpre e o que nunca foi medido |
 
 ## Planos ativos
+Áreas ativas (31/12/2026): um arquivo por área, com só as pendências reais e a origem de cada uma.
+
+| Área | Arquivo |
+|---|---|
+| DESEMPENHO (prioridade) | [`planos/ATIVOS_DESEMPENHO.md`](planos/ATIVOS_DESEMPENHO.md) |
+| SPRITEUI (janelas e biblioteca) | [`planos/ATIVOS_SPRITEUI.md`](planos/ATIVOS_SPRITEUI.md) |
+| LIGHTPRISM (iluminação e recursos visuais) | [`planos/ATIVOS_LIGHTPRISM.md`](planos/ATIVOS_LIGHTPRISM.md) |
+| SINTAXE (scripts, Narrative, objetos) | [`planos/ATIVOS_SINTAXE.md`](planos/ATIVOS_SINTAXE.md) |
+| FISICA_IA (física, ECS, projéteis, partículas, IA) | [`planos/ATIVOS_FISICA_IA.md`](planos/ATIVOS_FISICA_IA.md) |
+| FERRAMENTAS (editor, assets, animação, MCP, base) | [`planos/ATIVOS_FERRAMENTAS.md`](planos/ATIVOS_FERRAMENTAS.md) |
+| MOBILE (toque, joystick, Android) | [`planos/ATIVOS_MOBILE.md`](planos/ATIVOS_MOBILE.md) |
+
+Os planos e processos abaixo continuam valendo como origem; o que está nos ATIVOS é o que falta.
+
 
 | Documento | Quando consultar |
 |---|---|
@@ -41,10 +55,34 @@ Atualizado em 2026-12-31. Os processos vão até o 123 e os pareceres do Flow at
 | [`planos/27_PLANO_TESTE_PESO_RECURSOS_GRAFICOS.md`](planos/27_PLANO_TESTE_PESO_RECURSOS_GRAFICOS.md) | Medir o custo de cada recurso gráfico |
 | [`planos/28_PLANO_PILARES_LEI4_FECHAMENTO.md`](planos/28_PLANO_PILARES_LEI4_FECHAMENTO.md) | Os seis pontos que sustentam a engine |
 | [`planos/30_PLANO_EXPORTACAO_ANDROID.md`](planos/30_PLANO_EXPORTACAO_ANDROID.md) | Exportação para Android; pausado |
+| [`planos/31_APIS_GRAFICAS_DX11_WEB_OPENGL.md`](planos/31_APIS_GRAFICAS_DX11_WEB_OPENGL.md) | APIs gráficas: Direct3D 11, OpenGL e Web |
 | [`processos/104_FECHAMENTO_DOS_BUGS_ABERTOS.md`](processos/104_FECHAMENTO_DOS_BUGS_ABERTOS.md) | Fila de correções e de recursos a finalizar |
 | [`processos/106_PAINTER_MESH_EDITOR_SELECAO_E_VISIBILIDADE.md`](processos/106_PAINTER_MESH_EDITOR_SELECAO_E_VISIBILIDADE.md) a [`112_SINTAXE_FACIL_E_TROCA_DE_CENAS.md`](processos/112_SINTAXE_FACIL_E_TROCA_DE_CENAS.md) | Processos abertos: seleção do Mesh Editor, cabeçalho e seleção múltipla do Painter, dívida com as leis, próxima leva e troca de cenas |
+| [`processos/110_DIVIDA_COM_AS_LEIS.md`](processos/110_DIVIDA_COM_AS_LEIS.md) | Dívida com as leis 34 e 35 |
+| [`processos/111_PROXIMA_LEVA_SOM_CONSULTAS_E_BIBLIOTECAS.md`](processos/111_PROXIMA_LEVA_SOM_CONSULTAS_E_BIBLIOTECAS.md) | Próxima leva (som, consultas de física, bibliotecas e lacunas) |
 | [`processos/113_SINTAXE_INTUITIVA.md`](processos/113_SINTAXE_INTUITIVA.md) a [`123_QUADRO_HDR_PARTICULAS_E_SOMBRA_POR_VOLUME.md`](processos/123_QUADRO_HDR_PARTICULAS_E_SOMBRA_POR_VOLUME.md) | Processos 113 a 123: sintaxe intuitiva, transform de filhos e mesh join, componente Projectile, IA, limites de recursos, áreas da sintaxe, FPS como referência, auditorias externas, recursos da Light Prism, sombras e quadro HDR |
+| [`processos/114_TRANSFORM_DE_FILHOS_E_MESH_JOIN.md`](processos/114_TRANSFORM_DE_FILHOS_E_MESH_JOIN.md) | Transform de filhos mais leve e Mesh Join (experimentais) |
+| [`processos/115_COMPONENTE_PROJECTILE.md`](processos/115_COMPONENTE_PROJECTILE.md) | Componente Projectile (tiros leves e reutilizáveis) |
+| [`processos/116_IA_NAVEGACAO_E_VISAO.md`](processos/116_IA_NAVEGACAO_E_VISAO.md) | IA: perseguição, fuga, desvio, pulo, radar e cone de visão |
+| [`processos/117_LIMITES_DE_RECURSOS_E_ESCALA.md`](processos/117_LIMITES_DE_RECURSOS_E_ESCALA.md) | Limites de RAM, CPU e VRAM, vazamento e escala até 1 milhão |
+| [`processos/118_SINTAXE_AREAS_QUE_FALTAM.md`](processos/118_SINTAXE_AREAS_QUE_FALTAM.md) | Sintaxe intuitiva: as áreas que faltavam |
+| [`processos/119_FPS_COMO_REFERENCIA.md`](processos/119_FPS_COMO_REFERENCIA.md) | O FPS como jogo de referência |
+| [`processos/120_RECURSOS_DA_LIGHT_PRISM.md`](processos/120_RECURSOS_DA_LIGHT_PRISM.md) | Recursos gráficos da Light Prism |
+| [`processos/121_EMERGENCIA_AUDITORIAS_EXTERNAS.md`](processos/121_EMERGENCIA_AUDITORIAS_EXTERNAS.md) | Emergência, as duas auditorias externas de 31/12 |
+| [`processos/122_SOMBRAS_SO_O_QUE_MUDOU.md`](processos/122_SOMBRAS_SO_O_QUE_MUDOU.md) | Sombras, refazer só o que mudou |
+| [`processos/124_HORDA_NIVEL_DE_DETALHE.md`](processos/124_HORDA_NIVEL_DE_DETALHE.md) | Horda: nível de detalhe por componente e custo por quadro |
+| [`processos/125_BOTOES_ICONES_E_CABECALHOS.md`](processos/125_BOTOES_ICONES_E_CABECALHOS.md) | Botões, ícones e cabeçalhos do editor |
+| [`processos/126_IA_LIDER_E_SEGUIDORES.md`](processos/126_IA_LIDER_E_SEGUIDORES.md) | IA de líder e seguidores |
+| [`processos/127_EXECUTAVEL_DO_JOGO_PC.md`](processos/127_EXECUTAVEL_DO_JOGO_PC.md) | Executável só do jogo para PC (GamePlayer.exe) |
 | [`arch/020_SINTAXE_INTUITIVA_ARQUITETURA.md`](arch/020_SINTAXE_INTUITIVA_ARQUITETURA.md) a [`arch/024_PARTICULAS_VOLUMETRICAS_E_NUVENS.md`](arch/024_PARTICULAS_VOLUMETRICAS_E_NUVENS.md) | Arquitetura do Architech: sintaxe intuitiva, IA, limites de recursos, quadro de render graph e partículas volumétricas com nuvens |
+| [`arch/025_MULTIDAO_A_PARTIR_DE_UM_MOLDE.md`](arch/025_MULTIDAO_A_PARTIR_DE_UM_MOLDE.md) | Multidão a partir de um molde (400 zumbis sem poluir o Hierarchy) |
+| [`arch/026_RASTRO_EM_FITA.md`](arch/026_RASTRO_EM_FITA.md) | Rastro em fita (ribbon) para fumaça de cano, luz e rastros |
+| [`arch/027_HORDA_MODULAR_E_NIVEL_DE_DETALHE.md`](arch/027_HORDA_MODULAR_E_NIVEL_DE_DETALHE.md) | Horda modular e nível de detalhe (400 zumbis, FPS sem cortar o que o jogador vê) |
+| [`arch/028_EXPORTACAO_JOGO_PC_GAMEPLAYER.md`](arch/028_EXPORTACAO_JOGO_PC_GAMEPLAYER.md) | Exportação do jogo para PC: GamePlayer.exe |
+| [`arch/029_JOGO_PORTATIL_CERTIFICADO_E_LINUX.md`](arch/029_JOGO_PORTATIL_CERTIFICADO_E_LINUX.md) | Jogo exportado que roda em qualquer PC, certificado do usuário e Linux |
+| [`arch/030_COLISAO_PELA_MALHA_E_PERSONAGEM.md`](arch/030_COLISAO_PELA_MALHA_E_PERSONAGEM.md) | Colisão que segue o modelo e componente de personagem |
+| [`arch/031_TEXTURAS_ASTC_NO_ANDROID.md`](arch/031_TEXTURAS_ASTC_NO_ANDROID.md) | Texturas comprimidas para Android (ASTC) |
+| [`arch/032_FORMATO_DOS_ARQUIVOS.md`](arch/032_FORMATO_DOS_ARQUIVOS.md) | Formato dos arquivos do projeto |
 
 ## Revisores
 
@@ -52,6 +90,16 @@ Atualizado em 2026-12-31. Os processos vão até o 123 e os pareceres do Flow at
 |---|---|
 | [`processos/LISTA_DO_JUIZ.md`](processos/LISTA_DO_JUIZ.md) | O que o Juiz já julgou e o que falta |
 | [`flow/LIVRO_DO_FLOW.md`](flow/LIVRO_DO_FLOW.md) | Pareceres do Flow: uso, scripts e ajuda |
+| [`flow/040_EXPOSICAO_AUTOMATICA.md`](flow/040_EXPOSICAO_AUTOMATICA.md) | Exposição automática (olho que se acostuma com a luz) |
+| [`flow/041_RAIOS_DE_LUZ_EM_POS_PROCESSO.md`](flow/041_RAIOS_DE_LUZ_EM_POS_PROCESSO.md) | Raios de luz como pós-processo (luz do sol entrando pela janela) |
+| [`flow/042_VXGI.md`](flow/042_VXGI.md) | VXGI como alternativa ao DDGI (iluminação indireta por voxel) |
+| [`flow/043_SSGI.md`](flow/043_SSGI.md) | SSGI como alternativa ao DDGI (iluminação indireta em espaço de tela) |
+| [`flow/044_NOS_DE_SHADER_DOS_RECURSOS.md`](flow/044_NOS_DE_SHADER_DOS_RECURSOS.md) | Nós de Shader dos recursos da Light Prism |
+| [`flow/045_COMANDOS_DE_DESEMPENHO.md`](flow/045_COMANDOS_DE_DESEMPENHO.md) | Comandos de desempenho do console/MCP |
+| [`flow/046_IA_LIDER_E_SEGUIDORES.md`](flow/046_IA_LIDER_E_SEGUIDORES.md) | ChaserNpc, líder e seguidores (versão 3) |
+| [`flow/047_BOTAO_COM_ACOES.md`](flow/047_BOTAO_COM_ACOES.md) | Botão do Canvas com ações próprias |
+| [`flow/048_EVENTOS_ENTRE_OBJETO_CODIGO_E_TELA.md`](flow/048_EVENTOS_ENTRE_OBJETO_CODIGO_E_TELA.md) | Eventos que ligam tela, objeto e código |
+| [`flow/049_JANELA_DE_ANIMACAO.md`](flow/049_JANELA_DE_ANIMACAO.md) | Criar e trocar animações pela interface |
 | [`painter/LIVRO_DO_PAINTER.md`](painter/LIVRO_DO_PAINTER.md) | Pareceres do Painter: janelas e SpriteUI |
 | [`painter/MAPA_DA_UI.md`](painter/MAPA_DA_UI.md) | Como a interface do editor é montada |
 | [`arch/LIVRO_DO_ARCH.md`](arch/LIVRO_DO_ARCH.md) | Pareceres e registro do Architech (arquitetura UI/Editor) |

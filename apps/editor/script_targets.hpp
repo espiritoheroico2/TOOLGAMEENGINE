@@ -26,25 +26,35 @@ inline bool decodeScriptRef(const std::string& s, ScriptRef& out) {
   return std::from_chars(p, p + 8, out.index, 16).ptr == p + 8 && std::from_chars(p + 8, p + 16, out.generation, 16).ptr == p + 16;
 }
 
-// Nome -> primeiro objeto com esse nome. Remonta so quando um nome mudou ou um objeto nasceu,
-// morreu ou adormeceu, e nao a cada busca.
+// Nome -> objeto com esse nome. O acerto e conferido no proprio objeto (vivo, acordado e ainda com o nome): vale sem remontar,
+// entao nascer e morrer gente no jogo nao custa nada a quem procura "Player" todo quadro. Remonta so quando a busca falha e
+// algo mudou desde a ultima vez.
 template <class NameT, class Entity> class ScriptNameIndex {
 public:
   template <class World> Entity find(const World& world, const std::string& name) {
+    if (&world == world_) if (const Entity* hit = current(world, name)) return *hit;
     const auto names = world.template epochOf<NameT>(), structure = world.structuralEpoch();
-    if (names != names_ || structure != structure_ || &world != world_) {
-      map_.clear();
-      world.template eachRead<NameT>([&](Entity e, const NameT& n) { map_.emplace(n.text, e); });   // emplace: o primeiro fica
-      names_ = names; structure_ = structure; world_ = &world;
-    }
-    const auto it = map_.find(name);
-    return it != map_.end() && world.alive(it->second) && !world.isDormant(it->second) ? it->second : Entity{};
+    if (names == names_ && structure == structure_ && &world == world_) return Entity{};
+    map_.clear();
+    world.template eachRead<NameT>([&](Entity e, const NameT& n) { map_.emplace(n.text, e); });   // emplace: o primeiro fica
+    names_ = names; structure_ = structure; world_ = &world;
+    ++rebuilds_;
+    const Entity* hit = current(world, name);
+    return hit ? *hit : Entity{};
   }
+  [[nodiscard]] std::uint64_t rebuilds() const { return rebuilds_; }
 
 private:
+  template <class World> const Entity* current(const World& world, const std::string& name) const {
+    const auto it = map_.find(name);
+    if (it == map_.end() || !world.alive(it->second) || world.isDormant(it->second)) return nullptr;
+    const NameT* n = world.template get<NameT>(it->second);
+    return n && name == n->text ? &it->second : nullptr;
+  }
+
   std::unordered_map<std::string, Entity> map_;
   const void* world_ = nullptr;
-  std::uint64_t names_ = 0, structure_ = 0;
+  std::uint64_t names_ = 0, structure_ = 0, rebuilds_ = 0;
 };
 
 inline bool parseEntityIndexRef(std::string_view s, std::uint32_t& outIdx) {

@@ -8,6 +8,8 @@ Render estável em várias APIs, editor utilizável e escala comprovada. O que n
 
 ## 2. Planos
 
+> Áreas ativas (31/12/2026): `docs/planos/ATIVOS_DESEMPENHO.md`, `ATIVOS_SPRITEUI.md`, `ATIVOS_LIGHTPRISM.md`, `ATIVOS_SINTAXE.md`, `ATIVOS_FISICA_IA.md`, `ATIVOS_FERRAMENTAS.md`, `ATIVOS_MOBILE.md`. Cada um lista só o que falta, com a origem.
+
 | Plano | É dono de | Situação |
 |---|---|---|
 | [14 — Ordem de trabalho](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) | Fila, medições pendentes e base | Em execução |

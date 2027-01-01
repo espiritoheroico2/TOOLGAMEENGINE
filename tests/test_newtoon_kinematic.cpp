@@ -127,6 +127,15 @@ TEST(newtoon_animated_group_skips_only_the_useless_pairs) {
   w.NotifyBodyChanged(other);
   step();
   CHECK(w.stats.pairs >= 1);
+  r[arm].animatedHitSpeed = 2.f;
+  step();
+  CHECK(w.stats.pairs >= 1);                                                       // o outro cai com qualquer toque
+  r[other].animatedHitSpeed = 3.f;
+  step();
+  CHECK(w.stats.pairs == 0);                                                       // devagar demais para derrubar qualquer um
+  for (const Entity e : {arm, chest, other}) r[e].velocity = {e == other ? 2.5f : 0.01f, 0, 0};
+  w.Simulate(t, r, c, 1.f / 60.f);
+  CHECK(w.stats.pairs >= 1);                                                       // golpe de verdade
   const Entity ball = addBody(t, r, c, {0.6f, 1.2f, 0}, {0.4f, 0.4f, 0.4f}, 1.f, false);
   for (int i = 0; i < 60; ++i) step();
   CHECK(t[ball].position.y > 0.8f);                                                // parou em cima do tronco

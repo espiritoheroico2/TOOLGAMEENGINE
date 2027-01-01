@@ -75,6 +75,19 @@ enum class Icon : unsigned char {
   Weld,        // dois nos convergindo para um so
   Dissolve,    // quad com X interno (dissolver sem deixar buraco)
   FillHoles,   // contorno aberto preenchido no centro
+  Play,        // triangulo cheio
+  Pause,       // duas barras
+  Stop,        // quadrado cheio
+  Step,        // triangulo com barra (avancar um quadro)
+  Fullscreen,  // quatro cantos abertos
+  Fit,         // quatro cantos e um quadro no meio (enquadrar)
+  Close,       // X
+  Copy,        // duas folhas em contorno
+  Check,       // sinal de certo
+  Gizmos,      // tres eixos saindo de um ponto
+  PostFx,      // varinha com brilhos
+  ChevronLeft, // seta para a esquerda (anterior)
+  ChevronRight,// seta para a direita (proximo)
 };
 
 // Desenha um contorno retangular com quatro segmentos nitidos.
@@ -86,12 +99,62 @@ inline void strokeRect(view::ShapeList& out, editor::scene_view_model::Pixel a,
   out.line({a.x, b.y}, {a.x, a.y}, th, col);
 }
 
+// Grossura do traco e pontos relativos ao centro: a mesma conta para todos os icones.
+struct IconPen {
+  float cx, cy, s, th;
+  explicit IconPen(const sui::Box& box)
+      : cx(box.x + box.w * 0.5f), cy(box.y + box.h * 0.5f), s(std::min(box.w, box.h) * 0.34f), th(std::max(1.25f, s * 0.2f)) {}
+  [[nodiscard]] editor::scene_view_model::Pixel at(float dx, float dy) const { return {cx + dx * s, cy + dy * s}; }
+};
+
+// Quatro cantos abertos, com `arm` de comprimento.
+inline void drawCorners(view::ShapeList& out, const IconPen& p, float arm, view::Color col) {
+  for (const float x : {-1.f, 1.f}) for (const float y : {-1.f, 1.f}) {
+    out.line(p.at(x, y), p.at(x * (1.f - arm), y), p.th * 1.1f, col);
+    out.line(p.at(x, y), p.at(x, y * (1.f - arm)), p.th * 1.1f, col);
+  }
+}
+
+// Icones de tocar, janela e lista. Devolve false se `kind` nao e um deles.
+inline bool drawControlIcon(view::ShapeList& out, Icon kind, const IconPen& p, view::Color col) {
+  const auto line = [&](float ax, float ay, float bx, float by, float w = 1.25f) { out.line(p.at(ax, ay), p.at(bx, by), p.th * w, col); };
+  const auto box = [&](float ax, float ay, float bx, float by) { out.rectFilled(p.at(ax, ay), p.at(bx, by), col, 1.f); };
+  switch (kind) {
+    case Icon::Play: out.triangleFilled(p.at(-0.6f, -0.9f), p.at(0.9f, 0.f), p.at(-0.6f, 0.9f), col); return true;
+    case Icon::Pause: box(-0.75f, -0.85f, -0.2f, 0.85f); box(0.2f, -0.85f, 0.75f, 0.85f); return true;
+    case Icon::Stop: box(-0.75f, -0.75f, 0.75f, 0.75f); return true;
+    case Icon::Step: out.triangleFilled(p.at(-0.8f, -0.85f), p.at(0.4f, 0.f), p.at(-0.8f, 0.85f), col); box(0.5f, -0.85f, 0.85f, 0.85f); return true;
+    case Icon::Fullscreen: drawCorners(out, p, 0.6f, col); return true;
+    case Icon::Fit: drawCorners(out, p, 0.45f, col); box(-0.35f, -0.35f, 0.35f, 0.35f); return true;
+    case Icon::Close: line(-0.7f, -0.7f, 0.7f, 0.7f); line(0.7f, -0.7f, -0.7f, 0.7f); return true;
+    case Icon::Copy: strokeRect(out, p.at(-0.85f, -0.85f), p.at(0.35f, 0.35f), p.th, col); strokeRect(out, p.at(-0.35f, -0.35f), p.at(0.85f, 0.85f), p.th, col); return true;
+    case Icon::Check: line(-0.85f, 0.05f, -0.25f, 0.65f, 1.5f); line(-0.25f, 0.65f, 0.9f, -0.65f, 1.5f); return true;
+    case Icon::Gizmos:
+      line(-0.3f, 0.3f, -0.3f, -0.95f); line(-0.3f, 0.3f, 0.95f, 0.3f); line(-0.3f, 0.3f, -0.95f, 0.95f);
+      out.circleFilled(p.at(-0.3f, 0.3f), p.s * 0.24f, col);
+      return true;
+    case Icon::PostFx:
+      line(-0.9f, 0.9f, 0.25f, -0.25f, 1.6f);
+      line(0.6f, -1.f, 0.6f, -0.4f, 0.9f); line(0.3f, -0.7f, 0.9f, -0.7f, 0.9f);
+      line(0.75f, 0.2f, 0.75f, 0.6f, 0.9f); line(0.55f, 0.4f, 0.95f, 0.4f, 0.9f);
+      return true;
+    case Icon::ChevronLeft: line(0.35f, -0.75f, -0.4f, 0.f); line(-0.4f, 0.f, 0.35f, 0.75f); return true;
+    case Icon::ChevronRight: line(-0.35f, -0.75f, 0.4f, 0.f); line(0.4f, 0.f, -0.35f, 0.75f); return true;
+    case Icon::FillHoles:
+      line(-0.85f, -0.85f, 0.85f, -0.85f, 1.f); line(0.85f, -0.85f, 0.85f, 0.85f, 1.f);
+      line(-0.85f, 0.85f, -0.85f, -0.85f, 1.f); line(-0.85f, 0.85f, -0.2f, 0.85f, 1.f);
+      out.rectFilled(p.at(-0.45f, -0.45f), p.at(0.5f, 0.5f), col, 1.5f);
+      return true;
+    default: return false;
+  }
+}
+
 // Desenha o icone `kind` centrado em `box`, com a cor `col`.
 inline void drawIcon(view::ShapeList& out, Icon kind, const sui::Box& box, view::Color col) {
-  const float cx = box.x + box.w * 0.5f, cy = box.y + box.h * 0.5f;
-  const float s = std::min(box.w, box.h) * 0.34f; // ocupa ~68% da caixa para melhor leitura
-  auto P = [&](float dx, float dy) { return editor::scene_view_model::Pixel{cx + dx * s, cy + dy * s}; };
-  const float th = std::max(1.25f, s * 0.2f);
+  const IconPen pen(box);   // o icone ocupa ~68% da caixa
+  if (drawControlIcon(out, kind, pen, col)) return;
+  const float s = pen.s, th = pen.th;
+  const auto P = [&](float dx, float dy) { return pen.at(dx, dy); };
   const int cr = static_cast<int>(col & 0xffu), cg = static_cast<int>((col >> 8) & 0xffu);
   const int cb = static_cast<int>((col >> 16) & 0xffu), ca = static_cast<int>((col >> 24) & 0xffu);
   const view::Color soft = view::Rgba(cr, cg, cb, static_cast<int>(ca * 0.45f));
@@ -459,13 +522,7 @@ inline void drawIcon(view::ShapeList& out, Icon kind, const sui::Box& box, view:
       out.line(P(-0.5f, -0.5f), P(0.5f, 0.5f), th * 1.2f, col);
       out.line(P(0.5f, -0.5f), P(-0.5f, 0.5f), th * 1.2f, col);
       break;
-    case Icon::FillHoles:
-      out.line(P(-0.85f, -0.85f), P(0.85f, -0.85f), th, col);
-      out.line(P(0.85f, -0.85f), P(0.85f, 0.85f), th, col);
-      out.line(P(-0.85f, 0.85f), P(-0.85f, -0.85f), th, col);
-      out.line(P(-0.85f, 0.85f), P(-0.2f, 0.85f), th, col);
-      out.rectFilled(P(-0.45f, -0.45f), P(0.5f, 0.5f), col, 1.5f);
-      break;
+    default: break;   // ja desenhado por drawControlIcon
   }
 }
 

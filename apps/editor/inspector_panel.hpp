@@ -18,6 +18,7 @@
 //   draw:        desenha grupos, controles, campo em edicao e listas abertas, recortados na parte visivel da janela.
 //   handleEvent: roteia clique, arrasto, teclas e texto.
 
+#include "tool_icons.hpp"
 #include "form_row.hpp"
 #include "theme_colors.hpp"
 #include "SpriteUi/Elements/Button.hpp"
@@ -50,6 +51,7 @@
 #include "ui_scrollbar.hpp"
 #include "ui_style.hpp"
 
+#include <optional>
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -126,7 +128,8 @@ struct Context {
     CameraComp* camera = nullptr;
     bool principal = false;
     std::size_t principalCount = 0;
-    bool splitVertical = true;
+    bool splitVertical = true, splitCamera = false;
+    int splitThree = 0, splitFour = 0;
     AudioSource* audio = nullptr;
     std::string audioSilent;            // por que a fonte 3D nao seria ouvida agora ("" = seria)
     tool::scene::ProjectileComp* projectile = nullptr;
@@ -197,7 +200,8 @@ struct Hooks {
     std::function<void(bool)> setPrincipal;
     std::function<void(int, bool)> setPartOverride;                        // parte, ligado
     std::function<void(int, const std::string&)> setPartTexture;           // textura de albedo, por parte
-    std::function<void(bool)> setSplitVertical;
+    std::function<void(bool)> setSplitCamera;
+    std::function<void(std::size_t, int)> setSplit;   // (numero de cameras, opcao): os mesmos campos da janela Settings
     std::function<bool(const std::string&)> addTagNamed;           // cria (se preciso) e atribui; false: limite de tags
     std::function<void(std::size_t)> addTagIndex;                  // atribui uma tag existente
     std::function<void(std::size_t)> removeTagIndex;               // tira uma tag do objeto
@@ -273,7 +277,6 @@ struct Metrics {
     static constexpr float kButtonW = 110.f;
     static constexpr float kHelpW = 160.f;       // "Help: script examples"
     static constexpr float kEditW = 110.f;       // "Edit script", "Reload scripts"
-    static constexpr float kExternalW = 120.f;   // "Edit external"
     static constexpr float kRemoveW = 140.f;     // "Remove Physics"
     static constexpr float kAxisW = 18.f;        // badge colorido X / Y / Z estilo Unreal/Unity
     static constexpr float kPopupW = 232.f;
@@ -489,7 +492,17 @@ class InspectorPanel {
     }
 
     // Botao com rotulo. Fica na area de controles, a partir de x.
-    void button(float x, const char* text, std::function<void()> onClick, float w = Metrics::kButtonW);
+    void button(float x, const char* text, std::function<void()> onClick, float w = Metrics::kButtonW, std::optional<tool_icons::Icon> icon = {});
+    // Varios botoes na mesma linha, cada um com a largura do seu texto; o que nao cabe desce. Ja passa para a linha seguinte.
+    struct RowButton {
+        const char* text;
+        std::function<void()> onClick;
+        std::optional<tool_icons::Icon> icon{};
+        const char* tipKey = nullptr;   // id proprio da dica, quando o rotulo se repete
+    };
+    void buttonRow(float x, const std::vector<RowButton>& items);
+    // Titulo curto de um grupo de opcoes dentro da secao.
+    void groupTitle(const char* text);
 
     // Lista de assets do tipo dado usando getter/setter de string internada (MeshRenderer compacto).
     void assetRowStr(const char* text, editor::AssetKind kind, const char* cur, std::function<void(const std::string&)> set);
@@ -569,6 +582,7 @@ class InspectorPanel {
     void camera();
 
     // RenderLayersGroups da camera: lista recolhivel de toggles definindo quais camadas esta camera enxerga.
+    void splitScreenRows();
     void cameraRenderLayers(CameraComp& c);
 
     // Pos-processamento da camera: um subgrupo com o proprio cabecalho (estado no modelo, fechado no inicio).
@@ -643,6 +657,9 @@ class InspectorPanel {
     // Linha de botoes pequenos (cada um com seu texto), a partir da coluna dos controles.
     void smallButtons(std::initializer_list<std::pair<const char*, std::function<void()>>> items);
     void uiElemAnchorSection(UiElem& it);
+    void uiElemHudRows(UiElem& it);        // inspector_panel_hud.cpp
+    void reticleRows(UiElem& it);
+    void reticleSpecRows(ToolEngine::SpriteUi::Elements::ReticleSpec& s);
     void uiElemShadowAndEntriesSection(UiElem& it, bool isInventory, bool hasEntries);
 
     // Elemento de UI selecionado na Hierarchy: todas as propriedades dele (nome, tipo, posicao, tamanho, cor, texto,

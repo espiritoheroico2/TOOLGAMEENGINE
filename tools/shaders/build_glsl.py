@@ -37,6 +37,9 @@ JOBS = [
     ("ssao.hlsl", "vert", "VSMain", "ssao.vs"),
     ("ssao.hlsl", "frag", "SsaoMain", "ssao.ps"),
     ("ssao.hlsl", "frag", "SsaoBlur", "ssaoblur.ps"),
+    ("gtao.hlsl", "frag", "GtaoMain", "gtao.ps"),   # o VS e o do SSAO
+    ("gtao.hlsl", "frag", "GtaoBlur", "gtaoblur.ps"),
+    ("gtao.hlsl", "frag", "GtaoUpsample", "gtaoup.ps"),
     ("bloom.hlsl", "vert", "VSMain", "bloom.vs"),
     ("bloom.hlsl", "frag", "BloomThreshold", "bloom.thr"),
     ("bloom.hlsl", "frag", "BloomBlur", "bloom.blur"),

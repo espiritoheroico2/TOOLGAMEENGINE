@@ -1,4 +1,5 @@
 // Implementacao de hierarchy_panel.hpp (plano 12, etapa 4).
+#include "button_canvas.hpp"
 #include "hierarchy_panel.hpp"
 
 #include "ui_anim_color.hpp"
@@ -859,13 +860,14 @@ void HierarchyPanel::buildToolbar() {
 }   // o clique no slider e tratado em onDown (scaleBox), antes dos botoes
 
 float HierarchyPanel::addButton(Button which, const char* label, float x, bool enabled) {
-    const float w = toolbar_.layout(label, Metrics::kSmallFont).size.x + 2.f * Metrics::kBtnPad;
+    button_canvas::Options look{.z = 0.2f, .font = Metrics::kToolbarBtnFont};
+    if (which == Button::Duplicate) look.icon = tool_icons::Icon::Duplicate;
+    if (which == Button::Delete) look.icon = tool_icons::Icon::Delete;
+    const float w = button_canvas::width(toolbar_, label, Metrics::kToolbarBtnH, look);
     const float h = Metrics::kToolbarBtnH;
     const float y = (Metrics::kToolbarH - h) * 0.5f;
     const float hot = editor::uianim::level(editor::uianim::key(editor::uianim::kHierBtn, static_cast<std::uint64_t>(which)), enabled && hoverButton_ == which);
-    toolbar_.addSolid(x, y, w, h, editor::uianim::mix(colors_.btn, colors_.rowHover, hot), 0.2f);
-    const float textY = y + (h - toolbar_.lineHeight(Metrics::kToolbarBtnFont)) * 0.5f;
-    toolbar_.addText(x + Metrics::kBtnPad, textY, label, Metrics::kToolbarBtnFont, enabled ? theme_.text : theme_.textDim, w - 2.f * Metrics::kBtnPad);
+    button_canvas::draw(toolbar_, {x, y, w, h}, label, {editor::uianim::mix(colors_.btn, colors_.rowHover, hot), {}, enabled ? theme_.text : theme_.textDim}, look);
     buttons_.push_back({sui::Box{x, y, w, h}, which});
     return x + w + Metrics::kBtnGap;
 }

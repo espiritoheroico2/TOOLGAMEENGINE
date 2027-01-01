@@ -1,0 +1,467 @@
+{
+ "_leia": "Cenarios no editor (tools/testes/bateria.py). Cada cenario parte de uma copia descartavel de samples/Projeto e roda 'comandos' no console (--console-server). 'espera': contagem certa que precisa valer (campo do JSON de um comando, por indice). 'medidas': so registradas, nunca criterio. Falha se: comando falha, editor cai, passa de limite_s, espera errada, ou TOOL-Exxx no log. Ao fim: stop e wb.clear. Passo {aguarda, campo, op, valor, base?, ate_s}: repete o comando a cada 0,5 s ate valer (valor + respostas[base] se houver) ou estourar ate_s. base = indice de comando medido antes do spawn.",
+ "cenarios": [
+  {
+   "nome": "ecs_10k",
+   "area": "ECS",
+   "limite_s": 150,
+   "comandos": [
+    "cull.stats",
+    "ecs.spawn count=10000 physics=0",
+    {
+     "aguarda": "cull.stats",
+     "campo": "sceneObjects",
+     "op": ">=",
+     "valor": 10000,
+     "base": 0,
+     "ate_s": 120
+    },
+    "perf.snapshot frames=60 warmup=10",
+    "cull.stats",
+    "stop"
+   ],
+   "espera": [
+    {
+     "comando": 1,
+     "campo": "count",
+     "op": "==",
+     "valor": 10000
+    },
+    {
+     "comando": 1,
+     "campo": "physics",
+     "op": "==",
+     "valor": false
+    }
+   ],
+   "medidas": [
+    {
+     "nome": "fps",
+     "comando": 3,
+     "campo": "fps"
+    },
+    {
+     "nome": "avgMs",
+     "comando": 3,
+     "campo": "avgMs"
+    },
+    {
+     "nome": "p99Ms",
+     "comando": 3,
+     "campo": "p99Ms"
+    },
+    {
+     "nome": "cpuDrawn",
+     "comando": 4,
+     "campo": "cpuDrawn"
+    }
+   ]
+  },
+  {
+   "nome": "ecs_100k",
+   "area": "ECS",
+   "limite_s": 240,
+   "comandos": [
+    "cull.stats",
+    "ecs.spawn count=100000 physics=0",
+    {
+     "aguarda": "cull.stats",
+     "campo": "sceneObjects",
+     "op": ">=",
+     "valor": 100000,
+     "base": 0,
+     "ate_s": 200
+    },
+    "perf.snapshot frames=60 warmup=10",
+    "cull.stats",
+    "stop"
+   ],
+   "espera": [
+    {
+     "comando": 1,
+     "campo": "count",
+     "op": "==",
+     "valor": 100000
+    },
+    {
+     "comando": 1,
+     "campo": "physics",
+     "op": "==",
+     "valor": false
+    }
+   ],
+   "medidas": [
+    {
+     "nome": "fps",
+     "comando": 3,
+     "campo": "fps"
+    },
+    {
+     "nome": "avgMs",
+     "comando": 3,
+     "campo": "avgMs"
+    },
+    {
+     "nome": "p99Ms",
+     "comando": 3,
+     "campo": "p99Ms"
+    },
+    {
+     "nome": "cpuDrawn",
+     "comando": 4,
+     "campo": "cpuDrawn"
+    }
+   ]
+  },
+  {
+   "nome": "ecs_1m",
+   "area": "ECS",
+   "limite_s": 900,
+   "comandos": [
+    "cull.stats",
+    "ecs.spawn count=1000000 physics=0",
+    {
+     "aguarda": "cull.stats",
+     "campo": "sceneObjects",
+     "op": ">=",
+     "valor": 1000000,
+     "base": 0,
+     "ate_s": 800
+    },
+    "perf.snapshot frames=60 warmup=10",
+    "cull.stats",
+    "stop"
+   ],
+   "espera": [
+    {
+     "comando": 1,
+     "campo": "count",
+     "op": "==",
+     "valor": 1000000
+    },
+    {
+     "comando": 1,
+     "campo": "physics",
+     "op": "==",
+     "valor": false
+    }
+   ],
+   "medidas": [
+    {
+     "nome": "fps",
+     "comando": 3,
+     "campo": "fps"
+    },
+    {
+     "nome": "avgMs",
+     "comando": 3,
+     "campo": "avgMs"
+    },
+    {
+     "nome": "p99Ms",
+     "comando": 3,
+     "campo": "p99Ms"
+    },
+    {
+     "nome": "cpuDrawn",
+     "comando": 4,
+     "campo": "cpuDrawn"
+    }
+   ]
+  },
+  {
+   "nome": "ecsf_2k",
+   "area": "Física",
+   "limite_s": 200,
+   "comandos": [
+    "perf.counts",
+    "ecs.spawn count=2000 physics=1",
+    {
+     "aguarda": "perf.counts",
+     "campo": "bodies",
+     "op": ">=",
+     "valor": 2000,
+     "base": 0,
+     "ate_s": 120
+    },
+    "perf.snapshot frames=60 warmup=10",
+    "perf.counts",
+    "stop"
+   ],
+   "espera": [
+    {
+     "comando": 1,
+     "campo": "count",
+     "op": "==",
+     "valor": 2000
+    },
+    {
+     "comando": 1,
+     "campo": "physics",
+     "op": "==",
+     "valor": true
+    }
+   ],
+   "medidas": [
+    {
+     "nome": "fps",
+     "comando": 3,
+     "campo": "fps"
+    },
+    {
+     "nome": "physSteps",
+     "comando": 3,
+     "campo": "physSteps"
+    },
+    {
+     "nome": "physSimRatio",
+     "comando": 3,
+     "campo": "physSimRatio"
+    },
+    {
+     "nome": "awake",
+     "comando": 4,
+     "campo": "awake"
+    },
+    {
+     "nome": "contacts",
+     "comando": 4,
+     "campo": "contacts"
+    }
+   ]
+  },
+  {
+   "nome": "ecsf_10k",
+   "area": "Física",
+   "limite_s": 400,
+   "comandos": [
+    "perf.counts",
+    "ecs.spawn count=10000 physics=1",
+    {
+     "aguarda": "perf.counts",
+     "campo": "bodies",
+     "op": ">=",
+     "valor": 10000,
+     "base": 0,
+     "ate_s": 300
+    },
+    "perf.snapshot frames=60 warmup=10",
+    "perf.counts",
+    "stop"
+   ],
+   "espera": [
+    {
+     "comando": 1,
+     "campo": "count",
+     "op": "==",
+     "valor": 10000
+    },
+    {
+     "comando": 1,
+     "campo": "physics",
+     "op": "==",
+     "valor": true
+    }
+   ],
+   "medidas": [
+    {
+     "nome": "fps",
+     "comando": 3,
+     "campo": "fps"
+    },
+    {
+     "nome": "physSteps",
+     "comando": 3,
+     "campo": "physSteps"
+    },
+    {
+     "nome": "physSimRatio",
+     "comando": 3,
+     "campo": "physSimRatio"
+    },
+    {
+     "nome": "awake",
+     "comando": 4,
+     "campo": "awake"
+    },
+    {
+     "nome": "contacts",
+     "comando": 4,
+     "campo": "contacts"
+    }
+   ]
+  },
+  {
+   "nome": "wb_small",
+   "area": "World Builder",
+   "limite_s": 150,
+   "comandos": [
+    "wb.clear",
+    "wb.build preset=small seed=42",
+    "wb.stats",
+    "wb.clear",
+    "wb.stats"
+   ],
+   "espera": [
+    {
+     "comando": 1,
+     "campo": "counts.total",
+     "op": ">=",
+     "valor": 1
+    },
+    {
+     "comando": 2,
+     "campo": "entities",
+     "op": ">=",
+     "valor": 1
+    },
+    {
+     "comando": 2,
+     "campo": "alive",
+     "op": "==",
+     "valor": true
+    },
+    {
+     "comando": 2,
+     "campo": "error",
+     "op": "==",
+     "valor": ""
+    },
+    {
+     "comando": 4,
+     "campo": "entities",
+     "op": "==",
+     "valor": 0
+    }
+   ],
+   "medidas": [
+    {
+     "nome": "genMs",
+     "comando": 1,
+     "campo": "genMs"
+    },
+    {
+     "nome": "spawnMs",
+     "comando": 1,
+     "campo": "spawnMs"
+    },
+    {
+     "nome": "meshTris",
+     "comando": 1,
+     "campo": "meshTris"
+    }
+   ]
+  },
+  {
+   "nome": "wb_medium",
+   "area": "World Builder",
+   "limite_s": 200,
+   "comandos": [
+    "wb.clear",
+    "wb.build preset=medium seed=42",
+    "wb.stats",
+    "wb.clear",
+    "wb.stats"
+   ],
+   "espera": [
+    {
+     "comando": 1,
+     "campo": "counts.total",
+     "op": ">=",
+     "valor": 1
+    },
+    {
+     "comando": 2,
+     "campo": "entities",
+     "op": ">=",
+     "valor": 1
+    },
+    {
+     "comando": 2,
+     "campo": "alive",
+     "op": "==",
+     "valor": true
+    },
+    {
+     "comando": 2,
+     "campo": "error",
+     "op": "==",
+     "valor": ""
+    },
+    {
+     "comando": 4,
+     "campo": "entities",
+     "op": "==",
+     "valor": 0
+    }
+   ],
+   "medidas": [
+    {
+     "nome": "genMs",
+     "comando": 1,
+     "campo": "genMs"
+    },
+    {
+     "nome": "spawnMs",
+     "comando": 1,
+     "campo": "spawnMs"
+    },
+    {
+     "nome": "meshTris",
+     "comando": 1,
+     "campo": "meshTris"
+    }
+   ]
+  },
+  {
+   "nome": "wb_ia",
+   "area": "IA",
+   "limite_s": 200,
+   "comandos": [
+    "wb.clear",
+    "wb.build preset=small seed=42",
+    "play",
+    "perf.snapshot frames=60 warmup=10",
+    "wb.ai.stats",
+    "stop",
+    "wb.clear"
+   ],
+   "espera": [
+    {
+     "comando": 4,
+     "campo": "tick",
+     "op": ">=",
+     "valor": 1
+    },
+    {
+     "comando": 4,
+     "campo": "nanFrozen",
+     "op": "==",
+     "valor": 0
+    }
+   ],
+   "medidas": [
+    {
+     "nome": "aiTickMs",
+     "comando": 4,
+     "campo": "aiTickMs"
+    },
+    {
+     "nome": "cars",
+     "comando": 4,
+     "campo": "cars"
+    },
+    {
+     "nome": "peds",
+     "comando": 4,
+     "campo": "peds"
+    },
+    {
+     "nome": "fps",
+     "comando": 3,
+     "campo": "fps"
+    }
+   ]
+  }
+ ]
+}

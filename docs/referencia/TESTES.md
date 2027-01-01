@@ -46,3 +46,13 @@ Histórico: `out/test_history.json` (fora do git), 10 últimas execuções por t
 - Pulo só conta quando o ctest o reporta (código 77, `SKIP_REGULAR_EXPRESSION` ou desligado). Um teste que pula e sai com 0 aparece como aprovado.
 - Não rode duas cópias ao mesmo tempo: o histórico e os logs são compartilhados.
 - Ao criar um módulo ou pasta nova, acrescente a regra em `regras.json`; sem ela, roda tudo.
+
+## Bateria completa
+
+`python -B tools/testes/bateria.py` roda tudo em três etapas: (1) `run_tests.py --completo`; (2) cenários no editor (`tools/testes/cenarios.json`: ECS 10k/100k/1M, ECS com física 2k/10k, World Builder small/medium, IA do World Builder); (3) gera `docs/referencia/MAPA_DE_TESTES.md`.
+
+- `--so cenarios|testes|mapa`, `--api vulkan|d3d12` (padrão vulkan), `--cenario nome`, `--selfcheck` (testa a lógica com editor falso, sem abrir nada).
+- Cada cenário abre uma cópia descartável de `samples/Projeto` num ToolEditor próprio e o fecha ao fim. Falha se: comando recusado, editor cai, passa de `limite_s`, contagem errada (`espera`), ou `TOOL-Exxx` no log. FPS e tempos são só medidas (`out/cenarios_medidas.json`), nunca critério.
+- Log de cada cenário: `out/cenarios_logs/<nome>_<api>.log` (sobrescrito a cada rodada); a falha cita esse caminho no motivo. O projeto copiado é temporário.
+- Se já houver `ToolEditor.exe` aberto, a bateria para com código 2 e não mata nada. Restaura `editor_settings.json` e `spikes.log` ao fim, mesmo com erro.
+- Resultados entram em `out/test_history.json` como `Cenario.<nome>`. Sem dado, o mapa diz "nunca rodou".

@@ -484,9 +484,10 @@ void View::applyCompactGeometry(const SU::Rect& content) {
   const SU::UIHandle acts[5] = {open_, add_, assign_, rename_, delete_};
   if (!editMode) {
     float bx = content.position.x + pad;
-    for (auto h : tools) { place(h, bx, botY, metrics_.buttonWidth, Theme::kRowHeight); bx += metrics_.buttonWidth; }
+    const float bw = metrics_.buttonWidth - editor::ui_type::kGapIn;   // o vao sai de dentro da largura
+    for (auto h : tools) { place(h, bx, botY, bw, Theme::kRowHeight); bx += metrics_.buttonWidth; }
     bx += 8.f;
-    for (auto h : acts) { place(h, bx, botY, metrics_.buttonWidth, Theme::kRowHeight); bx += metrics_.buttonWidth; }
+    for (auto h : acts) { place(h, bx, botY, bw, Theme::kRowHeight); bx += metrics_.buttonWidth; }
     place(nameField_, bx, botY, 0.f, 0.f);
     place(confirm_, bx, botY, 0.f, 0.f);
     place(cancel_, bx, botY, 0.f, 0.f);
@@ -832,22 +833,26 @@ void View::emitText(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, SU
   out.insert(out.end(), items.begin(), items.end());
 }
 
-void View::emitButtonLabel(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, SU::UIHandle h, const std::string& label) {
+void View::emitButtonLabel(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, SU::UIHandle h, const std::string& label,
+                           std::optional<tool_icons::Icon> icon) {
   const SU::Rect r = nodeRect(h);
   if (r.size.x <= 4.f || r.size.y <= 4.f) return;
   const Shaped s = fitShape(label, Theme::kFontSize, std::max(8.f, r.size.x - 8.f));
-  emitText(out, paint, h, s, {r.position.x + (r.size.x - s.layout.size.x) * 0.5f, r.position.y + (r.size.y - s.layout.lineHeight) * 0.5f},
-           isEnabled(h) ? colors_.text : colors_.textDim, 0.9f);
+  float x = r.position.x + (r.size.x - s.layout.size.x) * 0.5f;
+  if (icon)
+    x = button_bar::iconLabel(painter_, *icon, {r.position.x, r.position.y, r.size.x, r.size.y}, s.utf8.empty() ? 0.f : s.layout.size.x,
+                              button_bar::themeInk(isEnabled(h)), h, SR::NoClipIndex, 0.9f, paint, out);
+  emitText(out, paint, h, s, {x, r.position.y + (r.size.y - s.layout.lineHeight) * 0.5f}, isEnabled(h) ? colors_.text : colors_.textDim, 0.9f);
 }
 
 void View::addBars(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint) {
-  emitButtonLabel(out, paint, up_, "<");
+  emitButtonLabel(out, paint, up_, "", tool_icons::Icon::ChevronLeft);   // a dica "up" ja existe
   const std::size_t maxCrumbs = metrics_.compact ? 2u : Theme::kMaxCrumbs;
   for (std::size_t i = 0; i < maxCrumbs; ++i) {
     if (crumbFirst_ + i >= crumbs_.size()) break;
     emitButtonLabel(out, paint, crumb_[i], crumbs_[crumbFirst_ + i].label);
   }
-  emitButtonLabel(out, paint, import_, T("Import..."));
+  emitButtonLabel(out, paint, import_, T("Import..."), tool_icons::Icon::Import);
   emitButtonLabel(out, paint, newFolder_, T(metrics_.compact ? "+Folder" : "New folder"));
   emitButtonLabel(out, paint, newFile_, T(metrics_.compact ? "+Text" : "New text file"));
   emitButtonLabel(out, paint, newMaterial_, T(metrics_.compact ? "+Material" : "New material"));
@@ -955,15 +960,15 @@ void View::addContent(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint) 
   drawGrid(solid, text, thumb);
 
   if (state_.textOpen) {
-    emitButtonLabel(out, paint, open_, T("Save"));
-    emitButtonLabel(out, paint, rename_, T("Close"));
+    emitButtonLabel(out, paint, open_, T("Save"), tool_icons::Icon::Save);
+    emitButtonLabel(out, paint, rename_, T("Close"), tool_icons::Icon::Close);
   } else {
     emitButtonLabel(out, paint, open_, T("Open"));
     emitButtonLabel(out, paint, rename_, T("Rename..."));
   }
   emitButtonLabel(out, paint, add_, T("Add to scene"));
   emitButtonLabel(out, paint, assign_, T("Assign to scene"));
-  emitButtonLabel(out, paint, delete_, T("Delete"));
+  emitButtonLabel(out, paint, delete_, T("Delete"), tool_icons::Icon::Delete);
 
   addNameRow(out, paint);
   addStatus(out, paint);

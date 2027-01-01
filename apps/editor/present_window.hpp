@@ -9,8 +9,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <SDL3/SDL.h>
 
 namespace editor {
+
+inline constexpr bool kUiOnGpuDevice = true;   // a interface e desenhada pelo mesmo dispositivo da cena
+inline void* presentParent(SDL_Window* w) { return SDL_GetPointerProperty(SDL_GetWindowProperties(w), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr); }
 
 class PresentWindow {
 public:
@@ -60,9 +64,27 @@ private:
 };
 
 }  // namespace editor
-#else
+#elif defined(__ANDROID__)
+#include <SDL3/SDL.h>
+
 namespace editor {
-// Fora do Windows a interface na GPU ainda nao existe: sem janela, o applyApi avisa e volta ao SDL.
+
+inline constexpr bool kUiOnGpuDevice = true;
+inline void* presentParent(SDL_Window* w) { return SDL_GetPointerProperty(SDL_GetWindowProperties(w), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr); }
+// No Android nao ha janela filha: o dispositivo apresenta na propria ANativeWindow, que e da SDL.
+struct PresentWindow {
+  void* recreate(void* parent) { return parent; }
+  void fit() {}
+  void destroy() {}
+};
+}  // namespace editor
+#else
+#include <SDL3/SDL.h>
+
+namespace editor {
+inline constexpr bool kUiOnGpuDevice = false;
+inline void* presentParent(SDL_Window*) { return nullptr; }
+// No Linux a interface na GPU ainda nao existe: sem janela, o applyApi avisa e volta ao SDL.
 struct PresentWindow {
   void* recreate(void*) { return nullptr; }
   void fit() {}

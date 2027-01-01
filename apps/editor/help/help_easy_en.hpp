@@ -147,6 +147,17 @@ Ask exists() when the object may be gone. For an object that does not exist, pos
 easy_code::kTagged,
 R"H(Give the tag in the Inspector. Objects that are turned off are skipped.
 To take only one, use tagged("Enemy", 0). It is false when there is none.
+# Make copies while the game runs
+)H",
+easy_code::kSpawn,
+R"H(Keep one Enemy in the scene, turned off. It is the mold. Each spawn makes a new one, already turned on.
+spawn("Enemy") puts it where the mold is. spawn("Enemy", {x, y, z}) chooses the place.
+You can command the copy right away: spawn("Enemy").send("angry").
+# The parts of an object
+)H",
+easy_code::kChild,
+R"H(child looks only inside this object, at any level. So 400 copies can all have a Shield.
+It is false when there is no part with that name.
 # Change the look
 )H",
 easy_code::kLook,
@@ -253,6 +264,13 @@ easy_code::kCanvas,
 R"H(- show and hide use the name of the Canvas object.
 - text changes one element: Canvas, element and the new text.
 - For numbers you do not need text. Write {score} in the element and use game("score").
+# Reticle (crosshair)
+)H",
+easy_code::kReticle,
+R"H(- One Reticle element holds a list of crosshairs. Make them in the Inspector and give each one a name.
+- setReticle(canvas, element, name) picks one of the list.
+- reticleShot opens it for a moment. aimReticle closes it while the player aims.
+- For split screen, use one Canvas for each camera, each with its own Reticle.
 # Sound and particles
 )H",
 easy_code::kSound,

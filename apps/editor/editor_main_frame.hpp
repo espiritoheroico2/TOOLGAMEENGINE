@@ -23,6 +23,7 @@ struct HighResWaitTimer {
   }
   HighResWaitTimer(const HighResWaitTimer&) = delete;
   HighResWaitTimer& operator=(const HighResWaitTimer&) = delete;
+  bool precise() const noexcept { return h != nullptr; }
   bool sleepNs(Uint64 ns) const noexcept {
     if (!h || ns < 100000ull) return false;
     const Uint64 ticks100ns = ns / 100ull;
@@ -33,7 +34,8 @@ struct HighResWaitTimer {
     return WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0;
   }
 #else
-  bool sleepNs(Uint64) const noexcept { return false; }
+  bool precise() const noexcept { return true; }   // nanosleep ja e fino: margem de 16 ms so giraria a CPU a toa (bateria)
+  bool sleepNs(Uint64) const noexcept { return false; }   // quem espera e o SDL_DelayNS
 #endif
 };
 
@@ -601,8 +603,6 @@ inline void drawMainOverlaysAndCursor(MainRuntime& rt, double nowSec) {
       int mw = 0, mh = 0; SDL_GetWindowSize(rt.window, &mw, &mh);
       (void)gModal->draw(rt.renderer, static_cast<float>(mw), static_cast<float>(mh));
     }
-    if (!rt.splash.done() && !rt.splashOverlay.draw(rt.renderer, rt.window, rt.uiRenderer, rt.uiText, rt.splash))
-      tool::logError(std::string("Splash render failed: ") + SDL_GetError());
   }
   if (editor::uianim::anim().busy()) ed.requestFrame();
 }
@@ -676,7 +676,7 @@ inline void stepFpsLimiterAndStartupLog(MainRuntime& rt, Uint64 frameStart) {
           const auto waitStart = editor::FrameProfiler::Clock::now();
           static HighResWaitTimer hiTimer;
           const bool has1msTimer = rt.osPerf.timer1ms || rt.fpsTimer1ms.active();
-          const Uint64 coarseMargin = hiTimer.h ? 800000ull : (has1msTimer ? 2000000ull : 16000000ull);
+          const Uint64 coarseMargin = hiTimer.precise() ? 800000ull : (has1msTimer ? 2000000ull : 16000000ull);
           const Uint64 now0 = SDL_GetTicksNS();
           const Uint64 waitNs = (deadlineNs > now0) ? (deadlineNs - now0) : 0ull;
           if (waitNs > coarseMargin) {
@@ -776,8 +776,6 @@ inline void renderEditorFrame(MainRuntime& rt, Uint64 frameStart, editor::ZoneTi
   frameIn.refresh();
   frameIn.typing = SDL_TextInputActive(rt.window);
   frameIn.dt = std::min(0.1f, static_cast<float>(rt.frameClock.dt()));
-  rt.splash.advance(frameIn.dt);
-  if (!rt.splash.done()) ed.requestFrame();
   if (rt.cfg.headless) editor::uianim::setEnabled(false);
   editor::uianim::anim().beginFrame(frameIn.dt);
   if (rt.frame < 3) editor::palette::fade().init = false;
@@ -788,7 +786,7 @@ inline void renderEditorFrame(MainRuntime& rt, Uint64 frameStart, editor::ZoneTi
   ed.emDeferStaticBatch = !ed.playing && mouseHeld;
   if (ed.lib.pollTextures()) ed.requestViews();
   beginViewsFrame();
-  const int gameViews = static_cast<int>(std::clamp<std::size_t>(ed.principalCameras().size(), 1, 2));
+  const int gameViews = static_cast<int>(std::clamp<std::size_t>(ed.principalCameras().size(), 1, editor::game_view_model::kMaxSplit));
   editor::stepFullscreen(ed, rt.window);
   ed.active3dViews = gameOnly(rt) ? gameViews : -1;
   if (gameOnly(rt)) drawGameWindow(ed, rt.renderer, true);
@@ -851,7 +849,7 @@ inline int shutdownEditorMain(MainRuntime& rt) {
   tool::Logger::get().stopAsync();
   drainMainLog(rt);
   tool::Logger::get().setSink(nullptr);
-  ed.sceneTex.destroy(); ed.gameTex[0].destroy(); ed.gameTex[1].destroy(); ed.meshTex.destroy();
+  ed.sceneTex.destroy(); for (auto& g : ed.gameTex) g.destroy(); ed.meshTex.destroy();
   ed.shutdownGpu();
   SDL_SetCursor(SDL_GetDefaultCursor());
   rt.fpsTimer1ms.set(false);

@@ -2,7 +2,7 @@
 
 > Pedido do João em 27/12/2026: avaliar como exportar projetos da ToolEngine **diretamente para Android** aproveitando o ecossistema Google / `android` CLI, **sem alterar a engine para uma única plataforma** (criando canais plugáveis de exportação multiplataforma: pacote `.toolpack`, `.apk` de teste/sideload e `.aab` assinado para publicação na Google Play Store), com ambiente instalado em `C:\ANDROID`.
 >
-> **Status:** Plano v2 revisado pelo Gemini Neon (Processo 064) — **produção Android pausada até fechar os bugs restantes**; apenas a instalação do ambiente em `C:\ANDROID` ocorre agora.
+> **Status:** em execução desde 31/12/2026, por pedido do João. Ver "Andamento em 31/12/2026".
 
 ---
 
@@ -57,7 +57,7 @@
 
 | Ordem | Etapa | Situação | Tamanho | O que libera |
 |---:|---|---|---|---|
-| 1 | Ambiente local em `C:\ANDROID` (JDK 21, `android` CLI, SDK 36, NDK r28c+) | Em instalação | P | PC pronto para compilar C++ ARM64, assinar APK/AAB e falar com emulador/celular |
+| 1 | Ambiente local em `C:\ANDROID` (JDK 21, `android` CLI, SDK 36, NDK r28c+) | Pronto (31/12) | P | PC pronto para compilar C++ ARM64, assinar APK/AAB e falar com emulador/celular |
 | 2 | Arquitetura de Canais de Exportação (`ExportChannel` / `.toolpack`) + alvo `tool_player` enxuto | Aguardando bugs | G | Motor de exportação multiplataforma plugável sem alterar o núcleo + binário `tool_player` separado do editor |
 | 3 | Scripts C++ para Android ARM64 (`.so` / estático) | Aguardando bugs | M | Scripts `.tool.cpp` rodando no celular sem MSVC |
 | 4 | Janela, GPU (`ANativeWindow*`), Assets e Ciclo de Vida | Aguardando bugs | M | Primeiro quadro desenhado, som tocando e pausa ao minimizar |
@@ -177,8 +177,91 @@
 
 ---
 
+## Andamento em 31/12/2026
+
+**Decisões do João (D4):** celular no USB **e** emulador, os dois. Também pediu uma **janela de aparelho Android dentro do editor**, que simule os toques, e o depurador.
+
+**Feito (na bancada, sem APK ainda):**
+- Ambiente em `C:\ANDROID` conferido: SDK 36, build-tools 36.1.0, NDK 30.0.16248370, JDK 21.
+- Java da SDL 3.2.8 (tag oficial `release-3.2.8`) em `third_party/SDL3/android-project`.
+- `libmain.so` é o próprio programa do editor com `--player`, como no PC. Desvio da Etapa 2, que pedia um `tool_player` separado: assim o jogo se comporta igual nos dois. O `tool_player` enxuto fica como redução de tamanho, depois de medir.
+- Android só com Vulkan. HLSL compilado no aparelho pelo glslang, sem DXC.
+- `tools/android/build_apk.py` monta o APK sem Gradle (desvio da Etapa 5). Teste: `tools/android/test_build_apk.py`.
+
+**Falta saber ou fazer:**
+- Script com valor mudado no Inspector tem o texto alterado antes de compilar: a exportação pelo editor precisa entregar os textos já alterados ao `build_apk.py`.
+- Texturas BC em GPU de celular, janela perdida ao minimizar, tempo de abertura compilando shaders no aparelho: nada medido.
+
+**Ordem dos testes (João, 31/12):** primeiro o emulador, para validar os shaders; o celular só depois.
+
+**Risco dos shaders, conferido no código:** no Vulkan do PC os shaders usam `SHADER_COMPILER_DEFAULT` (`shader_desc.hpp:19`), que no Diligent é o glslang embutido (`ShaderVkImpl.cpp:188-190`), o mesmo do Android. Só os de RayQuery pedem o DXC. O texto dos shaders, então, já é validado no PC; o que pode falhar no Android é limite do driver, formato de imagem e memória.
+
+**Conferido depois da segunda consulta ao Gemini (31/12), a corrigir antes do celular:**
+
+- **Minimizar e voltar: não tratado.** Não há nenhum uso dos eventos de segundo plano da SDL em `engine` nem em `apps/editor`. Caminho sugerido: parar o desenho, esperar a GPU, soltar só o swapchain e recriá-lo na volta; device, texturas e pipelines ficam. Testar no emulador.
+- **Grupo de compute grande:** `engine/particles_ecs/gpu/src/gpu_backend.cpp` usa `numthreads(256, 1, 1)`. O mínimo que o Vulkan garante é 128 invocações; em aparelho fraco esse pipeline pode falhar. Os demais tamanhos escritos com número em `engine` ficam em 128 ou menos.
+- **Não procede:** o Gemini citou um `[numthreads(18,18,1)]` na MGE; a busca em `engine` não achou nenhum.
+- **A verificar:** quantos storage buffers cada estágio usa (ele diz que o perfil Android 2021 só garante 4) e os formatos de imagem de escrita.
+- **Texturas BC:** a sugestão dele é converter para ASTC na exportação, com ETC2 de reserva.
+
+### Etapa 7: janela "Android device" (só plano; passa pelo Painter e pelo Juiz)
+
+| Parte | O que faz | Como |
+|---|---|---|
+| Lista de aparelhos | celular no USB e emulador na mesma lista | `adb devices -l` |
+| Run | monta, instala e abre o jogo | `build_apk.py`, `adb install -r`, `am start` |
+| Tela | mostra a imagem do aparelho | emulador: `streamScreenshot` do `emulator_controller.proto`; celular: `adb exec-out screencap` (lento) ou vídeo do `screenrecord` (exige decodificador). Escolha depois de medir |
+| Toque | clique vira toque, arrasto vira deslize, dois dedos com Ctrl | emulador: `sendTouch`; celular: `adb shell input` (um dedo) |
+| Depurador, nível 1 | log do jogo com filtro e erro com a linha do C++ | `adb logcat --pid`, `llvm-symbolizer` com a `libmain.so` sem strip |
+| Depurador, nível 2 | parar em ponto de parada | `lldb-server` do NDK, no VS Code ou Android Studio; não dentro do editor |
+
+**Emulador conferido em 31/12/2026** (sem o jogo ainda): emulador 37.3.10 e imagem Android 16 `google_apis` x86_64 em `C:\ANDROID\emulador`, aparelho virtual `MGE_Phone` (1080x2400, 3 GB de RAM). Aceleração WHPX funciona; Vulkan usa a RX 6500 XT direto, com compute; a lista de processadores inclui `arm64-v8a`, por tradução. Se a tradução falhar com a engine, compila-se também para `x86_64`. **Diferença importante:** aqui as texturas BC funcionam, porque a placa é de computador; no celular podem não funcionar. O emulador não prova isso, nem desempenho.
+
+`tools/android/device.py` lista os aparelhos, instala, abre, mostra o log, toca e tira foto da tela. Será o motor da janela.
+
 ## Não verificado
 
 - Nenhuma compilação ou execução Android foi feita nesta rodada (ambiente sem SDK/NDK/JDK/Gradle/`android` CLI).
 - Compatibilidade dos shaders atuais do `LightPrism` em GPUs mobile (Adreno/Mali) via Vulkan ou GLES3 ainda não foi medida.
 - Leitura de texturas comprimidas (`.dds` BC1/BC4) em GPUs mobile (que preferem ASTC/ETC2) precisa de ajuste no `texture_cache::package` durante a Etapa 4/5.
+
+## Primeira execução no emulador (31/12/2026)
+
+- O APK ARM64 (15,9 MB) instalou e abriu no Android 16 x86_64: janela, som e dispositivo Vulkan criados.
+- **Caiu (SIGSEGV) no primeiro desenho da interface**: `vulkan.ranchu.so` dentro de `vkUpdateDescriptorSets`, chamado por `CommitDynamicResources` (`PipelineResourceSignatureVkImpl.cpp:791`), vindo de `ui_gpu_backend.hpp:860`.
+- Causa ainda **não provada**. Hipóteses: tradução ARM do emulador (Berberis), driver do emulador ou erro nosso nos descritores.
+- Teste em curso: a mesma engine compilada para x86_64 (`build_apk.py --abi x86_64`), sem tradução. Não caiu: era a tradução. Caiu no mesmo lugar: descritor ou driver.
+- Próximo passo se cair: camada de validação do Vulkan dentro do APK (sugestão do Gemini, notebook da MGE; exige baixar a camada, com autorização do João).
+- `GameActivity.java` passou a ignorar o pedido de rotação da SDL, que girava a tela para retrato; ainda não testado.
+
+### Causa da queda (31/12/2026, 20:30)
+
+- A versão x86_64, sem tradução ARM, **caiu no mesmo ponto**: a tradução não era a culpada.
+- Causa: `CommitDynamicResources`, do DiligentCore, monta um vetor de `VkWriteDescriptorSet` sem zerar e preenche só o ponteiro que o tipo usa. A especificação do Vulkan manda ignorar os outros; o driver do emulador (gfxstream, `deepcopy_VkWriteDescriptorSet`) copia todo ponteiro não nulo e lê endereço inválido.
+- Conserto: `cmake/patches/diligentcore-v2.5.6-descriptors.patch` zera `pImageInfo`, `pBufferInfo` e `pTexelBufferView`. São três gravações por escrita de descritor; custo não medido.
+- Um celular cujo driver segue a especificação não deveria cair aqui; não testado em aparelho.
+- Antes da queda: dispositivo Vulkan em 0,6 s, shaders e pipelines prontos em 2,1 s, **sem erro de shader** na inicialização. Shaders criados depois disso ainda não foram exercitados.
+
+## Segunda rodada no emulador (31/12/2026, 20:39)
+
+- **Placa de vídeo mantida.** Com o patch `readback` (memória coerente quando o driver não tem memória com cache), o jogo não caiu mais para a CPU nos cerca de 18 s observados. FPS ainda não medido.
+- **Shader da Light Prism:** `InitAndroidFileSystem` recebe a pasta do jogo; o erro de arquivo não encontrado sumiu do log.
+- **Imagem girada no Vulkan.** O modo padrão do Diligent (`SURFACE_TRANSFORM_OPTIMAL`) entrega a tela em retrato e espera o desenho já girado. Correção escrita: `kPresentTransform` em identidade no Android, na criação e no redimensionamento.
+- **Tela cheia:** `SDL_WINDOW_FULLSCREEN` na janela do Android, para esconder a barra de status.
+- **Toque em "Jogar" sem efeito** nesse teste, com a imagem girada. Repetir depois da correção antes de concluir que é defeito do toque.
+- **Texturas:** plano próprio em `docs/arch/031_TEXTURAS_ASTC_NO_ANDROID.md`. O emulador usa a placa do PC e não mostra a falta de BC.
+
+## Desempenho no celular (31/12/2026, 22:07)
+
+Pedido do João: "o apk mesmo na cena de treino tá lento [...] testar graficos mais baixo [...] uma resolução hd ao inves de fullhd".
+
+1. **Perfil gráfico ignorado (BUG-468):** primeiro conserto. Três medidas na cena Treino: como está, só HD, HD com perfil baixo.
+2. **Sugestões do Gemini (consulta de 31/12, nível médio). Nenhuma provada no nosso código:**
+   - Sombras primeiro: menos resolução, luzes pontuais em quadros alternados.
+   - SSAO em meia resolução; tonemap e HUD no mesmo passe.
+   - Conferir `LOAD`/`STORE` de cada passe: gravar profundidade ou imagem temporária à toa custa memória no celular.
+   - Juntar os passes de compute antes dos de desenho.
+   - Cor HDR em `R11G11B10F` no lugar de `RGBA16F`; pode criar faixas em degradês.
+   - Testar sem o pré-passe de profundidade. Ressalva nossa: o SSAO lê essa profundidade.
+3. **CPU ou GPU:** repetir com metade da resolução. Se o tempo quase não muda, o gargalo é CPU, vértices ou sombra.
+4. O emulador usa a placa do PC: nada aqui prova ganho em celular.

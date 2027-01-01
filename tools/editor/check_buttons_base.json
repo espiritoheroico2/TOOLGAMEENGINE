@@ -1,0 +1,59 @@
+{
+ "animator_graph_panel.hpp": [
+  "button"
+ ],
+ "assets_spriteui.cpp": [
+  "paintButton"
+ ],
+ "coding_panel.hpp": [
+  "button"
+ ],
+ "console_panel.hpp": [
+  "addButton"
+ ],
+ "fluid_panel.hpp": [
+  "button",
+  "smallButton"
+ ],
+ "game_view_panel.hpp": [
+  "addButton"
+ ],
+ "hierarchy_panel.cpp": [
+  "addButton"
+ ],
+ "input_map_panel.hpp": [
+  "toolButton"
+ ],
+ "inspector_panel_rows.cpp": [
+  "button"
+ ],
+ "mesh_editor_panel.hpp": [
+  "smallButton"
+ ],
+ "narrative_panel.hpp": [
+  "button",
+  "graphButton",
+  "smallButton"
+ ],
+ "scene_view_panel.cpp": [
+  "addButton",
+  "addSpotlightButton"
+ ],
+ "scenes_spriteui.hpp": [
+  "paintButton"
+ ],
+ "script_window.hpp": [
+  "button"
+ ],
+ "shader_graph_panel.hpp": [
+  "button",
+  "graphButton"
+ ],
+ "sprite_editor_panel.hpp": [
+  "drawZoomButton",
+  "smallButton"
+ ],
+ "sss_curve_panel.hpp": [
+  "button"
+ ]
+}

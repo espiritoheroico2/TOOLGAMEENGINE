@@ -156,3 +156,21 @@ Os ganhos não se somam: cada linha tira também o trabalho que a parte causa na
 - **E:** sem teste próprio para cópia e ordem trocada; os autotestes de `rt` e os testes de GPU passam pelo caminho principal. Ainda por rodar.
 - **F, limite:** objeto com `onlyFar` sem pai com o componente fica sempre visível.
 - **Filho que entra ou sai da árvore durante o Play** só recebe o nível na próxima troca. Limite declarado.
+
+## Medição com o exe das 15:26 (31/12/2026)
+
+Rua com 400 zumbis, Vulkan, 15 s depois do Play, duas amostras. O jogo ainda tinha os objetos um por um na cena.
+
+| Versão | FPS | CPU por quadro |
+|---|---|---|
+| Normal | 35,0 a 37,7 | 25,7 a 27,6 ms |
+| Sem ragdoll | 46,9 a 47,2 | 20,3 a 20,4 ms |
+| Só desenho | 63,7 a 64,4 | 13,3 a 13,9 ms |
+
+Com o exe das 13:50 a versão normal dava 22,7 a 23,8 FPS.
+
+**A medição por configuração gráfica foi descartada.** Ela desliga um recurso por vez na mesma partida, e a física subiu de 5,7 para 43 ms no caminho: os zumbis se amontoam no jogador. As diferenças vêm do tempo de jogo, e não do recurso desligado. Para comparar é preciso recomeçar o Play a cada medida.
+
+**Causa achada:** o filtro de pares só poupava as peças do mesmo boneco. Peças de dois bonecos animados encostados geravam par e conta de contato, e nenhuma das duas se move com isso. O contato só serve para um golpe derrubar o outro boneco. Conserto na Newtoon (`animatedHitSpeed`): o par nasce quando a velocidade relativa alcança a que derruba um dos dois (`hitForce` dividido pela massa). O soco continua valendo. Uma diferença: se dois bonecos já estão encostados e o golpe vem depois, agora ele conta como começo de contato. Teste em `tests/test_newtoon_kinematic.cpp`. Falta medir.
+
+**Decisão do João (31/12):** não cortar recurso para ganhar desempenho. O nível de detalhe fica na engine como opção, e o jogo FPS deixa de usá-lo.

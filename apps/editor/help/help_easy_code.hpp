@@ -82,6 +82,21 @@ EASY_CODE(kTagged, R"H(ON_UPDATE(dt) {
   game("enemies") = alive;
 }
 )H");
+EASY_CODE(kSpawn, R"H(ON_START {
+  for (int i = 0; i < 20; ++i) spawn("Enemy", {random(-8, 8), 0, random(-8, 8)});
+}
+)H");
+EASY_CODE(kChild, R"H(ON_EVENT(ev) {
+  if (ev == "hit") me.child("Shield").color(1, 0, 0);
+}
+)H");
+EASY_CODE(kReticle, R"H(ON_UPDATE(dt) {
+  if (pressed("rifle")) setReticle("Hud", "Aim", "Rifle");
+  if (pressed("pistol")) setReticle("Hud", "Aim", "Pistol");
+  if (pressed("fire")) reticleShot("Hud", "Aim");
+  aimReticle("Hud", "Aim", held("aim"));
+}
+)H");
 EASY_CODE(kLook, R"H(ON_UPDATE(dt) {
   me.material("roughness", 0.2f);
   if (pressed("jump")) me.color(random(0, 1), random(0, 1), random(0, 1));

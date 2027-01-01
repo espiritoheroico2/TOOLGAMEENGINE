@@ -46,6 +46,43 @@ inline bool parseMainCli(int argc, char** argv, MainCliConfig& cfg, int& exitCod
   return true;
 }
 
+// Logo so com janela de verdade: testes, medicoes e a janela "dummy" do SDL abrem direto.
+inline bool wantsBootSplash(const decltype(MainRuntime::cfg)& cfg) {
+  if (cfg.headless || cfg.selfTest || cfg.bo.benchScene || cfg.bo.maxFrames > 0) return false;
+  const char* driver = SDL_GetCurrentVideoDriver();
+  return !driver || std::strcmp(driver, "dummy") != 0;
+}
+
+// Android: a janela vai direto para o Vulkan, em tela cheia.
+#if defined(__ANDROID__)
+inline constexpr bool kDirectWindow = true;   // um SDL_Renderer aqui prenderia a ANativeWindow ao EGL, e o Vulkan a recusaria
+#else
+inline constexpr bool kDirectWindow = false;
+#endif
+
+inline void chooseUiOnGpu(int argc, char** argv, MainRuntime& rt) {
+  rt.uiGpuWanted = editor::kUiOnGpuDevice && !rt.cfg.headless && !hasFlag(argc, argv, "--ui-sdl");
+  if (editor::devFlags().uiGpu || hasFlag(argc, argv, "--ui-gpu")) rt.uiGpuWanted = true;
+  if (rt.uiGpuWanted) {
+    const char* vd = SDL_GetCurrentVideoDriver();
+    if (!vd || std::strcmp(vd, "dummy") == 0) {
+      std::fprintf(stderr, "--ui-gpu: o driver de video 'dummy' nao tem janela nativa; usando a UI no SDL\n");
+      rt.uiGpuWanted = false;
+    }
+  }
+}
+
+// Janela e o SDL_Renderer que a acompanha. Falso: nao ha onde desenhar.
+inline bool createWindowAndRenderer(MainRuntime& rt) {
+  rt.dummySurface = rt.uiGpuWanted ? SDL_CreateSurface(1, 1, SDL_PIXELFORMAT_RGBA32) : nullptr;
+  rt.dummyRenderer = rt.dummySurface ? SDL_CreateSoftwareRenderer(rt.dummySurface) : nullptr;
+  const bool direct = kDirectWindow && rt.uiGpuWanted;
+  rt.mainSdl = rt.window && !direct ? editor::createEditorRenderer(rt.window, rt.cfg.headless && !rt.uiGpuWanted, rt.uiGpuWanted) : nullptr;
+  rt.renderer = direct ? rt.dummyRenderer : rt.mainSdl;
+  if (!rt.window || !rt.renderer) { std::fprintf(stderr, "window/renderer: %s\n", SDL_GetError()); return false; }
+  return true;
+}
+
 inline bool initMainWindowAndRenderer(int argc, char** argv, MainRuntime& rt, int& exitCode) {
   if (!SDL_Init(rt.cfg.selfTest ? (SDL_INIT_VIDEO | SDL_INIT_GAMEPAD) : SDL_INIT_VIDEO)) {
     std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
@@ -61,32 +98,15 @@ inline bool initMainWindowAndRenderer(int argc, char** argv, MainRuntime& rt, in
     SDL_Quit();
     return false;
   }
-  rt.window = SDL_CreateWindow("ToolEngine Editor", 1600, 900, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
-#if defined(_WIN32)
-  rt.uiGpuWanted = !rt.cfg.headless && !hasFlag(argc, argv, "--ui-sdl");
-#else
-  rt.uiGpuWanted = false;
-#endif
-  if (editor::devFlags().uiGpu || hasFlag(argc, argv, "--ui-gpu")) rt.uiGpuWanted = true;
-  if (rt.uiGpuWanted) {
-    const char* vd = SDL_GetCurrentVideoDriver();
-    if (!vd || std::strcmp(vd, "dummy") == 0) {
-      std::fprintf(stderr, "--ui-gpu: o driver de video 'dummy' nao tem janela nativa; usando a UI no SDL\n");
-      rt.uiGpuWanted = false;
-    }
-  }
-  rt.mainSdl = rt.window ? editor::createEditorRenderer(rt.window, rt.cfg.headless && !rt.uiGpuWanted, rt.uiGpuWanted) : nullptr;
-  rt.renderer = rt.mainSdl;
-  if (!rt.window || !rt.renderer) { std::fprintf(stderr, "window/renderer: %s\n", SDL_GetError()); exitCode = 1; return false; }
+  rt.window = SDL_CreateWindow("ToolEngine Editor", 1600, 900, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (kDirectWindow ? SDL_WINDOW_VULKAN | SDL_WINDOW_FULLSCREEN : 0));
+  chooseUiOnGpu(argc, argv, rt);
+  if (!createWindowAndRenderer(rt)) { exitCode = 1; return false; }
   SDL_SetRenderVSync(rt.renderer, 0);
-  rt.dummySurface = rt.uiGpuWanted ? SDL_CreateSurface(1, 1, SDL_PIXELFORMAT_RGBA32) : nullptr;
-  rt.dummyRenderer = rt.dummySurface ? SDL_CreateSoftwareRenderer(rt.dummySurface) : nullptr;
   editor::sui::UiMainWindow() = rt.window;
   rt.ed.mainWindow = rt.window;
   if (!rt.cfg.headless && !rt.cfg.playerMode) { rt.ed.scriptWatchdog = editor::makeScriptWatchdog(); rt.ed.scriptHost.warmUp(); }
   rt.ed.uiGpuWanted = rt.uiGpuWanted;
-  const char* splashVd = SDL_GetCurrentVideoDriver();
-  rt.splash.reset(!rt.cfg.headless && !rt.cfg.selfTest && !rt.cfg.bo.benchScene && (!splashVd || std::strcmp(splashVd, "dummy") != 0));
+  if (!(kDirectWindow && rt.uiGpuWanted) && wantsBootSplash(rt.cfg)) editor::runBootSplash(rt.window, rt.renderer);
   return true;
 }
 
@@ -96,18 +116,18 @@ inline void installUiGpuHook(MainRuntime& rt) {
     auto& ed = rt.ed;
     switch (phase) {
       case P::DetachGpu:
-        ed.sceneTex.destroy(); ed.gameTex[0].destroy(); ed.gameTex[1].destroy(); ed.meshTex.destroy();
+        ed.sceneTex.destroy(); for (auto& g : ed.gameTex) g.destroy(); ed.meshTex.destroy();
         rt.uiRenderer.detachGpu();
         editor::sui::ActiveUiGpu() = nullptr;
         rt.uiGpu.reset();
         return true;
       case P::ReleaseWindow:
-        ed.sceneTex.destroy(); ed.gameTex[0].destroy(); ed.gameTex[1].destroy(); ed.meshTex.destroy();
+        ed.sceneTex.destroy(); for (auto& g : ed.gameTex) g.destroy(); ed.meshTex.destroy();
         editor::view::ImageCache::get().clear();
         rt.uiRenderer.destroy();
         if (rt.mainSdl) { SDL_DestroyRenderer(rt.mainSdl); rt.mainSdl = nullptr; }
         rt.renderer = rt.dummyRenderer;
-        ed.presentHandle = rt.presentWindow.recreate(SDL_GetPointerProperty(SDL_GetWindowProperties(rt.window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+        ed.presentHandle = rt.presentWindow.recreate(editor::presentParent(rt.window));
         return true;
       case P::GpuReady: {
         auto backend = std::make_unique<editor::sui::UiGpuBackend>(*ed.gpuDev);
@@ -137,13 +157,19 @@ inline void installUiGpuHook(MainRuntime& rt) {
 
 inline void applyStartGraphicsApi(MainRuntime& rt, bool autoApi, int startApi) {
   if (!autoApi) { rt.ed.applyApi(startApi); return; }
-  for (int choice : {1, 3, 2}) {
+#if defined(_WIN32)
+  constexpr bool kWindows = true;
+#else
+  constexpr bool kWindows = false;
+#endif
+  for (const int choice : editor::startApiOrder(startApi, kWindows)) {
     rt.ed.applyApi(choice);
     if (rt.ed.apiActive != 0) {
-      tool::logInfo(std::string("Graphics API chosen automatically (first run): ") + Editor::apiName(choice));
+      if (choice != startApi) tool::logInfo(std::string("Graphics API chosen automatically: ") + Editor::apiName(choice));
       return;
     }
   }
+  rt.ed.apiRequested = startApi > 0 ? startApi : -1;   // na proxima abertura tenta a placa de novo
   tool::logWarn("No GPU API could start (Vulkan, Direct3D 12, OpenGL): using the CPU renderer.");
 }
 
@@ -175,9 +201,10 @@ inline void initMainSettingsAndLogger(int argc, char** argv, MainRuntime& rt, st
   });
   tool::logInfo("Editor started. t=" + std::to_string(procMs()) + " ms");
 
-  autoApi = rt.cfg.startApi < 0 && savedApi < 0;
+  // Sem --api: a placa preferida e, se ela nao abrir, as outras. CPU so por escolha da pessoa (savedApi 0) ou sem placa nenhuma.
+  autoApi = rt.cfg.startApi < 0 && savedApi != 0;
+  ed.apiRequested = rt.cfg.startApi >= 0 ? rt.cfg.startApi : savedApi;
   if (rt.cfg.startApi < 0) rt.cfg.startApi = std::max(savedApi, 0);
-  ed.apiRequested = autoApi ? -1 : rt.cfg.startApi;
   ed.lib.setAsyncTextures(!rt.cfg.noWindow);
   if ((rt.cfg.startApi > 0 || autoApi) && !rt.uiGpuWanted) {
     applyStartGraphicsApi(rt, autoApi, rt.cfg.startApi);
@@ -209,6 +236,7 @@ inline bool openInitialProjectOrStartScreen(MainRuntime& rt, const std::string& 
     startText.load("assets/fonts/Xmind-Regular.ttf", SDL_GetWindowDisplayScale(rt.window));
     bool closed = false;
     editor::start::Model model(lastProject, editor::defaultProjectsFolder(lastProject));
+    model.SetRecent(editor::recent_projects::others(ed.recentProjects, lastProject));
     if (!editor::start::RunStartScreen(rt.window, rt.renderer, model, startText, editor::defaultProjectsFolder(lastProject), closed)) {
       SDL_DestroyRenderer(rt.mainSdl); SDL_DestroyWindow(rt.window); SDL_Quit();
       exitCode = 0;
@@ -220,47 +248,92 @@ inline bool openInitialProjectOrStartScreen(MainRuntime& rt, const std::string& 
   return true;
 }
 
-inline void drawLoadSpinner(MainRuntime& rt, editor::load_spinner::Throttle& throttle) {
+// Fonte da interface: a tela de carregamento e os paineis usam a mesma, carregada uma vez so.
+inline void ensureUiFont(MainRuntime& rt) {
+  if (rt.fontReady || (rt.cfg.headless && rt.cfg.bo.screenshotPath.empty())) return;
+  rt.fontReady = rt.uiText.load("assets/fonts/Xmind-Regular.ttf", SDL_GetWindowDisplayScale(rt.window));
+  rt.uiRenderer.setTextSet(&rt.uiText);
+}
+
+struct LoadScreen {
+  editor::load_spinner::Throttle throttle;
+  ToolEngine::SpriteUi::Rendering::RenderExtractor extractor;
+  std::uint64_t frame = 0;
+};
+
+// "Malus Game Engine" embaixo do simbolo. Medidas em unidades logicas da janela, como o resto da interface.
+inline void drawLoadName(MainRuntime& rt, LoadScreen& screen, float w, float h) {
+  namespace SR = ToolEngine::SpriteUi::Rendering;
+  if (!rt.uiText.ready()) return;
+  const auto at = editor::load_spinner::layout(w, h);
+  const auto& ink = editor::palette::active().text;
+  const std::string name = "Malus Game Engine";
+  editor::sui::Canvas canvas{rt.uiText};
+  const float width = canvas.layout(name, at.textSize).size.x;
+  canvas.addText((w - width) * 0.5f, at.textY, name, at.textSize, editor::sui::Srgb(ink.r, ink.g, ink.b, 1.f), w);
+  std::vector<SR::UIRenderItem> items;
+  std::uint64_t paint = 1;
+  canvas.appendItems(items, 0.f, 0.f, 0.f, 0.f, h, editor::sui::handleFor(0), 0u, paint);
+  const std::vector<SR::ClipRectGPU> clips{{0.f, 0.f, w, h}};
+  const SR::FramePacket packet = screen.extractor.Build(++screen.frame, items, nullptr, clips);
+  if (SR::IsFramePacketValid(packet)) (void)rt.uiRenderer.draw(rt.mainSdl, packet);
+}
+
+inline void drawLoadScreen(MainRuntime& rt, LoadScreen& screen) {
   const double now = static_cast<double>(SDL_GetTicksNS()) * 1e-9;
-  if ((!rt.mainSdl && !rt.uiGpu) || !throttle.due(now)) return;
+  if ((!rt.mainSdl && !rt.uiGpu) || !screen.throttle.due(now)) return;
   const auto& pal = editor::palette::active();
-  const editor::load_spinner::Color track{pal.border.r, pal.border.g, pal.border.b, 1.f}, arc{pal.accent.r, pal.accent.g, pal.accent.b, 1.f};
   if (rt.uiGpu && rt.ed.gpuDev) {
     int pw = 0, ph = 0, lw = 0, lh = 0;
     SDL_GetWindowSizeInPixels(rt.window, &pw, &ph);
     SDL_GetWindowSize(rt.window, &lw, &lh);
     if (pw <= 0 || ph <= 0) return;
     rt.presentWindow.fit();
-    const auto v = editor::load_spinner::build(static_cast<float>(lw), static_cast<float>(lh), now, track, arc);
+    const auto v = editor::load_spinner::build(static_cast<float>(lw), static_cast<float>(lh), now);
     std::vector<editor::sui::UiVertex> gv;
     gv.reserve(v.size());
     for (const auto& p : v) gv.push_back({p.x, p.y, 0.f, 0.f, p.r, p.g, p.b, p.a});
     rt.ed.gpuDev->beginFrame();
     rt.uiGpu->beginFrame(pw, ph, lw, lh);
     rt.uiGpu->drawGeometry(gv.data(), static_cast<int>(gv.size()), nullptr, 0, 0, true, nullptr);
+    drawLoadName(rt, screen, static_cast<float>(lw), static_cast<float>(lh));
     rt.uiGpu->flush(pal.panel.r, pal.panel.g, pal.panel.b);
     rt.ed.gpuDev->endFrame();
     rt.uiGpu->endFrame();
   } else if (rt.mainSdl) {
-    int ow = 0, oh = 0;
+    int ow = 0, oh = 0, lw = 0, lh = 0;
     SDL_GetCurrentRenderOutputSize(rt.mainSdl, &ow, &oh);
-    const auto v = editor::load_spinner::build(static_cast<float>(ow), static_cast<float>(oh), now, track, arc);
+    SDL_GetWindowSize(rt.window, &lw, &lh);
+    const auto v = editor::load_spinner::build(static_cast<float>(ow), static_cast<float>(oh), now);
     std::vector<SDL_Vertex> sv;
     sv.reserve(v.size());
     for (const auto& p : v) sv.push_back(SDL_Vertex{{p.x, p.y}, {p.r, p.g, p.b, p.a}, {0.f, 0.f}});
     SDL_SetRenderDrawColor(rt.mainSdl, static_cast<Uint8>(pal.panel.r * 255), static_cast<Uint8>(pal.panel.g * 255), static_cast<Uint8>(pal.panel.b * 255), 255);
     SDL_RenderClear(rt.mainSdl);
+    SDL_SetRenderDrawBlendMode(rt.mainSdl, SDL_BLENDMODE_BLEND);   // a borda do simbolo some em alfa
     SDL_RenderGeometry(rt.mainSdl, nullptr, sv.data(), static_cast<int>(sv.size()), nullptr, 0);
+    drawLoadName(rt, screen, static_cast<float>(lw), static_cast<float>(lh));
     SDL_RenderPresent(rt.mainSdl);
   }
 }
 
+// Cena da abertura: a primeira da ordem do projeto, senao "Main", senao a primeira da lista.
+inline std::string firstBootScene(Editor& ed, const std::string& lastScene) {
+  std::string bootFirst = !ed.sceneList.empty() ? ed.sceneList.front() : lastScene;
+  if (!ed.projSettings.sceneOrder.empty()) {
+    const std::string& firstOrd = ed.projSettings.sceneOrder.front();
+    if (std::find(ed.sceneList.begin(), ed.sceneList.end(), firstOrd) != ed.sceneList.end()) bootFirst = firstOrd;
+    else if (std::find(ed.sceneList.begin(), ed.sceneList.end(), std::string("Main")) != ed.sceneList.end()) bootFirst = "Main";
+  }
+  return bootFirst;
+}
+
 inline void loadInitialProjectContent(MainRuntime& rt, const std::string& lastScene, bool autoApi) {
   auto& ed = rt.ed;
-  if (!rt.splash.done()) rt.splashOverlay.startPreload();
   const std::string loadTitle = rt.window ? std::string(SDL_GetWindowTitle(rt.window)) : std::string();
   auto loadClock = std::chrono::steady_clock::now();
-  editor::load_spinner::Throttle spinnerThrottle;
+  LoadScreen loadScreen;
+  if (rt.window && !rt.cfg.headless) ensureUiFont(rt);
   auto loadStep = [&](const char* what) {
     const auto now = std::chrono::steady_clock::now();
     if (what) tool::logInfo(std::string("Startup: ") + what + " (previous step took " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(now - loadClock).count())) + " ms, t=" + std::to_string(procMs()) + " ms)");
@@ -268,7 +341,7 @@ inline void loadInitialProjectContent(MainRuntime& rt, const std::string& lastSc
     if (!rt.window || rt.cfg.headless) return;
     SDL_SetWindowTitle(rt.window, what ? (std::string("ToolEngine Editor - loading: ") + what + "...").c_str() : (ed.projSettings.projectName.empty() ? loadTitle : "ToolEngine Editor - " + ed.projSettings.projectName).c_str());
     SDL_PumpEvents();
-    if (what || (ed.gpuDev && ed.gpuDev->pendingShaderCompiles() > 0)) drawLoadSpinner(rt, spinnerThrottle);
+    if (what || (ed.gpuDev && ed.gpuDev->pendingShaderCompiles() > 0)) drawLoadScreen(rt, loadScreen);
   };
   ed.loadProgress = [&loadStep](const std::string& what) { loadStep(what.c_str()); };
   if ((rt.cfg.startApi > 0 || autoApi) && rt.uiGpuWanted) {
@@ -284,12 +357,7 @@ inline void loadInitialProjectContent(MainRuntime& rt, const std::string& lastSc
   ed.applyInputMap();
   { tool::CpuPassScope cs(ed.gpuDev.get(), "boot:refreshScenes"); ed.refreshScenes(); }
   loadStep("scene and models");
-  std::string bootFirst = !ed.sceneList.empty() ? ed.sceneList.front() : lastScene;
-  if (!ed.projSettings.sceneOrder.empty()) {
-    const std::string& firstOrd = ed.projSettings.sceneOrder.front();
-    if (std::find(ed.sceneList.begin(), ed.sceneList.end(), firstOrd) != ed.sceneList.end()) bootFirst = firstOrd;
-    else if (std::find(ed.sceneList.begin(), ed.sceneList.end(), std::string("Main")) != ed.sceneList.end()) bootFirst = "Main";
-  }
+  const std::string bootFirst = firstBootScene(ed, lastScene);
   {
     tool::CpuPassScope cs(ed.gpuDev.get(), "boot:openFirstScene");
     ed.openFirstScene(!rt.cfg.startScene.empty() ? rt.cfg.startScene : bootFirst);

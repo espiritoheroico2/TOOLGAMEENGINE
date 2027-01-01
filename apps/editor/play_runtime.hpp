@@ -2,6 +2,7 @@
 // Nada aqui e salvo: e criado em startPlay() e descartado em stopPlay() (a cena e restaurada do snapshot).
 #pragma once
 #include "components.hpp"
+#include "object_factory.hpp"
 #include "physics_links.hpp"
 #include "play_detail.hpp"
 #include "play_projectiles.hpp"
@@ -170,6 +171,7 @@ struct PlayRuntime {
   DetailRuntime detail;                            // nivel de detalhe de cada objeto
   GameTest test;                                   // partes desligadas e teclas apertadas pelo console
   std::vector<tool::Entity> destroyQueue;
+  NameIndex names;                                 // nomes ja dados as copias deste Play
   std::vector<tool::VoiceId> soundShots;           // sons de arquivo pedidos por script ou Narrative (nao tem objeto)
   std::vector<CastTrace> castTraces;               // consultas com .debug() deste quadro, desenhadas na Scene
   std::string snapshot;

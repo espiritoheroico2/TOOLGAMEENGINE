@@ -10,6 +10,7 @@
 //  - Nomes de mapa e de acao sao editados com clique + digitacao; Enter ou clique fora termina.
 //  - A janela rola com a roda do mouse.
 
+#include "button_canvas.hpp"
 #include "editor_state.hpp"
 #include "framed_window.hpp"
 #include "i18n.hpp"
@@ -417,14 +418,10 @@ class Panel {
     const float lh = body_.lineHeight(kFont);
     y += kPad;
     body_.addText(x0, y, F("Gamepads detected: %d", ed.sampler.connected()), kFont, theme_.text, bodyW_);
-    float gx = x0 + 230.f;
-    for (int i = 0; i < ed.sampler.connected(); ++i) {
-      const std::string label = "[" + std::to_string(i + 1) + "] " + ed.sampler.padName(static_cast<size_t>(i));
-      const float w = body_.addText(gx, y, label, kSmall, theme_.textDim, bodyW_ - (gx - x0));
-      gx += w + 16.f;
-    }
+    connectedPads(ed, x0 + 230.f, y, x0 + bodyW_);
     y += lh + kGap;
 
+    groupTitle(x0, y, T("Controller maps"));
     toolButton(x0, y, 200.f, T("+ Add controller map"), Hit::AddController, -1, -1, colors_.button);
     const bool resetArmed = arm_.Armed(kArmReset);
     toolButton(x0 + 210.f, y, 150.f, resetArmed ? T("Confirm reset?") : T("Reset to defaults"), Hit::ResetDefaults, -1, -1,
@@ -533,12 +530,20 @@ class Panel {
     toolButton(x, y, w, std::string(prefix) + cur, kind, s, r, listening ? colors_.listen : colors_.field);
   }
 
+  void groupTitle(float x, float& y, const char* text) {
+    body_.addText(x, y, text, kSmall, theme_.textDim, 360.f);
+    y += body_.lineHeight(kSmall) + 6.f;
+  }
+  // Controles ligados agora, um ao lado do outro.
+  void connectedPads(Editor& ed, float gx, float y, float right) {
+    for (int i = 0; i < ed.sampler.connected(); ++i) {
+      const std::string label = "[" + std::to_string(i + 1) + "] " + ed.sampler.padName(static_cast<size_t>(i));
+      gx += body_.addText(gx, y, label, kSmall, theme_.textDim, right - gx) + 16.f;
+    }
+  }
   // Botao com texto centralizado. `fill` escolhe a cor (campo, destaque ou perigo).
   void toolButton(float x, float y, float w, const std::string& label, Hit kind, int s, int r, SU::Vec4 fill) {
-    body_.addSolid(x, y, w, kRowH - 2.f, fill, 0.2f);
-    const float lh = body_.lineHeight(kSmall);
-    const auto lay = body_.layout(label, kSmall);
-    body_.addText(x + std::max(4.f, (w - lay.size.x) * 0.5f), y + (kRowH - 2.f - lh) * 0.5f, label, kSmall, theme_.text, w - 8.f);
+    button_canvas::draw(body_, {x, y, w, kRowH - 2.f}, label, {fill, {}, theme_.text}, {.z = 0.2f, .font = kSmall});
     hits_.push_back({x, y, w, kRowH - 2.f, kind, s, r});
   }
 

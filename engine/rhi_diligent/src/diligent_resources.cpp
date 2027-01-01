@@ -2,6 +2,11 @@
 
 namespace tool::rhi {
 
+// O D3D11 recusa buffer estruturado com bind de vertex buffer (spec 11.3); nele a leitura e so por SRV.
+static bool wantsVertexBind(const BufferDesc& d, Backend kind) {
+  return d.vertexBuffer && !(kind == Backend::D3D11 && d.elementStride);
+}
+
 BufferId DiligentDevice::createBuffer(const BufferDesc& d, const void* data) {
   if (d.size == 0) { debug().report("TOOL-E130", Severity::Error, "buffer de tamanho 0"); return kNullHandle; }
   dl::BufferDesc bd;
@@ -17,7 +22,7 @@ BufferId DiligentDevice::createBuffer(const BufferDesc& d, const void* data) {
     bd.ElementByteStride = d.elementStride;
     break;
   case BufferUsage::StorageRW:
-    bd.BindFlags = dl::BIND_UNORDERED_ACCESS | dl::BIND_SHADER_RESOURCE | (d.vertexBuffer ? dl::BIND_VERTEX_BUFFER : dl::BIND_NONE);
+    bd.BindFlags = dl::BIND_UNORDERED_ACCESS | dl::BIND_SHADER_RESOURCE | (wantsVertexBind(d, kind) ? dl::BIND_VERTEX_BUFFER : dl::BIND_NONE);
     bd.Mode = d.elementStride ? dl::BUFFER_MODE_STRUCTURED : dl::BUFFER_MODE_RAW;
     bd.ElementByteStride = d.elementStride;
     break;
